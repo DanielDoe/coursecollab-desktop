@@ -11,6 +11,7 @@
  *   npm run publish:desktop-ota -- --dry-run
  */
 
+import { verifyDesktopSignatures } from "./verify-desktop-signatures.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -141,6 +142,7 @@ async function main() {
     console.log("\nDry run — no uploads performed.")
     return
   }
+  verifyDesktopSignatures(uploads.map(item => item.absolutePath))
 
   for (const item of uploads) {
     const bytes = fs.readFileSync(item.absolutePath)

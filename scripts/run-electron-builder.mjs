@@ -3,6 +3,7 @@
  * Load local .env (APPLE_* notarization secrets, etc.) then run electron-builder.
  * Usage: node scripts/run-electron-builder.mjs --mac --publish never
  */
+import { createRequire } from "node:module"
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -43,6 +44,10 @@ if (buildingMac) {
     Boolean(process.env.APPLE_ID?.trim()) &&
     Boolean(process.env.APPLE_APP_SPECIFIC_PASSWORD?.trim()) &&
     Boolean(process.env.APPLE_TEAM_ID?.trim())
+  if (!hasAppleId && hasApiKey && !existsSync(process.env.APPLE_API_KEY)) {
+    console.error("APPLE_API_KEY must point to the App Store Connect .p8 file.")
+    process.exit(1)
+  }
   if (!hasApiKey && !hasAppleId) {
     console.error(
       "macOS notarization requires APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER " +
@@ -54,15 +59,21 @@ if (buildingMac) {
     process.env.APPLE_TEAM_ID = "5S94RUARQ4"
   }
   console.log(
-    hasApiKey
+    !hasAppleId
       ? "Notarization: App Store Connect API key"
       : "Notarization: Apple ID + app-specific password",
   )
 }
 
+const buildingWindows = args.includes("--win") ||
+  (!args.includes("--mac") && !args.includes("--linux") && process.platform === "win32")
+if (buildingMac || buildingWindows) args.push("-c.forceCodeSigning=true")
+
+const require = createRequire(import.meta.url)
 const result = spawnSync(
-  process.platform === "win32" ? "npx.cmd" : "npx",
-  ["electron-builder", ...args],
+  process.execPath,
+  [require.resolve("electron-builder/cli.js"), ...args],
   { cwd: root, env: process.env, stdio: "inherit" },
 )
+if (result.error) throw result.error
 process.exit(result.status ?? 1)

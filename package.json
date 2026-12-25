@@ -270,14 +270,14 @@
     "build:renderer": "vite build",
     "rebuild:native": "node scripts/rebuild-electron-native.mjs",
     "prepare:icons": "python3 scripts/prepare-desktop-icons.py",
-    "build:desktop": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --publish never",
-    "build:desktop:mac": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --mac --publish never",
-    "build:desktop:mac:x64": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --mac --x64 --publish never",
-    "build:desktop:win": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --win --publish never -c.npmRebuild=false",
-    "build:desktop:win:x64": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --win --x64 --publish never -c.npmRebuild=false",
-    "build:desktop:linux": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --linux --publish never -c.npmRebuild=false",
-    "build:desktop:all": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --mac --x64 --arm64 --win --linux --publish never -c.npmRebuild=false",
-    "release:desktop": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && electron-builder --publish always",
+    "build:desktop": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --publish never",
+    "build:desktop:mac": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --mac --publish never",
+    "build:desktop:mac:x64": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --mac --x64 --publish never",
+    "build:desktop:win": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --win --publish never -c.npmRebuild=false",
+    "build:desktop:win:x64": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --win --x64 --publish never -c.npmRebuild=false",
+    "build:desktop:linux": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --linux --publish never -c.npmRebuild=false",
+    "build:desktop:all": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --mac --x64 --arm64 --win --linux --publish never -c.npmRebuild=false",
+    "release:desktop": "npm run sync:notification-groups && python3 scripts/prepare-desktop-icons.py && vite build && tsc -p tsconfig.electron.json && node scripts/copy-electron-setup.mjs && node scripts/rebuild-electron-native.mjs && node scripts/run-electron-builder.mjs --publish always",
     "merge:desktop-ota-mac-manifest": "node scripts/merge-mac-ota-manifest.mjs",
     "merge:desktop-ota-win-manifest": "node scripts/merge-win-ota-manifest.mjs",
     "publish:desktop-ota": "node scripts/normalize-release-artifact-names.mjs && node scripts/publish-desktop-ota.mjs",
@@ -524,17 +524,20 @@
         "dmg",
         "zip"
       ],
-      "notarize": false
+      "notarize": true
     },
     "dmg": {
+      "sign": true,
+      "writeUpdateInfo": false,
       "icon": "build/icon.icns"
     },
     "beforePack": "scripts/electron-builder-before-pack.cjs",
+    "artifactBuildCompleted": "scripts/notarize-desktop-dmg.cjs",
     "win": {
       "icon": "build/icon.ico",
       "executableName": "CourseCollab",
       "signAndEditExecutable": true,
-      "signExecutable": false,
+      "signExecutable": true,
       "target": [
         "nsis",
         "zip"

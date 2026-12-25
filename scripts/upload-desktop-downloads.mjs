@@ -6,6 +6,7 @@
  * Usage: node scripts/upload-desktop-downloads.mjs [--dry-run]
  */
 
+import { verifyDesktopSignatures } from "./verify-desktop-signatures.mjs"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -93,6 +94,7 @@ async function main() {
   }
 
   if (dryRun) return
+  verifyDesktopSignatures(files.map(name => path.join(RELEASE_DIR, name)))
 
   for (const name of files) {
     const bytes = fs.readFileSync(path.join(RELEASE_DIR, name))
