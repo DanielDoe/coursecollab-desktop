@@ -12,10 +12,16 @@ test('packaged builds always start at the portal picker', () => {
   )
 })
 
-test('dev builds may resume the last in-app route', () => {
+test('development launch defers saved routes to the portal picker', () => {
   assert.equal(
     resolveInitialStartPath(() => '/faculty/dashboard/management/projects', false),
-    '/faculty/dashboard/management/projects',
+    DESKTOP_LOGIN_PATH,
   )
   assert.equal(resolveInitialStartPath(() => null, false), DESKTOP_LOGIN_PATH)
+})
+
+test('a stale route cannot prevent the portal picker from opening', () => {
+  for (const packaged of [false, true]) {
+    assert.equal(resolveInitialStartPath(() => { throw Error('stale route') }, packaged), DESKTOP_LOGIN_PATH)
+  }
 })
