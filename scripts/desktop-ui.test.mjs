@@ -248,7 +248,7 @@ test('sidebar arrows move focus without navigation and reduced motion skips the 
   const animations=[]
   globalThis.HTMLAnchorElement=window.HTMLAnchorElement
   let reduced=false
-  window.matchMedia=()=>({matches:reduced})
+  window.matchMedia=()=>({matches:reduced,addEventListener(){},removeEventListener(){}})
   function Sidebar({selected}){
     const props=useSidebarMotion(selected)
     return h('div',props,...['Home','Notes','Grades'].map(name=>h('a',{
@@ -275,7 +275,7 @@ test('sidebar arrows move focus without navigation and reduced motion skips the 
 })
 
 test('student inner navigation shares the instructor menu and preserves content across compact and immersive modes', async () => {
-  window.matchMedia = () => ({ matches:true, addListener(){}, removeListener(){} })
+  window.matchMedia = () => ({ matches:true, addEventListener(){}, removeEventListener(){}, addListener(){}, removeListener(){} })
   mocks['@/lib/faculty-embed-chrome'] = {facultyEmbedChrome:()=>({p:{}})}
   mocks['@/lib/appearance/portal-nav-classes'] = {}
   mocks['next/link'] = {default:'a'}
