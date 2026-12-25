@@ -1,14 +1,32 @@
 "use client"
 
+import { useQuery } from "@tanstack/react-query"
+import { progressQuery, projectQuery } from "@/lib/data/faculty-projects"
 import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
-import { AlertTriangle, ClipboardList, Download, ExternalLink, Gauge, Pencil, PenLine, RefreshCw, Send, Users } from "lucide-react"
+import {
+  AlertTriangle,
+  ClipboardList,
+  Download,
+  ExternalLink,
+  Gauge,
+  Pencil,
+  PenLine,
+  RefreshCw,
+  Send,
+  Upload,
+  Users,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { FacultyIntegratedToolbar, facultyToolbarFilterButtonClass } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
+import {
+  FacultyIntegratedToolbar,
+  facultyToolbarFilterButtonClass,
+} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { LecturePagination } from "../lectures/lecture-pagination"
+import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { cn } from "@/lib/utils"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
@@ -46,7 +64,7 @@ type AssignmentInfo = {
 
 type PulseKey = "groups" | "progress" | "submitted" | "grading" | "average" | "attention"
 
-const SUBMITTED = new Set(["SUBMITTED", "FINALIZED", "READY", "IN_REVIEW"])
+const SUBMITTED = new Set(["SUBMITTED", "FINALIZED", "IN_REVIEW"])
 
 function ago(iso: string | null) {
   if (!iso) return "no activity"
@@ -113,7 +131,13 @@ function stateMark(state: string) {
 export function ProjectOperationsDashboard({
   variant = "overview",
   onGrade,
+  options,
+  assignmentId,
+  setAssignmentId,
 }: {
+  options: { id: number; title: string }[]
+  assignmentId: number | null
+  setAssignmentId: (id: number) => void
   variant?: "overview" | "issues" | "submissions"
   onGrade: (projectId: number, title: string, groupName: string) => void
 }) {
@@ -121,15 +145,26 @@ export function ProjectOperationsDashboard({
   const { toast } = useToast()
   const router = useRouter()
   const { basePath } = useInstructorDashboardV2()
-  const [options, setOptions] = useState<Array<{ id: number; title: string }>>([])
-  const [assignmentId, setAssignmentId] = useState<number | null>(null)
-  const [info, setInfo] = useState<AssignmentInfo | null>(null)
-  const [rows, setRows] = useState<GroupRow[]>([])
-  const [activity, setActivity] = useState<Activity[]>([])
+  const report = useQuery(
+    progressQuery<{ matrix: GroupRow[]; operations: { assignment: AssignmentInfo; activity: Activity[] } }>(
+      assignmentId,
+    ),
+  )
+  const rows = useMemo(() => report.data?.matrix ?? [], [report.data])
+  const info = report.data?.operations?.assignment,
+    activity = report.data?.operations?.activity ?? []
+  const loading = report.isFetching
+  const [review, setReview] = useState(false)
+  const destination = useQuery(
+    projectQuery<{ section: string; label: string; canvasCourseId: number }>(
+      "instructor/projects/ecourses",
+      60000,
+      review,
+    ),
+  )
+  const [page, setPage] = useState(1)
   const [pulse, setPulse] = useState<PulseKey>("groups")
   const [cell, setCell] = useState<{ row: GroupRow; section: SectionCell } | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [reloadKey, setReloadKey] = useState(0)
   const [issueQuery, setIssueQuery] = useState("")
   const [issueSession, setIssueSession] = useState<string | null>(null)
   const [issueKind, setIssueKind] = useState("all")
@@ -137,49 +172,9 @@ export function ProjectOperationsDashboard({
   const [previewProjectId, setPreviewProjectId] = useState<number | null>(null)
   const [previewGroup, setPreviewGroup] = useState("")
   const [exporting, setExporting] = useState(false)
+  const [canvasBusy, setCanvasBusy] = useState(false)
 
-  useEffect(() => {
-    void (async () => {
-      const res = await instructorApiFetch("/api/instructor/project-assignments", {
-        headers: buildInstructorApiHeaders(),
-      })
-      if (!res.ok) {
-        setLoading(false)
-        return
-      }
-      const data = await res.json()
-      const list = (data.assignments ?? []) as Array<{ id: number; title: string; status?: string }>
-      setOptions(list.map((a) => ({ id: a.id, title: a.title })))
-      const published = list.find((a) => a.status === "published") ?? list[0]
-      if (published) setAssignmentId(published.id)
-      else setLoading(false)
-    })()
-  }, [])
-
-  useEffect(() => {
-    if (!assignmentId) return
-    setLoading(true)
-    setCell(null)
-    void (async () => {
-      const res = await instructorApiFetch(
-        `/api/instructor/projects/report-progress?assignmentId=${assignmentId}`,
-        { headers: buildInstructorApiHeaders() },
-      )
-      if (!res.ok) {
-        setRows([])
-        setInfo(null)
-        setActivity([])
-        setLoading(false)
-        return
-      }
-      const data = await res.json()
-      setRows((data.matrix ?? []) as GroupRow[])
-      setInfo((data.operations?.assignment ?? null) as AssignmentInfo | null)
-      setActivity((data.operations?.activity ?? []) as Activity[])
-      setLoading(false)
-    })()
-  }, [assignmentId, reloadKey])
-
+  useEffect(() => setPage(1), [issueQuery, issueSession, submissionKind, issueKind, pulse])
   const structured = (info?.submissionMode ?? "").includes("STRUCTURED")
   const showAi = Boolean(info?.sources.some((s) => s.key === "ai"))
   const showVoting = Boolean(info?.sources.some((s) => s.key === "peer"))
@@ -226,19 +221,38 @@ export function ProjectOperationsDashboard({
   }, [rows, issueQuery, issueSession, submissionKind])
 
   const filtered = useMemo(() => {
-    if (pulse === "progress") return rows.filter((row) => !isSubmitted(row) && completion(row) > 0 && completion(row) < 1)
+    if (pulse === "progress")
+      return rows.filter((row) => !isSubmitted(row) && completion(row) > 0 && completion(row) < 1)
     if (pulse === "submitted") return rows.filter(isSubmitted)
     if (pulse === "grading") return rows.filter((row) => isSubmitted(row) && row.instructorPoints <= 0)
+    if (pulse === "average") return [...rows].sort((a, b) => completion(a) - completion(b))
     if (pulse === "attention") return attention.map((item) => item.row)
     return rows
   }, [pulse, rows, attention])
 
-  const avg = rows.length ? Math.round((rows.reduce((sum, row) => sum + completion(row), 0) / rows.length) * 100) : 0
+  const avg = rows.length
+    ? Math.round((rows.reduce((sum, row) => sum + completion(row), 0) / rows.length) * 100)
+    : 0
   const pulseItems: { key: PulseKey; label: string; value: string; icon: typeof Users }[] = [
-    { key: "groups", label: info?.projectMode === "individual" ? "Students" : "Groups", value: String(rows.length), icon: Users },
-    { key: "progress", label: "In progress", value: String(rows.filter((row) => !isSubmitted(row) && completion(row) > 0 && completion(row) < 1).length), icon: PenLine },
+    {
+      key: "groups",
+      label: info?.projectMode === "individual" ? "Students" : "Groups",
+      value: String(rows.length),
+      icon: Users,
+    },
+    {
+      key: "progress",
+      label: "In progress",
+      value: String(rows.filter((row) => !isSubmitted(row) && completion(row) > 0 && completion(row) < 1).length),
+      icon: PenLine,
+    },
     { key: "submitted", label: "Submitted", value: String(rows.filter(isSubmitted).length), icon: Send },
-    { key: "grading", label: "Need grading", value: String(rows.filter((row) => isSubmitted(row) && row.instructorPoints <= 0).length), icon: ClipboardList },
+    {
+      key: "grading",
+      label: "Need grading",
+      value: String(rows.filter((row) => isSubmitted(row) && row.instructorPoints <= 0).length),
+      icon: ClipboardList,
+    },
     { key: "average", label: "Avg progress", value: rows.length ? `${avg}%` : "—", icon: Gauge },
     { key: "attention", label: "Needs attention", value: String(attention.length), icon: AlertTriangle },
   ]
@@ -251,14 +265,36 @@ export function ProjectOperationsDashboard({
     { label: "Graded", value: rows.filter((row) => row.instructorPoints > 0).length },
   ]
 
+  const eligible = visibleSubmissions.filter(
+    (row) => isSubmitted(row) && row.session === destination.data?.section,
+  )
+  const count =
+    variant === "issues"
+      ? visibleAttention.length
+      : variant === "submissions"
+        ? visibleSubmissions.length
+        : filtered.length
+  const first = Math.max(0, Math.min(page - 1, Math.ceil(count / 10) - 1)) * 10
+  const pages = (
+    <LecturePagination
+      count={count}
+      label={variant === "issues" ? "Issue" : "Group"}
+      page={page}
+      change={(next) => {
+        setCell(null)
+        setPage(next)
+      }}
+      size={10}
+    />
+  )
   const exportSubmissionReports = async () => {
-    if (!rows.length || exporting) return
+    if (!visibleSubmissions.length || exporting) return
     setExporting(true)
     try {
       const JSZip = (await import("jszip")).default
       const zip = new JSZip()
       let added = 0
-      for (const row of rows) {
+      for (const row of visibleSubmissions) {
         const res = await instructorApiFetch(`/api/projects/workspace/${row.projectId}/preview?format=pdf`)
         if (!res.ok) continue
         const slug = `${row.session || "session"}-${row.groupName}-${row.projectId}`
@@ -291,20 +327,100 @@ export function ProjectOperationsDashboard({
     }
   }
 
-  if (loading && !info && options.length === 0) {
+  const uploadReportsToEcourses = async () => {
+    if (!eligible.length || !destination.data || canvasBusy) return
+    setCanvasBusy(true)
+    let ok = 0
+    let failed = 0
+    try {
+      for (const row of eligible) {
+        try {
+          if (!row.session) {
+            failed++
+            continue
+          }
+          const res = await instructorApiFetch(`/api/projects/workspace/${row.projectId}/preview?format=pdf`)
+          if (!res.ok) {
+            failed++
+            continue
+          }
+          const bytes = new Uint8Array(await res.arrayBuffer())
+          let binary = ""
+          for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
+          const upload = await instructorApiFetch("/api/instructor/canvas/documents", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              section: row.session,
+              kind: "project",
+              canvasCourseId: destination.data.canvasCourseId,
+              projectId: row.projectId,
+              filename: `${row.groupName || "project"}-report.pdf`,
+              pdfBase64: btoa(binary),
+            }),
+          })
+          if (upload.ok && !(await upload.json()).unmatched) ok++
+          else failed++
+        } catch {
+          failed++
+        }
+      }
+      toast({
+        title: ok ? "Project reports uploaded" : "Nothing uploaded",
+        description: `${ok} report${ok === 1 ? "" : "s"} attached on eCourses. ${failed} incomplete or skipped. Grades were not changed.`,
+        variant: ok ? "default" : "destructive",
+      })
+    } finally {
+      setCanvasBusy(false)
+      setReview(false)
+    }
+  }
+
+  if (report.isError)
+    return (
+      <div role="alert">
+        Could not load this project. <Button onClick={() => void report.refetch()}>Retry</Button>
+      </div>
+    )
+  if (loading && !info) {
     return <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Loading project operations…</p>
   }
 
   if (!assignmentId) {
-    return <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Create a project in Project Setup to see operations here.</p>
+    return (
+      <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Create a project in Project Setup to see operations here.</p>
+    )
   }
 
+  const picker = (
+    <div className="min-w-0 max-w-full">
+      {" "}
+      {options.length > 1 ? (
+        <Select value={String(assignmentId)} onValueChange={(v) => setAssignmentId(Number(v))}>
+          <SelectTrigger aria-label="Project setup" className="h-9 max-w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((option) => (
+              <SelectItem key={option.id} value={String(option.id)}>
+                {option.title}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        <p className={cn("text-base font-semibold", PORTAL_TEXT)}>{info?.title ?? "Project"}</p>
+      )}
+    </div>
+  )
   if (variant === "submissions") {
     return (
       <div className="space-y-4">
+        {picker}
         <FacultyIntegratedToolbar
           moduleId="projects"
           embedded
+          wrapControls
           searchCompact
           searchFill
           className="shrink-0"
@@ -314,19 +430,34 @@ export function ProjectOperationsDashboard({
           searchPlaceholder="Search groups…"
           filters={
             <>
-              <Select value={issueSession || "all"} onValueChange={(value) => setIssueSession(value === "all" ? null : value)}>
-                <SelectTrigger className={cn(facultyToolbarFilterButtonClass(Boolean(issueSession)), "h-9 w-[148px] shadow-none")}>
+              <Select
+                value={issueSession || "all"}
+                onValueChange={(value) => setIssueSession(value === "all" ? null : value)}
+              >
+                <SelectTrigger
+                  className={cn(
+                    facultyToolbarFilterButtonClass(Boolean(issueSession)),
+                    "h-9 w-[148px] shadow-none",
+                  )}
+                >
                   <SelectValue placeholder="Session" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All sessions</SelectItem>
                   {issueSessions.map((session) => (
-                    <SelectItem key={session} value={session}>{session}</SelectItem>
+                    <SelectItem key={session} value={session}>
+                      {session}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <Select value={submissionKind} onValueChange={setSubmissionKind}>
-                <SelectTrigger className={cn(facultyToolbarFilterButtonClass(submissionKind !== "all"), "h-9 w-[150px] shadow-none")}>
+                <SelectTrigger
+                  className={cn(
+                    facultyToolbarFilterButtonClass(submissionKind !== "all"),
+                    "h-9 w-[150px] shadow-none",
+                  )}
+                >
                   <SelectValue placeholder="Status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -336,19 +467,34 @@ export function ProjectOperationsDashboard({
                   <SelectItem value="submitted">Submitted</SelectItem>
                 </SelectContent>
               </Select>
-              <Button type="button" size="sm" className={cn("h-9 gap-1.5 rounded-full px-4", chrome.quiet)} onClick={() => setReloadKey((key) => key + 1)}>
+              <Button
+                type="button"
+                size="sm"
+                className={cn("h-9 gap-1.5 rounded-full px-4", chrome.quiet)}
+                onClick={() => void report.refetch()}
+              >
                 <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
                 Refresh
               </Button>
               <Button
                 type="button"
                 size="sm"
-                disabled={exporting || rows.length === 0}
+                disabled={exporting || visibleSubmissions.length === 0}
                 className={cn("h-9 gap-1.5 rounded-full px-4", chrome.solid)}
                 onClick={() => void exportSubmissionReports()}
               >
                 <Download className={cn("h-3.5 w-3.5", exporting && "animate-pulse")} />
                 {exporting ? "Exporting…" : "Export"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={canvasBusy || exporting}
+                className={cn("h-9 gap-1.5 rounded-full px-4", chrome.solid)}
+                onClick={() => setReview(true)}
+              >
+                <Upload className={cn("h-3.5 w-3.5", canvasBusy && "animate-pulse")} />
+                {canvasBusy ? "Uploading…" : "eCourses"}
               </Button>
             </>
           }
@@ -367,12 +513,18 @@ export function ProjectOperationsDashboard({
             </p>
           ) : (
             <div className="divide-y divide-[var(--border)]">
-              {visibleSubmissions.map((row) => {
+              {visibleSubmissions.slice(first, first + 10).map((row) => {
                 const bucket = submissionBucket(row)
                 const turnedIn = bucket === "submitted" || bucket === "finalized"
                 const selected = previewProjectId === row.projectId
                 return (
-                  <div key={row.projectId} className={cn("flex items-center gap-3 px-4 py-3", selected && "bg-[var(--cc-accent-soft)]")}>
+                  <div
+                    key={row.projectId}
+                    className={cn(
+                      "flex items-center gap-3 px-4 py-3",
+                      selected && "border-[var(--cc-accent)] bg-[var(--sidebar-accent)]",
+                    )}
+                  >
                     <div className="min-w-0 flex-1">
                       <p className={cn("truncate text-sm font-medium", PORTAL_TEXT)}>{row.groupName}</p>
                       <p className={cn("truncate text-xs", PORTAL_TEXT_MUTED)}>
@@ -380,10 +532,16 @@ export function ProjectOperationsDashboard({
                         {Math.round(completion(row) * 100)}% complete · {ago(row.updatedAt)}
                       </p>
                     </div>
-                    <span className={cn(
-                      "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
-                      turnedIn ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300" : bucket === "progress" ? "bg-[var(--cc-accent-soft)] text-[var(--cc-accent)]" : "bg-[var(--muted)] text-[var(--cc-text-muted)]",
-                    )}>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                        turnedIn
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                          : bucket === "progress"
+                            ? "bg-[var(--cc-accent-soft)] text-[var(--cc-accent)]"
+                            : "bg-[var(--muted)] text-[var(--cc-text-muted)]",
+                      )}
+                    >
                       {submissionLabel(bucket)}
                     </span>
                     <Button
@@ -403,7 +561,65 @@ export function ProjectOperationsDashboard({
             </div>
           )}
         </section>
-        <Dialog open={previewProjectId != null} onOpenChange={(open) => { if (!open) setPreviewProjectId(null) }}>
+        {pages}
+        <Dialog
+          open={review}
+          onOpenChange={(open) => {
+            if (!canvasBusy) setReview(open)
+          }}
+        >
+          <DialogContent className="max-h-[85dvh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Review eCourses upload</DialogTitle>
+              <DialogDescription>
+                Attach submitted PDFs to the project assignment for each matching group member. This may create the
+                assignment. Grades stay unchanged.
+              </DialogDescription>
+            </DialogHeader>
+            {destination.isError ? (
+              <div role="alert">
+                {destination.error.message}{" "}
+                <Button variant="outline" onClick={() => void destination.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : destination.data ? (
+              <div className="space-y-3 text-sm">
+                <p className="break-words font-semibold">{destination.data.label}</p>
+                <p>
+                  {eligible.length} of {visibleSubmissions.length} filtered reports submitted for{" "}
+                  {destination.data.section}
+                </p>
+                <ul className="max-h-48 overflow-y-auto divide-y divide-[var(--border)]">
+                  {eligible.map((row) => (
+                    <li className="py-2" key={row.projectId}>
+                      {row.groupName}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p role="status">Checking your Canvas teaching courses…</p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button disabled={canvasBusy} variant="outline" onClick={() => setReview(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={!destination.isSuccess || destination.isFetching || !eligible.length || canvasBusy}
+                onClick={() => void uploadReportsToEcourses()}
+              >
+                {canvasBusy ? "Uploading…" : "Upload reports"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+        <Dialog
+          open={previewProjectId != null}
+          onOpenChange={(open) => {
+            if (!open) setPreviewProjectId(null)
+          }}
+        >
           <DialogContent className="grid h-[min(85vh,860px)] max-w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-4xl">
             <DialogHeader className="border-b border-[var(--border)] px-5 py-4 pr-12">
               <div className="flex items-start justify-between gap-3">
@@ -413,7 +629,10 @@ export function ProjectOperationsDashboard({
                 </div>
                 {previewProjectId ? (
                   <a
-                    className={cn(chrome.solid, "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs")}
+                    className={cn(
+                      chrome.solid,
+                      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs",
+                    )}
                     href={`/api/projects/workspace/${previewProjectId}/preview?format=pdf`}
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -445,22 +664,7 @@ export function ProjectOperationsDashboard({
         <section className={cn(chrome.card, "space-y-3 p-4")}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
-              {options.length > 1 ? (
-                <Select value={String(assignmentId)} onValueChange={(v) => setAssignmentId(Number(v))}>
-                  <SelectTrigger className="h-9 max-w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {options.map((option) => (
-                      <SelectItem key={option.id} value={String(option.id)}>
-                        {option.title}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <p className={cn("text-base font-semibold", PORTAL_TEXT)}>{info?.title ?? "Project"}</p>
-              )}
+              {picker}
               <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
                 {info?.projectMode === "individual" ? "Individual" : "Group"}
                 {" · "}
@@ -474,14 +678,20 @@ export function ProjectOperationsDashboard({
                 {rows.length === 1 ? "" : "s"}
               </p>
               <div className="flex flex-wrap gap-1.5 pt-1">
-                {(info?.sources ?? []).filter((source) => source.key !== "ai" || showAi).filter((source) => source.key !== "peer" || showVoting).map((source) => (
-                  <span key={source.key} className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] text-[var(--cc-text)]">
-                    {source.label} {source.weight}%
-                  </span>
-                ))}
+                {(info?.sources ?? [])
+                  .filter((source) => source.key !== "ai" || showAi)
+                  .filter((source) => source.key !== "peer" || showVoting)
+                  .map((source) => (
+                    <span
+                      key={source.key}
+                      className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] text-[var(--cc-text)]"
+                    >
+                      {source.label} {source.weight}%
+                    </span>
+                  ))}
               </div>
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 size="sm"
@@ -498,7 +708,11 @@ export function ProjectOperationsDashboard({
                 disabled={!rows[0]}
                 onClick={() => {
                   if (!rows[0]) return
-                  window.open(`/api/projects/workspace/${rows[0].projectId}/preview?format=html`, "_blank", "noopener")
+                  window.open(
+                    `/api/projects/workspace/${rows[0].projectId}/preview?format=html`,
+                    "_blank",
+                    "noopener",
+                  )
                 }}
               >
                 <ExternalLink className="mr-1 h-3.5 w-3.5" />
@@ -510,7 +724,7 @@ export function ProjectOperationsDashboard({
       ) : null}
 
       {variant === "overview" ? (
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-[var(--border)] @[520px]/projects-panel:grid-cols-3 @[760px]/projects-panel:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 @[520px]/projects-panel:grid-cols-3 @[990px]/projects-panel:grid-cols-6">
           {pulseItems.map((item) => {
             const Icon = item.icon
             const selected = pulse === item.key
@@ -518,18 +732,29 @@ export function ProjectOperationsDashboard({
               <button
                 key={item.key}
                 type="button"
-                onClick={() => setPulse(item.key)}
+                aria-pressed={selected}
+                onClick={() => {
+                  setCell(null)
+                  setPulse(selected ? "groups" : item.key)
+                }}
                 className={cn(
-                  "flex items-center gap-2.5 bg-[var(--card)] px-3 py-2.5 text-left transition-colors hover:bg-muted/40",
-                  selected && "bg-[var(--cc-accent-soft)]",
+                  "flex min-w-0 flex-col items-start @[480px]/projects-panel:flex-row @[480px]/projects-panel:items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-3 text-left transition-colors hover:bg-[var(--sidebar-accent)]",
+                  selected && "border-[var(--cc-accent)] bg-[var(--sidebar-accent)]",
                 )}
               >
-                <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", selected ? "bg-[var(--cc-accent)] text-white" : "bg-[var(--muted)]")}>
+                <span
+                  className={cn(
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+                    selected ? "bg-[var(--cc-accent)] text-white" : "bg-[var(--muted)]",
+                  )}
+                >
                   <Icon className={cn("h-4 w-4", selected ? "!text-white" : "text-[var(--cc-text-muted)]")} />
                 </span>
                 <span className="min-w-0">
-                  <span className={cn("block truncate text-[11px]", PORTAL_TEXT_MUTED)}>{item.label}</span>
-                  <span className={cn("block text-base font-semibold tabular-nums leading-tight", PORTAL_TEXT)}>{item.value}</span>
+                  <span className={cn("block break-words text-xs", PORTAL_TEXT_MUTED)}>{item.label}</span>
+                  <span className={cn("block text-base font-semibold tabular-nums leading-tight", PORTAL_TEXT)}>
+                    {item.value}
+                  </span>
                 </span>
               </button>
             )
@@ -537,10 +762,12 @@ export function ProjectOperationsDashboard({
         </div>
       ) : null}
 
+      {variant === "issues" && picker}
       {variant === "issues" ? (
         <FacultyIntegratedToolbar
           moduleId="projects"
           embedded
+          wrapControls
           searchCompact
           searchFill
           className="shrink-0"
@@ -550,19 +777,31 @@ export function ProjectOperationsDashboard({
           searchPlaceholder="Search groups…"
           filters={
             <>
-              <Select value={issueSession || "all"} onValueChange={(value) => setIssueSession(value === "all" ? null : value)}>
-                <SelectTrigger className={cn(facultyToolbarFilterButtonClass(Boolean(issueSession)), "h-9 w-[148px] shadow-none")}>
+              <Select
+                value={issueSession || "all"}
+                onValueChange={(value) => setIssueSession(value === "all" ? null : value)}
+              >
+                <SelectTrigger
+                  className={cn(
+                    facultyToolbarFilterButtonClass(Boolean(issueSession)),
+                    "h-9 w-[148px] shadow-none",
+                  )}
+                >
                   <SelectValue placeholder="Session" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All sessions</SelectItem>
                   {issueSessions.map((session) => (
-                    <SelectItem key={session} value={session}>{session}</SelectItem>
+                    <SelectItem key={session} value={session}>
+                      {session}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <Select value={issueKind} onValueChange={setIssueKind}>
-                <SelectTrigger className={cn(facultyToolbarFilterButtonClass(issueKind !== "all"), "h-9 w-[160px] shadow-none")}>
+                <SelectTrigger
+                  className={cn(facultyToolbarFilterButtonClass(issueKind !== "all"), "h-9 w-[160px] shadow-none")}
+                >
                   <SelectValue placeholder="Issue" />
                 </SelectTrigger>
                 <SelectContent>
@@ -578,7 +817,7 @@ export function ProjectOperationsDashboard({
                 type="button"
                 size="sm"
                 className={cn("h-9 gap-1.5 rounded-full px-4", chrome.quiet)}
-                onClick={() => setReloadKey((key) => key + 1)}
+                onClick={() => void report.refetch()}
               >
                 <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
                 Refresh
@@ -601,18 +840,30 @@ export function ProjectOperationsDashboard({
         </div>
         {(variant === "issues" ? visibleAttention : attention).length === 0 ? (
           <p className={cn("px-4 py-6 text-sm", PORTAL_TEXT_MUTED)}>
-            {variant === "issues" && attention.length > 0 ? "No issues match this search." : "Nothing is waiting on you right now."}
+            {variant === "issues" && attention.length > 0
+              ? "No issues match this search."
+              : "Nothing is waiting on you right now."}
           </p>
         ) : (
           <div className="divide-y divide-[var(--border)]">
-            {(variant === "issues" ? visibleAttention : pulse === "attention" ? attention : attention.slice(0, 4)).map((item) => (
+            {(variant === "issues"
+              ? visibleAttention.slice(first, first + 10)
+              : pulse === "attention"
+                ? attention
+                : attention.slice(0, 4)
+            ).map((item) => (
               <div key={item.row.projectId} className="flex items-start gap-3 px-4 py-3">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
                 <div className="min-w-0 flex-1">
                   <p className={cn("text-sm font-medium", PORTAL_TEXT)}>{item.row.groupName}</p>
                   <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>{item.reasons.join(" · ")}</p>
                 </div>
-                <Button type="button" size="sm" className={chrome.solid} onClick={() => onGrade(item.row.projectId, info?.title ?? "Project", item.row.groupName)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  className={chrome.solid}
+                  onClick={() => onGrade(item.row.projectId, info?.title ?? "Project", item.row.groupName)}
+                >
                   Grade
                 </Button>
               </div>
@@ -621,11 +872,23 @@ export function ProjectOperationsDashboard({
         )}
       </section>
 
-      {variant === "issues" ? null : structured ? (
+      {variant === "overview" && pulse === "average" && (
+        <p className="text-sm text-[var(--cc-text-muted)]">Sorted by progress, lowest first</p>
+      )}
+      {variant === "issues" ? null : !filtered.length ? (
+        <p role="status" className="rounded-xl border border-[var(--border)] p-5 text-center text-sm">
+          No groups in this view.{" "}
+          <button className="font-medium text-[var(--cc-accent)]" onClick={() => setPulse("groups")}>
+            Show all groups
+          </button>
+        </p>
+      ) : structured ? (
         <section className={cn(chrome.card, "overflow-hidden")}>
           <div className="border-b border-[var(--border)] px-4 py-3">
             <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Report progress</p>
-            <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>✓ complete · ◐ in progress · ○ not started · ! needs attention</p>
+            <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+              ✓ complete · ◐ in progress · ○ not started · ! needs attention
+            </p>
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full text-xs">
@@ -633,20 +896,30 @@ export function ProjectOperationsDashboard({
                 <tr className="border-b border-[var(--border)]">
                   <th className={cn("px-3 py-2 text-left font-medium", PORTAL_TEXT_MUTED)}>Group</th>
                   {(filtered[0]?.sections ?? rows[0]?.sections ?? []).map((section, index) => (
-                    <th key={section.section_key} className={cn("px-2 py-2 text-center font-medium", PORTAL_TEXT_MUTED)} title={section.title}>
+                    <th
+                      key={section.section_key}
+                      className={cn("px-2 py-2 text-center font-medium", PORTAL_TEXT_MUTED)}
+                      title={section.title}
+                    >
                       {index + 1}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((row) => (
+                {filtered.slice(first, first + 10).map((row) => (
                   <tr key={row.projectId} className="border-b border-[var(--border)] last:border-b-0">
                     <td className="px-3 py-2">
-                      <button type="button" className={cn("text-left text-sm font-medium", PORTAL_TEXT)} onClick={() => onGrade(row.projectId, info?.title ?? "Project", row.groupName)}>
+                      <button
+                        type="button"
+                        className={cn("text-left text-sm font-medium", PORTAL_TEXT)}
+                        onClick={() => onGrade(row.projectId, info?.title ?? "Project", row.groupName)}
+                      >
                         {row.groupName}
                       </button>
-                      <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>{Math.round(completion(row) * 100)}% · {ago(row.updatedAt)}</p>
+                      <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>
+                        {Math.round(completion(row) * 100)}% · {ago(row.updatedAt)}
+                      </p>
                     </td>
                     {row.sections.map((section) => {
                       const mark = stateMark(section.state)
@@ -654,8 +927,9 @@ export function ProjectOperationsDashboard({
                         <td key={section.section_key} className="px-1 py-2 text-center">
                           <button
                             type="button"
+                            aria-label={[row.groupName, section.title, mark.label].join(", ")}
                             title={`${section.title}: ${mark.label}`}
-                            className={cn("h-7 w-7 rounded-md hover:bg-muted/50", mark.className)}
+                            className={cn("h-7 w-7 rounded-md hover:bg-[var(--sidebar-accent)]", mark.className)}
                             onClick={() => setCell({ row, section })}
                           >
                             {mark.mark}
@@ -679,7 +953,12 @@ export function ProjectOperationsDashboard({
                 {" · "}
                 {ago(cell.section.updatedAt)}
               </p>
-              <Button type="button" size="sm" className={cn("mt-2", chrome.quiet)} onClick={() => onGrade(cell.row.projectId, info?.title ?? "Project", cell.row.groupName)}>
+              <Button
+                type="button"
+                size="sm"
+                className={cn("mt-2", chrome.quiet)}
+                onClick={() => onGrade(cell.row.projectId, info?.title ?? "Project", cell.row.groupName)}
+              >
                 Open report
               </Button>
             </div>
@@ -690,25 +969,30 @@ export function ProjectOperationsDashboard({
           <div className="px-4 py-3">
             <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Submission progress</p>
           </div>
-          {filtered.map((row) => (
+          {filtered.slice(first, first + 10).map((row) => (
             <button
               key={row.projectId}
               type="button"
               onClick={() => onGrade(row.projectId, info?.title ?? "Project", row.groupName)}
-              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted/40"
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--sidebar-accent)]"
             >
               <span>
                 <span className={cn("block text-sm font-medium", PORTAL_TEXT)}>{row.groupName}</span>
-                <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>{row.submissionStatus || "Not started"} · {ago(row.updatedAt)}</span>
+                <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                  {row.submissionStatus || "Not started"} · {ago(row.updatedAt)}
+                </span>
               </span>
-              <span className={cn("text-sm tabular-nums", PORTAL_TEXT)}>{isSubmitted(row) ? "Submitted" : "Open"}</span>
+              <span className={cn("text-sm tabular-nums", PORTAL_TEXT)}>
+                {isSubmitted(row) ? "Submitted" : "Open"}
+              </span>
             </button>
           ))}
         </section>
       )}
 
+      {pages}
       {variant === "overview" ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 @[640px]/projects-panel:grid-cols-2">
           <section className={cn(chrome.card, "p-4")}>
             <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Grading pipeline</p>
             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -720,7 +1004,8 @@ export function ProjectOperationsDashboard({
               ))}
             </div>
             <p className={cn("mt-3 text-[11px]", PORTAL_TEXT_MUTED)}>
-              {(info?.sources ?? []).map((source) => `${source.label} ${source.weight}%`).join(" · ") || "Instructor graded"}
+              {(info?.sources ?? []).map((source) => `${source.label} ${source.weight}%`).join(" · ") ||
+                "Instructor graded"}
             </p>
           </section>
           <section className={cn(chrome.card, "overflow-hidden")}>
@@ -736,7 +1021,9 @@ export function ProjectOperationsDashboard({
                     <p className={cn("text-sm", PORTAL_TEXT)}>
                       <span className="font-medium">{item.actor}</span> {item.action}
                     </p>
-                    <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>{item.group} · {ago(item.at)}</p>
+                    <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>
+                      {item.group} · {ago(item.at)}
+                    </p>
                   </li>
                 ))}
               </ul>

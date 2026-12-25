@@ -155,7 +155,7 @@ function SyllabusViewerBody({
   const collapseAll = () => setOpenSections([])
 
   const lastUpdated = new Date(syllabus.updatedAt).toLocaleDateString(undefined, {
-    year: "numeric",
+    timeZone: "America/Chicago", year: "numeric",
     month: "long",
     day: "numeric",
   })
@@ -180,6 +180,7 @@ function SyllabusViewerBody({
 
   const universityHeader = (
     <SyllabusUniversityHeader
+      className={interactive ? "rounded-2xl bg-[var(--muted)]/40 p-4 text-left sm:p-5 [&>div:first-child]:float-left [&>div:first-child]:mr-4 [&>div:first-child]:mb-2 [&>div:first-child]:rounded-xl [&>div:first-child]:bg-white [&>div:first-child]:p-2 [&>div:first-child_img]:max-h-14 [&>div:first-child_img]:w-14 [&>h1]:text-lg dark:[&>h1_span]:!text-white [&>div:last-child]:clear-both sm:[&>div:last-child]:justify-start" : undefined}
       courseInfo={courseInfo}
       syllabus={syllabus}
       showStatusBadge={
@@ -209,7 +210,7 @@ function SyllabusViewerBody({
     <div
       id="syllabus-toolbar"
       ref={toolbarRef}
-      className="shrink-0 space-y-3.5 border-b border-[var(--border)] px-4 py-4 sm:px-5 sm:py-4"
+      className="shrink-0 space-y-2.5 border-b border-[var(--border)] px-4 py-4 sm:px-5 sm:py-4"
     >
       <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:gap-3">
         <div className="relative min-w-0 flex-1">
@@ -217,8 +218,8 @@ function SyllabusViewerBody({
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search syllabus…"
-            className="h-10 rounded-full border-0 bg-[var(--muted)] pl-9 pr-9 shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/30"
+            aria-label="Search syllabus" placeholder="Search syllabus…"
+            className="h-11 rounded-xl border-0 bg-[var(--muted)] pl-9 pr-9 shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/30"
           />
           {searchQuery ? (
             <button
@@ -231,58 +232,35 @@ function SyllabusViewerBody({
             </button>
           ) : null}
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Button type="button" variant="ghost" size="sm" onClick={expandAll} className={cn("h-9 rounded-full", PORTAL_OUTLINE_BTN)}>
+        <div className="flex flex-wrap gap-1.5 [&>button]:flex-1">
+          <Button type="button" variant="ghost" size="sm" onClick={expandAll} className={cn("h-11 rounded-xl", PORTAL_OUTLINE_BTN)}>
             <ChevronDown className="mr-1 h-4 w-4" />
             Expand all
           </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={collapseAll} className={cn("h-9 rounded-full", PORTAL_OUTLINE_BTN)}>
+          <Button type="button" variant="ghost" size="sm" onClick={collapseAll} className={cn("h-11 rounded-xl", PORTAL_OUTLINE_BTN)}>
             <ChevronUp className="mr-1 h-4 w-4" />
             Collapse all
           </Button>
         </div>
       </div>
 
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {visibleSections.map((section) => {
-          const Icon = SECTION_ICONS[section.sectionId] ?? BookOpen
-          const badge = sectionBadge(section)
-          const isActive = activeSection === section.sectionId
-          const matchesSearch =
-            !searchQuery.trim() ||
-            filteredSections.some((s) => s.sectionId === section.sectionId)
-          return (
-            <button
-              key={section.sectionId}
-              type="button"
-              onClick={() => scrollToSection(section.sectionId)}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                isActive
-                  ? accent.pillActive
-                  : "bg-[var(--muted)] text-[var(--cc-text)] hover:bg-[var(--cc-accent-soft)]",
-                !matchesSearch && searchQuery && "opacity-40",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span className="max-w-[140px] truncate sm:max-w-none">{section.title}</span>
-              {badge ? (
-                <span className="rounded-full bg-[var(--card)] px-1.5 py-0.5 text-[10px] text-[var(--cc-text-muted)]">
-                  {badge}
-                </span>
-              ) : null}
-            </button>
-          )
-        })}
+      <div className="relative lg:hidden">
+        <select aria-label="Jump to syllabus section" value=""
+          className="h-11 w-full appearance-none rounded-xl border border-[var(--border)] bg-[var(--card)] pl-3 pr-10 text-sm font-medium text-[var(--cc-text)]"
+          onChange={e => { if (e.target.value) scrollToSection(e.target.value) }}>
+          <option value="" disabled>Jump to section ({filteredSections.length})</option>
+          {filteredSections.map(section => <option key={section.sectionId} value={section.sectionId}>{section.title}</option>)}
+        </select>
+        <ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2" />
       </div>
 
       {searchQuery ? (
-        <p className="text-xs text-[var(--cc-text-muted)]">
+        <p className="break-words text-xs text-[var(--cc-text-muted)]">
           Showing {filteredSections.length} of {visibleSections.length} sections matching &ldquo;{searchQuery}&rdquo;
         </p>
       ) : null}
       <p className="text-xs text-[var(--cc-accent-dark)]">
-        First syllabus review earns 1.5 engagement credits (one time only).
+        First review · 1.5 engagement credits
       </p>
     </div>
   )
@@ -315,7 +293,7 @@ function SyllabusViewerBody({
                     <li key={section.sectionId}>
                       <button
                         type="button"
-                        onClick={() => scrollToSection(section.sectionId)}
+                        disabled={!matchesSearch} aria-current={isActive ? "location" : undefined} onClick={() => scrollToSection(section.sectionId)}
                         className={cn(
                           "w-full rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
                           isActive

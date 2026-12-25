@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, useRef } from "react"
 import {
   ArrowLeft,
   BookOpen,
@@ -19,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import {getStudentAuthHeaders} from "@/lib/auth"
 import { cn } from "@/lib/utils"
 import type { CoraImportableItem } from "@/lib/cora/question-import-types"
 import type {
@@ -62,9 +62,22 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
   const [resolvingRef, setResolvingRef] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const headers = studentId ? { "x-student-id": studentId } : undefined
+  const headers=getStudentAuthHeaders()
+  const request=useRef<AbortController|null>(null)
+  const [query,setQuery]=useState("")
+  const begin=useCallback(()=>{
+    request.current?.abort()
+    const controller=new AbortController()
+    request.current=controller
+    setQuery("")
+    return controller.signal
+  },[])
+  const matches=(text:string)=>text.toLowerCase().includes(query.trim().toLowerCase())
 
   const reset = useCallback(() => {
+    setQuery("")
+    setSources([])
+    setResolvingRef(null)
     setStep("source")
     setSourceKey(null)
     setContainer(null)
@@ -78,32 +91,38 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
       reset()
       return
     }
+    const signal=begin()
     setLoading(true)
     setError(null)
-    fetch("/api/cora/question-import?level=sources", { headers })
+    fetch("/api/cora/question-import?level=sources", { headers,signal })
       .then(async (res) => {
         const data = await res.json()
+      if(signal.aborted)return
         if (!res.ok) throw new Error(data.error || "Failed to load sources")
         setSources(data.sources ?? [])
       })
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load"))
-      .finally(() => setLoading(false))
-  }, [open, reset, studentId])
+      .catch((e) => !signal.aborted && setError(e instanceof Error ? e.message : "Failed to load"))
+      .finally(() => !signal.aborted && setLoading(false))
+    return ()=>request.current?.abort()
+  }, [open, reset, studentId,begin])
 
   const pickSource = async (key: ImportSourceKey) => {
     setSourceKey(key)
     setStep("container")
+    const signal=begin()
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch(`/api/cora/question-import?level=containers&sourceKey=${key}`, { headers })
+      const res = await fetch(`/api/cora/question-import?level=containers&sourceKey=${key}`, { headers,signal })
       const data = await res.json()
+      if(signal.aborted)return
       if (!res.ok) throw new Error(data.error || "Failed to load")
       setContainers(data.containers ?? [])
     } catch (e) {
+      if(signal.aborted)return
       setError(e instanceof Error ? e.message : "Failed to load")
     } finally {
-      setLoading(false)
+      if(!signal.aborted)setLoading(false)
     }
   }
 
@@ -118,14 +137,16 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
     }
     setContainer(c)
     setStep("question")
+    const signal=begin()
     setLoading(true)
     setError(null)
     try {
       const res = await fetch(
         `/api/cora/question-import?level=questions&sourceKey=${sourceKey}&containerId=${encodeURIComponent(c.id)}`,
-        { headers },
+        { headers,signal },
       )
       const data = await res.json()
+      if(signal.aborted)return
       if (!res.ok) throw new Error(data.error || data.lockReason || "Failed to load questions")
 
       const items: CoraImportableItem[] = data.items ?? []
@@ -136,18 +157,20 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
         return
       }
     } catch (e) {
+      if(signal.aborted)return
       setError(e instanceof Error ? e.message : "Failed to load questions")
     } finally {
-      setLoading(false)
+      if(!signal.aborted)setLoading(false)
     }
   }
 
   const pickQuestion = async (item: CoraImportableItem) => {
+    const signal=begin()
     setResolvingRef(item.ref)
     setError(null)
     try {
       const res = await fetch("/api/cora/question-import", {
-        method: "POST",
+        method: "POST",signal,
         headers: { "Content-Type": "application/json", ...headers },
         body: JSON.stringify({
           source: item.source,
@@ -159,17 +182,23 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
         }),
       })
       const data = await res.json()
+      if(signal.aborted)return
       if (!res.ok) throw new Error(data.error || "Import failed")
       onImport(data.problem as CoraProblemContext, item)
       onClose()
     } catch (e) {
+      if(signal.aborted)return
       setError(e instanceof Error ? e.message : "Import failed")
     } finally {
-      setResolvingRef(null)
+      if(!signal.aborted)setResolvingRef(null)
     }
   }
 
   const goBack = () => {
+    request.current?.abort()
+    setQuery("")
+    setLoading(false)
+    setResolvingRef(null)
     setError(null)
     if (step === "question") {
       setStep("container")
@@ -184,15 +213,15 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
 
   const breadcrumb =
     step === "source"
-      ? "Choose a source"
+      ? "Review closed assessments or get guided help"
       : step === "container"
         ? IMPORT_SOURCE_META[sourceKey!]?.label ?? "Browse"
         : container?.label ?? "Select question"
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-h-[85vh] max-w-lg gap-0 overflow-hidden rounded-3xl p-0">
-        <DialogHeader className="border-b border-neutral-200 px-5 py-4 dark:border-white/10">
+      <DialogContent className="cora-surface flex max-h-[85dvh] w-[min(94vw,540px)] max-w-lg flex-col gap-0 overflow-hidden rounded-3xl p-0">
+        <DialogHeader className="border-b border-neutral-200 pl-5 pr-10 py-4 text-left dark:border-white/10">
           <div className="flex items-center gap-2">
             {step !== "source" ? (
               <button
@@ -210,20 +239,18 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
               {step === "container" &&
               ["quizzes", "homework", "mid_semester", "final_exam"].includes(sourceKey ?? "") ? (
                 <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                  Pending assessments are locked until you attempt and submit them.
+                  Review closed assessments anytime. Submit active work before importing it.
                 </p>
               ) : null}
             </div>
           </div>
         </DialogHeader>
 
-        <ScrollArea className="max-h-[min(60vh,420px)] px-3 py-3">
+        {step!=="source" && !loading && <input className="mx-4 mt-3 shrink-0 rounded-xl border bg-muted/50 px-3 py-2 text-base" type="search" aria-label="Find course material" placeholder="Find course material…" value={query} onChange={ev=>setQuery(ev.target.value)}/>}
+        <div className="min-h-0 max-h-[min(60dvh,440px)] overflow-y-auto overscroll-contain px-3 py-3">
           {loading ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-sm text-neutral-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Loading…
-            </div>
-          ) : step === "source" ? (
+            <div role="status" aria-label="Loading course materials" className="space-y-2">{[1,2,3].map(n=><div key={n} className="h-16 rounded-xl bg-muted motion-safe:animate-pulse"/>)}</div>
+          ) : error && !containers.length && !questions.length ? null : step === "source" ? (
             <ul className="space-y-1">
               {sources.map((src) => {
                 const Icon = SOURCE_ICON[src.key]
@@ -243,7 +270,7 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
                         </span>
                         <span className="block text-xs text-neutral-500">{src.description}</span>
                       </span>
-                      <span className="flex items-center gap-1 text-xs text-neutral-400">
+                      <span className="flex items-center gap-1 text-xs text-muted-foreground">
                         {src.count != null ? src.count : ""}
                         <ChevronRight className="h-4 w-4" />
                       </span>
@@ -254,10 +281,10 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
             </ul>
           ) : step === "container" ? (
             containers.length === 0 ? (
-              <p className="py-12 text-center text-sm text-neutral-500">Nothing available in this source yet.</p>
+              <p className="py-12 text-center text-sm text-neutral-500">No eligible items for this course yet.</p>
             ) : (
               <ul className="space-y-1">
-                {containers.map((c) => (
+                {containers.filter(c=>matches(c.label)).map((c) => (
                   <li key={c.id}>
                     <button
                       type="button"
@@ -297,21 +324,21 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
                           </span>
                         ) : null}
                       </span>
-                      {c.locked ? null : <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />}
+                      {c.locked ? null : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
                     </button>
                   </li>
                 ))}
               </ul>
             )
           ) : questions.length === 0 ? (
-            <p className="py-12 text-center text-sm text-neutral-500">No questions in this item.</p>
+            <p className="py-12 text-center text-sm text-neutral-500">No eligible questions here. Unsubmitted work becomes available after the deadline.</p>
           ) : (
             <ul className="space-y-1">
-              {questions.map((item) => (
+              {questions.filter(item=>matches(item.label+" "+item.preview)).map((item) => (
                 <li key={item.ref}>
                   <button
                     type="button"
-                    disabled={resolvingRef === item.ref}
+                    disabled={!!resolvingRef}
                     onClick={() => void pickQuestion(item)}
                     className={cn(
                       "w-full rounded-2xl border border-transparent px-3 py-2.5 text-left transition-colors",
@@ -323,7 +350,7 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
                         {item.label}
                       </span>
                       {resolvingRef === item.ref ? (
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-neutral-400" />
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
                       ) : null}
                     </span>
                     <span className="mt-0.5 line-clamp-3 text-xs text-neutral-500">{item.preview}</span>
@@ -332,7 +359,7 @@ export function CoraQuestionImportDialog({ open, onClose, studentId, onImport }:
               ))}
             </ul>
           )}
-        </ScrollArea>
+        {query && !(step==="container"?containers.some(c=>matches(c.label)):questions.some(item=>matches(item.label+" "+item.preview))) && <p className="p-3 text-sm">No matches. Try another term.</p>}</div>
 
         {error ? (
           <p className="border-t border-red-100 bg-red-50 px-5 py-2 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">

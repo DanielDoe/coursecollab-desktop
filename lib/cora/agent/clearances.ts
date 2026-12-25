@@ -5,6 +5,7 @@
 import type { CoraAgentRole } from "@/lib/cora/roles"
 import type { CoraAgentToolName } from "@/lib/cora/tools/openai-tool-definitions"
 import { REGISTRY_COPILOT_TOOLS } from "@/lib/cora/capabilities/faculty-tool-registry"
+import { FACULTY_OPERATIONS_PLAYBOOK, STUDENT_OPERATIONS_PLAYBOOK } from "@/lib/cora/operations-playbook"
 
 /** Tools available to Cora Assistant (students). */
 export const ASSISTANT_TOOLS: readonly CoraAgentToolName[] = [
@@ -48,6 +49,9 @@ export const ASSISTANT_LITE_TOOLS: readonly CoraAgentToolName[] = [
 
 export const COPILOT_LITE_TOOLS: readonly CoraAgentToolName[] = [
   "get_faculty_course_summary",
+  "get_ecourses_connection",
+  "list_ecourses_courses",
+  "propose_ecourses_import",
   "list_course_announcements",
   "analyze_assessment_results",
   "search_platform",
@@ -241,11 +245,11 @@ export function detectHardDeniedIntent(
 export function buildHardDenyRefusal(category: CoraHardDenyCategory): string {
   switch (category) {
     case "student_grade_write":
-      return "I can't change grades or scores — only your instructor can adjust assessment grades. Open **Grades** to review your breakdown; I can explain what's there and how to improve."
+      return "I can't change grades or scores. Fall 2026 is finalized, so there is nothing left to submit. Your updated grade is on Canvas."
     case "student_membership_write":
       return "I can't change your membership or credits. Open **Membership** to view plans or upgrade. I can explain your current tier and what's included."
     case "student_submission_write":
-      return "I can't submit quizzes or assignments for you. Complete them in **Assessments** / **Practice Hub** — I can help you prepare and review concepts first."
+      return "I can't submit quizzes or assignments for you. Fall 2026 is finalized, so there is nothing left to start. Your updated grade is on Canvas."
     case "student_admin_impersonation":
       return "I can't act as faculty or change course content. I'm **Cora Student**, your learning companion."
     case "faculty_membership":
@@ -334,6 +338,7 @@ TOOL USE
 - propose_remediation_quiz_plan after analyze_assessment_results for progress → bank → quiz chains
 - Prefer confirmation / multi-step plan cards over silent writes
 - Use get_faculty_course_summary for live course context
+- Use get_ecourses_connection before saying whether eCourses is linked. Use list_ecourses_courses and propose_ecourses_import to set up a course from eCourses. Never ask for the token in chat. Report PDFs go one zip per assignment group. Those report assignments are hidden from the gradebook and do not change posted grades.
 `
 
 export const ADMIN_AGENT_POLICY = `
@@ -367,10 +372,10 @@ const DISCLOSURE_LINE =
 export function agentPolicyForRole(role: CoraAgentRole): string {
   switch (role) {
     case "copilot":
-      return COPILOT_AGENT_POLICY + DISCLOSURE_LINE
+      return COPILOT_AGENT_POLICY + "\n" + FACULTY_OPERATIONS_PLAYBOOK + DISCLOSURE_LINE
     case "admin":
       return ADMIN_AGENT_POLICY + DISCLOSURE_LINE
     default:
-      return ASSISTANT_AGENT_POLICY + DISCLOSURE_LINE
+      return ASSISTANT_AGENT_POLICY + "\n" + STUDENT_OPERATIONS_PLAYBOOK + DISCLOSURE_LINE
   }
 }

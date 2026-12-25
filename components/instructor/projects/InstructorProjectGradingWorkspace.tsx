@@ -1,12 +1,19 @@
 "use client"
 
+import type { ProjectRubricCriterion } from "@/lib/projects/project-grading-types"
+type ReportFile = {id:number; file_name:string; storage_url:string; byte_size:number; workspace_section_id:number|null}
+function attachmentHref(url:string){
+  try {const u=new URL(url);return u.protocol==="https:"?u.href:undefined}catch{return undefined}
+}
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { INSTRUCTOR_DASHBOARD_V2_BASE } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { getInstructorScopeHeaders } from "@/lib/instructor-client-scope-headers"
-import { ChevronLeft, ChevronRight, FileSearch, History, Loader2, Mail, Pencil, Printer, RefreshCw, ShieldCheck, Sparkles, Trophy, XCircle } from "lucide-react"
+import { ChevronLeft, ChevronRight, FileSearch, History, Loader2, Mail, Pause, Pencil, Play, Printer, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Trophy, XCircle } from "lucide-react"
 import { Switch } from "@/components/ui/switch"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Slider } from "@/components/ui/slider"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
@@ -34,6 +41,8 @@ import {
 import { collectFiguresFromSections, figureHeading, figuresForBlock, type CataloguedFigure } from "@/lib/projects/project-report-figures"
 import { ReportFigureGallery } from "@/components/projects/ReportFigureGallery"
 import { ProjectEvaluationPanel } from "@/components/projects/ProjectEvaluationPanel"
+import { SlideDeckCard, isSlideDeckUrl } from "@/components/projects/SlideDeckCard"
+import { isPresentationSection, isSlideDeckField } from "@/lib/projects/project-slide-limits"
 
 type WorkspaceSection = {
   id: number
@@ -93,7 +102,7 @@ function scoreTone(pct: number, graded: boolean) {
   }
 }
 
-function BlockView({ block, figure }: { block: SectionContentBlock; figure?: CataloguedFigure }) {
+function BlockView({ block, figure, fieldId, files }: {files:ReportFile[]; block: SectionContentBlock; figure?: CataloguedFigure; fieldId?: string }) {
   switch (block.type) {
     case "text": {
       const html = block.html || ""
@@ -109,6 +118,9 @@ function BlockView({ block, figure }: { block: SectionContentBlock; figure?: Cat
       return <p className={cn("whitespace-pre-wrap text-[15px] leading-7", PORTAL_TEXT)}>{html}</p>
     }
     case "link":
+      if (isSlideDeckField({ id: fieldId, label: block.label }) || isSlideDeckUrl(block.label || "", block.url)) {
+        return <SlideDeckCard name={block.label || "Slide deck"} url={block.url} />
+      }
       return (
         <a className="break-all text-sm underline" href={block.url} target="_blank" rel="noreferrer">
           {block.label || block.url}
@@ -164,13 +176,11 @@ function BlockView({ block, figure }: { block: SectionContentBlock; figure?: Cat
       )
     case "equation":
       return <p className={cn("font-mono text-sm", PORTAL_TEXT)}>{block.latex}</p>
-    case "file":
-      return (
-        <p className={cn("text-sm", PORTAL_TEXT)}>
-          Attachment #{block.file_id}
-          {block.label ? ` · ${block.label}` : ""}
-        </p>
-      )
+    case "file": {
+      const file=files.find(f=>Number(f.id)===Number(block.file_id))
+      const url=file&&attachmentHref(file.storage_url)
+      return url&&file?<a href={url} target="_blank" rel="noopener noreferrer" className="break-all text-sm underline underline-offset-4">{file.file_name}</a>:<span className="text-sm">{block.label||"Attachment"} · File unavailable</span>
+    }
     case "diagram":
       return (
         <div className="space-y-1">
@@ -186,42 +196,179 @@ function BlockView({ block, figure }: { block: SectionContentBlock; figure?: Cat
   }
 }
 
+const REPLAY_SPEEDS = [0.5, 1, 2, 4] as const
+
+/** Keep saved order. Timestamps restart when a section is reopened, so sorting by t plays the newest text first. */
+function playbackFrames(frames?: ProjectFieldTypingFrame[]) {
+  const raw = (frames ?? []).filter((frame) => Number.isFinite(Number(frame.t)) && typeof frame.v === "string")
+  let clock = 0
+  let prev: number | null = null
+  return raw.map((frame) => {
+    const t = Number(frame.t)
+    let step = 0
+    if (prev != null) {
+      const gap = t - prev
+      step = gap > 0 ? Math.min(Math.max(gap, 40), 700) : 80
+    }
+    clock += step
+    prev = t
+    return { t: clock, v: frame.v }
+  })
+}
+
+function plainFromHtml(html: string) {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
 function TypingReplay({ frames }: { frames?: ProjectFieldTypingFrame[] }) {
-  const [text, setText] = useState("")
-  const [playing, setPlaying] = useState(false)
-  if (!frames?.length) {
-    return <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Typing replay is enabled. No keystrokes have been saved yet.</p>
+  const ordered = useMemo(() => playbackFrames(frames), [frames])
+  const hasReplay = ordered.length > 0
+  const totalMs = hasReplay ? ordered[ordered.length - 1].t + 500 : 0
+  const finalText = hasReplay ? plainFromHtml(ordered[ordered.length - 1].v) : ""
+  const [open, setOpen] = useState(false)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [currentMs, setCurrentMs] = useState(0)
+  const [speedIndex, setSpeedIndex] = useState(1)
+
+  const tick = useCallback(() => {
+    setCurrentMs((prev) => {
+      const next = prev + 50 * REPLAY_SPEEDS[speedIndex]
+      if (next >= totalMs) {
+        setIsPlaying(false)
+        return totalMs
+      }
+      return next
+    })
+  }, [speedIndex, totalMs])
+
+  useEffect(() => {
+    if (!isPlaying || !hasReplay || !open) return
+    const id = window.setInterval(tick, 50)
+    return () => window.clearInterval(id)
+  }, [isPlaying, hasReplay, open, tick])
+
+  let shown = ""
+  for (const frame of ordered) {
+    if (frame.t > currentMs) break
+    shown = frame.v
   }
+  const text = plainFromHtml(shown)
+  const timeSpent = totalMs < 1000
+    ? "0s"
+    : totalMs < 60000
+      ? `${Math.floor(totalMs / 1000)}s`
+      : `${Math.floor(totalMs / 60000)}m ${Math.floor(totalMs / 1000) % 60}s`
+
   return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/30 p-3">
-      <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Typing replay</p>
-      <Button
-        size="sm"
-        variant="outline"
-        className="mt-2"
-        disabled={playing}
-        onClick={() => {
-          setPlaying(true)
-          setText("")
-          let i = 0
-          const step = () => {
-            const frame = frames[i]
-            if (!frame) {
-              setPlaying(false)
-              return
-            }
-            setText(frame.v)
-            i += 1
-            const wait = Math.min(180, Math.max(40, (frames[i]?.t ?? frame.t) - frame.t))
-            window.setTimeout(step, wait)
-          }
-          step()
-        }}
-      >
-        {playing ? "Playing…" : "Play typing replay"}
-      </Button>
-      {text ? <p className={cn("mt-2 whitespace-pre-wrap text-sm", PORTAL_TEXT)}>{text}</p> : null}
-    </div>
+    <>
+      <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-600 dark:bg-slate-800/50">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Typing Replay (Anti-Cheat)</p>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {hasReplay ? "Watch how the student wrote this answer over time" : "No keystroke data recorded"}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            disabled={!hasReplay}
+            onClick={() => {
+              setCurrentMs(0)
+              setSpeedIndex(1)
+              setIsPlaying(true)
+              setOpen(true)
+            }}
+          >
+            <Play className="h-4 w-4" />
+            {hasReplay ? "Play Typing Replay" : "View"}
+          </Button>
+        </div>
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col gap-4">
+          <DialogHeader className="flex flex-row items-center justify-between gap-2">
+            <div className="flex flex-col gap-0.5">
+              <DialogTitle className="text-lg">Typing Replay</DialogTitle>
+              {hasReplay ? (
+                <p className="text-xs font-normal text-muted-foreground">
+                  Time spent: {timeSpent} · {finalText.length} chars
+                </p>
+              ) : null}
+            </div>
+          </DialogHeader>
+          {hasReplay ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
+              <div className="max-h-[320px] overflow-auto rounded-lg border border-slate-700 bg-slate-900 p-4 font-mono text-sm text-slate-100">
+                <pre className="whitespace-pre-wrap break-words text-xs">
+                  {text || <span className="text-slate-500">(empty)</span>}
+                </pre>
+              </div>
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <Slider
+                    value={[currentMs]}
+                    max={Math.max(totalMs, 1)}
+                    step={100}
+                    onValueChange={(value) => {
+                      setCurrentMs(value[0] ?? 0)
+                      setIsPlaying(false)
+                    }}
+                    className="flex-1"
+                  />
+                  <span className="w-20 text-xs tabular-nums text-muted-foreground">
+                    {Math.round(currentMs / 1000)}s / {Math.round(totalMs / 1000)}s
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => {
+                    if (currentMs >= totalMs) setCurrentMs(0)
+                    setIsPlaying((playing) => !playing)
+                  }} aria-label={isPlaying ? "Pause" : "Play"}>
+                    {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { setCurrentMs(0); setIsPlaying(false) }} aria-label="Restart">
+                    <RotateCcw className="h-4 w-4" />
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { setCurrentMs((ms) => Math.max(0, ms - 500)); setIsPlaying(false) }} aria-label="Back">
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { setCurrentMs((ms) => Math.min(totalMs, ms + 500)); setIsPlaying(false) }} aria-label="Forward">
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                  <div className="flex gap-1">
+                    {REPLAY_SPEEDS.map((speed, index) => (
+                      <Button
+                        key={speed}
+                        type="button"
+                        variant={speedIndex === index ? "default" : "ghost"}
+                        size="sm"
+                        onClick={() => setSpeedIndex(index)}
+                      >
+                        {speed}x
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="py-8 text-center text-sm text-muted-foreground">No replay data available for this answer.</p>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }
 
@@ -235,13 +382,14 @@ function AuthorChip({ name, ink }: { name: string; ink: MemberInk }) {
 }
 
 function ReportAnswers({
-  section,
+  files,section,
   members,
   figures,
 }: {
   section: WorkspaceSection
   members: Array<{ id?: number; full_name?: string }>
   figures: CataloguedFigure[]
+  files: ReportFile[]
 }) {
   const fields = (section.config?.response_fields ?? []) as ProjectResponseField[]
   const blocks = section.current_revision?.content?.blocks ?? []
@@ -256,7 +404,7 @@ function ReportAnswers({
         })
       : blocks.map((block) => ({ key: block.id, label: "", field: undefined as ProjectResponseField | undefined, block }))
 
-  const extra = blocks.filter((b) => !used.has(b.id) && !(b.type === "text" && !String(b.html || "").trim()))
+  const extra = fields.length===0?[]:blocks.filter((b) => !used.has(b.id) && !(b.type === "text" && !String(b.html || "").trim()))
 
   if (rows.length === 0 && extra.length === 0) {
     return <p className={cn("text-sm italic", PORTAL_TEXT_MUTED)}>This section has no submission yet.</p>
@@ -288,7 +436,7 @@ function ReportAnswers({
                 <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>From the project group</p>
               </div>
             ) : row.block ? (
-              <BlockView block={row.block} figure={figuresForBlock(figures, row.block.id)[0]} />
+              <BlockView files={files} block={row.block} fieldId={row.field?.id} figure={figuresForBlock(figures, row.block.id)[0]} />
             ) : (
               <p className={cn("text-sm italic", PORTAL_TEXT_MUTED)}>Not answered.</p>
             )}
@@ -311,7 +459,7 @@ function ReportAnswers({
                 ))}
               </div>
             ) : null}
-            <BlockView block={block} figure={figuresForBlock(figures, block.id)[0]} />
+            <BlockView files={files} block={block} figure={figuresForBlock(figures, block.id)[0]} />
           </div>
         )
       })}
@@ -356,6 +504,7 @@ export function InstructorProjectGradingWorkspace({
   const [finalizing, setFinalizing] = useState(false)
   const [recalculating, setRecalculating] = useState(false)
   const [submissionStatus, setSubmissionStatus] = useState<string | null>(null)
+  const [needsRegrade, setNeedsRegrade] = useState(false)
   const [maxPoints, setMaxPoints] = useState(20)
   const [grades, setGrades] = useState<GradeEntry[]>([])
   const [drafts, setDrafts] = useState<Record<number, Draft>>({})
@@ -364,6 +513,8 @@ export function InstructorProjectGradingWorkspace({
   const [evalMode, setEvalMode] = useState<"failed" | "stuck" | "all">("failed")
   const [reportTitle, setReportTitle] = useState("Project report")
   const [emailing, setEmailing] = useState(false)
+  const [files,setFiles]=useState<ReportFile[]>([])
+  const [criteria,setCriteria]=useState<ProjectRubricCriterion[]>([])
   const [activeSection, setActiveSection] = useState(0)
   const [fetchedNav, setFetchedNav] = useState<ProjectNavItem[]>([])
 
@@ -383,12 +534,15 @@ export function InstructorProjectGradingWorkspace({
       const saved = (data.instructorGrades ?? []) as GradeEntry[]
       setReportTitle(String(data.project?.title || data.workspace?.project?.title || "Project report"))
       setSections(secs)
+      setFiles(data.files??[])
+      setCriteria(data.assignment?.rubric?.criteria??[])
       setMembers(data.workspace?.members ?? [])
       setGroupName(String(data.project?.group_name || ""))
       setGroupSession(String(data.project?.session || ""))
       setAudit(data.audit ?? [])
       setIntegrityCount(Number(data.integrityCount) || 0)
       setSubmissionStatus(data.workspace?.workspace?.submission_status ?? null)
+      setNeedsRegrade(Boolean(data.workspace?.workspace?.metadata?.needs_regrade))
       setMaxPoints(Number(data.assignment?.max_points) || 20)
       setGrades(saved)
       setDrafts((prev) => {
@@ -498,14 +652,14 @@ export function InstructorProjectGradingWorkspace({
   const patchDraft = (id: number, patch: Partial<Draft>) => {
     setDrafts((prev) => ({
       ...prev,
-      [id]: { score: "", feedback: "", ai: false, ...prev[id], ...patch },
+      [id]: { ...(prev[id] ?? { score:"",feedback:"",ai:false }), ...patch },
     }))
   }
 
   const persist = async (section: WorkspaceSection, draft: Draft) => {
-    const maxScore = Number(section.config?.points) || 1
+    const maxScore = Number(section.config?.points) || 0
     const value = Number(draft.score)
-    if (!Number.isFinite(value) || value < 0 || value > maxScore) {
+    if (maxScore <= 0 || !draft.score.trim() || !Number.isFinite(value) || value < 0 || value > maxScore) {
       toast.error("Check the score", { description: `Enter 0–${maxScore} for ${shortTitle(section.title)}` })
       return false
     }
@@ -538,7 +692,7 @@ export function InstructorProjectGradingWorkspace({
     try {
       const ok = await persist(section, draft)
       if (ok) toast.success("Grade saved", { description: `${draft.score} / ${section.config?.points ?? ""}` })
-    } finally {
+    } catch {toast.error("Grade not saved. Check your connection and retry.")} finally {
       setSavingId(null)
     }
   }
@@ -610,11 +764,12 @@ export function InstructorProjectGradingWorkspace({
   }
 
   const downloadPdf = async () => {
-    const feedbackBySection: Record<number, string> = {}
-    for (const section of sections) feedbackBySection[section.id] = drafts[section.id]?.feedback ?? ""
+    const feedbackBySection:Record<number,string>={}
+    for(const grade of grades)if(grade.workspace_section_id!=null)feedbackBySection[grade.workspace_section_id]=grade.feedback??""
     try {
       const { saveProjectReportPdf } = await import("@/lib/projects/project-report-pdf")
       await saveProjectReportPdf({
+        files,
         title: reportTitle,
         groupName,
         session: groupSession,
@@ -628,7 +783,7 @@ export function InstructorProjectGradingWorkspace({
         grades,
         feedbackBySection,
       })
-      toast.success("Report downloaded")
+      toast.success("Report downloaded with saved grades and feedback")
     } catch (err) {
       toast.error("Could not build the report", { description: err instanceof Error ? err.message : "Try again" })
     }
@@ -856,7 +1011,7 @@ export function InstructorProjectGradingWorkspace({
           <div className="rounded-xl border border-[var(--border)] px-4 py-3">
             <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Who wrote what</p>
             <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>
-              Word share of the current answers. The same colors mark each field below.
+              Share of the report from sections worked and words written. One long section does not outweigh the rest. The same colors mark each field below.
             </p>
             <ul className="mt-3 space-y-2.5">
               {contributions.length === 0 ? (
@@ -955,6 +1110,11 @@ export function InstructorProjectGradingWorkspace({
             </div>
           ))}
         </div>
+        {needsRegrade ? (
+          <p className={cn("mx-auto mt-3 max-w-4xl text-sm", PORTAL_TEXT)}>
+            This group revised and resubmitted. Score the current report again before finalizing.
+          </p>
+        ) : null}
       </section>
 
       <section className="shrink-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5">
@@ -1006,8 +1166,19 @@ export function InstructorProjectGradingWorkspace({
         </div>
       </section>
 
+      {files.length>0&&<details className="shrink-0 rounded-xl border border-[var(--border)] p-4 text-sm">
+        <summary className="cursor-pointer font-medium">Attachments ({files.length})</summary>
+        <ul className="mt-2 divide-y divide-[var(--border)]">{files.map(file=>{
+          const href=attachmentHref(file.storage_url)
+          return <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={file.id}>
+            {href?<a className="break-all underline underline-offset-4" href={href} target="_blank" rel="noopener noreferrer">{file.file_name}</a>:<span>{file.file_name} · File unavailable</span>}
+            <span className={cn("text-xs",PORTAL_TEXT_MUTED)}>{sections.find(s=>s.id===file.workspace_section_id)?.title||"Project"} · {Math.ceil(Number(file.byte_size)/1024)} KB</span>
+          </li>})}</ul>
+      </details>}
       {sections.map((section, index) => {
-        const max = Number(section.config?.points) || 1
+        const max = Number(section.config?.points??1)
+        const ids=section.config?.rubric_criterion_ids??[]
+        const rubric=ids.length?criteria.filter(c=>ids.includes(c.id)):criteria
         const draft = drafts[section.id] ?? { score: "", feedback: "", ai: false }
         const entry = grades.find((g) => g.workspace_section_id === section.id)
         const earned = entry ? Number(entry.score) : null
@@ -1053,15 +1224,24 @@ export function InstructorProjectGradingWorkspace({
               {section.instructions ? (
                 <p className={cn("text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>{section.instructions}</p>
               ) : null}
-              <ReportAnswers section={section} members={members} figures={figures} />
+              {rubric.length>0&&<details className="rounded-xl border border-[var(--border)] px-4 py-3 text-sm">
+                <summary className="cursor-pointer font-medium">{ids.length?"Section":"Project"} rubric · {rubric.length} criteria</summary>
+                {rubric.map(c=><div key={c.id} className="mt-3 space-y-1 border-t border-[var(--border)] pt-3">
+                  <strong>{c.title} · {c.max_points} pts</strong>
+                  {c.description&&<p>{c.description}</p>}
+                  {c.levels?.map(level=><p key={level.id} className={cn("text-xs leading-5",PORTAL_TEXT_MUTED)}>{level.label}{level.points!=null?" ("+level.points+" pts)":""} {level.description}</p>)}
+                </div>)}
+              </details>}
+              <ReportAnswers files={files} section={section} members={members} figures={figures} />
               <ProjectEvaluationPanel
                 feedback={draft.feedback}
+                slides={isPresentationSection(section.title)}
                 emptyLabel={earned == null ? "Manual review required." : "No graded feedback yet."}
               />
             </div>
 
             <footer className="space-y-3 border-t border-[var(--border)] px-4 py-4 sm:px-5">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 @[700px]/projects-panel:grid-cols-2">
                 <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5">
                   <div className="min-w-0">
                     <p className={cn("text-sm font-medium", PORTAL_TEXT)}>Re-evaluate</p>
@@ -1080,12 +1260,12 @@ export function InstructorProjectGradingWorkspace({
                     max={max}
                     step={0.5}
                     value={draft.score}
-                    aria-label="Section score"
+                    disabled={busy||max<=0} aria-label={section.title+" score"}
                     onChange={(e) => patchDraft(section.id, { score: e.target.value, ai: false })}
                     className="h-8 min-w-0 flex-1 bg-[var(--muted)]/40 text-center"
                   />
                   <span className={cn("shrink-0 text-xs tabular-nums", PORTAL_TEXT_MUTED)}>/ {max}</span>
-                  <Button size="sm" className={cn("shrink-0", fp.cta)} disabled={busy} onClick={() => void saveSection(section)}>
+                  <Button size="sm" className={cn("shrink-0", fp.cta)} disabled={busy||max<=0||!draft.score.trim()} onClick={() => void saveSection(section)}>
                     {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Pencil className="mr-1.5 h-3.5 w-3.5" />}
                     {saving ? "Saving…" : "Update"}
                   </Button>

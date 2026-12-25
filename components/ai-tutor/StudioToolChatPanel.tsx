@@ -1,8 +1,10 @@
 "use client"
 
+import { studentApiFetch } from "@/lib/auth"
+import { isStudyBoundary } from "@/lib/cora/student-redirect"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Loader2, Sparkles, X } from "lucide-react"
-import { AiFeedbackMarkdown } from "@/components/ai-feedback-markdown"
+import {CoraAnswer} from "@/components/cora/CoraAnswer"
 import { CoraChatBubble } from "@/components/cora/CoraChatBubble"
 import { CoraChatInput } from "@/components/cora/CoraChatInput"
 import { CoraQuestionImportDialog } from "@/components/cora/CoraQuestionImportDialog"
@@ -29,6 +31,7 @@ type ChatRole = "student" | "ai"
 
 type ToolChatMessage = {
   id: string
+  restricted?: boolean
   role: ChatRole
   content: string
   related?: string[]
@@ -39,6 +42,7 @@ type Props = {
   studentId: string
   onClose: () => void
   studentContext?: CoraStudentContextPayload | null
+  initialDraft?: string
   autoStart?: boolean
 }
 
@@ -47,6 +51,7 @@ export function StudioToolChatPanel({
   studentId,
   onClose,
   studentContext = null,
+  initialDraft = "",
   autoStart = false,
 }: Props) {
   const config = getStudioToolChatConfig(toolId)
@@ -79,7 +84,7 @@ export function StudioToolChatPanel({
 
   useEffect(() => {
     setMode(config?.defaultMode ?? "course")
-    setInput("")
+    setInput(initialDraft)
     setLoading(false)
     setActiveTopic(null)
     setMessages([])
@@ -87,7 +92,7 @@ export function StudioToolChatPanel({
     setImportedProblem(null)
     setImportedLabel(null)
     autoStartedRef.current = false
-  }, [toolId, config?.defaultMode])
+  }, [toolId, config?.defaultMode, initialDraft])
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
@@ -125,7 +130,6 @@ export function StudioToolChatPanel({
       }
       apiMessage += buildAttachmentContext(attachments)
 
-      if (asTopic) setActiveTopic(topicSeed)
 
       const userMsg: ToolChatMessage = {
         id: `u-${Date.now()}`,
@@ -142,12 +146,12 @@ export function StudioToolChatPanel({
       setLoading(true)
 
       try {
-        const history = [...messages, userMsg].slice(-8).map((m) => ({
+        const history = messages.slice(-8).map((m) => ({
           role: m.role,
           content: m.content,
         }))
 
-        const response = await fetch("/api/ai-tutor", {
+        const response = await studentApiFetch("/api/ai-tutor", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -171,7 +175,10 @@ export function StudioToolChatPanel({
         const content = String(
           data.response ?? data.result ?? "I couldn't generate a response. Please try again.",
         )
-        const related = config.parseRelated?.(content)
+        const blocked = data.restricted || data.scopeRedirect || data.clearanceDenied || isStudyBoundary(content)
+        if (blocked) setActiveTopic(null)
+        else if (asTopic) setActiveTopic(topicSeed)
+        const related = blocked ? undefined : config.parseRelated?.(content)
 
         setMessages((prev) => [
           ...prev,
@@ -179,6 +186,7 @@ export function StudioToolChatPanel({
             id: `a-${Date.now()}`,
             role: "ai",
             content,
+            restricted: Boolean(blocked),
             related: related?.length ? related : undefined,
           },
         ])
@@ -255,7 +263,7 @@ export function StudioToolChatPanel({
             </p>
           </div>
         </div>
-        <Button variant="ghost" size="icon" onClick={onClose} className="shrink-0 rounded-full">
+        <Button variant="ghost" size="icon" aria-label="Close tool" onClick={onClose} className="shrink-0 rounded-full">
           <X className="h-5 w-5" />
         </Button>
       </header>
@@ -276,7 +284,7 @@ export function StudioToolChatPanel({
                     type="button"
                     size="sm"
                     className="rounded-full"
-                    style={{ background: cta.bg, color: cta.fg }}
+                    style={{ background: cta.fill, color: cta.icon }}
                     onClick={() => void send(seedTopic, { asTopic: true })}
                   >
                     <Sparkles className="mr-1.5 h-3.5 w-3.5" />
@@ -312,12 +320,12 @@ export function StudioToolChatPanel({
           ) : null}
 
           {messages.map((msg, idx) => {
-            const isLastAi = msg.role === "ai" && idx === messages.length - 1 && !loading
+            const isLastAi = msg.role === "ai" && !msg.restricted && !isStudyBoundary(msg.content) && idx === messages.length - 1 && !loading
             return (
               <div key={msg.id}>
                 <CoraChatBubble role={msg.role} palette={bubblePalette} isDark={isDark}>
                   {msg.role === "ai" ? (
-                    <AiFeedbackMarkdown text={msg.content} className="text-[15px]" />
+                    <CoraAnswer text={msg.content}/>
                   ) : (
                     msg.content
                   )}

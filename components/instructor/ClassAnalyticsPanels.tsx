@@ -1,9 +1,10 @@
 "use client"
 
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
+
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
@@ -19,7 +20,7 @@ import type {
   ClassAnalyticsOverviewStats,
 } from "@/lib/class-analytics-types"
 import {
-  AlertTriangle,
+  ChevronDown,
   BarChart3,
   CheckCircle2,
   Dumbbell,
@@ -43,6 +44,7 @@ import {
 
 const ENGAGEMENT_COLORS = ["#10b981", "#6366f1", "#f59e0b", "#94a3b8"]
 const SORT_OPTIONS: Array<{ id: ClassAnalyticsSort; label: string }> = [
+  { id: "name", label: "Name A–Z" },
   { id: "engagement", label: "Engagement" },
   { id: "assessments", label: "Assessments" },
   { id: "practice", label: "Practice" },
@@ -55,7 +57,7 @@ const SORT_OPTIONS: Array<{ id: ClassAnalyticsSort; label: string }> = [
 
 function scoreTone(score: number): string {
   if (score >= 80) return "text-emerald-600 dark:text-emerald-400"
-  if (score >= 60) return "text-amber-600 dark:text-amber-400"
+  if (score >= 60) return "text-amber-700 dark:text-amber-400"
   return "text-rose-600 dark:text-rose-400"
 }
 
@@ -88,7 +90,7 @@ export function ClassAnalyticsOverviewPanels({
     [weeklyTrend],
   )
 
-  const hasTrend = trendData.some((point) => point.rate > 0)
+  const hasTrend = trendData.length > 0
 
   return (
     <div className="space-y-6">
@@ -105,7 +107,7 @@ export function ClassAnalyticsOverviewPanels({
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))]">
             <SignalTile
               icon={GraduationCap}
               label="Avg assessment"
@@ -164,11 +166,31 @@ export function ClassAnalyticsOverviewPanels({
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={engagementDistribution} layout="vertical" margin={{ left: 8, right: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-slate-200 dark:stroke-white/10" />
-                  <XAxis type="number" allowDecimals={false} />
-                  <YAxis type="category" dataKey="label" width={110} tick={{ fontSize: 12 }} />
-                  <Tooltip />
-                  <Bar dataKey="count" radius={[0, 6, 6, 0]}>
+                  <CartesianGrid vertical={false} stroke="var(--border)" />
+                  <XAxis
+                    type="number"
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: "currentColor" }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="label"
+                    width={110}
+                    tick={{ fontSize: 12, fill: "currentColor" }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--card)",
+                      color: "var(--cc-text)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 12,
+                    }}
+                  />
+                  <Bar name="Students" maxBarSize={24} dataKey="count" radius={[0, 6, 6, 0]}>
                     {engagementDistribution.map((_, index) => (
                       <Cell key={index} fill={ENGAGEMENT_COLORS[index % ENGAGEMENT_COLORS.length]} />
                     ))}
@@ -194,10 +216,27 @@ export function ClassAnalyticsOverviewPanels({
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <RechartsLineChart data={trendData}>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-slate-200 dark:stroke-white/10" />
-                  <XAxis dataKey="week" tick={{ fontSize: 11 }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                  <Tooltip />
+                  <CartesianGrid vertical={false} stroke="var(--border)" />
+                  <XAxis
+                    dataKey="week"
+                    tick={{ fontSize: 11, fill: "currentColor" }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis
+                    domain={[0, 100]}
+                    tick={{ fontSize: 11, fill: "currentColor" }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--card)",
+                      color: "var(--cc-text)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 12,
+                    }}
+                  />
                   <Line type="monotone" dataKey="rate" stroke="#0d9488" strokeWidth={2.5} name="Attendance %" />
                 </RechartsLineChart>
               </ResponsiveContainer>
@@ -222,6 +261,7 @@ export function ClassAnalyticsRosterPanel({
 }) {
   const [sort, setSort] = useState<ClassAnalyticsSort>("engagement")
 
+  const [page, setPage] = useState(1)
   const visibleRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const filtered = q
@@ -229,6 +269,7 @@ export function ClassAnalyticsRosterPanel({
           const hay = [
             row.student.full_name,
             row.student.student_id,
+            row.student.email,
             row.student.section,
             row.student.session_code,
             ...row.signals,
@@ -252,9 +293,15 @@ export function ClassAnalyticsRosterPanel({
         case "lectures":
           return b.lecturesCompleted - a.lecturesCompleted || b.lecturesOpened - a.lecturesOpened
         case "flashcards":
-          return b.flashcardsDecksStudied - a.flashcardsDecksStudied || b.flashcardsStudyEvents - a.flashcardsStudyEvents
+          return (
+            b.flashcardsDecksStudied - a.flashcardsDecksStudied ||
+            b.flashcardsStudyEvents - a.flashcardsStudyEvents
+          )
         case "playground":
-          return b.playgroundTotalScore - a.playgroundTotalScore || b.playgroundSessionsPlayed - a.playgroundSessionsPlayed
+          return (
+            b.playgroundTotalScore - a.playgroundTotalScore ||
+            b.playgroundSessionsPlayed - a.playgroundSessionsPlayed
+          )
         case "name":
           return a.student.full_name.localeCompare(b.student.full_name)
         default:
@@ -263,6 +310,8 @@ export function ClassAnalyticsRosterPanel({
     })
   }, [rows, searchQuery, sort])
 
+  const pages = Math.max(1, Math.ceil(visibleRows.length / 10))
+  const current = Math.min(page, pages)
   if (rows.length === 0) {
     return (
       <Card className={chrome.cardBase}>
@@ -276,21 +325,35 @@ export function ClassAnalyticsRosterPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {SORT_OPTIONS.map((option) => (
-          <Button
-            key={option.id}
-            type="button"
-            size="sm"
-            variant={sort === option.id ? "default" : "outline"}
-            className="h-8 rounded-full"
-            onClick={() => setSort(option.id)}
-          >
-            {option.label}
-          </Button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span>
+          {visibleRows.length} students ·{" "}
+          {
+            visibleRows.filter((row) =>
+              row.signals.some((signal) => signal === "Attendance risk" || signal === "Low assessment avg"),
+            ).length
+          }{" "}
+          flagged for follow-up · All dates
+        </span>
+        <Select
+          value={sort}
+          onValueChange={(v) => {
+            setSort(v as ClassAnalyticsSort)
+            setPage(1)
+          }}
+        >
+          <SelectTrigger aria-label="Sort students" className="h-9 w-44 rounded-xl">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SORT_OPTIONS.map((o) => (
+              <SelectItem value={o.id} key={o.id}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
-
       {visibleRows.length === 0 ? (
         <Card className={chrome.cardBase}>
           <CardContent className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -298,70 +361,105 @@ export function ClassAnalyticsRosterPanel({
           </CardContent>
         </Card>
       ) : (
-        visibleRows.map((row) => {
+        visibleRows.slice((current - 1) * 10, current * 10).map((row) => {
           const metrics = [
-            row.assessmentAvg != null ? `${row.assessmentAvg}% assessments` : null,
-            row.practiceAttempts > 0 && row.practiceScore != null ? `${row.practiceScore}% practice` : null,
-            row.attendanceRate != null ? `${row.attendanceRate}% attendance` : null,
-            row.classroomPoints > 0 ? `${Math.round(row.classroomPoints)} pts` : null,
-            row.lecturesOpened > 0
-              ? `${row.lecturesCompleted}/${row.lecturesOpened} lectures`
-              : null,
-            row.flashcardsDecksStudied > 0 ? `${row.flashcardsDecksStudied} flashcard decks` : null,
-            row.playgroundSessionsPlayed > 0
-              ? `${row.playgroundSessionsPlayed} playground${row.playgroundAccuracy != null ? ` · ${row.playgroundAccuracy}%` : ""}`
-              : null,
+            ["Assessments", row.assessmentAvg == null ? "—" : row.assessmentAvg + "%"],
+            ["Attendance", row.attendanceRate == null ? "—" : row.attendanceRate + "%"],
+            ["Practice", row.practiceScore == null ? "—" : row.practiceScore + "%"],
+            ["Engagement", row.engagementScore],
           ]
-            .filter(Boolean)
-            .join(" · ")
-
           return (
-            <Card key={row.student.id || row.student.student_id} className={chrome.cardBase}>
-              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-medium text-slate-900 dark:text-slate-100">{row.student.full_name}</p>
-                    {row.student.section || row.student.session_code ? (
-                      <Badge variant="secondary" className="text-xs">
-                        {row.student.section ?? row.student.session_code}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    {metrics || "No activity recorded yet"}
-                  </p>
-                  {row.signals.length > 0 ? (
-                    <p className="text-xs text-teal-700 dark:text-teal-300 mt-2">{row.signals.join(" · ")}</p>
-                  ) : null}
+            <div key={row.student.id || row.student.student_id} className={cn(chrome.cardBase, "p-3")}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 break-words text-sm font-semibold">
+                  {row.student.full_name}
+                  <span className="ml-2 text-xs font-normal text-[#475569] dark:text-[#cbd5e1]">
+                    {row.student.section || row.student.session_code}
+                  </span>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="text-right">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Engagement</p>
-                    <p className={cn("text-xl font-bold", scoreTone(row.engagementScore))}>{row.engagementScore}</p>
+                <Button asChild size="sm" variant="outline" className="h-8">
+                  <Link prefetch={false} href={`${FACULTY_DASHBOARD_BASE}/management/students/${row.student.id}`}>
+                    Profile
+                  </Link>
+                </Button>
+              </div>
+              <dl className="my-3 grid grid-cols-2 gap-2 @min-[32rem]:grid-cols-4">
+                {metrics.map(([k, v]) => (
+                  <div key={k} className="border-l-2 border-[var(--border)] pl-2">
+                    <dt className="text-xs text-[#475569] dark:text-[#cbd5e1]">{k}</dt>
+                    <dd
+                      className={cn(
+                        "text-sm font-semibold tabular-nums",
+                        k === "Engagement" && scoreTone(row.engagementScore),
+                      )}
+                    >
+                      {v}
+                    </dd>
                   </div>
-                  <Button asChild size="sm" variant="outline" className="h-8">
-                    <Link href={`${FACULTY_DASHBOARD_BASE}/management/students/${row.student.id}`}>Profile</Link>
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
+                ))}
+              </dl>
+              <details className="group">
+                <summary className="flex flex-wrap cursor-pointer list-none items-center gap-2 text-xs">
+                  <ChevronDown className="size-4 group-open:rotate-180" />
+                  Activity details
+                  {row.signals.map((signal) => (
+                    <span
+                      key={signal}
+                      className="rounded-md bg-[color-mix(in_srgb,var(--cc-accent)_10%,transparent)] px-2 py-1"
+                    >
+                      {signal}
+                    </span>
+                  ))}
+                </summary>
+                <dl className="mt-3 grid gap-x-5 gap-y-2 rounded-xl bg-black/[.03] p-3 text-xs dark:bg-white/5 @min-[32rem]:grid-cols-2">
+                  {[
+                    ["Assessments", row.assessmentCount],
+                    ["Practice attempts", row.practiceAttempts],
+                    ["Classroom points", Math.round(row.classroomPoints)],
+                    ["Lectures completed / opened", row.lecturesCompleted + " / " + row.lecturesOpened],
+                    ["Flashcard decks", row.flashcardsDecksStudied],
+                    ["Playground sessions", row.playgroundSessionsPlayed],
+                    ["Playground accuracy", row.playgroundAccuracy == null ? "—" : row.playgroundAccuracy + "%"],
+                  ].map(([label, value]) => (
+                    <div key={label} className="flex justify-between gap-2">
+                      <dt>{label}</dt>
+                      <dd className="font-semibold">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            </div>
           )
         })
       )}
 
-      {visibleRows.some((row) => row.signals.includes("Attendance risk") || row.signals.includes("Low assessment avg")) ? (
-        <Card className={cn(chrome.cardBase, "border-amber-200/70 dark:border-amber-500/30")}>
-          <CardContent className="p-4 flex items-start gap-3">
-            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-medium text-slate-900 dark:text-slate-100">Students needing outreach</p>
-              <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                Filter by Engagement or open Cora Insights for struggle signals.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
+      {pages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={current === 1}
+            onClick={() => {
+              setPage(current - 1)
+              document.querySelector("[data-class-analytics]")?.scrollTo(0, 0)
+            }}
+          >
+            Previous
+          </Button>
+          Page {current} of {pages}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={current === pages}
+            onClick={() => {
+              setPage(current + 1)
+              document.querySelector("[data-class-analytics]")?.scrollTo(0, 0)
+            }}
+          >
+            Next
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

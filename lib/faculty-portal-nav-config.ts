@@ -79,6 +79,30 @@ export const FACULTY_DASHBOARD_LINK: FacultyNavItemDef = {
   icon: LayoutDashboard,
 }
 
+/** Pinned under Dashboard in the faculty drawer (not sorted with Course modules). */
+export const FACULTY_CORA_COPILOT_LINK: FacultyNavItemDef = {
+  id: "cora-copilot",
+  label: "Cora Copilot",
+  href: p("/cora"),
+  icon: Sparkles,
+  requiredPermissions: [
+    "edit_quizzes",
+    "publish_quizzes",
+    "manage_practice_content",
+    "view_course_content",
+    "manage_course_settings",
+  ],
+}
+
+function facultyItemToNavItem(item: FacultyNavItemDef): NavItem {
+  return {
+    id: item.id,
+    label: item.label,
+    href: item.href,
+    icon: item.icon,
+  }
+}
+
 /** Master registry — filtered at runtime by getUserCoursePermissions(). */
 export const FACULTY_NAV_REGISTRY: FacultyNavGroupDef[] = [
   {
@@ -95,7 +119,6 @@ export const FACULTY_NAV_REGISTRY: FacultyNavGroupDef[] = [
       { id: "practice", label: "Manage Practice", href: p("/content/practice"), icon: Brain, requiredPermissions: ["manage_practice_content", "view_course_content"] },
       { id: "flashcards", label: "Flashcards", href: p("/content/flashcards"), icon: Layers, requiredPermissions: ["manage_practice_content", "view_course_content"] },
       { id: "course-notes", label: "Course Notes", href: p("/content/notes"), icon: FilePenLine, requiredPermissions: ["manage_practice_content", "view_course_content"] },
-      { id: "cora-copilot", label: "Cora Copilot", href: p("/cora"), icon: Sparkles, requiredPermissions: ["edit_quizzes", "publish_quizzes", "manage_practice_content", "view_course_content", "manage_course_settings"] },
       { id: "playground", label: "Manage Playground", href: p("/course/playground"), icon: Gamepad2, requiredPermissions: ["manage_playground", "view_course_content"] },
       { id: "codebench", label: "CodeBench", href: p("/codebench"), icon: Code2, requiredPermissions: ["manage_practice_content", "view_course_content", "manage_classroom_points"] },
       { id: "groups", label: "Manage Groups", href: p("/management/groups"), icon: FolderKanban, requiredPermissions: ["manage_groups"] },
@@ -137,6 +160,7 @@ export const FACULTY_NAV_REGISTRY: FacultyNavGroupDef[] = [
     icon: BarChart3,
     items: [
       { id: "results", label: "Manage Results", href: p("/analytics?section=results"), icon: ClipboardList, requiredPermissions: ["view_analytics"] },
+      { id: "class-grades", label: "Class Grades", href: p("/analytics?section=class-grades"), icon: GraduationCap, requiredPermissions: ["view_analytics"] },
       { id: "advanced-analytics", label: "Class Analytics", href: p("/analytics?section=student-progress"), icon: BarChart3, requiredPermissions: ["view_analytics"] },
       { id: "reports", label: "Manage Reports", href: p("/analytics?section=reports"), icon: FileText, requiredPermissions: ["view_analytics"] },
       { id: "progress-reviews", label: "Progress Reviews", href: p("/analytics?section=progress-reviews"), icon: Sparkles, requiredPermissions: ["view_analytics"] },
@@ -194,16 +218,11 @@ function buildFacultyNavGroups(
   for (const group of FACULTY_NAV_REGISTRY) {
     const items: NavItem[] = []
     for (const item of group.items) {
+      if (item.id === FACULTY_CORA_COPILOT_LINK.id) continue
       if (!includeItem(item)) continue
-      items.push({
-        id: item.id,
-        label: item.label,
-        href: item.href,
-        icon: item.icon,
-      })
+      items.push(facultyItemToNavItem(item))
     }
     if (items.length > 0) {
-      items.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }))
       navGroups.push({
         id: group.id,
         title: group.title,
@@ -216,27 +235,38 @@ function buildFacultyNavGroups(
   return navGroups
 }
 
+function buildFacultyHomeNavLinks(includeItem: (item: FacultyNavItemDef) => boolean): NavItem[] {
+  if (!includeItem(FACULTY_CORA_COPILOT_LINK)) return []
+  return [facultyItemToNavItem(FACULTY_CORA_COPILOT_LINK)]
+}
+
 /** Full faculty sidebar when no course is selected (skip flow). */
 export function buildFacultyNavFull(): {
   dashboardLink: NavItem
+  homeNavLinks: NavItem[]
   navGroups: NavGroup[]
 } {
+  const include = () => true
   return {
     dashboardLink: FACULTY_DASHBOARD_LINK,
-    navGroups: buildFacultyNavGroups(() => true),
+    homeNavLinks: buildFacultyHomeNavLinks(include),
+    navGroups: buildFacultyNavGroups(include),
   }
 }
 
 export function buildFacultyNavFromPermissions(permissions: string[]): {
   dashboardLink: NavItem
+  homeNavLinks: NavItem[]
   navGroups: NavGroup[]
 } {
+  const includeItem = (item: FacultyNavItemDef) => {
+    const required = item.requiredPermissions
+    return !required || required.length === 0 || hasAnyPermission(permissions, required)
+  }
   return {
     dashboardLink: FACULTY_DASHBOARD_LINK,
-    navGroups: buildFacultyNavGroups((item) => {
-      const required = item.requiredPermissions
-      return !required || required.length === 0 || hasAnyPermission(permissions, required)
-    }),
+    homeNavLinks: buildFacultyHomeNavLinks(includeItem),
+    navGroups: buildFacultyNavGroups(includeItem),
   }
 }
 
@@ -267,14 +297,16 @@ export function isFacultyRouteAllowed(pathname: string, permissions: string[]): 
     }
   }
 
-  for (const group of FACULTY_NAV_REGISTRY) {
-    for (const item of group.items) {
-      const itemPath = item.href.split("?")[0]
-      if (pathname === itemPath || pathname.startsWith(itemPath + "/")) {
-        const required = item.requiredPermissions
-        if (!required || required.length === 0) return true
-        return hasAnyPermission(permissions, required)
-      }
+  const routableItems: FacultyNavItemDef[] = [
+    FACULTY_CORA_COPILOT_LINK,
+    ...FACULTY_NAV_REGISTRY.flatMap((group) => group.items),
+  ]
+  for (const item of routableItems) {
+    const itemPath = item.href.split("?")[0]
+    if (pathname === itemPath || pathname.startsWith(itemPath + "/")) {
+      const required = item.requiredPermissions
+      if (!required || required.length === 0) return true
+      return hasAnyPermission(permissions, required)
     }
   }
 

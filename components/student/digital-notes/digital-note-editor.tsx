@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useEditor, EditorContent, useEditorState, type Editor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import Underline from "@tiptap/extension-underline"
@@ -42,6 +42,7 @@ import {
   Underline as UnderlineIcon,
   Undo2,
 } from "lucide-react"
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -141,7 +142,7 @@ async function readImageAsDataUrl(file: File): Promise<string> {
   })
 }
 
-function MarkdownNotePreview({ markdown }: { markdown: string }) {
+function MarkdownNotePreviewContent({ markdown }: { markdown: string }) {
   return (
     <div
       className={cn(
@@ -235,34 +236,53 @@ function EditorToolbar({
     },
   })
 
-  const setLink = useCallback(() => {
-    if (!editor) return
-    const prev = editor.getAttributes("link").href as string | undefined
-    const url = window.prompt("Link URL", prev ?? "https://")
-    if (url === null) return
-    const href = url.trim()
-    if (!href) {
-      runEditorCommand(editor, () =>
-        editor.chain().focus().extendMarkRange("link").unsetLink().run(),
-      )
-      return
-    }
-    const { from, to } = editor.state.selection
-    if (from === to) {
-      runEditorCommand(editor, () =>
-        editor.chain().focus().insertContent(`<a href="${href}">${href}</a>`).run(),
-      )
-    } else {
-      runEditorCommand(editor, () =>
-        editor.chain().focus().extendMarkRange("link").setLink({ href }).run(),
-      )
-    }
-  }, [editor])
+  const [linkUrl, setLinkUrl] = useState<string | null>(null)
+  const [linkError, setLinkError] = useState(false)
+  const setLink = () => {
+    setLinkError(false)
+    setLinkUrl(editor?.getAttributes("link").href ?? "")
+  }
 
   if (!editor || !toolbar) return null
 
   return (
     <TooltipProvider delayDuration={300}>
+      <Dialog open={linkUrl !== null} onOpenChange={open => { if (!open) setLinkUrl(null) }}>
+        <DialogContent className="rounded-2xl sm:max-w-md" onCloseAutoFocus={event => {
+          event.preventDefault()
+          if (!editor.isDestroyed) editor.commands.focus()
+        }}>
+          <DialogTitle>Insert link</DialogTitle>
+          <DialogDescription>Link to a webpage or course resource.</DialogDescription>
+          <form className="space-y-4" onSubmit={event => {
+            event.preventDefault()
+            const href = linkUrl?.trim() ?? ""
+            try {
+              const url = new URL(href)
+              if (!["https:", "http:"].includes(url.protocol)) throw new Error()
+            } catch {
+              setLinkError(true)
+              return
+            }
+            const chain = editor.chain().focus()
+            if (editor.state.selection.empty && !editor.isActive("link")) {
+              chain.insertContent({ type: "text", text: href, marks: [{ type: "link", attrs: { href } }] }).run()
+            } else {
+              chain.extendMarkRange("link").setLink({ href }).run()
+            }
+            setLinkUrl(null)
+          }}>
+            <input autoFocus aria-label="Link URL" inputMode="url" placeholder="https://"
+              className="h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-[var(--cc-text)]"
+              value={linkUrl ?? ""} onChange={event => { setLinkUrl(event.target.value); setLinkError(false) }} />
+            {linkError && <p role="alert" className="text-sm text-[var(--cc-danger)]">Enter a valid address starting with https:// or http://.</p>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setLinkUrl(null)}>Cancel</Button>
+              <Button type="submit">Apply link</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
       <div
         className="digital-note-editor-toolbar-scroll overflow-x-auto border-b border-[var(--border)] bg-[var(--muted)]/40"
         onMouseDown={(event) => {
@@ -510,6 +530,8 @@ function EditorToolbar({
   )
 }
 
+const MarkdownNotePreview = memo(MarkdownNotePreviewContent)
+
 function MarkdownNoteEditor({
   value,
   onChange,
@@ -573,7 +595,7 @@ function MarkdownNoteEditor({
     <div
       className={cn(
         "digital-note-editor flex h-full min-h-[320px] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]",
-        disabled && "opacity-90",
+
         className,
       )}
     >
@@ -632,7 +654,7 @@ function MarkdownNoteEditor({
       ) : null}
 
       {showPreview || disabled ? (
-        <div data-notes-scroll className="digital-note-markdown-preview min-h-0 flex-1 overflow-y-auto">
+        <div data-notes-scroll className="digital-note-markdown-preview [overflow-wrap:anywhere] [&_table]:block [&_table]:overflow-x-auto [&_img]:max-w-full min-h-0 flex-1 overflow-y-auto">
           {markdown.trim() ? (
             <MarkdownNotePreview markdown={markdown} />
           ) : (
@@ -670,6 +692,7 @@ function RichHtmlNoteEditor({
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
         horizontalRule: false,
+        underline: false,
         link: false,
       }),
       Underline,
@@ -701,6 +724,9 @@ function RichHtmlNoteEditor({
     editable: !disabled,
     editorProps: {
       attributes: {
+        role: "textbox",
+        "aria-label": "Note body",
+        "aria-multiline": "true",
         class:
           "prose prose-slate dark:prose-invert max-w-none focus:outline-none text-base text-[var(--cc-text)]",
       },
@@ -727,7 +753,7 @@ function RichHtmlNoteEditor({
 
   useEffect(() => {
     if (!editor) return
-    editor.setEditable(!disabled)
+    editor.setEditable(!disabled, false)
   }, [editor, disabled])
 
   const insertImageFromFile = useCallback(
@@ -752,7 +778,7 @@ function RichHtmlNoteEditor({
     <div
       className={cn(
         "digital-note-editor flex h-full min-h-[320px] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]",
-        disabled && "opacity-60",
+
         className,
       )}
     >
@@ -776,7 +802,7 @@ function RichHtmlNoteEditor({
           />
         </>
       ) : null}
-      <div className={cn("flex min-h-0 flex-1 flex-col [&_.tiptap]:h-full", disabled && "pointer-events-none")}>
+      <div className="flex min-h-0 flex-1 flex-col [&_.tiptap]:h-full">
         <EditorContent editor={editor} className="min-h-0 flex-1" />
       </div>
     </div>
@@ -784,7 +810,7 @@ function RichHtmlNoteEditor({
 }
 
 export function DigitalNoteEditor(props: DigitalNoteEditorProps) {
-  const { value, noteKey = null, preferRich = false, defaultShowPreview = false } = props
+  const { value, noteKey = null, preferRich = false } = props
   const richValue = preferRich && isMarkdownNoteContent(value) ? markdownToNoteHtml(value) : value
   const modeRef = useRef({ noteKey, markdown: !preferRich && isMarkdownNoteContent(value) })
 

@@ -2,26 +2,18 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { DesktopAuthShell } from "@/components/auth/DesktopAuthShell"
+import { PortalSignIn } from "@/components/auth/PortalSignIn"
 import { StudentSelectCoursePanel } from "@/components/auth/StudentSelectCoursePanel"
-import {
-  DesktopAuthPanel,
-  DesktopAuthPanelBody,
-  DesktopAuthPanelCard,
-} from "@/components/auth/desktop-auth-primitives"
-import { DesktopAuthStagger } from "@/components/auth/desktop-auth-motion"
 import { DesktopAuthLoading } from "@/components/auth/DesktopAuthLoading"
 import { getStudentData, isStudentAuthenticated } from "@/lib/auth"
 import { resolveStudentPostLoginPath, syncAppearanceSetupFromServer } from "@/lib/appearance/appearance-setup"
 import { bindStudentActiveEnrollment } from "@/lib/student-course-switch-client"
 import { studentApiFetch } from "@/lib/auth"
 import { studentEnrollmentCount, type StudentSelectCourseOption } from "@/lib/student-select-course"
-import { useAuth } from "@/lib/auth-context"
 import { tryRestoreStudentSessionFromRefresh } from "@/lib/student-session-restore-client"
 
 export default function StudentSelectCoursePage() {
   const router = useRouter()
-  const { university } = useAuth()
   const [enrollments, setEnrollments] = useState<StudentSelectCourseOption[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -29,9 +21,11 @@ export default function StudentSelectCoursePage() {
 
   useEffect(() => {
     let cancelled = false
+    router.prefetch("/student/dashboard-v2")
     void (async () => {
       if (!isStudentAuthenticated()) {
         const restored = await tryRestoreStudentSessionFromRefresh()
+        if (cancelled) return
         if (!restored || !isStudentAuthenticated()) {
           router.replace("/auth/student")
           return
@@ -86,54 +80,43 @@ export default function StudentSelectCoursePage() {
   }
 
   const onSelect = async (course: StudentSelectCourseOption) => {
+    if (saving) return
     setSaving(true)
     setError("")
-    const current = getStudentData()
-    const sameCourse =
-      course.studentRowId != null &&
-      current?.databaseId != null &&
-      String(course.studentRowId) === String(current.databaseId)
-    if (sameCourse) {
+    try {
+      const current = getStudentData()
+      const sameCourse =
+        course.studentRowId != null &&
+        current?.databaseId != null &&
+        String(course.studentRowId) === String(current.databaseId)
+      if (sameCourse) {
+        await continueAfterPick()
+        return
+      }
+      const ok = await bindStudentActiveEnrollment({
+        courseId: course.courseId,
+        section: course.section,
+        studentRowId: course.studentRowId,
+        sessionId: course.sessionId,
+        academicTermId: course.academicTermId,
+      })
+      if (!ok) {
+        setError("Could not open that course. Try again.")
+        setSaving(false)
+        return
+      }
       await continueAfterPick()
-      return
-    }
-    const ok = await bindStudentActiveEnrollment({
-      courseId: course.courseId,
-      section: course.section,
-      studentRowId: course.studentRowId,
-      sessionId: course.sessionId,
-      academicTermId: course.academicTermId,
-    })
-    if (!ok) {
-      setError("Could not open that course. Try again.")
+    } catch {
+      setError("Connection interrupted. Try opening the course again.")
       setSaving(false)
-      return
     }
-    await continueAfterPick()
   }
 
-  void university
-
   return (
-    <DesktopAuthShell wide sidebarTagline="Choose the course you want to work in.">
-      <DesktopAuthPanel>
-        <DesktopAuthPanelBody>
-          <DesktopAuthPanelCard>
-            {loading ? (
-              <DesktopAuthLoading label="Loading your courses" compact />
-            ) : (
-              <DesktopAuthStagger>
-                <StudentSelectCoursePanel
-                  enrollments={enrollments}
-                  loading={saving}
-                  error={error}
-                  onSelect={(course) => void onSelect(course)}
-                />
-              </DesktopAuthStagger>
-            )}
-          </DesktopAuthPanelCard>
-        </DesktopAuthPanelBody>
-      </DesktopAuthPanel>
-    </DesktopAuthShell>
+    <PortalSignIn portal="courses">
+      {loading ? <DesktopAuthLoading label="Loading your courses" compact /> : (
+        <StudentSelectCoursePanel enrollments={enrollments} loading={saving} error={error} onSelect={onSelect} />
+      )}
+    </PortalSignIn>
   )
 }

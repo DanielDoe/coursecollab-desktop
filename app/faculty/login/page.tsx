@@ -1,5 +1,6 @@
 "use client"
 
+import { PortalSignIn } from "@/components/auth/PortalSignIn"
 import { useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Loader2 } from "lucide-react"
@@ -10,7 +11,6 @@ import { useNativeApp } from "@/hooks/use-native-app"
 import { isNativeAppSearchParams } from "@/lib/mobile-native-app"
 import {
   hasRememberedFacultyUniversity,
-  hydrateFacultySessionUniversityFromRemembered,
   readRememberedFacultyUniversity,
   resolveFacultyPortalUniversity,
 } from "@/lib/remembered-auth"
@@ -49,7 +49,7 @@ export default function FacultyLoginPage() {
 
   useEffect(() => {
     if (signedOut || hasFacultyExplicitSignOut()) {
-      clearLeftoverClientSessions()
+      clearLeftoverClientSessions("instructor")
       if (!resolveFacultyLoginUniversity()) {
         router.replace("/auth/university?next=faculty")
       }
@@ -68,7 +68,7 @@ export default function FacultyLoginPage() {
           return
         }
       } else if (expired) {
-        clearLeftoverClientSessions()
+        clearLeftoverClientSessions("instructor")
       }
 
       if (!onCourseStep) {
@@ -83,7 +83,7 @@ export default function FacultyLoginPage() {
           return
         }
         if (!restored && !readFacultySession()) {
-          clearLeftoverClientSessions()
+          clearLeftoverClientSessions("instructor")
         }
       }
 
@@ -119,7 +119,7 @@ export default function FacultyLoginPage() {
       )
     }
     return (
-      <AuthShell backHref={backHref}>
+      <AuthShell showBack={false} backHref={backHref} contentMaxWidth="max-w-md">
         <AuthGlassCard>
           <div className="flex justify-center py-16">
             <Loader2 className="h-8 w-8 animate-spin text-[var(--cc-accent)]" aria-label="Loading" />
@@ -133,32 +133,21 @@ export default function FacultyLoginPage() {
     return (
       <div className="native-app-shell min-h-[100dvh] w-full bg-[var(--cc-background)] flex flex-col px-4 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto flex w-full max-w-md min-h-0 flex-1 flex-col">
-          <FacultyAuthForm
-          university={displayUniversity}
-          initialStep={initialStep}
-          nativeApp
-          expired={expired}
-          signedOut={signedOut}
-          backHref={backHref}
-          backLabel="Change university"
-        />
+          <FacultyAuthForm university={displayUniversity} initialStep={initialStep} nativeApp expired={expired} signedOut={signedOut} />
         </div>
       </div>
     )
   }
 
   return (
-    <AuthShell backHref={backHref} university={displayUniversity}>
-      <AuthGlassCard>
-        <FacultyAuthForm
-          university={displayUniversity}
-          initialStep={initialStep}
-          expired={expired}
-          signedOut={signedOut}
-          backHref={backHref}
-          backLabel="Change university"
-        />
-      </AuthGlassCard>
-    </AuthShell>
+    <PortalSignIn university={displayUniversity} changeHref="/auth/university?change=1&next=faculty">
+      <FacultyAuthForm
+        university={displayUniversity}
+        initialStep={initialStep}
+        expired={expired}
+        signedOut={signedOut}
+        backHref={backHref}
+      />
+    </PortalSignIn>
   )
 }

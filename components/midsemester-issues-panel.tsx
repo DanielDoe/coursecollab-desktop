@@ -159,7 +159,7 @@ export function MidSemesterIssuesPanel() {
                 issues.map((issue) => (
                   <Card
                     key={issue.id}
-                    className="p-2.5 sm:p-3 border-l-4 border-amber-400/70 dark:border-amber-500/70 hover:border-amber-500/90 dark:hover:border-amber-400/90 hover:shadow-lg transition-all bg-gradient-to-r from-amber-50/60 to-orange-50/40 dark:from-amber-900/20 dark:to-orange-900/20 cursor-pointer rounded-lg sm:rounded-xl border border-amber-200/50 dark:border-amber-700/50"
+                    className="p-2.5 sm:p-3 border border-border hover:border-amber-500/90 dark:hover:border-amber-400/90 hover:shadow-lg transition-all bg-gradient-to-r from-amber-50/60 to-orange-50/40 dark:from-amber-900/20 dark:to-orange-900/20 cursor-pointer rounded-lg sm:rounded-xl border border-amber-200/50 dark:border-amber-700/50"
                     onClick={() => setSelectedIssue(issue)}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -213,7 +213,7 @@ export function MidSemesterIssuesPanel() {
                 issues.map((issue) => (
                   <Card
                     key={issue.id}
-                    className="p-2.5 sm:p-3 border-l-4 border-emerald-400/70 dark:border-emerald-500/70 bg-gradient-to-r from-emerald-50/60 to-green-50/40 dark:from-emerald-900/20 dark:to-green-900/20 hover:shadow-lg transition-all cursor-pointer rounded-lg sm:rounded-xl border border-emerald-200/50 dark:border-emerald-700/50"
+                    className="p-2.5 sm:p-3 border border-border bg-gradient-to-r from-emerald-50/60 to-green-50/40 dark:from-emerald-900/20 dark:to-green-900/20 hover:shadow-lg transition-all cursor-pointer rounded-lg sm:rounded-xl border border-emerald-200/50 dark:border-emerald-700/50"
                     onClick={() => setSelectedIssue(issue)}
                   >
                     <div className="flex items-start justify-between gap-2">

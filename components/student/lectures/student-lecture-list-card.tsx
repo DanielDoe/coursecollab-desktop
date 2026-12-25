@@ -1,194 +1,77 @@
 "use client"
 
-import { Bookmark, Bell, CheckCircle2, ChevronRight } from "lucide-react"
+import { Bell, Bookmark, CheckCircle2, Lock, Play } from "lucide-react"
 import { formatLectureIndexLabel } from "@/lib/lecture-index-label"
+import { clampLectureProgress, resolveLectureCardKind, type LectureListItem } from "@/lib/lecture-list-utils"
+import { lectureStatusLabel } from "@/lib/lecture-list-theme"
 import { cn } from "@/lib/utils"
-import { SolidListThumbTile } from "@/components/student/dashboard-v2/SignatureListCard"
-import {
-  clampLectureProgress,
-  resolveLectureCardKind,
-  type LectureListItem,
-} from "@/lib/lecture-list-utils"
-import {
-  lectureSolidThumb,
-  lectureStatusAccent,
-  lectureStatusLabel,
-  lectureThumbIcon,
-} from "@/lib/lecture-list-theme"
 
 type Props = {
   lecture: LectureListItem & { id: number; week: number; title: string; created_at?: string }
-  index: number
   courseLabel?: string
   onPress: () => void
   disabled?: boolean
   trailing?: React.ReactNode
-  compact?: boolean
   viewMode?: "list" | "grid"
 }
 
-/** Mobile-style bold lecture row — Color Hunt solid thumbs + status accents. */
-export function StudentLectureListCard({
-  lecture,
-  index,
-  courseLabel,
-  onPress,
-  disabled,
-  trailing,
-  compact,
-  viewMode = "list",
-}: Props) {
+export function StudentLectureListCard({ lecture, courseLabel, onPress, disabled, trailing, viewMode }: Props) {
   const kind = resolveLectureCardKind(lecture)
-  const progress = clampLectureProgress(lecture.progress_percentage)
-  const thumb = lectureSolidThumb(index, kind)
-  const statusColor = lectureStatusAccent(kind, thumb)
-  const Icon = lectureThumbIcon(kind)
   const locked = kind === "locked" || disabled
-  const showProgress = kind === "in_progress" || kind === "completed"
-
-  if (viewMode === "grid") {
-    return (
-      <div
-        className={cn(
-          "flex h-full flex-col rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors",
-          !locked && "hover:bg-[var(--muted)]/30",
-        )}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <button
-            type="button"
-            disabled={locked}
-            onClick={onPress}
-            className={cn(locked ? "cursor-not-allowed opacity-70" : "cursor-pointer")}
-          >
-            <SolidListThumbTile thumb={thumb} icon={Icon} size="list" />
-          </button>
-          {trailing}
-        </div>
-        <button
-          type="button"
-          disabled={locked}
-          onClick={onPress}
-          className={cn(
-            "mt-3 flex min-w-0 flex-1 flex-col items-start text-left",
-            locked ? "cursor-not-allowed opacity-70" : "cursor-pointer",
-          )}
-        >
-          <p className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--cc-text)]">{lecture.title}</p>
-          <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
-            {courseLabel ?? formatLectureIndexLabel(lecture.week, { title: lecture.title })}
-          </p>
-          <div className="mt-auto flex w-full items-center gap-2 pt-3">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {kind === "completed" ? (
-                <CheckCircle2 className="size-3.5 shrink-0" style={{ color: statusColor }} aria-hidden />
-              ) : (
-                <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: statusColor }} aria-hidden />
-              )}
-              <span className="text-[11px] font-semibold" style={{ color: statusColor }}>
-                {lectureStatusLabel(kind)}
-              </span>
-              <span className="text-[11px] text-[var(--cc-text-muted)]">• {progress}% viewed</span>
-            </div>
-          </div>
-          {showProgress ? (
-            <div
-              className="mt-2 h-1 w-full overflow-hidden rounded-full"
-              style={{ backgroundColor: `${thumb.fill}29` }}
-            >
-              <div
-                className="h-full rounded-full"
-                style={{
-                  width: `${kind === "completed" ? Math.max(progress, 100) : Math.max(progress, 4)}%`,
-                  backgroundColor: statusColor,
-                }}
-              />
-            </div>
-          ) : null}
-        </button>
-      </div>
-    )
-  }
-
+  const grid = viewMode === "grid"
+  const progress = clampLectureProgress(lecture.progress_percentage)
+  const Icon = locked ? Lock : kind === "completed" ? CheckCircle2 : Play
   return (
-    <div
-      className={cn(
-        "flex h-[88px] items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors",
-        !locked && "hover:bg-[var(--muted)]/30",
-        compact && "h-[76px]",
-      )}
-    >
-      <button
-        type="button"
-        disabled={locked}
-        onClick={onPress}
-        className={cn(
-          "flex min-w-0 flex-1 items-center gap-3 text-left",
-          locked ? "cursor-not-allowed opacity-70" : "cursor-pointer",
-        )}
-      >
-        <SolidListThumbTile thumb={thumb} icon={Icon} size={compact ? "compact" : "list"} />
-
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--cc-text)]">{lecture.title}</p>
-          {courseLabel ? (
-            <p className="truncate text-xs text-[var(--cc-text-muted)]">{courseLabel}</p>
-          ) : (
-            <p className="truncate text-xs text-[var(--cc-text-muted)]">
-              {formatLectureIndexLabel(lecture.week, { title: lecture.title })}
-            </p>
-          )}
-
-          <div className="flex items-center gap-2 pt-1">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {kind === "completed" ? (
-                <CheckCircle2 className="size-3.5 shrink-0" style={{ color: statusColor }} aria-hidden />
-              ) : (
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: statusColor }}
-                  aria-hidden
-                />
-              )}
-              <span className="text-[11px] font-semibold" style={{ color: statusColor }}>
-                {lectureStatusLabel(kind)}
-              </span>
-              <span className="text-[11px] text-[var(--cc-text-muted)]">• {progress}% viewed</span>
-            </div>
-
-            {showProgress ? (
-              <div
-                className="h-1 w-[52px] shrink-0 overflow-hidden rounded-full"
-                style={{ backgroundColor: `${thumb.fill}29` }}
-              >
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{
-                    width: `${kind === "completed" ? Math.max(progress, 100) : Math.max(progress, 4)}%`,
-                    backgroundColor: statusColor,
-                  }}
-                />
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        {!trailing ? (
-          <ChevronRight className="size-4 shrink-0 text-[var(--cc-text-muted)]" aria-hidden />
-        ) : null}
+    <article className={cn(
+      "group relative min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-card-foreground shadow-sm transition-colors",
+      !locked && "hover:border-[var(--cc-accent-border)] focus-within:border-[var(--cc-accent)]",
+    )}>
+      <button type="button" disabled={locked} onClick={onPress}
+        className={cn("flex h-full w-full min-w-0 gap-3 rounded-2xl text-left focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-70",
+          grid ? "flex-col items-start p-5" : "items-center p-4 sm:gap-4 sm:px-5 sm:py-4")}>
+        <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl",
+          !grid && "max-sm:hidden",
+          kind === "completed" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" :
+          kind === "in_progress" ? "bg-[var(--cc-accent-soft)] text-[var(--cc-accent)] dark:text-violet-300" : "bg-[var(--muted)] text-slate-600 dark:text-slate-300")}>
+          <Icon className="size-5" aria-hidden />
+        </span>
+        <span className={cn("flex w-full min-w-0 flex-1 flex-col", !grid && "sm:pr-24")}>
+          <span className={cn("text-[11px] font-bold uppercase tracking-widest text-[var(--cc-accent)] dark:text-violet-300", !grid && "max-sm:pr-20 max-sm:leading-6")}>
+            {courseLabel ?? formatLectureIndexLabel(lecture.week, { title: lecture.title })}
+          </span>
+          <span className="mt-1 text-[15px] font-semibold leading-snug tracking-tight [overflow-wrap:anywhere] sm:text-base">{lecture.title}</span>
+          <span className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+            <span>{lectureStatusLabel(kind)}</span>
+            {!locked && (
+              <>
+                <span className={cn("h-1.5 min-w-12 flex-1 overflow-hidden rounded-full bg-[var(--muted)]", !grid && "sm:max-w-32")}>
+                  <span className="block h-full rounded-full bg-[var(--cc-accent)]" style={{ width: `${progress}%` }} />
+                </span>
+                <span className="tabular-nums">{progress}% viewed</span>
+              </>
+            )}
+          </span>
+        </span>
       </button>
-
-      {trailing}
-    </div>
+      <div className={cn("absolute right-2 top-1.5", grid ? "right-3 top-4" : "sm:right-4 sm:top-1/2 sm:-translate-y-1/2")}>
+        {trailing}
+      </div>
+    </article>
   )
 }
 
 export function StudentLectureListCardActions({
   isBookmarked,
+  bookmarkDisabled,
+  reminderDisabled,
+  title,
   hasReminder,
   onToggleBookmark,
   onSetReminder,
 }: {
+  title: string
+  bookmarkDisabled: boolean
+  reminderDisabled: boolean
   isBookmarked: boolean
   hasReminder: boolean
   onToggleBookmark: () => void
@@ -198,26 +81,30 @@ export function StudentLectureListCardActions({
     <div className="flex shrink-0 items-center gap-0.5 pl-1">
       <button
         type="button"
+        disabled={bookmarkDisabled}
+        aria-pressed={isBookmarked}
         onClick={onToggleBookmark}
         className={cn(
-          "rounded-lg p-1.5 text-[var(--cc-text-muted)] transition-colors hover:bg-[var(--muted)]",
-          isBookmarked && "text-[var(--cc-warning)]",
+          "flex size-10 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 transition-colors hover:bg-[var(--muted)]",
+          isBookmarked && "text-[var(--cc-accent)] dark:text-violet-300",
         )}
-        aria-label={isBookmarked ? "Remove bookmark" : "Bookmark"}
+        aria-label={`${isBookmarked ? "Remove bookmark from" : "Bookmark"} ${title}`}
+        title={isBookmarked ? "Remove bookmark" : "Bookmark"}
       >
-        <Bookmark className={cn("size-4", isBookmarked && "fill-current")} />
+        <Bookmark className={cn("size-[18px]", isBookmarked && "fill-current")} />
       </button>
       <button
         type="button"
         onClick={onSetReminder}
-        disabled={hasReminder}
+        disabled={hasReminder || reminderDisabled}
         className={cn(
-          "rounded-lg p-1.5 text-[var(--cc-text-muted)] transition-colors hover:bg-[var(--muted)] disabled:opacity-40",
-          hasReminder && "text-[var(--cc-accent)]",
+          "flex size-10 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 transition-colors hover:bg-[var(--muted)] disabled:opacity-40",
+          hasReminder && "text-[var(--cc-accent)] dark:text-violet-300",
         )}
-        aria-label="Set reminder"
+        aria-label={`${hasReminder ? "Reminder set for" : "Remind me tomorrow about"} ${title}`}
+        title={hasReminder ? "Reminder set" : "Remind me tomorrow"}
       >
-        <Bell className="size-4" />
+        <Bell className="size-[18px]" />
       </button>
     </div>
   )

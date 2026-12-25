@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { UniversityLogo, universityHasFullWordmark } from "@/components/auth/UniversityLogo"
+import { SignInHeading } from "./SignInHeading"
+import { UniversityLogo } from "@/components/auth/UniversityLogo"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -11,8 +12,9 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { setStudentSession } from "@/lib/auth"
 import { useAuth } from "@/lib/auth-context"
 import type { UniversityRecord } from "@/lib/universities-shared"
+import { ctaInkOnFill } from "@/lib/appearance/chrome-ink"
 import { cn } from "@/lib/utils"
-import { ChevronRight, Eye, EyeOff, Loader2 } from "lucide-react"
+import { ArrowRight, LockKeyhole, UserRound, Eye, EyeOff, Loader2 } from "lucide-react"
 import { AuthStatusAlert } from "@/components/auth/AuthStatusAlert"
 import {
   persistRememberedStudentAuth,
@@ -24,6 +26,7 @@ import { StudentSelectCoursePanel } from "@/components/auth/StudentSelectCourseP
 import { studentEnrollmentCount } from "@/lib/student-select-course"
 import { clearStudentExplicitSignOutFlag } from "@/lib/student-session-restore-client"
 import { MfaLoginStep, AuthProgressPanel, holdCompleteLoginSplash, parseMfaLoginResponse, type MfaLoginState } from "@/components/auth/MfaLoginStep"
+import { openWebAppPath, DESKTOP_WEB_SIGNUP_PATHS } from "@/lib/desktop-auth-policy"
 import { formatStudentLoginErrorMessage, isStudentAlreadyActivatedResponse } from "@/lib/student-login-errors"
 
 type EnrollmentOption = {
@@ -36,10 +39,12 @@ type EnrollmentOption = {
 
 type Props = {
   university: UniversityRecord
+  showSchool?: boolean
   expired?: boolean
+  checkingSession?: boolean
 }
 
-export function StudentAuthForm({ university, expired }: Props) {
+export function StudentAuthForm({ university, expired, showSchool = true, checkingSession = false }: Props) {
   const router = useRouter()
   const { setSelectedUniversity } = useAuth()
   const [identifier, setIdentifier] = useState("")
@@ -65,7 +70,7 @@ export function StudentAuthForm({ university, expired }: Props) {
   }, [])
 
   const inputClass =
-    "h-10 rounded-xl border-[var(--border)] bg-[var(--cc-surface)] text-[var(--cc-text)] placeholder:text-[var(--cc-text-muted)]"
+    "h-12 rounded-xl border-[var(--border)] bg-[#faf9fc] shadow-none focus-visible:border-[var(--cc-accent)] focus-visible:ring-[var(--cc-accent)]/15 text-[var(--cc-text)] placeholder:text-[var(--cc-text-muted)]"
 
   const finishLogin = async (data: {
     student: Record<string, unknown>
@@ -128,6 +133,7 @@ export function StudentAuthForm({ university, expired }: Props) {
   }
 
   const completeLoginWithSplash = async (data: Parameters<typeof finishLogin>[0]) => {
+    void router.prefetch("/student/dashboard-v2")
     setCompletingLogin(true)
     const startedAt = Date.now()
     try {
@@ -140,6 +146,7 @@ export function StudentAuthForm({ university, expired }: Props) {
   }
 
   const submitLogin = async (course?: { courseId: number; section?: string }) => {
+    if (loading) return
     setLoading(true)
     setError("")
     setInfo("")
@@ -193,6 +200,7 @@ export function StudentAuthForm({ university, expired }: Props) {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (checkingSession || loading) return
     if (!identifier.trim() || !password) {
       setError("Enter your student ID or email and password.")
       return
@@ -202,6 +210,7 @@ export function StudentAuthForm({ university, expired }: Props) {
 
   const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (checkingSession || loading) return
     setError("")
     setInfo("")
     if (!identifier.trim()) {
@@ -266,7 +275,7 @@ export function StudentAuthForm({ university, expired }: Props) {
   if (mfaState) {
     return (
       <div className="space-y-4">
-        {university.logo ? (
+        {showSchool && university.logo ? (
           <div className="flex justify-center">
             <UniversityLogo university={university} size="md" />
           </div>
@@ -309,26 +318,18 @@ export function StudentAuthForm({ university, expired }: Props) {
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-col items-center text-center gap-1.5">
-        {university.logo ? <UniversityLogo university={university} size="sm" /> : null}
-        <div>
-          {!universityHasFullWordmark(university) ? (
-            <p
-              className="text-[10px] font-bold uppercase tracking-widest"
-              style={{ color: university.primary_color }}
-            >
-              {university.short_name}
-            </p>
-          ) : null}
-          <h2 className="text-lg font-bold text-[var(--cc-text)]">
-            {mode === "login" ? "Student Login" : "Activate Account"}
-          </h2>
-          {!universityHasFullWordmark(university) ? (
-            <p className="text-xs text-[var(--cc-text-secondary)]">{university.name}</p>
-          ) : null}
-        </div>
-      </div>
+    <div className="space-y-5">
+      {showSchool ? (
+        <SignInHeading
+          university={university}
+          title={mode === "login" ? "Student sign in" : "Activate account"}
+          changeHref="/auth/university?change=1"
+        />
+      ) : (
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          {mode === "login" ? "Student sign in" : "Activate account"}
+        </h1>
+      )}
 
       {expired ? (
         <AuthStatusAlert tone="warning" title="Session expired">
@@ -347,25 +348,28 @@ export function StudentAuthForm({ university, expired }: Props) {
       ) : null}
 
       {mode === "login" && !info && !error ? (
-        <AuthStatusAlert tone="info" title="Enrolled by your instructor?">
-          Sign in with your Student ID or email and the temporary password from your welcome email.
-        </AuthStatusAlert>
+        <p className="-mt-2 py-1 text-sm leading-relaxed text-[var(--cc-text-secondary)]">
+          First sign-in? Use the password in your welcome email.
+        </p>
       ) : null}
 
       {mode === "login" ? (
-        <form onSubmit={handleLogin} className="space-y-3">
+        <form onSubmit={handleLogin} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="student-identifier" className="text-[var(--cc-text)]">
-              Student ID or Email
+              Student ID or email
             </Label>
-            <Input
-              id="student-identifier"
-              autoComplete="username"
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="e.g. P12345678 or mlawson13@pvamu.edu"
-              className={inputClass}
-            />
+            <div className="relative">
+              <UserRound aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
+              <Input
+                id="student-identifier"
+                autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="Student ID or email"
+                className={cn(inputClass, "pl-11")}
+              />
+            </div>
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -380,18 +384,20 @@ export function StudentAuthForm({ university, expired }: Props) {
               </Link>
             </div>
             <div className="relative">
+              <LockKeyhole aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
               <Input
+                placeholder="Enter your password"
                 id="student-password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className={cn(inputClass, "pr-11")}
+                className={cn(inputClass, "px-11")}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--cc-text-muted)] hover:text-[var(--cc-text-secondary)]"
+                className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-xl text-[var(--cc-text-muted)] hover:text-[var(--cc-text-secondary)]"
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -416,11 +422,16 @@ export function StudentAuthForm({ university, expired }: Props) {
 
           <Button
             type="submit"
-            disabled={loading}
-            className="w-full h-10 rounded-xl font-semibold text-white"
-            style={{ backgroundColor: university.primary_color }}
+            disabled={checkingSession || loading}
+            className="h-12 w-full rounded-xl text-base font-semibold shadow-sm transition-[filter,transform] hover:brightness-110 active:scale-[0.99]"
+            style={{ backgroundColor: university.primary_color, color: ctaInkOnFill(university.primary_color) }}
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Login"}
+            {checkingSession || loading ? (
+              <span role="status" className="flex items-center gap-2">
+                <Loader2 className="size-4 animate-spin" aria-hidden />
+                {checkingSession ? "Checking session…" : "Signing in…"}
+              </span>
+            ) : <>Sign in <ArrowRight size={16} aria-hidden /></>}
           </Button>
         </form>
       ) : (
@@ -468,25 +479,26 @@ export function StudentAuthForm({ university, expired }: Props) {
           </div>
           <Button
             type="submit"
-            disabled={loading}
-            className="w-full h-10 rounded-xl font-semibold text-white"
-            style={{ backgroundColor: university.primary_color }}
+            disabled={checkingSession || loading}
+            className="h-12 w-full rounded-xl text-base font-semibold shadow-sm transition-[filter,transform] hover:brightness-110 active:scale-[0.99]"
+            style={{ backgroundColor: university.primary_color, color: ctaInkOnFill(university.primary_color) }}
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Activate & Sign In"}
           </Button>
         </form>
       )}
 
-      <div className="space-y-2 border-t border-[var(--border)] pt-3">
+      <div className="space-y-3 border-t border-[var(--border)] pt-4">
         {mode === "login" ? (
-          <p className="text-center text-[11px] leading-snug text-[var(--cc-text-secondary)]">
-            Lost your welcome email or need to pick a password yourself?{" "}
+          <p className="text-center text-sm leading-snug text-[var(--cc-text-secondary)]">
+            No welcome email?{" "}
             <button
               type="button"
+              disabled={checkingSession || loading}
               onClick={() => switchAuthMode("activate")}
               className="font-semibold text-[var(--cc-accent)] underline underline-offset-2"
             >
-              Set password manually
+              Set up your password
             </button>
           </p>
         ) : (
@@ -499,39 +511,11 @@ export function StudentAuthForm({ university, expired }: Props) {
           </button>
         )}
 
-        <Link
-          href="/auth/student/signup"
-          className="flex w-full items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--cc-surface)] px-4 py-2 text-sm font-semibold text-[var(--cc-text)] transition-colors hover:bg-[var(--cc-accent-soft)]"
-        >
-          New student? Request course access
-        </Link>
-
-        <nav
-          aria-label="Other sign-in options"
-          className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--cc-surface)]"
-        >
-          <Link
-            href="/auth/university?change=1"
-            className="flex items-center justify-between gap-3 px-3.5 py-2 text-sm font-medium text-[var(--cc-text)] transition-colors hover:bg-[var(--cc-accent-soft)]"
-          >
-            <span>Not your school? Change university</span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--cc-accent)]" aria-hidden />
-          </Link>
-          <Link
-            href="/student/login/guest"
-            className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-3.5 py-2 text-sm font-medium text-[var(--cc-text)] transition-colors hover:bg-[var(--cc-accent-soft)]"
-          >
-            <span>
-              Career Member
-              <span className="block text-[11px] font-normal text-[var(--cc-text-secondary)]">
-                Career tools & recommendation letters
-              </span>
-            </span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--cc-accent)]" aria-hidden />
-          </Link>
+        <nav aria-label="Other sign-in options" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm font-medium text-[var(--cc-accent)]">
+          <button type="button" className="py-2 hover:underline" onClick={() => openWebAppPath(DESKTOP_WEB_SIGNUP_PATHS.student)}>Request access on web</button>
+          <Link className="py-2 hover:underline" href="/student/login/guest" title="Career tools and recommendation letters">Career Member</Link>
         </nav>
-
-        <p className="text-center text-[11px] text-[var(--cc-text-secondary)]">
+        <p className="text-center text-xs text-[var(--cc-text-secondary)]">
           Need help? Contact your instructor.
         </p>
       </div>

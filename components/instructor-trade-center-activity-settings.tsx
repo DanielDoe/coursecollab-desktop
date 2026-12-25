@@ -1,13 +1,15 @@
-"use client";
+"use client"
 
-import { useEffect, useState } from "react";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
-import { Save, Brain, Code, BookOpen, RefreshCw } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers";
-import { cn } from "@/lib/utils";
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { tradeRules } from "@/lib/data/faculty-trades"
+import { useState } from "react"
+import { Switch } from "@/components/ui/switch"
+import { Label } from "@/components/ui/label"
+import { Button } from "@/components/ui/button"
+import { Save, Brain, Code, BookOpen, RefreshCw } from "lucide-react"
+import { useToast } from "@/hooks/use-toast"
+import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
+import { cn } from "@/lib/utils"
 import {
   TC_DESC,
   TC_DIVIDER,
@@ -22,68 +24,45 @@ import {
   tcIconBadge,
   tcOutlineClass,
   tcSwitchClass,
-} from "@/lib/trade-center/trade-center-instructor-ui";
+} from "@/lib/trade-center/trade-center-instructor-ui"
 
 type ActivityToggles = {
-  session: string;
-  practice_enabled: boolean;
-  playground_enabled: boolean;
-  reading_enabled: boolean;
-};
+  session: string
+  practice_enabled: boolean
+  playground_enabled: boolean
+  reading_enabled: boolean
+}
 
 export function InstructorTradeCenterActivitySettings() {
-  const { toast } = useToast();
-  const fp = tcChrome().p;
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [settings, setSettings] = useState<ActivityToggles>({
-    session: "ALL",
-    practice_enabled: true,
-    playground_enabled: true,
-    reading_enabled: true,
-  });
-
-  useEffect(() => {
-    void fetchSettings();
-  }, []);
-
+  const { toast } = useToast()
+  const fp = tcChrome().p
+  const options = tradeRules()
+  const client = useQueryClient(),
+    rules = useQuery(options)
+  const [saving, setSaving] = useState(false)
+  const [draft, setSettings] = useState<ActivityToggles | null>(null)
   const fetchSettings = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch("/api/trade-center/config?session=ALL", {
-        headers: buildInstructorApiHeaders(),
-      });
-      const data = await response.json();
-      if (response.ok && data.config) {
-        const c = data.config;
-        setSettings({
-          session: c.session || "ALL",
-          practice_enabled: c.practice_enabled !== false,
-          playground_enabled: c.playground_enabled !== false,
-          reading_enabled: c.reading_enabled !== false,
-        });
-      }
-    } catch (error) {
-      console.error("Error fetching activity settings:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+    const result = await rules.refetch()
+    if (result.isSuccess) setSettings(null)
+  }
+  const settings = draft ?? rules.data?.config
   const handleSave = async () => {
-    setSaving(true);
+    if (!settings || saving) return
+    setSaving(true)
     try {
+      const headers = buildInstructorApiHeaders()
       const getRes = await fetch("/api/trade-center/config?session=ALL", {
-        headers: buildInstructorApiHeaders(),
-      });
-      const getData = await getRes.json();
-      const base = getRes.ok && getData.config ? getData.config : { session: "ALL" };
+        headers,
+      })
+      const getData = await getRes.json()
+      if (!getRes.ok || !getData.config) throw Error("Unable to read current rules")
+      const base = getData.config
 
       const response = await fetch("/api/trade-center/config", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...buildInstructorApiHeaders(),
+          ...headers,
         },
         body: JSON.stringify({
           ...base,
@@ -92,38 +71,43 @@ export function InstructorTradeCenterActivitySettings() {
           playground_enabled: settings.playground_enabled,
           reading_enabled: settings.reading_enabled,
         }),
-      });
-      const data = await response.json();
+      })
+      const data = await response.json()
       if (response.ok) {
+        await client.invalidateQueries({ queryKey: ["faculty-trades"], refetchType: "none" })
+        client.setQueryData(options.queryKey, { config: data.config })
+        setSettings(null)
+
         toast({
           title: "Success",
           description: "Activity settings saved. New points from disabled sources will stop accruing.",
-        });
+        })
       } else {
         toast({
           title: "Error",
           description: data.error || "Failed to save settings",
           variant: "destructive",
-        });
+        })
       }
     } catch {
       toast({
         title: "Error",
         description: "Failed to save settings",
         variant: "destructive",
-      });
+      })
     } finally {
-      setSaving(false);
+      setSaving(false)
     }
-  };
+  }
 
-  if (loading) {
+  if (rules.isError) return <Button onClick={fetchSettings}>Retry settings</Button>
+  if (!settings) {
     return (
       <div className={cn(TC_PANEL, "flex flex-col items-center justify-center p-12")}>
         <div className={cn("h-8 w-8", TC_SPINNER)} />
         <p className={cn("mt-4 text-sm", PORTAL_TEXT_MUTED)}>Loading settings…</p>
       </div>
-    );
+    )
   }
 
   const rows = [
@@ -145,12 +129,12 @@ export function InstructorTradeCenterActivitySettings() {
       title: "Lecture Reading",
       desc: "Points from lecture slide opens",
     },
-  ];
+  ]
 
   return (
     <div className={cn(TC_PANEL, TC_PANEL_INNER, "space-y-5")}>
       <div>
-        <h2 className={TC_TITLE}>Activity Settings</h2>
+        <h2 className={TC_TITLE}>Activity settings · all sections</h2>
         <p className={cn(TC_DESC, "mt-1")}>
           Enable or disable activity sources for Trade Center points. Existing weekly balances are preserved;
           disabled sources stop contributing on the next sync.
@@ -177,6 +161,8 @@ export function InstructorTradeCenterActivitySettings() {
               </div>
             </div>
             <Switch
+              aria-label={title}
+              disabled={saving}
               checked={settings[key]}
               onCheckedChange={(checked) => setSettings({ ...settings, [key]: checked })}
               className={tcSwitchClass()}
@@ -186,14 +172,23 @@ export function InstructorTradeCenterActivitySettings() {
       </div>
 
       <div className={cn("flex flex-wrap gap-2 border-t pt-4", TC_DIVIDER)}>
-        <Button onClick={() => void handleSave()} disabled={saving} className={cn("gap-2 rounded-lg", tcCtaClass())}>
+        <Button
+          onClick={() => void handleSave()}
+          disabled={saving || rules.isFetching}
+          className={cn("gap-2 rounded-lg", tcCtaClass())}
+        >
           {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
           Save Settings
         </Button>
-        <Button variant="outline" onClick={() => void fetchSettings()} className={cn("gap-2 rounded-lg", tcOutlineClass())}>
+        <Button
+          variant="outline"
+          disabled={saving || rules.isFetching}
+          onClick={() => void fetchSettings()}
+          className={cn("gap-2 rounded-lg", tcOutlineClass())}
+        >
           <RefreshCw className="h-4 w-4" /> Reset
         </Button>
       </div>
     </div>
-  );
+  )
 }

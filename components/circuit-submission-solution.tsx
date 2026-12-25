@@ -127,7 +127,9 @@ export function CircuitSubmissionSolution({
   const dl = disabled || locked
   const maxFiles = config.max_files ?? CIRCUIT_SUBMISSION_MAX_FILES
   const files = listCircuitSubmissionFiles(uploads)
-  const ws = workspace ?? createEmptyWorkspace()
+  const emptyWorkspaceRef = useRef<CircuitWorkspace | null>(null)
+  if (!workspace && !emptyWorkspaceRef.current) emptyWorkspaceRef.current = createEmptyWorkspace()
+  const ws = workspace ?? emptyWorkspaceRef.current!
   const workspaceRef = useRef(ws)
   const flushWorkspaceRef = useRef<(() => void) | null>(null)
   const exportInFlightRef = useRef<Promise<boolean> | null>(null)
@@ -450,7 +452,7 @@ export function CircuitSubmissionSolution({
       ) : null}
 
       {showModeTabs ? (
-      <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 overflow-x-auto">
+      <div className="grid grid-cols-3 items-stretch gap-1.5 sm:gap-2 w-full min-w-0">
         {MODE_OPTIONS.map(({ id, label, icon: Icon }) => (
           <Button
             key={id}
@@ -458,7 +460,7 @@ export function CircuitSubmissionSolution({
             variant={submissionMode === id ? "default" : "outline"}
             size="sm"
             className={cn(
-              "h-9 text-xs flex-1 sm:flex-none px-2.5 sm:px-3",
+              "h-auto min-h-11 min-w-0 flex-col gap-1 px-1 py-2 text-xs sm:flex-row",
               submissionMode === id
                 ? "shadow-sm"
                 : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700",
@@ -467,7 +469,7 @@ export function CircuitSubmissionSolution({
             onClick={() => switchMode(id)}
           >
             <Icon className="h-4 w-4 shrink-0" />
-            <span className="ml-1.5 whitespace-nowrap">{label}</span>
+            <span className="whitespace-normal break-words">{label}</span>
           </Button>
         ))}
       </div>

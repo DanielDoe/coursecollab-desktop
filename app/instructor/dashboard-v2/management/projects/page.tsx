@@ -2,7 +2,7 @@
 
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
-import InstructorProjectsPage from "@/app/instructor/projects/page"
+import InstructorProjectsPage from "@/app/instructor/projects/route-content"
 import { cn } from "@/lib/utils"
 import {
   DASHBOARD_V2_PANEL_SCROLL_ATTR,

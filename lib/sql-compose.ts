@@ -36,6 +36,25 @@ export function renumberSqlPlaceholders(sqlText: string, offset: number): string
 }
 
 /**
+ * Substitute `$1..$n` once, left to right, on the original statement.
+ * Values already inserted are not scanned again. A bound string that itself
+ * contains `$1` (a log preview, an answer, a stack trace) must stay quoted
+ * text. Rescanning it splices the next parameter into the literal and Postgres
+ * then reports a syntax error on the bare token.
+ */
+export function inlineSqlPlaceholders(
+  queryText: string,
+  params: readonly unknown[],
+  format: (param: unknown) => string,
+): string {
+  return queryText.replace(/\$(\d+)\b/g, (match, digits: string) => {
+    const idx = Number(digits)
+    if (!Number.isInteger(idx) || idx < 1 || idx > params.length) return match
+    return format(params[idx - 1])
+  })
+}
+
+/**
  * Turn a tagged-template call into SQL text plus parameters.
  * Nested `sql` snippets and `sql.unsafe` fragments are spliced in, not bound as values.
  */

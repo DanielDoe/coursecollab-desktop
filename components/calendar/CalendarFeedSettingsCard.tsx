@@ -81,6 +81,7 @@ export function CalendarFeedSettingsCard({
   quietClass?: string
 }) {
   const { toast } = useToast()
+  const [retry, setRetry] = useState(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -89,9 +90,10 @@ export function CalendarFeedSettingsCard({
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    void fetchFeed(portal)
+    // Skip the discarded mount during React development checks.
+    void Promise.resolve().then(() => cancelled ? null : fetchFeed(portal))
       .then((next) => {
-        if (!cancelled) setFeed(next)
+        if (!cancelled && next) setFeed(next)
       })
       .catch((err) => {
         if (!cancelled) {
@@ -108,7 +110,7 @@ export function CalendarFeedSettingsCard({
     return () => {
       cancelled = true
     }
-  }, [portal])
+  }, [portal, toast, retry])
 
   const notifyBefore = (feed?.beforeMinutes ?? 15) > 0
   const atStart = feed?.atStart !== false
@@ -190,14 +192,14 @@ export function CalendarFeedSettingsCard({
             />
           </InstructorPolicyDividedList>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" className={cn("h-9 gap-2 rounded-lg", ctaClass)} onClick={subscribe}>
+            <Button type="button" className={cn("min-h-11 gap-2 rounded-xl", ctaClass)} onClick={subscribe}>
               <CalendarPlus className="h-4 w-4" />
               Subscribe in Calendar
             </Button>
             <Button
               type="button"
               variant="outline"
-              className={cn("h-9 gap-2 rounded-lg", quietClass)}
+              className={cn("min-h-11 gap-2 rounded-xl", quietClass)}
               onClick={() => void copyLink()}
             >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
@@ -208,7 +210,7 @@ export function CalendarFeedSettingsCard({
             Subscribe once. Times update when a class schedule changes.
           </p>
         </>
-      ) : null}
+      ) : <Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Retry calendar connection</Button>}
     </InstructorPolicySurfaceCard>
   )
 }

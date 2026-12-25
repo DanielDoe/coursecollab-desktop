@@ -3,22 +3,27 @@
 import dynamic from "next/dynamic"
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ModernLectureViewer } from "@/components/modern-lecture-viewer"
+
 import type { LecturePdfViewerHandle } from "@/components/lecture-pdf-viewer"
 import { LectureSlideAiAssistant } from "@/components/lecture-slide-ai-assistant"
 import {
   LectureSamplePracticePanel,
   LectureSamplePracticeTrigger,
 } from "@/components/lecture-sample-practice-panel"
-import { LectureWorkspacePanel } from "@/components/lecture-workspace-panel"
+
 import { condenseLectureViewerTitle } from "@/lib/lecture-workspace"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { getStudentData, studentApiFetch } from "@/lib/auth"
-import { Layers, ArrowLeft, Loader2 } from "lucide-react"
+import { ModulePageSkeleton } from "@/components/student/dashboard-v2/ModulePageSkeleton"
+import { Layers, ArrowLeft } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useNativeApp } from "@/hooks/use-native-app"
 import { CC_TABS } from "@/lib/appearance/ui-primitives"
+
+const ModernLectureViewer = dynamic(() => import("@/components/modern-lecture-viewer").then(m => m.ModernLectureViewer))
+const LectureWorkspacePanel = dynamic(() => import("@/components/lecture-workspace-panel").then(m => m.LectureWorkspacePanel),
+  { loading: () => <p role="status" className="fixed inset-x-0 bottom-8 z-50 mx-auto w-fit rounded-xl border bg-[var(--card)] p-3">Opening workspace…</p> })
 
 const LecturePdfViewer = dynamic(
   () => import("@/components/lecture-pdf-viewer").then((m) => m.LecturePdfViewer),
@@ -26,7 +31,7 @@ const LecturePdfViewer = dynamic(
     ssr: false,
     loading: () => (
       <div className="flex flex-1 items-center justify-center py-16 text-slate-500">
-        <Loader2 className="h-6 w-6 animate-spin" />
+        <ModulePageSkeleton label="Loading slides" />
       </div>
     ),
   },
@@ -150,6 +155,14 @@ export function StudentLectureShell({
   const slides = (lecture.slides ?? []) as unknown[]
   const hasPdf = Boolean(pdfUrl)
   const hasLegacy = slides.length > 0
+  const legacyLecture = {
+    id: lecture.id,
+    title: lecture.title ?? "Lecture",
+    week: lecture.week ?? 1,
+    description: lecture.description ?? "",
+    learning_objectives: Array.isArray(lecture.learning_objectives) ? lecture.learning_objectives.map(String) : [],
+    slides: (lecture.slides ?? []) as React.ComponentProps<typeof ModernLectureViewer>["lecture"]["slides"],
+  }
   const week = typeof lecture.week === "number" ? lecture.week : undefined
 
   const studentIdString = isInstructor ? null : getLectureStudentIdString()
@@ -189,12 +202,14 @@ export function StudentLectureShell({
   const aiAssistant =
     !isInstructor && studentIdString ? (
       <LectureSlideAiAssistant
+        key={studentIdString + "-" + lecture.id}
         lectureId={lecture.id}
         lectureTitle={lecture.title}
         studentRosterId={studentIdString}
         captureTargetRef={viewerCaptureRef}
         slideNumber={slideNumber}
         onSlideNumberChange={setSlideNumber}
+        getPageCount={() => pdfViewerRef.current?.getPageCount() || slides.length}
         resolveActiveSlideNumber={resolveActiveSlideNumber}
         onRequestViewerPage={(page) => pdfViewerRef.current?.scrollToPage(page)}
       />
@@ -202,11 +217,16 @@ export function StudentLectureShell({
 
   useEffect(() => {
     if (isInstructor || !studentIdString) return
-    studentApiFetch(`/api/lectures/${lecture.id}/view`, {
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      studentApiFetch(`/api/lectures/${lecture.id}/view`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ student_id: studentIdString }),
-    }).catch(() => {})
+      }).catch(() => {})
+    })
+    return () => { active = false }
   }, [lecture.id, studentIdString, isInstructor])
 
   const refreshPracticeMeta = useCallback(() => {
@@ -304,8 +324,13 @@ export function StudentLectureShell({
   }, [lecture.id, studentIdString, isInstructor])
 
   useEffect(() => {
-    refreshPracticeMeta()
-    refreshWorkspaceMeta()
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      refreshPracticeMeta()
+      refreshWorkspaceMeta()
+    })
+    return () => { active = false }
   }, [refreshPracticeMeta, refreshWorkspaceMeta])
 
   const practiceHeaderActions = isInstructor ? (
@@ -348,7 +373,7 @@ export function StudentLectureShell({
 
   const workspacePanel =
     isInstructor && workspaceMeta.enabled ? (
-      <LectureWorkspacePanel
+      workspaceOpen && <LectureWorkspacePanel
         lectureId={lecture.id}
         open={workspaceOpen}
         onOpenChange={setWorkspaceOpen}
@@ -359,7 +384,7 @@ export function StudentLectureShell({
         lectureTitle={lecture.title}
       />
     ) : !isInstructor && studentIdString && workspaceMeta.enabled ? (
-      <LectureWorkspacePanel
+      workspaceOpen && <LectureWorkspacePanel
         lectureId={lecture.id}
         studentRosterId={studentIdString}
         studentDatabaseId={studentDatabaseId}
@@ -428,7 +453,7 @@ export function StudentLectureShell({
         />
         <div ref={viewerCaptureRef} className="min-h-0 flex-1 overflow-auto">
           <ModernLectureViewer
-            lecture={lecture as Parameters<typeof ModernLectureViewer>[0]["lecture"]}
+            lecture={legacyLecture}
             studentId={studentId}
             lecturesBasePath={lecturesBasePath}
             isInstructor={isInstructor}
@@ -512,7 +537,7 @@ export function StudentLectureShell({
                 Optional HTML slides — the PDF deck above is your primary reading assignment.
               </p>
               <ModernLectureViewer
-                lecture={lecture as Parameters<typeof ModernLectureViewer>[0]["lecture"]}
+                lecture={legacyLecture}
                 studentId={studentId}
                 lecturesBasePath={lecturesBasePath}
                 isInstructor={isInstructor}

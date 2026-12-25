@@ -36,7 +36,9 @@ import type { StudentLiveClassroomSession } from "@/lib/codebench-live-classroom
 
 type EditorLike = {
   getModel?: () => {
-    onDidChangeContent: (cb: (e: { changes?: Array<{ rangeOffset?: number; rangeLength?: number; text?: string }> }) => void) => {
+    onDidChangeContent: (
+      cb: (e: { changes?: Array<{ rangeOffset?: number; rangeLength?: number; text?: string }> }) => void,
+    ) => {
       dispose: () => void
     }
     getValue: () => string
@@ -298,6 +300,8 @@ export function useCodebenchLiveSnapshot({
   const lastReplayMarkRef = useRef<string | null>(null)
   const lastPostedCodeRef = useRef<string | null>(null)
   const protectedCodeRef = useRef<string | null>(null)
+  const epoch = useRef(0)
+  const [restoreAttempt, retryRestore] = useState(0)
   const pendingRef = useRef(false)
   const needsRetryRef = useRef(false)
   const fastTimerRef = useRef<number | null>(null)
@@ -351,31 +355,34 @@ export function useCodebenchLiveSnapshot({
   }, [])
   const noteServerRejected = useCallback(
     (httpStatus: number, message: string | null, follow: StudentLiveClassroomSession | null = null) => {
-    if (httpStatus === 410) {
-      goneCountRef.current += 1
-      if (follow) followRef.current = follow
-      // movedTo means the instructor already opened the next assignment. Waiting
-      // for a second 410 left students streaming the closed file.
-      const followNow = followRef.current != null || goneCountRef.current >= LIVE_SESSION_GONE_CONFIRM
-      if (followNow) {
-        stopHeartbeatRef.current = true
-        setConnection({ state: "ended", follow: followRef.current })
+      if (httpStatus === 410) {
+        goneCountRef.current += 1
+        if (follow) followRef.current = follow
+        if (goneCountRef.current >= LIVE_SESSION_GONE_CONFIRM) {
+          stopHeartbeatRef.current = true
+          setConnection({ state: "ended", follow: followRef.current })
+        }
+        return
       }
-      return
-    }
-    if (httpStatus === 403 || httpStatus === 404) {
-      setConnection({
-        state: "rejected",
-        httpStatus,
-        message: message ?? "The live classroom did not accept this editor.",
-      })
-    }
-    // 5xx and network errors keep the current state; the heartbeat retries.
+      if (httpStatus === 403 || httpStatus === 404) {
+        setConnection({
+          state: "rejected",
+          httpStatus,
+          message: message ?? "The live classroom did not accept this editor.",
+        })
+      }
+      if (httpStatus >= 500 || httpStatus === 0 || httpStatus === 429 || httpStatus === 401)
+        setConnection({ state: "connecting" })
     },
     [],
   )
 
   useEffect(() => {
+    epoch.current++
+    pendingRef.current = false
+    needsRetryRef.current = false
+    lastPostedCodeRef.current = null
+    protectedCodeRef.current = null
     goneCountRef.current = 0
     followRef.current = null
     stopHeartbeatRef.current = false
@@ -409,9 +416,7 @@ export function useCodebenchLiveSnapshot({
       needsRetryRef.current = true
       return
     }
-    const latestCode = stripCodebenchProbeComments(
-      readEditorCode(editorRefStable.current, codeRef.current),
-    )
+    const latestCode = stripCodebenchProbeComments(readEditorCode(editorRefStable.current, codeRef.current))
     const languageId = normalizeCodebenchLanguageId(language)
     const protectedCode = protectedCodeRef.current
     if (
@@ -430,11 +435,11 @@ export function useCodebenchLiveSnapshot({
     if (!force && !latestCode.trim()) return
 
     const now = Date.now()
-    const replayToSend = trimTypingReplay(replayRef.current, MAX_LIVE_REPLAY_EVENTS)
+    const replayToSend = includeReplay ? trimTypingReplay(replayRef.current, MAX_LIVE_REPLAY_EVENTS) : null
     const replayMark = replayMarkOf(replayRef.current)
     const sendReplay =
       !holdingPreviousAssignment &&
-      includeReplay &&
+      replayToSend != null &&
       replayToSend.events.length > 0 &&
       replayMark !== lastReplayMarkRef.current &&
       now - lastReplayPostRef.current >= LIVE_STUDENT_SNAPSHOT_REPLAY_MS &&
@@ -442,6 +447,7 @@ export function useCodebenchLiveSnapshot({
     // An unchanged buffer is a heartbeat: the server already has this code.
     const presenceOnly = holdingPreviousAssignment || (unchanged && !sendReplay && !saveAfterStop)
 
+    const version = epoch.current
     pendingRef.current = true
     // keepalive requests share a small per-page quota (64 KB in Chromium); reserve them
     // for the save that may outlive the page.
@@ -465,6 +471,11 @@ export function useCodebenchLiveSnapshot({
         }),
         keepalive: saveAfterStop,
       })
+      if (version !== epoch.current) {
+        if (activeAssignmentRef.current !== assignmentId || !sharingRef.current)
+          void sendLiveEditorLeave(studentId, assignmentId)
+        return
+      }
       if (response.ok) {
         const body = await readLiveDenial(response)
         if (body.heldBy && body.heldBy.clientId !== readCodebenchLiveClientId()) {
@@ -486,15 +497,17 @@ export function useCodebenchLiveSnapshot({
         if (!saveAfterStop) noteServerAccepted()
       } else {
         const denial = await readLiveDenial(response)
-        if (!saveAfterStop) noteServerRejected(response.status, denial.error, denial.follow)
+        if (version === epoch.current && !saveAfterStop)
+          noteServerRejected(response.status, denial.error, denial.follow)
         const message = denial.error
         if (process.env.NODE_ENV === "development") {
           console.warn("[codebench live-snapshot]", response.status, message ?? "")
         }
       }
     } catch {
-      /* best effort */
+      if (version === epoch.current && !saveAfterStop) noteServerRejected(0, null)
     } finally {
+      if (version !== epoch.current) return
       pendingRef.current = false
       if (saveAfterStop) return
       if (!sharingRef.current && studentId && assignmentId) {
@@ -514,6 +527,12 @@ export function useCodebenchLiveSnapshot({
   const scheduleFastPost = useCallback(() => {
     if (!enabled || !studentId || !assignmentId) return
     if (fastTimerRef.current != null) return
+    // Send the leading edit immediately. The in-flight lock already coalesces
+    // subsequent keystrokes into the latest buffer, even on a busy connection.
+    if (pendingRef.current || Date.now() - lastPostRef.current >= LIVE_STUDENT_SNAPSHOT_FAST_MS) {
+      void postSnapshotRef.current(false, false)
+      return
+    }
     fastTimerRef.current = window.setTimeout(() => {
       fastTimerRef.current = null
       void postSnapshotRef.current(false, false)
@@ -533,32 +552,42 @@ export function useCodebenchLiveSnapshot({
       }
     }
 
-    const dispose = model.onDidChangeContent((e: { changes?: Array<{ rangeOffset?: number; rangeLength?: number; text?: string }> }) => {
-      if (Date.now() < ignoreUntilRef.current) return
-      const now = Date.now()
-      if (replayRef.current.events.length === 0) {
-        replayRef.current.startTime = now
-      }
-      const startTime = replayRef.current.startTime
-      const changes = [...(e.changes || [])].reverse()
-      for (const c of changes) {
-        const offset = c.rangeOffset ?? 0
-        const rangeLength = c.rangeLength ?? 0
-        const text = c.text ?? ""
-        if (rangeLength > 0 && text.length === 0) {
-          replayRef.current.events.push({ t: now - startTime, op: "d", offset, text: "", len: rangeLength })
-        } else if (text.length > 0) {
-          if (rangeLength > 0) {
-            replayRef.current.events.push({ t: now - startTime, op: "d", offset, text: "", len: rangeLength })
-          }
-          replayRef.current.events.push({ t: now - startTime, op: "i", offset, text })
+    const postForModel = postSnapshotRef.current
+    const dispose = model.onDidChangeContent(
+      (e: { changes?: Array<{ rangeOffset?: number; rangeLength?: number; text?: string }> }) => {
+        if (Date.now() < ignoreUntilRef.current && model.getValue() === replayRef.current.initialDocument)
+          return
+        const now = Date.now()
+        if (replayRef.current.events.length === 0) {
+          replayRef.current.startTime = now
         }
-      }
-      if (replayRef.current.events.length > MAX_LIVE_REPLAY_EVENTS) {
-        replayRef.current = trimTypingReplay(replayRef.current, MAX_LIVE_REPLAY_EVENTS)
-      }
-      scheduleFastPost()
-    })
+        const startTime = replayRef.current.startTime
+        const changes = [...(e.changes || [])].sort((a, b) => (b.rangeOffset ?? 0) - (a.rangeOffset ?? 0))
+        for (const c of changes) {
+          const offset = c.rangeOffset ?? 0
+          const rangeLength = c.rangeLength ?? 0
+          const text = c.text ?? ""
+          if (rangeLength > 0 && text.length === 0) {
+            replayRef.current.events.push({ t: now - startTime, op: "d", offset, text: "", len: rangeLength })
+          } else if (text.length > 0) {
+            if (rangeLength > 0) {
+              replayRef.current.events.push({
+                t: now - startTime,
+                op: "d",
+                offset,
+                text: "",
+                len: rangeLength,
+              })
+            }
+            replayRef.current.events.push({ t: now - startTime, op: "i", offset, text })
+          }
+        }
+        if (replayRef.current.events.length > MAX_LIVE_REPLAY_EVENTS) {
+          replayRef.current = trimTypingReplay(replayRef.current, MAX_LIVE_REPLAY_EVENTS)
+        }
+        scheduleFastPost()
+      },
+    )
 
     return () => {
       dispose.dispose()
@@ -566,11 +595,13 @@ export function useCodebenchLiveSnapshot({
         window.clearTimeout(fastTimerRef.current)
         fastTimerRef.current = null
       }
-      const latestCode = stripCodebenchProbeComments(
-        readEditorCode(editorRefStable.current, codeRef.current),
-      )
-      if (latestCode.trim() && latestCode !== lastPostedCodeRef.current) {
-        void postSnapshotRef.current(true, false, true)
+      const latestCode = stripCodebenchProbeComments(readEditorCode(editorRefStable.current, codeRef.current))
+      if (
+        editorRefStable.current === editorRef &&
+        latestCode.trim() &&
+        latestCode !== lastPostedCodeRef.current
+      ) {
+        void postForModel(true, false, true)
       }
     }
   }, [editorRef, enabled, assignmentId, scheduleFastPost])
@@ -608,15 +639,28 @@ export function useCodebenchLiveSnapshot({
       return
     }
     let cancelled = false
+    let retryTimer: number | undefined
+    let received = false
+    let denied = false
     restoreDoneRef.current = false
     setRestoreReady(false)
+    const bufferAtJoin = readEditorCode(editorRefStable.current, codeRef.current)
     void (async () => {
+      await Promise.resolve()
+      if (cancelled) return
       try {
         const response = await fetchLiveWithTimeout(
           `/api/codebench/live-snapshot?studentId=${encodeURIComponent(studentId)}&assignmentId=${encodeURIComponent(assignmentId)}`,
           {},
         )
-        if (!response.ok || cancelled) return
+        if (cancelled) return
+        if (!response.ok) {
+          const denial = await readLiveDenial(response)
+          if (cancelled) return
+          denied = response.status === 403 || response.status === 404
+          noteServerRejected(response.status, denial.error, denial.follow)
+          return
+        }
         const data = (await response.json()) as {
           code?: string
           instructorRevision?: number
@@ -624,6 +668,8 @@ export function useCodebenchLiveSnapshot({
           typingReplay?: TypingReplay | null
           serverNow?: number
         }
+        if (cancelled) return
+        received = true
         const serverClockOffsetMs =
           typeof data.serverNow === "number" && Number.isFinite(data.serverNow)
             ? Date.now() - data.serverNow
@@ -641,7 +687,9 @@ export function useCodebenchLiveSnapshot({
         }
         // A fix that just arrived has to reach the editor. Restoring the saved
         // student file here is what put the old program back after a rejoin.
-        if (!instructorPushPending) {
+        // Never replace edits made during a slow initial fetch.
+        const unchangedDuringRestore = bufferAtJoin === readEditorCode(editorRefStable.current, codeRef.current)
+        if (!instructorPushPending && unchangedDuringRestore) {
           if (saved.trim()) onRestoreRef.current?.(saved)
           else {
             const foreign = foreignBufferRef.current
@@ -655,23 +703,30 @@ export function useCodebenchLiveSnapshot({
           }
         }
         const restoredReplay = selectFaithfulTypingReplay(data.typingReplay, saved)
-        if (restoredReplay) {
+        if (restoredReplay && unchangedDuringRestore) {
           replayRef.current = trimTypingReplay(shiftTypingReplayClock(restoredReplay, serverClockOffsetMs))
         }
         if (!cancelled) restoredForKeyRef.current = key
       } catch {
         /* keep the local editor */
       } finally {
-        if (!cancelled) {
+        if (!cancelled && !received) {
+          if (!denied && !stopHeartbeatRef.current) {
+            setConnection({ state: "connecting" })
+            retryTimer = window.setTimeout(() => retryRestore((value) => value + 1), 3000)
+          }
+        } else if (!cancelled) {
           restoreDoneRef.current = true
+          needsRetryRef.current = false
           setRestoreReady(true)
         }
       }
     })()
     return () => {
       cancelled = true
+      window.clearTimeout(retryTimer)
     }
-  }, [assignmentId, enabled, studentId])
+  }, [assignmentId, enabled, studentId, restoreAttempt, noteServerRejected])
 
   const heartbeat = useCallback(() => {
     const includeReplay = Date.now() - lastReplayPostRef.current >= LIVE_STUDENT_SNAPSHOT_REPLAY_MS
@@ -686,13 +741,16 @@ export function useCodebenchLiveSnapshot({
   }, [heartbeat, heartbeatOn])
 
   useEffect(() => {
-    if (!enabled || !studentId || !assignmentId) return
-    const timer = window.setTimeout(() => void postSnapshotRef.current(true, true), LIVE_STUDENT_SNAPSHOT_INITIAL_MS)
+    if (!restoreReady || !enabled || !studentId || !assignmentId) return
+    const timer = window.setTimeout(
+      () => void postSnapshotRef.current(true, true),
+      LIVE_STUDENT_SNAPSHOT_INITIAL_MS,
+    )
     return () => window.clearTimeout(timer)
-  }, [assignmentId, enabled, studentId])
+  }, [assignmentId, enabled, studentId, restoreReady])
 
   useEffect(() => {
-    if (!enabled || !studentId || !assignmentId) return
+    if (!enabled || !studentId || !assignmentId || fastTimerRef.current != null) return
     const timer = window.setTimeout(() => {
       void postSnapshotRef.current(false, false)
     }, LIVE_STUDENT_SNAPSHOT_DEBOUNCE_MS)
@@ -704,11 +762,12 @@ export function useCodebenchLiveSnapshot({
     activeAssignmentRef.current = assignmentId
     const generation = ++editorPresenceRef.current
     const joinedAssignmentId = assignmentId
-    const claim = claimHoldRef?.current === true || consumeLiveClaim(assignmentId)
+    const requested = consumeLiveClaim(assignmentId)
+    const claim = claimHoldRef?.current === true || requested
     if (claimHoldRef) claimHoldRef.current = false
     void sendLiveEditorJoin(studentId, assignmentId, claim).then((result) => {
-      if (!sharingRef.current) {
-        void sendLiveEditorLeave(studentId, assignmentId, codeRef.current)
+      if (!sharingRef.current || activeAssignmentRef.current !== assignmentId) {
+        void sendLiveEditorLeave(studentId, assignmentId)
         return
       }
       if (editorPresenceRef.current !== generation) return
@@ -744,8 +803,10 @@ export function useCodebenchLiveSnapshot({
       editorPresenceRef.current += 1
       sendLiveEditorLeaveOnUnload(studentId, assignmentId, codeRef.current)
     }
+    window.addEventListener("online", heartbeat)
     window.addEventListener("pagehide", onPageHide)
     return () => {
+      window.removeEventListener("online", heartbeat)
       window.removeEventListener("pagehide", onPageHide)
     }
   }, [assignmentId, enabled, studentId])

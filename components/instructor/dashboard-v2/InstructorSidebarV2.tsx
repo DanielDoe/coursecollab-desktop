@@ -1,5 +1,9 @@
 "use client"
+import { useSidebarMotion } from "@/src/router/sidebar-motion"
 
+import { useQuery } from "@tanstack/react-query"
+import { facultyOfferingsQuery } from "@/lib/data/faculty-offerings"
+import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
 import type { ReactNode } from "react"
 import { useIsLg } from "@/hooks/use-breakpoint"
 import { usePathname, useSearchParams } from "next/navigation"
@@ -17,13 +21,13 @@ import { isItemActive, type NavGroup, type NavItem } from "@/lib/portal-nav-conf
 import { CoraSidebarMark } from "@/components/cora/CoraLogo"
 import { ShellSidebarHeader } from "@/components/dashboard-v2/ShellSidebarHeader"
 import { ShellSidebarFooter } from "@/components/dashboard-v2/ShellSidebarFooter"
-import {
-  magnificShellCardClass,
-  magnificSidebarNavIconClass,
-  magnificSidebarNavItemActiveClass,
-  magnificSidebarNavItemClass,
-} from "@/lib/appearance/magnific-shell"
+import { useDesktopAppChrome } from "@/hooks/use-desktop-app-chrome"
+import { magnificShellCardClass } from "@/lib/appearance/magnific-shell"
+import { getFacultyModuleThemeFromPath } from "@/lib/faculty-module-themes"
+import { semanticCssVar } from "@/lib/appearance/semantic-tokens"
 import Link from "next/link"
+
+const navItemClass = "rounded-lg text-[var(--cc-text)] transition-colors hover:bg-[var(--cc-drawer-nav-hover-bg)]"
 
 function SidebarCollapsedTooltip({
   label,
@@ -58,19 +62,26 @@ function NavLink({
 }) {
   const { onIntentEnter, onIntentLeave } = useIntentPrefetch()
   const Icon = item.icon
+  const role = getFacultyModuleThemeFromPath(item.href.split("?")[0]).semantic
+  const ink = semanticCssVar(role, "text")
 
   const link = (
     <Link
       href={item.href}
+      aria-label={item.label}
+      style={isActive ? { ["--nav-selection" as string]: semanticCssVar(role, "soft"), color: ink } : undefined}
+      aria-current={isActive ? "page" : undefined}
+      prefetch={false}
+      onBlur={onIntentLeave}
       onClick={onNavigate}
       onMouseEnter={() => onIntentEnter(item.href)}
       onMouseLeave={onIntentLeave}
       onFocus={() => onIntentEnter(item.href)}
       className={cn(
         "group flex items-center gap-3 px-3 py-2 text-[14px] font-normal",
-        magnificSidebarNavItemClass,
+        navItemClass,
         collapsed && "justify-center px-2 py-2.5",
-        isActive ? magnificSidebarNavItemActiveClass : null,
+        isActive && "font-semibold",
       )}
     >
       <span className="flex w-6 shrink-0 items-center justify-center">
@@ -78,7 +89,8 @@ function NavLink({
           <CoraSidebarMark />
         ) : Icon ? (
           <Icon
-            className={cn("size-[18px]", magnificSidebarNavIconClass(isActive))}
+            className="size-[18px]"
+            style={{ color: ink }}
             strokeWidth={1.75}
             aria-hidden
           />
@@ -115,7 +127,7 @@ function FlatNavSection({
   return (
     <section className="pt-0.5">
       {showLeadingDivider ? (
-        <div className="my-2 border-t border-[#EBEBEB] dark:border-[#262626]" aria-hidden />
+        <div className="my-2 border-t border-[var(--border)]" aria-hidden />
       ) : null}
       <div className="space-y-0.5">
         {group.items.map((item) => (
@@ -141,11 +153,24 @@ export function InstructorSidebarV2() {
     setSearchOpen,
     basePath,
     dashboardLink,
-    navGroups,
+    homeNavLinks,
+    navGroups: groups,
+    portal,
   } = useInstructorDashboardV2()
+  // Observe the course picker's cache without starting another dashboard request.
+  const offerings = useQuery({ ...facultyOfferingsQuery(), enabled: false })
+  const selectedId = Number(buildInstructorApiHeaders()["x-course-id"])
+  const hideBank = portal === "faculty" && offerings.data?.offerings.find(
+    course => Number(course.course_id ?? course.id) === selectedId,
+  )?.module_settings?.questionBank === false
+  const navGroups = hideBank
+    ? groups.map(group => ({ ...group, items: group.items.filter(item => item.id !== "question-bank") }))
+        .filter(group => group.items.length)
+    : groups
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const currentSearch = searchParams?.toString() ?? ""
+  const motionProps = useSidebarMotion(pathname + "?" + currentSearch)
   const isLg = useIsLg()
 
   const isDashboardActive = pathname === dashboardLink.href || pathname === basePath
@@ -155,9 +180,14 @@ export function InstructorSidebarV2() {
     setMobileSidebarOpen(false)
   }
 
-  const desktopSidebarWidthClass = sidebarCollapsed
-    ? "lg:w-[72px] lg:min-w-[72px] lg:max-w-[72px]"
-    : "lg:w-[230px] lg:min-w-[230px] lg:max-w-[230px]"
+  const desktopChrome = useDesktopAppChrome()
+  const desktopSidebarWidthClass = desktopChrome
+    ? sidebarCollapsed
+      ? "lg:w-[72px] lg:min-w-[72px] lg:max-w-[72px]"
+      : "lg:w-[230px] lg:min-w-[230px] lg:max-w-[230px]"
+    : sidebarCollapsed
+      ? "lg:w-20 lg:min-w-20 lg:max-w-20"
+      : "lg:w-72 lg:min-w-72 lg:max-w-72"
 
   return (
     <>
@@ -175,21 +205,33 @@ export function InstructorSidebarV2() {
         className={cn(
           "z-50 flex shrink-0 flex-col overflow-hidden transition-[width] duration-300 ease-out",
           desktopSidebarWidthClass,
-          magnificShellCardClass,
-          "lg:h-full",
-          "max-lg:fixed max-lg:left-0 max-lg:top-0 max-lg:h-[100dvh] max-lg:w-[min(80vw,280px)] max-lg:max-w-[280px]",
-          "max-lg:rounded-r-2xl max-lg:border-r max-lg:border-[#EBEBEB] max-lg:bg-white max-lg:shadow-xl",
-          "dark:max-lg:bg-[#111111] dark:max-lg:border-[#262626]",
-          mobileSidebarOpen ? "max-lg:translate-x-0" : "max-lg:-translate-x-full",
+          desktopChrome
+            ? cn(
+                magnificShellCardClass,
+                "lg:h-full",
+                "max-lg:fixed max-lg:left-0 max-lg:top-0 max-lg:h-[100dvh] max-lg:w-[min(80vw,280px)] max-lg:max-w-[280px]",
+                "max-lg:rounded-r-2xl max-lg:border-r max-lg:border-[var(--border)] max-lg:bg-[var(--cc-surface)] max-lg:shadow-xl",
+                mobileSidebarOpen ? "max-lg:translate-x-0" : "max-lg:-translate-x-full",
+              )
+            : cn(
+                "fixed left-0 top-16 z-50 h-[calc(100vh-4rem)]",
+                "max-lg:w-[min(80vw,280px)] max-lg:max-w-[280px]",
+                "bg-[var(--cc-drawer-panel-bg)]",
+                "border-r border-[var(--cc-drawer-border)]",
+                "rounded-r-2xl sm:rounded-r-3xl",
+                "shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.2)]",
+                "lg:translate-x-0",
+                mobileSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+              ),
         )}
       >
-        <nav className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-2 pt-1 sm:px-2.5">
+        <nav className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-2 pt-2 sm:px-2.5 sm:pt-3">
           <TooltipProvider delayDuration={300}>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <ShellSidebarHeader collapsed={iconOnlySidebar} homeHref={basePath} />
+              {desktopChrome ? <ShellSidebarHeader collapsed={iconOnlySidebar} homeHref={basePath} /> : null}
 
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden scrollbar-hide overscroll-contain">
-                {!iconOnlySidebar ? (
+              <div {...motionProps} className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
+                {desktopChrome && !iconOnlySidebar ? (
                   <SidebarCollapsedTooltip label="Search" collapsed={false}>
                     <button
                       type="button"
@@ -199,41 +241,52 @@ export function InstructorSidebarV2() {
                       }}
                       className={cn(
                         "mx-0 mb-1 flex w-full items-center gap-3 px-3 py-2 text-[14px] font-normal",
-                        magnificSidebarNavItemClass,
+                        navItemClass,
                       )}
                     >
                       <Search className="size-[18px] shrink-0" strokeWidth={1.75} />
                       <span>Search</span>
                     </button>
                   </SidebarCollapsedTooltip>
-                ) : (
+                ) : desktopChrome ? (
                   <SidebarCollapsedTooltip label="Search" collapsed>
                     <button
                       type="button"
                       onClick={() => setSearchOpen(true)}
                       className={cn(
                         "mx-auto mb-1 flex size-9 items-center justify-center",
-                        magnificSidebarNavItemClass,
+                        navItemClass,
                       )}
                       aria-label="Search"
                     >
                       <Search className="size-[18px]" strokeWidth={1.75} />
                     </button>
                   </SidebarCollapsedTooltip>
-                )}
+                ) : null}
 
                 <div className="min-h-0 flex-1 space-y-0.5">
-                  <NavLink
-                    item={dashboardLink}
-                    isActive={isDashboardActive}
-                    collapsed={iconOnlySidebar}
-                    onNavigate={onNavigate}
-                  />
+                  <section className="space-y-0.5">
+                    <NavLink
+                      item={dashboardLink}
+                      isActive={isDashboardActive}
+                      collapsed={iconOnlySidebar}
+                      onNavigate={onNavigate}
+                    />
+                    {homeNavLinks.map((item) => (
+                      <NavLink
+                        key={item.id}
+                        item={item}
+                        isActive={isItemActive(item, pathname || "", basePath, currentSearch)}
+                        collapsed={iconOnlySidebar}
+                        onNavigate={onNavigate}
+                      />
+                    ))}
+                  </section>
 
                   {navGroups.map((group) =>
                     group.items.length === 1 ? (
                       <section key={group.id} className="pt-0.5">
-                        <div className="my-2 border-t border-[#EBEBEB] dark:border-[#262626]" aria-hidden />
+                        <div className="my-2 border-t border-[var(--border)]" aria-hidden />
                         <NavLink
                           item={group.items[0]!}
                           isActive={isItemActive(group.items[0]!, pathname || "", basePath, currentSearch)}
@@ -256,7 +309,7 @@ export function InstructorSidebarV2() {
                 </div>
               </div>
 
-              <ShellSidebarFooter collapsed={iconOnlySidebar} />
+              {desktopChrome ? <ShellSidebarFooter portal="faculty" collapsed={iconOnlySidebar} /> : null}
             </div>
           </TooltipProvider>
         </nav>

@@ -91,7 +91,7 @@ export function CourseEvaluationSubmissionDetail({
   const reviewed = formatWhen(evaluation.reviewed_at)
 
   return (
-    <div className="space-y-5 pt-3">
+    <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] [&>*]:min-w-0 [&>*:first-child]:row-span-2 [&>*:last-child]:col-span-full">
       <DetailCard title="Your responses" icon={FileText} crestClass="bg-sky-500">
         <CourseEvaluationSurveySummary data={evaluation} variant="student" />
       </DetailCard>
@@ -116,7 +116,7 @@ export function CourseEvaluationSubmissionDetail({
         {proofs.length === 0 ? (
           <p className={cn("text-sm", BODY)}>No proof files on record.</p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2">
             {proofs.map((p) => (
               <a
                 key={p.id}

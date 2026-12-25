@@ -1,10 +1,12 @@
+import { use } from "react"
 import { ReviewIncorrect } from "@/components/review-incorrect"
 import { GraduationCap } from "lucide-react"
 import Link from "next/link"
 import { NotificationBell } from "@/components/notification-bell"
 import { StudentProfileDropdown } from "@/components/student-profile-dropdown"
 
-export default function ReviewPage({ params }: { params: { attemptId: string } }) {
+export default function ReviewPage({ params: pending }: { params: Promise<{ attemptId: string }> }) {
+  const params = use(pending)
   // Note: This is a server component, so we can't use useSmartHomeLink hook
   // The ReviewIncorrect component should handle the routing logic
   return (

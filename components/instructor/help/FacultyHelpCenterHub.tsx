@@ -1,446 +1,652 @@
 "use client"
 
-import { instructorApiFetch } from "@/lib/instructor-api-headers"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useRef, useState } from "react"
+import Link from "next/link"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  ArrowUpRight,
   BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
-  HelpCircle,
+  CircleHelp,
+  ClipboardList,
+  GraduationCap,
+  Layers,
+  LifeBuoy,
   Loader2,
-  MessageCircle,
+  MessagesSquare,
   RefreshCw,
+  Search,
   Send,
+  Users,
+  ChartColumn,
+  ClipboardCheck,
+  X,
 } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { Select, SelectContent, SelectTrigger, SelectValue, SelectItem } from "@/components/ui/select"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  FacultyIntegratedToolbar,
-  facultyToolbarFilterButtonClass,
-  facultyToolbarIconButtonClass,
-  facultyToolbarSelectTriggerClass,
-} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { useToast } from "@/hooks/use-toast"
-import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
-import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
-import { cn } from "@/lib/utils"
+  FacultyModuleSideMenu,
+  facultyInnerMenuProps,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+import { instructorApiFetch, buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
+import { readJson } from "@/lib/data/fetch-json"
+import { helpContent, faqs, topics } from "@/lib/faculty-help-content"
+import { ECOURSES_ORIGIN } from "@/lib/canvas/ecourses-public"
 
-type HelpSection = { title: string; content: string }
-
-type HelpArticle = {
-  id: number
-  category: string
-  title: string
-  content: string
-  sections: HelpSection[]
+const items = [
+  { id: "guides", label: "Guides", icon: BookOpen, section: "Help center" },
+  { id: "faq", label: "FAQs", icon: CircleHelp, section: "Help center" },
+  { id: "canvas", label: "eCourses", icon: Layers, section: "Help center" },
+  { id: "contact", label: "Contact support", icon: MessagesSquare, section: "Support" },
+  { id: "history", label: "My requests", icon: ClipboardList, section: "Support" },
+]
+const icons = {
+  general: GraduationCap,
+  quizzes: ClipboardCheck,
+  students: Users,
+  analytics: ChartColumn,
+  technical: LifeBuoy,
+  canvas: Layers,
 }
-
-type FAQ = {
-  id: number
-  question: string
-  answer: string
+const muted = "text-[var(--cc-text-muted)]"
+const field =
+  "h-10 w-full min-w-0 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm focus-visible:outline-[var(--cc-accent)]"
+const panel = "rounded-2xl border border-[var(--border)]"
+const api = "/api/instructor/support-tickets"
+const common = { staleTime: 60000, gcTime: 300000, retry: false, meta: { persist: false } }
+const blank = { subject: "", description: "", priority: "medium", category: "general" }
+const categories = {
+  general: "General help",
+  canvas: "eCourses Canvas",
+  bug: "Bug report",
+  feature: "Feature request",
 }
-
-type HelpData = {
-  helpContent: HelpArticle[]
-  faqs: FAQ[]
-  categories: string[]
-  lastUpdated: string
+const priorities = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" }
+type Ticket = {
+  id: string
+  subject: string
+  description: string
+  status: string
+  priority: string
+  createdAt: string
+  courseName?: string
 }
-
-function formatCategory(label: string): string {
-  return label.charAt(0).toUpperCase() + label.slice(1)
+type Course = { id: number; label: string; linked: boolean }
+function scopeKey() {
+  const h = buildInstructorApiHeaders()
+  return [
+    "faculty-support",
+    h["x-instructor-id"],
+    h["x-university-id"],
+    h["x-course-id"],
+    h["x-academic-term-id"],
+    h["x-session-id"],
+    h["x-session-code"],
+  ]
 }
-
+function matches(search: string, text: string) {
+  return search
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .every((word) => text.toLowerCase().includes(word))
+}
+function Picker({
+  label,
+  value,
+  options,
+  change,
+}: {
+  label: string
+  value: string
+  options: Record<string, string>
+  change: (v: string) => void
+}) {
+  return (
+    <Select value={value} onValueChange={change}>
+      <SelectTrigger aria-label={label} className={field}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {Object.entries(options).map(([key, name]) => (
+          <SelectItem value={key} key={key}>
+            {name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+function SearchBox({ value, change, label }: { value: string; change: (v: string) => void; label: string }) {
+  return (
+    <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-[var(--cc-accent-soft)] px-3 focus-within:ring-2 ring-[var(--cc-accent)]">
+      <Search className="size-4 shrink-0" />
+      <input
+        aria-label={label}
+        type="search"
+        placeholder={label}
+        className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[var(--cc-text-muted)] [&::-webkit-search-cancel-button]:hidden"
+        value={value}
+        onChange={(e) => change(e.target.value)}
+      />
+      {value && (
+        <button className="grid size-8 place-items-center" aria-label="Clear search" onClick={() => change("")}>
+          <X className="size-4" />
+        </button>
+      )}
+    </div>
+  )
+}
 export function FacultyHelpCenterHub() {
-  const chrome = facultyEmbedChrome("help-center")
-  const spinner = facultyModuleSpinnerClass("help-center")
-  const { toast } = useToast()
-
-  const [helpData, setHelpData] = useState<HelpData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
+  const { basePath } = useInstructorDashboardV2()
+  const scope = scopeKey()
+  return <Support key={JSON.stringify(scope)} scope={scope} base={basePath} />
+}
+function Support({ scope, base }: { scope: string[]; base: string }) {
+  const [view, setView] = useState("guides")
+  const [previous, setPrevious] = useState("guides")
   const [search, setSearch] = useState("")
-  const [category, setCategory] = useState("all")
-  const [view, setView] = useState<"articles" | "faq">("articles")
-  const [selectedArticleId, setSelectedArticleId] = useState<number | null>(null)
-  const [selectedFaqId, setSelectedFaqId] = useState<number | null>(null)
-  const [supportOpen, setSupportOpen] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [supportForm, setSupportForm] = useState({
-    question: "",
-    description: "",
-    priority: "medium",
+  const [courseSearch, setCourseSearch] = useState("")
+  const [topic, setTopic] = useState("all")
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [form, setForm] = useState(blank)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [receipt, setReceipt] = useState("")
+  const [page, setPage] = useState(1)
+  const lock = useRef(false)
+  const client = useQueryClient()
+  const help = view === "guides" || view === "faq"
+  const courseId = scope[3]
+  const account = scope[1]
+  const courseLink = base + "/administration/my-courses"
+  function check() {
+    if (JSON.stringify(scopeKey()) !== JSON.stringify(scope))
+      throw Error("Account or course changed. Reopen Student Support.")
+  }
+  async function get<T>(url: string, signal: AbortSignal) {
+    check()
+    return readJson<T>(await instructorApiFetch(url, { signal, cache: "no-store" }))
+  }
+  const requests = useQuery({
+    ...common,
+    queryKey: [...scope, "requests", page],
+    enabled: !!account && view === "history",
+    queryFn: ({ signal }) => get<{ tickets: Ticket[]; hasNext: boolean }>(api + "?page=" + page, signal),
   })
-
-  const loadHelp = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true)
-    else setRefreshing(true)
-    try {
-      const res = await instructorApiFetch("/api/instructor/help-center?category=all")
-      if (res.ok) {
-        setHelpData(await res.json())
-      }
-    } catch (error) {
-      console.error("Error fetching help content:", error)
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void loadHelp()
-  }, [loadHelp])
-
-  const filteredArticles = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return (helpData?.helpContent ?? []).filter((item) => {
-      const matchesCategory = category === "all" || item.category === category
-      if (!matchesCategory) return false
-      if (!q) return true
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.content.toLowerCase().includes(q) ||
-        item.sections.some(
-          (s) => s.title.toLowerCase().includes(q) || s.content.toLowerCase().includes(q),
-        )
+  const canvas = useQuery({
+    ...common,
+    queryKey: [...scope, "canvas"],
+    enabled: !!account && view === "canvas",
+    queryFn: async ({ signal }) => {
+      const status = await get<{ connected: boolean; expiresOn: string | null }>(
+        "/api/instructor/canvas/connection",
+        signal,
       )
-    })
-  }, [helpData, category, search])
-
-  const filteredFaqs = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return (helpData?.faqs ?? []).filter((faq) => {
-      if (!q) return true
-      return faq.question.toLowerCase().includes(q) || faq.answer.toLowerCase().includes(q)
-    })
-  }, [helpData, search])
-
-  const selectedArticle =
-    filteredArticles.find((a) => a.id === selectedArticleId) ??
-    helpData?.helpContent.find((a) => a.id === selectedArticleId) ??
-    null
-
-  const selectedFaq =
-    filteredFaqs.find((f) => f.id === selectedFaqId) ??
-    helpData?.faqs.find((f) => f.id === selectedFaqId) ??
-    null
-
-  useEffect(() => {
-    if (view === "articles") {
-      setSelectedArticleId((prev) => {
-        if (prev != null && filteredArticles.some((a) => a.id === prev)) return prev
-        return filteredArticles[0]?.id ?? null
-      })
-    } else {
-      setSelectedFaqId((prev) => {
-        if (prev != null && filteredFaqs.some((f) => f.id === prev)) return prev
-        return filteredFaqs[0]?.id ?? null
-      })
+      if (!status.connected) return { state: "disconnected" as const, courses: [] }
+      if (
+        status.expiresOn &&
+        status.expiresOn < new Date().toLocaleDateString("sv-SE", { timeZone: "America/Chicago" })
+      )
+        return { state: "expired" as const, courses: [] }
+      if (!courseId) return { state: "select" as const, courses: [] }
+      const data = await get<{ courses: Course[] }>("/api/instructor/announcements/ecourses", signal)
+      if (!Array.isArray(data.courses)) throw Error("Canvas did not return teaching courses.")
+      return {
+        state: "ready" as const,
+        courses: data.courses.slice().sort((a, b) => Number(b.linked) - Number(a.linked)),
+      }
+    },
+  })
+  function navigate(next: string) {
+    if (lock.current) return
+    if (next === "contact" && view !== "contact") {
+      setPrevious(view)
+      if (!form.subject && !form.description)
+        setForm({ ...form, category: view === "canvas" ? "canvas" : "general" })
     }
-  }, [view, filteredArticles, filteredFaqs])
-
-  const submitSupport = async () => {
-    if (!supportForm.question.trim()) {
-      toast({ title: "Add a brief subject", variant: "destructive" })
-      return
-    }
-    setSubmitting(true)
+    if (next === "history") setPage(1)
+    setExpanded(null)
+    setView(next)
+  }
+  function filter(value: string) {
+    setExpanded(null)
+    setSearch(value)
+  }
+  const entries = (
+    view === "faq"
+      ? faqs.map((f) => ({ ...f, title: f.question, content: f.answer, sections: [], action: "", path: "" }))
+      : helpContent
+  ).filter(
+    (g) =>
+      (topic === "all" || topic === g.category) &&
+      matches(
+        search,
+        [g.title, g.content, topics[g.category], ...g.sections.flatMap((s) => [s.title, s.content])].join(" "),
+      ),
+  )
+  async function submit() {
+    if (lock.current || !form.subject.trim() || !form.description.trim()) return
+    lock.current = true
+    setBusy(true)
+    setError("")
     try {
-      const res = await instructorApiFetch("/api/instructor/help-center", {
+      check()
+      const res = await instructorApiFetch(api, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(supportForm),
+        body: JSON.stringify({
+          ...form,
+          subject: form.subject.trim(),
+          description: form.description.trim(),
+          courseId: courseId ? Number(courseId) : null,
+          moduleId: "help-center",
+          moduleName: "Student Support",
+        }),
       })
-      if (!res.ok) throw new Error("submit failed")
-      setSupportOpen(false)
-      setSupportForm({ question: "", description: "", priority: "medium" })
-      toast({ title: "Support request sent", description: "We'll follow up as soon as we can." })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.success || !data.ticket?.id || !data.ticket?.logId) {
+        setError(data?.error || "Couldn’t confirm submission. Check My requests before retrying.")
+        return
+      }
+      setReceipt(data.ticket.id)
+      setForm(blank)
     } catch {
-      toast({ title: "Could not submit request", variant: "destructive" })
+      setError("Couldn’t confirm submission. Your draft is here. Check My requests before retrying.")
     } finally {
-      setSubmitting(false)
+      // A lost response may still mean the ticket was saved. Recheck before a retry.
+      void client.invalidateQueries({
+        queryKey: ["faculty-support", account],
+        predicate: (q) => q.queryKey.at(-2) === "requests",
+      })
+      setBusy(false)
+      lock.current = false
     }
   }
-
-  const activeFilterCount = (category !== "all" ? 1 : 0) + (search.trim() ? 1 : 0)
-  const listCount = view === "articles" ? filteredArticles.length : filteredFaqs.length
-
-  if (loading) {
-    return (
-      <div className="flex justify-center py-16">
-        <Loader2 className={cn("h-8 w-8 animate-spin", spinner)} />
-      </div>
-    )
-  }
-
+  const active = view === "history" ? requests : canvas
+  const courses = canvas.data?.courses.filter((c) => matches(courseSearch, c.label)) ?? []
+  const linked = canvas.data?.courses.filter((c) => c.linked).length ?? 0
+  const current = items.find((i) => i.id === view)!
+  const CurrentIcon = current.icon
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="flex min-w-0 items-start gap-3">
-        <span className={chrome.iconBadge("md")}>
-          <HelpCircle className="h-5 w-5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h1 className={cn("text-lg font-semibold sm:text-xl", PORTAL_TEXT)}>Student support</h1>
-          <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
-            Browse faculty guides and FAQs, or contact support from the toolbar.
-          </p>
-        </div>
-      </div>
-
-      <FacultyIntegratedToolbar
-        moduleId="help-center"
-        search={search}
-        onSearchChange={setSearch}
-        onSearchClear={() => setSearch("")}
-        searchPlaceholder="Search articles and FAQs…"
-        filters={
-          <>
-            <Select value={view} onValueChange={(v) => setView(v as "articles" | "faq")}>
-              <SelectTrigger className={facultyToolbarSelectTriggerClass()}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="articles">Articles</SelectItem>
-                <SelectItem value="faq">FAQ</SelectItem>
-              </SelectContent>
-            </Select>
-            {view === "articles" ? (
-              <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger className={cn(facultyToolbarSelectTriggerClass(category !== "all"), "w-[7rem] sm:w-[8rem]")}>
-                  <SelectValue placeholder="Category" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All topics</SelectItem>
-                  {(helpData?.categories ?? []).map((cat) => (
-                    <SelectItem key={cat} value={cat}>
-                      {formatCategory(cat)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-          </>
+    <div className="flex h-[calc(100dvh-11rem)] min-h-[24rem] min-w-0 flex-col overflow-hidden p-3 lg:p-4 text-[var(--foreground)]">
+      <FacultyModuleSplitLayout
+        menuWidthClass="lg:w-48 xl:w-52"
+        className="lg:gap-4"
+        menu={
+          <FacultyModuleSideMenu
+            {...facultyInnerMenuProps}
+            moduleId="help-center"
+            activeId={view}
+            title="Student support"
+            mobileHorizontal
+            onSelect={navigate}
+            items={items}
+          />
         }
-        trailing={
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className={facultyToolbarIconButtonClass()}
-              aria-label="Refresh help content"
-              title="Refresh"
-              disabled={refreshing}
-              onClick={() => void loadHelp(true)}
-            >
-              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className={cn("h-9 gap-1.5 rounded-lg", chrome.cta)}
-              onClick={() => setSupportOpen(true)}
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span className="hidden sm:inline">Contact support</span>
-            </Button>
-          </>
-        }
-        meta={
-          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-            {listCount} {view === "articles" ? "article" : "question"}
-            {listCount === 1 ? "" : "s"}
-            {activeFilterCount > 0 ? ` · ${activeFilterCount} filter${activeFilterCount === 1 ? "" : "s"} active` : ""}
-          </p>
-        }
-      />
-
-      {listCount === 0 ? (
-        <div className={cn(PORTAL_CARD, "px-6 py-14 text-center")}>
-          <HelpCircle className={cn("mx-auto mb-3 h-8 w-8 opacity-40", PORTAL_TEXT_MUTED)} />
-          <p className={cn("text-sm font-medium", PORTAL_TEXT)}>Nothing matches</p>
-          <p className={cn("mt-1 text-sm", PORTAL_TEXT_MUTED)}>
-            Try another search or use Contact support in the toolbar.
-          </p>
-        </div>
-      ) : (
-        <div className="grid min-h-[26rem] grid-cols-1 gap-3 lg:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] lg:gap-4">
-          <div className={cn(PORTAL_CARD, "overflow-hidden p-1.5")}>
-            <ul className="max-h-[min(520px,68vh)] space-y-0.5 overflow-y-auto">
-              {view === "articles"
-                ? filteredArticles.map((article) => {
-                    const active = article.id === selectedArticleId
-                    return (
-                      <li key={article.id}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedArticleId(article.id)}
-                          className={cn(
-                            "flex w-full items-start gap-2 rounded-xl px-3 py-2.5 text-left transition-colors",
-                            active
-                              ? "bg-[var(--sidebar-accent)] text-[var(--cc-text)]"
-                              : "text-[var(--cc-text-muted)] hover:bg-[var(--sidebar-accent)]/45 hover:text-[var(--cc-text)]",
-                          )}
-                        >
-                          <BookOpen className="mt-0.5 h-4 w-4 shrink-0 opacity-70" />
-                          <div className="min-w-0 flex-1">
-                            <p className="line-clamp-2 text-sm font-medium leading-snug">{article.title}</p>
-                            <p className="mt-0.5 text-[11px] capitalize opacity-70">{formatCategory(article.category)}</p>
-                          </div>
-                          {active ? <ChevronRight className="mt-1 h-4 w-4 shrink-0 opacity-60" /> : null}
-                        </button>
-                      </li>
-                    )
-                  })
-                : filteredFaqs.map((faq) => {
-                    const active = faq.id === selectedFaqId
-                    return (
-                      <li key={faq.id}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedFaqId(faq.id)}
-                          className={cn(
-                            "w-full rounded-xl px-3 py-2.5 text-left transition-colors",
-                            active
-                              ? "bg-[var(--sidebar-accent)] text-[var(--cc-text)]"
-                              : "text-[var(--cc-text-muted)] hover:bg-[var(--sidebar-accent)]/45 hover:text-[var(--cc-text)]",
-                          )}
-                        >
-                          <p className="line-clamp-3 text-sm font-medium leading-snug">{faq.question}</p>
-                        </button>
-                      </li>
-                    )
-                  })}
-            </ul>
-          </div>
-
-          <div className={cn(PORTAL_CARD, "min-h-[26rem] overflow-y-auto p-4 sm:p-5")}>
-            {view === "articles" && selectedArticle ? (
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <Badge variant="outline" className="border-[var(--cc-accent)]/35 capitalize">
-                    {formatCategory(selectedArticle.category)}
-                  </Badge>
-                  <h2 className={cn("text-base font-semibold leading-snug sm:text-lg", PORTAL_TEXT)}>
-                    {selectedArticle.title}
-                  </h2>
-                  <p className={cn("text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>{selectedArticle.content}</p>
-                </div>
-                {selectedArticle.sections.length > 0 ? (
-                  <div className="space-y-3">
-                    {selectedArticle.sections.map((section) => (
-                      <div
-                        key={section.title}
-                        className="rounded-lg border-l-2 border-[var(--cc-accent)]/40 bg-[var(--sidebar-accent)]/20 px-3 py-2.5"
-                      >
-                        <p className={cn("text-sm font-medium", PORTAL_TEXT)}>{section.title}</p>
-                        <p className={cn("mt-1 text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>{section.content}</p>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : view === "faq" && selectedFaq ? (
-              <div className="space-y-3">
-                <h2 className={cn("text-base font-semibold leading-snug sm:text-lg", PORTAL_TEXT)}>
-                  {selectedFaq.question}
-                </h2>
-                <p className={cn("text-sm leading-relaxed", PORTAL_TEXT)}>{selectedFaq.answer}</p>
-              </div>
-            ) : (
-              <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Select an item from the list</p>
+      >
+        <section className="@container flex min-w-0 min-h-0 flex-1 flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="flex items-center gap-2 mr-auto text-lg font-semibold">
+              <CurrentIcon className="size-5 text-[var(--cc-accent-dark)]" />
+              {current.label}
+            </h1>
+            {!help && view !== "contact" && account && (
+              <Button
+                variant="outline"
+                className="h-9 rounded-xl"
+                aria-label="Refresh"
+                disabled={active.isFetching}
+                onClick={() => void active.refetch()}
+              >
+                <RefreshCw className={active.isFetching ? "animate-spin" : ""} />
+                <span className="hidden @min-[32rem]:inline">Refresh</span>
+              </Button>
+            )}
+            {view !== "contact" && (
+              <Button className="h-9 rounded-xl" onClick={() => navigate("contact")}>
+                <Send className="size-4" />
+                {form.subject || form.description ? "Resume draft" : receipt ? "View receipt" : "New request"}
+              </Button>
             )}
           </div>
-        </div>
-      )}
-
-      <Dialog open={supportOpen} onOpenChange={setSupportOpen}>
-        <DialogContent className="max-w-md gap-0 overflow-hidden p-0">
-          <DialogHeader className="space-y-1 border-b border-[var(--border)] px-5 py-4">
-            <DialogTitle className={PORTAL_TEXT}>Contact support</DialogTitle>
-            <DialogDescription className={PORTAL_TEXT_MUTED}>
-              Describe your issue and we&apos;ll get back to you.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 px-5 py-4">
-            <div className="space-y-1.5">
-              <label className={cn("text-xs font-medium", PORTAL_TEXT_MUTED)} htmlFor="support-subject">
-                Subject
-              </label>
-              <Input
-                id="support-subject"
-                placeholder="Brief summary"
-                value={supportForm.question}
-                onChange={(e) => setSupportForm((p) => ({ ...p, question: e.target.value }))}
-                className="h-9 rounded-lg border-0 bg-[var(--sidebar-accent)]/40 shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/35"
-              />
+          {help && (
+            <div className="flex flex-col gap-2 @min-[24rem]:flex-row">
+              <SearchBox label="Search help" value={search} change={filter} />
+              <div className="@min-[24rem]:w-48">
+                <Picker
+                  label="Topic"
+                  options={{ all: "All topics", ...topics }}
+                  value={topic}
+                  change={(v) => {
+                    setTopic(v)
+                    setExpanded(null)
+                  }}
+                />
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <label className={cn("text-xs font-medium", PORTAL_TEXT_MUTED)} htmlFor="support-details">
-                Details
-              </label>
-              <Textarea
-                id="support-details"
-                placeholder="What happened? Include steps to reproduce if relevant."
-                value={supportForm.description}
-                onChange={(e) => setSupportForm((p) => ({ ...p, description: e.target.value }))}
-                rows={4}
-                className="min-h-[5.5rem] resize-none rounded-lg border-0 bg-[var(--sidebar-accent)]/40 shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/35"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className={cn("text-xs font-medium", PORTAL_TEXT_MUTED)} htmlFor="support-priority">
-                Priority
-              </label>
-              <Select
-                value={supportForm.priority}
-                onValueChange={(value) => setSupportForm((p) => ({ ...p, priority: value }))}
-              >
-                <SelectTrigger
-                  id="support-priority"
-                  className={cn(facultyToolbarSelectTriggerClass(), "h-9 w-full")}
+          )}
+          <div
+            key={view}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pr-1 space-y-3 text-sm motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 duration-200"
+          >
+            {help ? (
+              entries.length ? (
+                <div className={panel + " overflow-hidden divide-y divide-[var(--border)]"}>
+                  {entries.map((g) => {
+                    const Icon = icons[g.category],
+                      open = expanded === String(g.id)
+                    return (
+                      <div key={g.id}>
+                        <button
+                          aria-expanded={open}
+                          aria-controls={"guide-" + g.id}
+                          className="group flex w-full gap-3 items-center py-4 px-3 text-left hover:bg-[var(--muted)] focus-visible:outline-offset-[-3px] motion-safe:transition-colors aria-expanded:bg-[var(--cc-accent-soft)]"
+                          onClick={() => setExpanded(open ? null : String(g.id))}
+                        >
+                          <span className="hidden @min-[23rem]:grid place-items-center size-10 shrink-0 rounded-xl bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]">
+                            <Icon className="size-5" />
+                          </span>
+                          <span className="flex-1 min-w-0">
+                            <span className="block font-semibold">{g.title}</span>
+                            <span className={"mt-1 block text-xs leading-5 " + muted}>
+                              {view === "faq" ? topics[g.category] : g.content}
+                            </span>
+                          </span>
+                          <ChevronDown
+                            className={
+                              "size-4 shrink-0 motion-safe:transition-transform " + (open ? "rotate-180" : "")
+                            }
+                          />
+                        </button>
+                        <div id={"guide-" + g.id} hidden={!open} className="space-y-4 p-4 @min-[23rem]:pl-16">
+                          {view === "faq" ? (
+                            <p className="leading-6">{g.content}</p>
+                          ) : (
+                            <>
+                              {g.sections.map((s) => (
+                                <div key={s.title}>
+                                  <h2 className="font-medium">{s.title}</h2>
+                                  <p className={"mt-1 leading-6 " + muted}>{s.content}</p>
+                                </div>
+                              ))}
+                              {g.path ? (
+                                <Link
+                                  prefetch={false}
+                                  href={base + g.path}
+                                  className="inline-flex items-center gap-1 font-medium text-[var(--cc-accent-dark)] hover:underline"
+                                >
+                                  {g.action}
+                                  <ArrowUpRight className="size-4" />
+                                </Link>
+                              ) : (
+                                <Button
+                                  variant="outline"
+                                  onClick={() => navigate(g.category === "canvas" ? "canvas" : "contact")}
+                                >
+                                  {g.action}
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className={panel + " grid justify-items-center gap-3 p-8 text-center"}>
+                  <Search />
+                  <strong>No matches</strong>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      filter("")
+                      setTopic("all")
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                </div>
+              )
+            ) : !account ? (
+              <p>Sign in as an instructor to use this feature.</p>
+            ) : view === "contact" ? (
+              receipt ? (
+                <div role="status" className={panel + " space-y-4 p-5"}>
+                  <CheckCircle2 className="size-8 text-emerald-600 dark:text-emerald-400" />
+                  <h2 className="font-semibold text-base">Request submitted</h2>
+                  <p>Keep this reference number for follow-up.</p>
+                  <code className="block select-all break-all rounded-xl p-3 bg-[var(--muted)]">{receipt}</code>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      onClick={() => {
+                        setReceipt("")
+                        navigate("history")
+                      }}
+                    >
+                      View requests
+                    </Button>
+                    <Button variant="outline" onClick={() => setReceipt("")}>
+                      New request
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void submit()
+                  }}
+                  className={panel + " p-4 @min-[36rem]:p-5 space-y-4"}
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="low">Low</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
-                  <SelectItem value="urgent">Urgent</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+                  <p className={muted}>
+                    Send a private request to CourseCollab support{scope[6] ? " for " + scope[6] : ""}. Leave out
+                    passwords, access tokens and student records.
+                  </p>
+                  <fieldset disabled={busy} className="min-w-0 grid gap-4 @min-[30rem]:grid-cols-2">
+                    <div className="space-y-2">
+                      <span className="font-medium">Request type</span>
+                      <Picker
+                        label="Request type"
+                        options={categories}
+                        value={form.category}
+                        change={(category) => setForm({ ...form, category })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <span className="font-medium">Priority</span>
+                      <Picker
+                        label="Priority"
+                        options={priorities}
+                        value={form.priority}
+                        change={(priority) => setForm({ ...form, priority })}
+                      />
+                    </div>
+                    <label className="grid min-w-0 gap-2 font-medium @min-[30rem]:col-span-2">
+                      Subject
+                      <input
+                        required
+                        maxLength={160}
+                        className={field}
+                        placeholder="Brief summary"
+                        value={form.subject}
+                        onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                      />
+                    </label>
+                    <div className="@min-[30rem]:col-span-2 space-y-2">
+                      <div className="flex justify-between">
+                        <label htmlFor="request-details" className="font-medium">
+                          Details
+                        </label>
+                        <span className={"text-xs " + muted}>{form.description.length} / 5000</span>
+                      </div>
+                      <Textarea
+                        required
+                        id="request-details"
+                        maxLength={5000}
+                        className="min-h-36 rounded-xl text-sm"
+                        placeholder="What happened, what did you expect, and when?"
+                        value={form.description}
+                        onChange={(e) => setForm({ ...form, description: e.target.value })}
+                      />
+                    </div>
+                  </fieldset>
+                  {error && (
+                    <p role="alert" className="text-rose-700 dark:text-rose-300">
+                      {error}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button type="button" variant="outline" disabled={busy} onClick={() => navigate(previous)}>
+                      {form.subject || form.description ? "Keep draft" : "Cancel"}
+                    </Button>
+                    <Button disabled={busy || !form.subject.trim() || !form.description.trim()} type="submit">
+                      {busy ? <Loader2 className="animate-spin" /> : <Send />}Submit request
+                    </Button>
+                  </div>
+                </form>
+              )
+            ) : active.isLoading ? (
+              <ModuleListSkeleton rows={4} />
+            ) : active.isError ? (
+              <div role="alert" className={panel + " space-y-3 p-4"}>
+                <p>{active.error.message}</p>
+                <Button variant="outline" onClick={() => void active.refetch()}>
+                  Retry
+                </Button>
+                {view === "canvas" && (
+                  <Link href={courseLink} className="ml-3 underline">
+                    My Courses
+                  </Link>
+                )}
+              </div>
+            ) : view === "history" ? (
+              <>
+                <p className={muted}>Your requests across courses</p>
+                {!requests.data?.tickets.length ? (
+                  <div className={panel + " grid place-items-center gap-3 p-8 text-center"}>
+                    <ClipboardList className="size-7 text-[var(--cc-accent)]" />
+                    <strong>No requests yet</strong>
+                    <p className={muted}>Submitted requests and their status will appear here.</p>
+                  </div>
+                ) : (
+                  requests.data.tickets.map((t) => (
+                    <details key={t.id} className={panel + " p-4"}>
+                      <summary className="cursor-pointer [overflow-wrap:anywhere]">
+                        <strong>{t.subject}</strong>{" "}
+                        <span className="inline-block rounded-full bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)] px-2 py-1 text-xs capitalize">
+                          {t.status.replaceAll("_", " ")}
+                        </span>
+                        <span className={"block mt-1 text-xs " + muted}>
+                          {new Date(t.createdAt).toLocaleString(undefined, {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                          })}{" "}
+                          · {t.priority} priority {t.courseName && "· " + t.courseName}
+                        </span>
+                      </summary>
+                      <p className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{t.description}</p>
+                      <code className="break-all select-all text-xs">{t.id}</code>
+                    </details>
+                  ))
+                )}
+                {(page > 1 || requests.data?.hasNext) && (
+                  <div className="flex items-center justify-between">
+                    <Button
+                      variant="outline"
+                      aria-label="Previous page"
+                      disabled={page === 1}
+                      onClick={() => setPage(page - 1)}
+                    >
+                      <ChevronLeft />
+                    </Button>
+                    Page {page}
+                    <Button
+                      variant="outline"
+                      aria-label="Next page"
+                      disabled={!requests.data?.hasNext}
+                      onClick={() => setPage(page + 1)}
+                    >
+                      <ChevronRight />
+                    </Button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className={panel + " flex flex-wrap items-center justify-between gap-3 p-4"}>
+                  <div className="space-y-1">
+                    <h2 className="font-semibold">
+                      {canvas.data?.state === "ready"
+                        ? "Canvas connected"
+                        : canvas.data?.state === "expired"
+                          ? "Connection expired"
+                          : canvas.data?.state === "select"
+                            ? "Select a course"
+                            : "Connect your Canvas account"}
+                    </h2>
+                    <p className={muted}>
+                      {canvas.data?.state === "ready"
+                        ? (linked ? linked + " linked to this selection" : "No link for this selection") +
+                          " · " +
+                          canvas.data.courses.length +
+                          " teaching courses"
+                        : "Manage eCourses access in My Courses."}
+                    </p>
+                  </div>
+                  <Link prefetch={false} className="inline-flex items-center gap-1 underline" href={courseLink}>
+                    My Courses
+                    <ArrowUpRight className="size-4" />
+                  </Link>
+                </div>
+                {canvas.data?.state === "ready" && (
+                  <>
+                    <SearchBox
+                      label="Find a Canvas course or term"
+                      value={courseSearch}
+                      change={setCourseSearch}
+                    />
+                    {!courses.length ? (
+                      <p className={muted}>
+                        {courseSearch ? "No courses match your search." : "No teaching courses found."}
+                      </p>
+                    ) : (
+                      <ul className={panel + " divide-y divide-[var(--border)]"}>
+                        {courses.map((c) => (
+                          <li key={c.id}>
+                            <a
+                              href={ECOURSES_ORIGIN + "/courses/" + c.id}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-3 p-4 hover:bg-[var(--muted)]"
+                            >
+                              <span className="flex-1 [overflow-wrap:anywhere]">{c.label}</span>
+                              {c.linked && (
+                                <span className="px-2 py-1 text-xs rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">
+                                  Linked
+                                </span>
+                              )}
+                              <ArrowUpRight className="size-4" />
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </>
+            )}
           </div>
-          <DialogFooter className="gap-2 border-t border-[var(--border)] px-5 py-4">
-            <Button type="button" variant="ghost" className={facultyToolbarFilterButtonClass()} onClick={() => setSupportOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="button" className={cn("gap-2 rounded-lg", chrome.cta)} disabled={submitting} onClick={() => void submitSupport()}>
-              {submitting ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Send className="h-4 w-4" />}
-              Submit
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </section>
+      </FacultyModuleSplitLayout>
     </div>
   )
 }

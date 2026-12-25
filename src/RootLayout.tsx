@@ -1,5 +1,4 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
-import { useLocation } from 'react-router-dom'
 import { ThemeProvider } from '@/components/theme-provider'
 import { NotificationProvider } from '@/components/notification-provider'
 import { AppConfirmProvider } from '@/components/providers/app-confirm-provider'
@@ -10,10 +9,9 @@ import { DesktopNavigationGuard } from '@/components/desktop/DesktopNavigationGu
 import { DesktopNotificationBridge } from '@/components/desktop/DesktopNotificationBridge'
 import { DesktopUpdatePrompt } from '@/components/desktop/DesktopUpdatePrompt'
 import { NativeWebBridgeListener } from '@/components/native-web-bridge-listener'
-import { SystemErrorBoundary } from '@/components/system-error-boundary'
+import { RecoveryProvider, RecoveryBoundary } from './router/Recovery'
 import { SessionExpiryGuard } from '@/components/auth/SessionExpiryGuard'
 import { Toaster } from '@/components/ui/toaster'
-import { Toaster as SonnerToaster } from '@/components/ui/sonner'
 import { DEFAULT_USER_TIMEZONE, USER_TIMEZONE_COOKIE, normalizeTimezone } from '@/lib/user-timezone'
 import '@/lib/console-override'
 import '@/app/globals.css'
@@ -36,12 +34,8 @@ function markDesktopShell() {
 }
 
 export function RootLayout({ children }: { children: ReactNode }) {
-  const location = useLocation()
+
   const initialTimezone = useMemo(() => readTimezoneCookie(), [])
-  const errorBoundaryResetKeys = useMemo(
-    () => [location.pathname, location.search] as const,
-    [location.pathname, location.search],
-  )
 
   if (typeof window !== "undefined") {
     markDesktopShell()
@@ -64,12 +58,11 @@ export function RootLayout({ children }: { children: ReactNode }) {
                 <DesktopUpdatePrompt />
                 <NativeWebBridgeListener />
                 <SessionCatalogProvider>
-                  <SystemErrorBoundary
-                    moduleName="Platform Module"
-                    resetKeys={errorBoundaryResetKeys}
-                  >
-                    {children}
-                  </SystemErrorBoundary>
+                  <RecoveryProvider>
+                    <RecoveryBoundary>
+                      {children}
+                    </RecoveryBoundary>
+                  </RecoveryProvider>
                 </SessionCatalogProvider>
               </NotificationProvider>
             </UserTimezoneProvider>
@@ -77,7 +70,7 @@ export function RootLayout({ children }: { children: ReactNode }) {
         </AppConfirmProvider>
       </ThemeProvider>
       <Toaster />
-      <SonnerToaster />
+
     </div>
   )
 }

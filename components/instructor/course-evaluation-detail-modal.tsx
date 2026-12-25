@@ -1,6 +1,6 @@
 "use client"
 
-import { Loader2, X } from "lucide-react"
+import { X } from "lucide-react"
 import {
   Dialog,
   DialogClose,
@@ -50,14 +50,12 @@ export function CourseEvaluationDetailModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="flex max-h-[92vh] max-w-2xl flex-col gap-0 overflow-hidden border-[var(--border)] bg-[var(--card)] p-0"
+        className="flex max-h-[92dvh] sm:!max-w-3xl flex-col gap-0 overflow-hidden border-[var(--border)] bg-[var(--card)] p-0"
       >
         <DialogHeader className="shrink-0 border-b border-[var(--border)] px-5 pb-3 pt-5 pr-14">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
-              <DialogTitle className={cn("text-base font-semibold", PORTAL_TEXT)}>
-                Evaluation report
-              </DialogTitle>
+              <DialogTitle className={cn("text-base font-semibold", PORTAL_TEXT)}>Evaluation report</DialogTitle>
               <DialogDescription className={PORTAL_TEXT_MUTED}>
                 Full survey responses and Canvas proof for this student.
               </DialogDescription>
@@ -79,7 +77,7 @@ export function CourseEvaluationDetailModal({
           <X className="h-4 w-4" />
         </DialogClose>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-themed px-3 sm:px-5 py-4">
           {loadingDetail || !selected ? (
             <div className="space-y-3 py-8">
               <Skeleton className="h-6 w-48" />

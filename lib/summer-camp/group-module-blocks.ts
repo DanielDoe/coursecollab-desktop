@@ -1,3 +1,4 @@
+import { isKnowledgeCheckBlock } from "./module-completion"
 import type { CampModuleBlock } from "@/lib/summer-camp/types"
 
 export type ModuleSectionGroup = {
@@ -7,14 +8,9 @@ export type ModuleSectionGroup = {
 }
 
 export type ModuleLayoutItem =
-  | { type: "section"; group: ModuleSectionGroup }
-  | { type: "knowledge_check"; block: CampModuleBlock }
+  { type: "section"; group: ModuleSectionGroup } | { type: "knowledge_check"; block: CampModuleBlock }
 
 const HEAVY_BLOCK_TYPES = new Set(["quiz", "checkpoint", "hero"])
-
-function isKnowledgeCheckBlock(block: CampModuleBlock): boolean {
-  return block.block_type === "quiz"
-}
 
 function sectionContentSize(blocks: CampModuleBlock[]): number {
   let chars = 0

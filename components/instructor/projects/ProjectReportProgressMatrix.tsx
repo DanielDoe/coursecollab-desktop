@@ -1,10 +1,16 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { projectQuery, progressQuery } from "@/lib/data/faculty-projects"
+import { LecturePagination } from "../lectures/lecture-pagination"
+import { useMemo, useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { FacultyIntegratedToolbar, facultyToolbarSelectTriggerClass } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import {
+  FacultyIntegratedToolbar,
+  facultyToolbarSelectTriggerClass,
+} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
+
 import { cn } from "@/lib/utils"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { MEMBER_INKS } from "@/lib/projects/project-contribution"
@@ -39,75 +45,47 @@ const LEGEND = [
 
 export function ProjectReportProgressMatrix({
   assignments,
+  assignmentId,
+  setAssignmentId,
 }: {
+  assignmentId: number | null
+  setAssignmentId: (id: number) => void
   assignments: Array<{ id: number; title: string }>
 }) {
-  const [fetchedAssignments, setFetchedAssignments] = useState<Array<{ id: number; title: string }>>([])
-  const setupOptions = assignments.length ? assignments : fetchedAssignments
-  const [assignmentId, setAssignmentId] = useState<number | null>(assignments[0]?.id ?? null)
-  const [matrix, setMatrix] = useState<Array<Record<string, unknown>>>([])
-  const [sections, setSections] = useState<Array<{ section_key: string; title: string }>>([])
+  const setupOptions = assignments
+  const report = useQuery(
+    progressQuery<{
+      matrix: Record<string, unknown>[]
+      templateSections: { section_key: string; title: string }[]
+    }>(assignmentId),
+  )
+  const matrix = useMemo(() => report.data?.matrix ?? [], [report.data])
+  const sections = report.data?.templateSections ?? []
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedName, setSelectedName] = useState("")
-  const [log, setLog] = useState<LogEntry[]>([])
-  const [logLoading, setLogLoading] = useState(false)
+  const [page, setPage] = useState(1)
   const [query, setQuery] = useState("")
-
-  useEffect(() => {
-    if (assignments.length > 0) return
-    void (async () => {
-      const res = await instructorApiFetch("/api/instructor/project-assignments", {
-        headers: buildInstructorApiHeaders(),
-      })
-      if (!res.ok) return
-      const data = await res.json()
-      const list = (data.assignments ?? []) as Array<{ id: number; title: string }>
-      setFetchedAssignments(list)
-      if (list.length && assignmentId == null) setAssignmentId(list[0].id)
-    })()
-  }, [assignments.length, assignmentId])
-
-  useEffect(() => {
-    if (!assignmentId) return
-    setSelectedId(null)
-    setSelectedName("")
-    setLog([])
-    void (async () => {
-      const res = await instructorApiFetch(
-        `/api/instructor/projects/report-progress?assignmentId=${assignmentId}`,
-        { headers: buildInstructorApiHeaders() },
-      )
-      if (!res.ok) return
-      const data = await res.json()
-      setMatrix(data.matrix ?? [])
-      setSections(data.templateSections ?? [])
-    })()
-  }, [assignmentId])
-
-  useEffect(() => {
-    if (!selectedId) return
-    setLogLoading(true)
-    void (async () => {
-      const res = await instructorApiFetch(`/api/instructor/projects/${selectedId}/workspace-insights`, {
-        headers: buildInstructorApiHeaders(),
-      })
-      if (!res.ok) {
-        setLog([])
-        setLogLoading(false)
-        return
-      }
-      const data = await res.json()
-      setLog((data.timeline ?? []) as LogEntry[])
-      setLogLoading(false)
-    })()
-  }, [selectedId])
-
+  const insights = useQuery(
+    projectQuery<{ timeline: LogEntry[] }>(
+      "instructor/projects/" + selectedId + "/workspace-insights",
+      15000,
+      !!selectedId,
+    ),
+  )
+  const log = insights.data?.timeline ?? [],
+    logLoading = insights.isLoading
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return matrix
-    return matrix.filter((row) => String(row.groupName ?? "").toLowerCase().includes(q))
+    return matrix.filter((row) =>
+      String(row.groupName ?? "")
+        .toLowerCase()
+        .includes(q),
+    )
   }, [matrix, query])
 
+  if (report.isLoading) return <p role="status">Loading report progress…</p>
+  if (report.isError) return <button onClick={() => void report.refetch()}>Could not load progress. Retry</button>
   if (setupOptions.length === 0) {
     return (
       <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
@@ -132,8 +110,16 @@ export function ProjectReportProgressMatrix({
         moduleId="projects"
         embedded
         search={query}
-        onSearchChange={setQuery}
-        onSearchClear={() => setQuery("")}
+        onSearchChange={(v) => {
+          setPage(1)
+          setSelectedId(null)
+          setQuery(v)
+        }}
+        onSearchClear={() => {
+          setPage(1)
+          setSelectedId(null)
+          setQuery("")
+        }}
         searchPlaceholder="Find a group…"
         searchResetToken={assignmentId ?? "none"}
         trailing={
@@ -177,7 +163,7 @@ export function ProjectReportProgressMatrix({
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
             <thead>
-              <tr className="border-b border-[var(--border)] bg-muted/30">
+              <tr className="border-b border-[var(--border)] bg-slate-50 dark:bg-[#191a20]">
                 <th className="px-3 py-2 text-left font-medium">Group</th>
                 {sections.map((s, i) => (
                   <th key={s.section_key} className="px-2 py-2 text-center font-medium" title={s.title}>
@@ -189,25 +175,44 @@ export function ProjectReportProgressMatrix({
             <tbody>
               {visible.length === 0 ? (
                 <tr>
-                  <td colSpan={Math.max(1, sections.length + 1)} className={cn("px-3 py-8 text-center text-sm", PORTAL_TEXT_MUTED)}>
-                    {query.trim() ? `No groups match “${query.trim()}”.` : "No groups have started this report yet."}
+                  <td
+                    colSpan={Math.max(1, sections.length + 1)}
+                    className={cn("px-3 py-8 text-center text-sm", PORTAL_TEXT_MUTED)}
+                  >
+                    {query.trim()
+                      ? `No groups match “${query.trim()}”.`
+                      : "No groups have started this report yet."}
                   </td>
                 </tr>
               ) : (
-                visible.map((row) => {
+                visible.slice((page - 1) * 10, page * 10).map((row) => {
                   const projectId = Number(row.projectId)
                   const selected = selectedId === projectId
                   const name = String(row.groupName ?? "Group")
                   return (
-                    <tr key={String(row.projectId)} className={cn("border-b border-[var(--border)] last:border-0", selected && "bg-[var(--cc-accent-soft)]")}>
+                    <tr
+                      key={String(row.projectId)}
+                      className={cn(
+                        "border-b border-[var(--border)] last:border-0",
+                        selected && "bg-[var(--cc-accent-soft)]",
+                      )}
+                    >
                       <td className="px-3 py-2 font-medium">
                         <button
                           type="button"
                           aria-expanded={selected}
-                          className={cn("inline-flex max-w-full items-center gap-1.5 text-left", selected ? "text-[var(--cc-accent)]" : PORTAL_TEXT)}
+                          className={cn(
+                            "inline-flex max-w-full items-center gap-1.5 text-left",
+                            selected ? "text-[var(--cc-accent)]" : PORTAL_TEXT,
+                          )}
                           onClick={() => toggleGroup(projectId, name)}
                         >
-                          <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", selected ? "rotate-0" : "-rotate-90")} />
+                          <ChevronDown
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0 transition-transform",
+                              selected ? "rotate-0" : "-rotate-90",
+                            )}
+                          />
                           <span className="truncate">{name}</span>
                         </button>
                       </td>
@@ -224,12 +229,26 @@ export function ProjectReportProgressMatrix({
           </table>
         </div>
 
+        <div className="px-3">
+          <LecturePagination
+            count={visible.length}
+            label="Group"
+            page={page}
+            change={(n) => {
+              setSelectedId(null)
+              setPage(n)
+            }}
+            size={10}
+          />
+        </div>
         {selectedId ? (
           <div className="border-t border-[var(--border)]">
             <div className="flex items-start justify-between gap-3 px-4 py-3">
               <div>
                 <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>{selectedName}</p>
-                <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Changes on this report, newest first. Click the group again to hide.</p>
+                <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                  Changes on this report, newest first. Click the group again to hide.
+                </p>
               </div>
               <button
                 type="button"
@@ -239,10 +258,14 @@ export function ProjectReportProgressMatrix({
                 Hide
               </button>
             </div>
-            {logLoading ? (
+            {insights.isError ? (
+              <button onClick={() => void insights.refetch()}>Retry activity</button>
+            ) : logLoading ? (
               <p className={cn("px-4 py-6 text-sm", PORTAL_TEXT_MUTED)}>Loading the report log…</p>
             ) : log.length === 0 ? (
-              <p className={cn("px-4 py-6 text-sm", PORTAL_TEXT_MUTED)}>No changes have been recorded for this report yet.</p>
+              <p className={cn("px-4 py-6 text-sm", PORTAL_TEXT_MUTED)}>
+                No changes have been recorded for this report yet.
+              </p>
             ) : (
               <div className="divide-y divide-[var(--border)]">
                 {log.map((entry, index) => {
@@ -250,7 +273,12 @@ export function ProjectReportProgressMatrix({
                   return (
                     <div key={`${entry.at}-${index}`} className={cn("border-l-2 px-4 py-3", ink.edge)}>
                       <p className={cn("text-sm", PORTAL_TEXT)}>
-                        <span className={cn("mr-2 inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1", ink.chip)}>
+                        <span
+                          className={cn(
+                            "mr-2 inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1",
+                            ink.chip,
+                          )}
+                        >
                           {entry.actor}
                         </span>
                         {entry.action}

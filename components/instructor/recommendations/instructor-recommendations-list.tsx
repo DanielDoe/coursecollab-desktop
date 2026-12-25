@@ -1,29 +1,25 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { letterDetailQuery } from "./use-letter-inbox"
+import { normalizeDirectoryText as normalize } from "@/lib/directory-search"
+import { centralDateISO } from "@/lib/timezone"
+import { useSearchParams, useRouter } from "next/navigation"
+import { letterLinksQuery } from "./use-letter-inbox"
+import { useQuery } from "@tanstack/react-query"
+import { useState, useMemo } from "react"
 import Link from "next/link"
 import { motion } from "framer-motion"
-import {
-  Check,
-  Eye,
-  ExternalLink,
-  FileText,
-  Inbox,
-  LayoutGrid,
-  List,
-  Loader2,
-  Search,
-  X,
-} from "lucide-react"
+import { Check, Eye, ExternalLink, CalendarDays, Inbox, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react"
 import { getInstructorData } from "@/lib/auth"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+import { useLetterInbox, groupLetters, type Row } from "./use-letter-inbox"
 import { purposeLabel } from "@/lib/recommendation-letters-shared"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
-import { PORTAL_CARD, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
-import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
+import { PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+
 import {
   FacultyIntegratedToolbar,
   facultyToolbarFilterButtonClass,
@@ -40,30 +36,6 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { InstructorRequestReviewModal } from "@/components/instructor/recommendations/instructor-request-review-modal"
 
-type Row = {
-  id: number
-  status: string
-  student_name: string
-  purpose: string
-  deadline: string | null
-  course_code: string
-  created_at: string
-  latest_pdf_url?: string | null
-  latest_download_at?: string | null
-  student_request_description?: string | null
-}
-
-const ACTIVE_STATUSES = [
-  "approved",
-  "info_requested",
-  "ai_generated",
-  "student_selected",
-  "instructor_review_pending",
-  "revision_requested",
-] as const
-
-const DONE_STATUSES = ["finalized", "downloaded", "rejected"] as const
-
 export type InstructorRecommendationsListBucket = "all" | "pending" | "active" | "done"
 
 type SortKey = "recent" | "deadline_asc" | "name_asc"
@@ -75,33 +47,42 @@ function EmptyPanel({ title, description }: { title: string; description: string
         <Inbox className="h-5 w-5" aria-hidden />
       </div>
       <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{title}</p>
-      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto leading-relaxed">{description}</p>
+      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto leading-relaxed">
+        {description}
+      </p>
     </div>
   )
 }
 
 function filterRows(rows: Row[], query: string): Row[] {
-  const q = query.trim().toLowerCase()
+  const q = normalize(query)
   if (!q) return rows
   return rows.filter((r) => {
     const purpose = purposeLabel(r.purpose).toLowerCase()
     const hay = [
-      r.student_name.toLowerCase(),
+      r.student_name,
+      r.student_external_id,
       r.course_code.toLowerCase(),
       r.status.replace(/_/g, " ").toLowerCase(),
       purpose,
       r.deadline?.toLowerCase() ?? "",
       (r.student_request_description ?? "").toLowerCase(),
     ].join(" ")
-    return hay.includes(q)
+    const indexed = normalize(hay)
+    return q.split(" ").every((part) => indexed.includes(part))
   })
 }
 
 function formatRequestDeadline(iso: string | null): string {
   if (!iso) return ""
-  const d = new Date(iso)
+  const d = new Date(iso.slice(0, 10) + "T12:00:00Z")
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "America/Chicago",
+  })
 }
 
 function statusBadgeStyles(status: string): string {
@@ -139,12 +120,41 @@ function sortRows(rows: Row[], sort: SortKey): Row[] {
 }
 
 export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRecommendationsListBucket }) {
-  const { courseScopeVersion } = useInstructorDashboardV2()
-  const [rows, setRows] = useState<Row[]>([])
+  const router = useRouter(),
+    params = useSearchParams(),
+    canvas = bucket === "all" ? params.get("canvas") : null
+  const links = useQuery({ ...letterLinksQuery(), enabled: !!canvas && !!letterLinksQuery().enabled })
+  const inbox = useLetterInbox()
+  const client = useQueryClient()
+  const grouped = useMemo(() => groupLetters(inbox.data ?? []), [inbox.data])
+  const [approve, setApprove] = useState<Row | null>(null)
+  const [course, setCourse] = useState("*")
+  const [due, setDue] = useState("all")
+  const today = centralDateISO(new Date())
+  const [resetKey, setResetKey] = useState(0)
+  const reset = () => {
+    setResetKey((n) => n + 1)
+    setSearch("")
+    setPage(1)
+    setCourse("*")
+    setDue("all")
+    if (canvas) router.replace("/faculty/dashboard/recommendations/all")
+  }
+  const refreshDecision = (id: number) => {
+    for (const preview of [false, true])
+      void client.invalidateQueries({ queryKey: letterDetailQuery(id, preview).queryKey })
+    return inbox.refetch()
+  }
+  const [page, setPage] = useState(1)
+  const refresh = () => {
+    setErr(null)
+    if (canvas) void links.refetch()
+    return inbox.refetch()
+  }
   const [err, setErr] = useState<string | null>(null)
   const [search, setSearch] = useState("")
   const [sort, setSort] = useState<SortKey>("recent")
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid")
+  const [viewMode, setViewMode] = useState<"grid" | "list">("list")
   const [modalId, setModalId] = useState<number | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [actionBusy, setActionBusy] = useState<number | null>(null)
@@ -152,39 +162,6 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
   const [rejectTargetId, setRejectTargetId] = useState<number | null>(null)
   const [rejectReason, setRejectReason] = useState("")
   const [rejectSubmitting, setRejectSubmitting] = useState(false)
-
-  const refresh = useCallback(async () => {
-    const s = getInstructorData()
-    if (!s?.id) {
-      setErr("Not signed in")
-      return
-    }
-    const res = await instructorApiFetch("/api/instructor/recommendations", {
-      headers: buildInstructorAuthorizedApiHeaders({ "x-instructor-id": String(s.id) }),
-    })
-    const j = await res.json()
-    if (!res.ok) throw new Error(j.error || "Failed")
-    setRows(j.requests || [])
-  }, [courseScopeVersion])
-
-  useEffect(() => {
-    ;(async () => {
-      try {
-        await refresh()
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : "Failed")
-      }
-    })()
-  }, [refresh])
-
-  const buckets = (status: string) => rows.filter((r) => r.status === status)
-
-  const tabRowsFor = (tab: InstructorRecommendationsListBucket) => {
-    if (tab === "all") return rows
-    if (tab === "pending") return buckets("requested")
-    if (tab === "active") return rows.filter((r) => ACTIVE_STATUSES.includes(r.status as (typeof ACTIVE_STATUSES)[number]))
-    return rows.filter((r) => DONE_STATUSES.includes(r.status as (typeof DONE_STATUSES)[number]))
-  }
 
   const openModal = (id: number) => {
     setModalId(id)
@@ -207,7 +184,8 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
       })
       const j = await res.json()
       if (!res.ok) throw new Error(j.error || "Failed")
-      await refresh()
+      setApprove(null)
+      await refreshDecision(id)
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed")
     } finally {
@@ -240,7 +218,7 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
       if (!res.ok) throw new Error(j.error || "Failed")
       setRejectOpen(false)
       setRejectTargetId(null)
-      await refresh()
+      await refreshDecision(rejectTargetId)
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed")
     } finally {
@@ -250,24 +228,22 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
 
   /** Grid cells are narrow — allow shrink + truncate labels (Button defaults include shrink-0 + whitespace-nowrap). */
   const actionBtnClass =
-    "flex h-9 w-full min-w-0 max-w-full shrink items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-medium leading-tight shadow-none whitespace-normal sm:gap-1.5 sm:px-2 sm:text-xs [&_svg]:size-3.5 [&_svg]:shrink-0"
+    "flex min-h-10 w-full min-w-0 max-w-full shrink items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-medium leading-tight shadow-none whitespace-normal sm:gap-1.5 sm:px-2 sm:text-xs [&_svg]:size-3.5 [&_svg]:shrink-0"
 
-  const actionLabel = (text: string) => (
-    <span className="min-w-0 flex-1 truncate text-center">{text}</span>
-  )
+  const actionLabel = (text: string) => <span className="min-w-0 flex-1 truncate text-center">{text}</span>
 
-  function RequestItem({ r, layout }: { r: Row; layout: "grid" | "list" }) {
+  function renderRequest({ r, layout }: { r: Row; layout: "grid" | "list" }) {
     const isPending = r.status === "requested"
-    const busy = actionBusy === r.id
+    const busy = actionBusy !== null
 
     const statusChip = (
       <span
         className={cn(
-          "inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide",
+          "inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-xs font-medium capitalize",
           statusBadgeStyles(r.status),
         )}
       >
-        {r.status.replace(/_/g, " ")}
+        {r.status === "student_selected" ? "Ready for review" : r.status.replace(/_/g, " ")}
       </span>
     )
 
@@ -275,10 +251,7 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
       <div
         role="group"
         aria-label="Request actions"
-        className={cn(
-          "grid w-full min-w-0 gap-1.5 sm:gap-2",
-          isPending ? "grid-cols-4" : "grid-cols-2",
-        )}
+        className={cn("grid w-full min-w-0 gap-1.5 sm:gap-2", "grid-cols-2")}
       >
         <Button
           type="button"
@@ -286,6 +259,8 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
           size="sm"
           className={actionBtnClass}
           onClick={() => openModal(r.id)}
+          onFocus={() => void client.prefetchQuery(letterDetailQuery(r.id, true))}
+          onPointerEnter={() => void client.prefetchQuery(letterDetailQuery(r.id, true))}
           aria-label={`View details for ${r.student_name}`}
         >
           <Eye />
@@ -302,7 +277,10 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
               busy && "justify-center",
             )}
             disabled={busy}
-            onClick={() => void quickApprove(r.id)}
+            onClick={() => {
+              setErr(null)
+              setApprove(r)
+            }}
             aria-label={`Quick approve ${r.student_name}`}
           >
             {busy ? <Loader2 className="animate-spin" /> : <Check />}
@@ -326,11 +304,17 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
             {actionLabel("Reject")}
           </Button>
         ) : null}
-        <Button variant="outline" size="sm" className={cn(actionBtnClass, "border-slate-200 dark:border-slate-600")} asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(actionBtnClass, "border-slate-200 dark:border-slate-600")}
+          asChild
+        >
           <Link
-            href={`/instructor/dashboard-v2/recommendations/${r.id}`}
+            prefetch={false}
+            href={`/faculty/dashboard/recommendations/${r.id}`}
             className="min-w-0 max-w-full justify-center no-underline"
-            aria-label="Open workspace"
+            aria-label={"Open workspace for " + r.student_name}
           >
             <ExternalLink />
             {actionLabel("Workspace")}
@@ -339,92 +323,66 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
       </div>
     )
 
-    if (layout === "list") {
-      return (
-        <CardWrapper delay={0} hover={false} className="min-w-0">
-          <div
-            className={cn(
-              "flex min-w-0 flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4",
-            )}
-          >
-            <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{r.student_name}</p>
-              {statusChip}
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              <span className="font-medium text-slate-600 dark:text-slate-300">{r.course_code}</span>
-              {" · "}
-              {purposeLabel(r.purpose)}
-              {" · "}
-              {r.deadline ? formatRequestDeadline(r.deadline) : "No deadline"}
-            </p>
-            {String(r.student_request_description ?? "").trim() ? (
-              <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
-                {String(r.student_request_description).trim()}
-              </p>
-            ) : null}
-            {r.latest_pdf_url ? (
-              <p className="text-xs text-emerald-600 dark:text-emerald-400">PDF on file</p>
-            ) : null}
-          </div>
-            <div className="min-w-0 border-t border-slate-100 px-2 py-2 dark:border-slate-800 sm:w-auto sm:border-l sm:border-t-0 sm:px-3 sm:pt-0 lg:min-w-[19rem]">
-              {actionBar}
-            </div>
-          </div>
-        </CardWrapper>
-      )
-    }
-
+    const date = r.deadline?.slice(0, 10)
+    const late = date && date < today && !grouped.done.includes(r)
     return (
-      <CardWrapper delay={0} hover={false} className="h-full min-w-0">
-        <div className="flex h-full min-h-[19rem] min-w-0 flex-col p-4 sm:p-4">
-          <div className="flex items-start justify-between gap-2 border-b border-slate-200/70 pb-3 dark:border-white/[0.08]">
-            <h3 className="min-w-0 text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
-              {r.student_name}
-            </h3>
+      <article
+        key={r.id}
+        className={cn(
+          "flex min-w-0 gap-3 p-4 flex-col",
+          layout === "list"
+            ? "border-b border-[var(--border)] last:border-0 @[630px]:flex-row @[630px]:items-center"
+            : "rounded-2xl border border-[var(--border)]",
+        )}
+      >
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary text-sm font-semibold"
+              aria-hidden
+            >
+              {r.student_name
+                .split(" ")
+                .map((w) => w[0])
+                .slice(0, 2)
+                .join("")}
+            </span>
+            <div className="min-w-0">
+              <h3 className="font-semibold text-sm break-words">{r.student_name}</h3>
+              <p className="text-xs text-[var(--cc-text-secondary)] break-words">
+                {[r.student_external_id, r.course_code].filter(Boolean).join(" · ")}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-medium">{purposeLabel(r.purpose)}</span>
             {statusChip}
           </div>
-          <div className="grid flex-1 grid-cols-1 gap-3 py-3 text-xs sm:grid-cols-1">
-            <div className="rounded-lg bg-slate-50/80 px-2.5 py-2 dark:bg-white/[0.04]">
-              <p className="text-slate-500 dark:text-slate-400">Course</p>
-              <p className="mt-0.5 font-medium text-slate-800 dark:text-slate-200">{r.course_code}</p>
-            </div>
-            <div className="rounded-lg bg-slate-50/80 px-2.5 py-2 dark:bg-white/[0.04]">
-              <p className="text-slate-500 dark:text-slate-400">Purpose</p>
-              <p className="mt-0.5 text-slate-700 dark:text-slate-300">{purposeLabel(r.purpose)}</p>
-            </div>
-            <div className="rounded-lg bg-slate-50/80 px-2.5 py-2 dark:bg-white/[0.04]">
-              <p className="text-slate-500 dark:text-slate-400">Deadline</p>
-              <p className="mt-0.5 font-medium text-slate-800 dark:text-slate-200">
-                {r.deadline ? formatRequestDeadline(r.deadline) : "—"}
-              </p>
-            </div>
-            {String(r.student_request_description ?? "").trim() ? (
-              <div className="rounded-lg bg-slate-50/80 px-2.5 py-2 dark:bg-white/[0.04] sm:col-span-1">
-                <p className="text-slate-500 dark:text-slate-400">Student note</p>
-                <p className="mt-0.5 text-slate-700 dark:text-slate-300 line-clamp-3 leading-snug">
-                  {String(r.student_request_description).trim()}
-                </p>
-              </div>
-            ) : null}
-          </div>
-          {r.latest_pdf_url ? (
-            <p className="-mt-1 pb-2 text-xs text-emerald-600 dark:text-emerald-400">PDF on file</p>
-          ) : null}
-          <div className="mt-auto min-w-0 border-t border-slate-200/70 pt-3 dark:border-white/[0.08]">
-            {actionBar}
+          {r.student_request_description?.trim() && (
+            <p className="line-clamp-2 break-words text-xs leading-5 text-[var(--cc-text-secondary)]">
+              {r.student_request_description}
+            </p>
+          )}
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-1 text-xs",
+              late ? "text-amber-800 dark:text-amber-300" : "text-[var(--cc-text-secondary)]",
+            )}
+          >
+            <CalendarDays className="size-3.5" />
+            {date ? (late ? "Overdue · " : "Due ") + formatRequestDeadline(date) : "No deadline"}
+            {r.latest_download_at && <span> · Downloaded</span>}
           </div>
         </div>
-      </CardWrapper>
+        <div className={cn("min-w-0", layout === "list" && "@[630px]:w-64")}>{actionBar}</div>
+      </article>
     )
   }
-
-  function BucketPanel({ b }: { b: InstructorRecommendationsListBucket }) {
-    const raw = tabRowsFor(b)
-    const filtered = sortRows(filterRows(raw, search), sort)
+  function renderBucket({ b }: { b: InstructorRecommendationsListBucket }) {
+    const raw = grouped[b]
+    const filtered = bucketRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
     const emptyTitle =
-      search.trim() && raw.length > 0
+      raw.length > 0
         ? "No matching requests"
         : b === "all"
           ? "No letter requests"
@@ -434,7 +392,7 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
               ? "No active requests"
               : "No completed requests yet"
     const emptyDesc =
-      search.trim() && raw.length > 0
+      raw.length > 0
         ? "Try a different search or clear the filter."
         : b === "all"
           ? "When students request letters from you, they will appear here."
@@ -447,16 +405,15 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
     return (
       <div
         className={cn(
-          "grid items-stretch gap-4",
-          viewMode === "grid" &&
-            "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4",
-          viewMode === "list" && "grid-cols-1",
+          "grid items-stretch",
+          viewMode === "grid" && "grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3",
+          viewMode === "list" && "grid-cols-1 rounded-2xl border border-[var(--border)]",
         )}
       >
         {filtered.length === 0 ? (
           <EmptyPanel title={emptyTitle} description={emptyDesc} />
         ) : (
-          filtered.map((r) => <RequestItem key={r.id} r={r} layout={viewMode} />)
+          filtered.map((r) => renderRequest({ r, layout: viewMode }))
         )}
       </div>
     )
@@ -466,18 +423,67 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
     all: "All letters",
     pending: "Pending",
     active: "Active",
-    done: "Done",
+    done: "Completed",
   }
 
-  const bucketRows = sortRows(filterRows(tabRowsFor(bucket), search), sort)
+  const choices = Array.from(new Set(grouped[bucket].map((r) => r.course_code).filter(Boolean))).sort()
+  const bucketRows = useMemo(
+    () =>
+      sortRows(
+        filterRows(grouped[bucket], search).filter((r) => {
+          if (
+            canvas &&
+            !links.data?.links.some(
+              (l) => String(l.canvas_course_id) === canvas && Number(l.request_id) === Number(r.id),
+            )
+          )
+            return false
+          if (course !== "*" && course !== r.course_code) return false
+          const date = r.deadline?.slice(0, 10)
+          if (due === "all") return true
+          if (due === "none") return !date
+          if (!date || grouped.done.includes(r)) return false
+          const days = (Date.parse(date) - Date.parse(today)) / 86400000
+          return due === "late" ? days < 0 : days >= 0 && days <= 7
+        }),
+        sort,
+      ),
+    [grouped, bucket, course, due, search, today, sort, canvas, links.data],
+  )
+
+  const pageSize = 9
+  const pageCount = Math.max(1, Math.ceil(bucketRows.length / pageSize))
+  const currentPage = Math.min(page, pageCount)
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
+      transition={{ duration: 0.12 }}
       className="w-full min-w-0"
     >
+      <AlertDialog
+        open={!!approve}
+        onOpenChange={(o) => {
+          if (!o && !actionBusy) setApprove(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Approve {approve?.student_name}’s request?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Approval lets the student continue drafting and triggers a student notification.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {err && <p role="alert">{err}</p>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={actionBusy !== null}>Cancel</AlertDialogCancel>
+            <Button disabled={actionBusy !== null} onClick={() => approve && void quickApprove(approve.id)}>
+              Approve request
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <InstructorRequestReviewModal
         requestId={modalId}
         open={modalOpen}
@@ -493,7 +499,8 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
           <AlertDialogHeader>
             <AlertDialogTitle>Reject this request?</AlertDialogTitle>
             <AlertDialogDescription>
-              The student will see your reason below. You can leave it brief if you already discussed this with them.
+              The student will see your reason below. You can leave it brief if you already discussed this with
+              them.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Textarea
@@ -519,7 +526,26 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
         </AlertDialogContent>
       </AlertDialog>
 
-      <div className="space-y-3">
+      <div className="space-y-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight">{bucketLabel[bucket]}</h1>
+            <p className="text-xs text-[var(--cc-text-muted)]">Recommendations across your courses</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={inbox.isFetching}
+            className="min-h-10 rounded-xl border border-[var(--border)] px-4 text-sm font-medium hover:bg-[var(--muted)]"
+          >
+            {inbox.isFetching ? "Updating…" : "Refresh"}
+          </button>
+        </header>
+        {inbox.isError && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-300">
+            Requests unavailable. Use Refresh to try again.
+          </p>
+        )}
         {err && (
           <p className="text-sm text-red-600 dark:text-red-400 rounded-lg border border-red-200/80 dark:border-red-900/50 bg-red-50/80 dark:bg-red-950/30 px-3 py-2">
             {err}
@@ -527,22 +553,80 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
         )}
 
         <FacultyIntegratedToolbar
+          wrapControls
+          className="@container/practice [&_.order-last]:basis-full [&_.order-last]:grow [&_.order-last]:order-last! @[850px]/practice:[&_.order-last]:basis-[32rem] @[850px]/practice:[&_.order-last]:order-none! [&_button[role=combobox]]:flex-[1_1_9.5rem]!"
           moduleId="recommendations"
+          searchResetToken={resetKey}
           search={search}
-          onSearchChange={setSearch}
-          onSearchClear={() => setSearch("")}
-          searchPlaceholder="Search student, course, status…"
+          onSearchChange={(value) => {
+            setPage(1)
+            setSearch(value)
+          }}
+          onSearchClear={() => {
+            setPage(1)
+            setSearch("")
+          }}
+          searchPlaceholder="Student, ID, purpose or course"
           filters={
-            <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
-              <SelectTrigger className={cn(facultyToolbarFilterButtonClass(), "h-9 min-w-[9rem] shadow-none")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="recent">Newest first</SelectItem>
-                <SelectItem value="deadline_asc">Deadline (soonest)</SelectItem>
-                <SelectItem value="name_asc">Student A–Z</SelectItem>
-              </SelectContent>
-            </Select>
+            <>
+              {choices.length > 1 && (
+                <Select
+                  value={course}
+                  onValueChange={(v) => {
+                    setCourse(v)
+                    setPage(1)
+                  }}
+                >
+                  <SelectTrigger aria-label="Filter by course" className={facultyToolbarFilterButtonClass()}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="*">All courses</SelectItem>
+                    {choices.map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {c}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <Select
+                value={due}
+                onValueChange={(v) => {
+                  setDue(v)
+                  setPage(1)
+                }}
+              >
+                <SelectTrigger aria-label="Deadline" className={facultyToolbarFilterButtonClass()}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All deadlines</SelectItem>
+                  {bucket !== "done" && <SelectItem value="week">Due within 7 days</SelectItem>}
+                  {bucket !== "done" && <SelectItem value="late">Overdue</SelectItem>}
+                  <SelectItem value="none">No deadline</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={sort}
+                onValueChange={(v) => {
+                  setPage(1)
+                  setSort(v as SortKey)
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Sort letters"
+                  className={cn(facultyToolbarFilterButtonClass(), "h-9 min-w-[9rem] shadow-none")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="recent">Newest first</SelectItem>
+                  <SelectItem value="deadline_asc">Deadline (soonest)</SelectItem>
+                  <SelectItem value="name_asc">Student A–Z</SelectItem>
+                </SelectContent>
+              </Select>
+            </>
           }
           viewMode={viewMode}
           onViewModeChange={setViewMode}
@@ -553,7 +637,49 @@ export function InstructorRecommendationsList({ bucket }: { bucket: InstructorRe
           }
         />
 
-        <BucketPanel b={bucket} />
+        {canvas && (
+          <p className="text-sm">Filtered by eCourses section {links.isError ? " · Links unavailable" : ""}</p>
+        )}
+        {(canvas || search || course !== "*" || due !== "all") && (
+          <Button size="sm" variant="link" onClick={reset}>
+            Clear filters
+          </Button>
+        )}
+        {inbox.isPending || (canvas && links.isLoading) ? (
+          <div role="status" className="space-y-3">
+            <span className="sr-only">Loading letters</span>
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-24 rounded-2xl bg-[var(--muted)] motion-safe:animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          inbox.data && renderBucket({ b: bucket })
+        )}
+        {pageCount > 1 && (
+          <nav aria-label="Request pages" className="flex items-center justify-between gap-2 text-sm">
+            <button
+              type="button"
+              className="flex min-h-10 items-center rounded-xl border border-[var(--border)] px-2 disabled:opacity-40"
+              disabled={currentPage === 1}
+              onClick={() => setPage(currentPage - 1)}
+            >
+              <ChevronLeft className="size-4" />
+              Previous
+            </button>
+            <span aria-live="polite">
+              {currentPage} of {pageCount}
+            </span>
+            <button
+              type="button"
+              className="flex min-h-10 items-center rounded-xl border border-[var(--border)] px-2 disabled:opacity-40"
+              disabled={currentPage === pageCount}
+              onClick={() => setPage(currentPage + 1)}
+            >
+              Next
+              <ChevronRight className="size-4" />
+            </button>
+          </nav>
+        )}
       </div>
     </motion.div>
   )

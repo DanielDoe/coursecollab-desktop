@@ -1,6 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { campQuery } from "@/lib/data/faculty-camp"
+import { toast } from "sonner"
+import { useEffect, useMemo, useRef, useState } from "react"
 import Image from "next/image"
 import {
   Award,
@@ -21,19 +24,8 @@ import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import {
   CAMP_CERTIFICATE_BLOCK_GROUPS,
@@ -45,10 +37,7 @@ import {
   buildSampleCertificateVerificationUrl,
   SAMPLE_CERTIFICATE_VERIFICATION_CODE,
 } from "@/lib/summer-camp/certificate-verification-url"
-import {
-  CampCertificatePreview,
-  SAMPLE_CERTIFICATE_DATA,
-} from "@/components/summer-camp/CampCertificatePreview"
+import { CampCertificatePreview, SAMPLE_CERTIFICATE_DATA } from "@/components/summer-camp/CampCertificatePreview"
 import {
   applySignatureStyleToTemplate,
   CERTIFICATE_SIGNATURE_STYLES,
@@ -100,7 +89,11 @@ const ASSET_META: Array<{
 }> = [
   { key: "pvamuLogoUrl", label: "PVAMU logo", hint: "Left header — includes university name" },
   { key: "creditLogoUrl", label: "CREDIT Center logo", hint: "Right header column" },
-  { key: "sealImageUrl", label: "University seal", hint: "PVAMU seal between signatories (defaults to recommendation letter logo)" },
+  {
+    key: "sealImageUrl",
+    label: "University seal",
+    hint: "PVAMU seal between signatories (defaults to recommendation letter logo)",
+  },
   { key: "watermarkImageUrl", label: "Background watermark", hint: "Faint clock tower on the right" },
 ]
 
@@ -150,7 +143,14 @@ function AssetUploadCard({
     <div className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3">
       <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--muted)]">
         {imageUrl ? (
-          <Image src={imageUrl} alt="" width={56} height={56} className="size-full object-contain p-1" unoptimized />
+          <Image
+            src={imageUrl}
+            alt=""
+            width={56}
+            height={56}
+            className="size-full object-contain p-1"
+            unoptimized
+          />
         ) : (
           <ImageIcon className="size-5 text-[var(--cc-text-muted)]" />
         )}
@@ -158,11 +158,14 @@ function AssetUploadCard({
       <div className="min-w-0 flex-1">
         <p className={cn("text-sm font-medium", PORTAL_TEXT)}>{label}</p>
         <p className="text-xs text-[var(--cc-text-secondary)]">{hint}</p>
-        {imageUrl ? (
-          <p className="mt-1 truncate text-[10px] text-[var(--cc-accent)]">{imageUrl}</p>
-        ) : null}
+        {imageUrl ? <p className="mt-1 truncate text-[10px] text-[var(--cc-accent)]">{imageUrl}</p> : null}
       </div>
-      <Button size="sm" className={cn("h-8 rounded-lg", facultyEmbedChrome("summer-camp").solid)} disabled={uploading} onClick={onUpload}>
+      <Button
+        size="sm"
+        className={cn("h-8 rounded-lg", facultyEmbedChrome("summer-camp").solid)}
+        disabled={uploading}
+        onClick={onUpload}
+      >
         {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1" />}
         {imageUrl ? "Replace" : "Upload"}
       </Button>
@@ -178,9 +181,8 @@ export function CampCertificateTemplateEditor({
   initialTrainingId?: number
 }) {
   const { card, solid, quiet, switchChecked } = facultyEmbedChrome("summer-camp")
-  const [trainingId, setTrainingId] = useState<number | null>(
-    initialTrainingId ?? trainings[0]?.id ?? null,
-  )
+  const [full, setFull] = useState(false)
+  const [trainingId, setTrainingId] = useState<number | null>(initialTrainingId ?? trainings[0]?.id ?? null)
   const [template, setTemplate] = useState<CampCertificateTemplate | null>(null)
   const [trainingFaculty, setTrainingFaculty] = useState<TrainingCertificateFaculty[]>([])
   const [loading, setLoading] = useState(true)
@@ -197,33 +199,42 @@ export function CampCertificateTemplateEditor({
     "Content-Type": "application/json",
   })
 
-  const load = useCallback(async () => {
+  const client = useQueryClient()
+  const [failed, setFailed] = useState(false)
+  const [version, setVersion] = useState(0)
+  type TemplateResponse = { template: CampCertificateTemplate; trainingFaculty?: TrainingCertificateFaculty[] }
+  const options = campQuery<TemplateResponse>("certificate-template?trainingId=" + trainingId)
+  const remember = (template: CampCertificateTemplate) =>
+    client.setQueryData(options.queryKey, { template, trainingFaculty })
+  useEffect(() => {
     if (!trainingId) return
+    let active = true
+    setTemplate(null)
     setLoading(true)
-    try {
-      const res = await fetch(
-        `/api/instructor/summer-camp/certificate-template?trainingId=${trainingId}`,
-        { headers: buildInstructorApiHeaders() },
-      )
-      if (res.ok) {
-        const data = await res.json()
+    setFailed(false)
+    client
+      .fetchQuery(campQuery<TemplateResponse>("certificate-template?trainingId=" + trainingId))
+      .then((data) => {
+        if (!active) return
+        if (!data.template) throw Error("Template unavailable")
         setTemplate(data.template)
         setTrainingFaculty(data.trainingFaculty ?? [])
-      }
-    } finally {
-      setLoading(false)
+      })
+      .catch(() => {
+        if (active) setFailed(true)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
     }
-  }, [trainingId])
-
+  }, [trainingId, client, version])
   useEffect(() => {
     if (!trainingId && trainings[0]?.id) {
       setTrainingId(trainings[0].id)
     }
   }, [trainings, trainingId])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   const selectTrainingInstructor = (instructorId: number) => {
     if (!template) return
@@ -266,10 +277,13 @@ export function CampCertificateTemplateEditor({
         headers: headers(),
         body: JSON.stringify({ trainingId, template }),
       })
-      if (res.ok) {
-        const data = await res.json()
-        setTemplate(data.template)
-      }
+      const data = await res.json()
+      if (!res.ok || !data.template) throw Error(data.error || "Could not update template")
+      setTemplate(data.template)
+      remember(data.template)
+      toast.success("Certificate template updated")
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update template")
     } finally {
       setSaving(false)
     }
@@ -294,10 +308,13 @@ export function CampCertificateTemplateEditor({
         headers: buildInstructorApiHeaders(),
         body: fd,
       })
-      if (res.ok) {
-        const data = await res.json()
-        setTemplate(data.template)
-      }
+      const data = await res.json()
+      if (!res.ok || !data.template) throw Error(data.error || "Could not update template")
+      setTemplate(data.template)
+      remember(data.template)
+      toast.success("Certificate template updated")
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update template")
     } finally {
       setUploading(null)
       setPendingUpload(null)
@@ -313,9 +330,7 @@ export function CampCertificateTemplateEditor({
   }
 
   if (!trainings.length) {
-    return (
-      <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>No published trainings available.</p>
-    )
+    return <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>No published trainings available.</p>
   }
 
   return (
@@ -338,9 +353,14 @@ export function CampCertificateTemplateEditor({
             <Label>Training track</Label>
             <Select
               value={trainingId ? String(trainingId) : undefined}
-              onValueChange={(v) => setTrainingId(Number(v))}
+              disabled={saving || !!uploading}
+              onValueChange={(v) => {
+                setTemplate(null)
+                setLoading(true)
+                setTrainingId(Number(v))
+              }}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full shadow-none" aria-label="Training track">
                 <SelectValue placeholder="Select training" />
               </SelectTrigger>
               <SelectContent>
@@ -353,30 +373,39 @@ export function CampCertificateTemplateEditor({
             </Select>
           </div>
         </div>
-        <Button onClick={() => void save()} disabled={saving || !template} className={cn("h-9 shrink-0 rounded-lg", solid)}>
+        <Button
+          onClick={() => void save()}
+          disabled={saving || !!uploading || !template || loading}
+          className={cn("h-9 shrink-0 rounded-lg", solid)}
+        >
           {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Save className="h-4 w-4 mr-1" />}
           Save template
         </Button>
       </div>
 
-      {loading || !template ? (
-        <div className="grid items-start gap-4 xl:grid-cols-2">
+      {failed ? (
+        <Button variant="outline" onClick={() => setVersion((v) => v + 1)}>
+          Template unavailable. Retry
+        </Button>
+      ) : loading || !template ? (
+        <div className="grid items-start gap-4 @[800px]/camp:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
           <Skeleton className="h-96 w-full rounded-2xl" />
           <Skeleton className="h-96 w-full rounded-2xl" />
         </div>
       ) : (
-        <div className="grid items-start gap-6 xl:grid-cols-2">
-          <div className={cn(card, "space-y-4 p-4")}>
+        <div
+          className={cn(
+            "grid items-start gap-6",
+            !full && "@[800px]/camp:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]",
+          )}
+        >
+          <div hidden={full} className={cn(card, "space-y-4 p-4")}>
             <div className="flex items-center gap-2 border-b border-[var(--border)] pb-3">
               <Settings2 className="h-4 w-4 text-[var(--cc-accent)]" />
               <h2 className={cn("font-semibold", PORTAL_TEXT)}>Template configuration</h2>
             </div>
 
-            <Accordion
-              type="multiple"
-              defaultValue={["copy", "branding", "sections", "signatories", "metadata"]}
-              className="w-full"
-            >
+            <Accordion type="multiple" defaultValue={["copy"]} className="w-full">
               <AccordionItem value="copy" className="border-[var(--border)]">
                 <AccordionTrigger className="hover:no-underline py-3">
                   <span className="flex items-center gap-2">
@@ -463,11 +492,7 @@ export function CampCertificateTemplateEditor({
                   {CAMP_CERTIFICATE_BLOCK_GROUPS.map((group) => {
                     const Icon = GROUP_ICONS[group.id] ?? Frame
                     return (
-                      <EditorSection
-                        key={group.id}
-                        title={group.label}
-                        description={group.description}
-                      >
+                      <EditorSection key={group.id} title={group.label} description={group.description}>
                         <div className="space-y-2">
                           {group.blocks.map((block, bi) => (
                             <div
@@ -542,10 +567,7 @@ export function CampCertificateTemplateEditor({
                                     className="relative h-8 flex-1 overflow-hidden rounded border border-[var(--border)] bg-[var(--muted)]"
                                   >
                                     <Image
-                                      src={signatureAssetUrl(
-                                        style.id as CertificateSignatureStyleId,
-                                        assetKey,
-                                      )}
+                                      src={signatureAssetUrl(style.id as CertificateSignatureStyleId, assetKey)}
                                       alt=""
                                       fill
                                       className="object-contain p-0.5"
@@ -612,7 +634,12 @@ export function CampCertificateTemplateEditor({
                               }
                               className="flex-1"
                             />
-                            <span className={cn("w-12 shrink-0 text-right text-sm font-medium tabular-nums", PORTAL_TEXT)}>
+                            <span
+                              className={cn(
+                                "w-12 shrink-0 text-right text-sm font-medium tabular-nums",
+                                PORTAL_TEXT,
+                              )}
+                            >
                               {pct}%
                             </span>
                           </div>
@@ -677,14 +704,19 @@ export function CampCertificateTemplateEditor({
                               className="flex-1"
                             />
                             <span className="w-10 shrink-0 text-xs text-[var(--cc-text-secondary)]">Down</span>
-                            <span className={cn("w-14 shrink-0 text-right text-sm font-medium tabular-nums", PORTAL_TEXT)}>
+                            <span
+                              className={cn(
+                                "w-14 shrink-0 text-right text-sm font-medium tabular-nums",
+                                PORTAL_TEXT,
+                              )}
+                            >
                               {offsetY > 0 ? "+" : ""}
                               {offsetY} mm
                             </span>
                           </div>
                           <p className="text-xs text-[var(--cc-text-secondary)]">
-                            Range {SIGNATURE_OFFSET_Y_MIN_MM} to {SIGNATURE_OFFSET_Y_MAX_MM} mm. Negative
-                            values move the signature artwork up; signatory text does not move.
+                            Range {SIGNATURE_OFFSET_Y_MIN_MM} to {SIGNATURE_OFFSET_Y_MAX_MM} mm. Negative values
+                            move the signature artwork up; signatory text does not move.
                           </p>
                         </div>
                       )
@@ -693,137 +725,138 @@ export function CampCertificateTemplateEditor({
                   {template.signatories.map((sig, idx) => {
                     const isTrainingInstructor = sig.id === TRAINING_INSTRUCTOR_SIGNATORY_ID
                     return (
-                    <div
-                      key={sig.id}
-                      className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold">
-                          {isTrainingInstructor ? "Training instructor" : `Signatory ${idx + 1}`}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-[var(--cc-text-secondary)]">Show on certificate</span>
-                          <Switch
-                            checked={sig.enabled}
-                            onCheckedChange={(c) => {
-                              const next = [...template.signatories]
-                              next[idx] = { ...sig, enabled: c }
-                              setTemplate({ ...template, signatories: next })
-                            }}
-                            className={switchChecked}
-                          />
-                        </div>
-                      </div>
-                      {isTrainingInstructor ? (
-                        <div className="space-y-3">
-                          <div className="space-y-1.5">
-                            <Label>Instructor for this training</Label>
-                            {trainingFaculty.length === 0 ? (
-                              <p className="text-xs text-amber-700 dark:text-amber-300">
-                                No instructors assigned to this training yet. Assign faculty under Summer Camp admin, then reload.
-                              </p>
-                            ) : (
-                              <Select
-                                value={
-                                  sig.instructorId != null
-                                    ? String(sig.instructorId)
-                                    : trainingFaculty[0]
-                                      ? String(trainingFaculty[0].id)
-                                      : undefined
-                                }
-                                onValueChange={(v) => selectTrainingInstructor(Number(v))}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Select training instructor" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {trainingFaculty.map((f) => (
-                                    <SelectItem key={f.id} value={String(f.id)}>
-                                      {trainingFacultyOptionLabel(f)}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            )}
-                            <p className="text-xs text-[var(--cc-text-secondary)]">
-                              Name, title, and department are taken from the instructor&apos;s faculty profile.
-                            </p>
-                          </div>
-                          {sig.name ? (
-                            <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/50 p-3 text-xs text-[var(--cc-text-secondary)]">
-                              <p className={cn("font-semibold", PORTAL_TEXT)}>{sig.name}</p>
-                              <p className="mt-0.5">{sig.title}</p>
-                              {sig.department ? <p>{sig.department}</p> : null}
-                              <p>{sig.organization}</p>
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : (
-                      <>
-                      <div className="grid sm:grid-cols-2 gap-2">
-                        <Input
-                          placeholder="Name"
-                          value={sig.name}
-                          onChange={(e) => {
-                            const next = [...template.signatories]
-                            next[idx] = { ...sig, name: e.target.value }
-                            setTemplate({ ...template, signatories: next })
-                          }}
-                        />
-                        <Input
-                          placeholder="Title"
-                          value={sig.title}
-                          onChange={(e) => {
-                            const next = [...template.signatories]
-                            next[idx] = { ...sig, title: e.target.value }
-                            setTemplate({ ...template, signatories: next })
-                          }}
-                        />
-                      </div>
-                      <Textarea
-                        placeholder="Department (optional)"
-                        rows={2}
-                        value={sig.department}
-                        onChange={(e) => {
-                          const next = [...template.signatories]
-                          next[idx] = { ...sig, department: e.target.value }
-                          setTemplate({ ...template, signatories: next })
-                        }}
-                      />
-                      <Input
-                        placeholder="Organization"
-                        value={sig.organization}
-                        onChange={(e) => {
-                          const next = [...template.signatories]
-                          next[idx] = { ...sig, organization: e.target.value }
-                          setTemplate({ ...template, signatories: next })
-                        }}
-                      />
-                      </>
-                      )}
-                      <div className="flex items-center gap-3">
-                        {sig.signatureImageUrl ? (
-                          <div className="relative h-10 w-24 overflow-hidden rounded border border-[var(--border)] bg-[var(--muted)]">
-                            <Image
-                              src={sig.signatureImageUrl}
-                              alt=""
-                              fill
-                              className="object-contain"
-                              unoptimized
+                      <div
+                        key={sig.id}
+                        className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-semibold">
+                            {isTrainingInstructor ? "Training instructor" : `Signatory ${idx + 1}`}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-[var(--cc-text-secondary)]">Show on certificate</span>
+                            <Switch
+                              checked={sig.enabled}
+                              onCheckedChange={(c) => {
+                                const next = [...template.signatories]
+                                next[idx] = { ...sig, enabled: c }
+                                setTemplate({ ...template, signatories: next })
+                              }}
+                              className={switchChecked}
                             />
                           </div>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          className={cn("h-8 rounded-lg", solid)}
-                          disabled={uploading === `sig-${sig.id}`}
-                          onClick={() => startUpload("signature", sig.id)}
-                        >
-                          <Upload className="h-3.5 w-3.5 mr-1" />
-                          Upload signature
-                        </Button>
+                        </div>
+                        {isTrainingInstructor ? (
+                          <div className="space-y-3">
+                            <div className="space-y-1.5">
+                              <Label>Instructor for this training</Label>
+                              {trainingFaculty.length === 0 ? (
+                                <p className="text-xs text-amber-700 dark:text-amber-300">
+                                  No instructors assigned to this training yet. Assign faculty under Summer Camp
+                                  admin, then reload.
+                                </p>
+                              ) : (
+                                <Select
+                                  value={
+                                    sig.instructorId != null
+                                      ? String(sig.instructorId)
+                                      : trainingFaculty[0]
+                                        ? String(trainingFaculty[0].id)
+                                        : undefined
+                                  }
+                                  onValueChange={(v) => selectTrainingInstructor(Number(v))}
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select training instructor" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {trainingFaculty.map((f) => (
+                                      <SelectItem key={f.id} value={String(f.id)}>
+                                        {trainingFacultyOptionLabel(f)}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              )}
+                              <p className="text-xs text-[var(--cc-text-secondary)]">
+                                Name, title, and department are taken from the instructor&apos;s faculty profile.
+                              </p>
+                            </div>
+                            {sig.name ? (
+                              <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/50 p-3 text-xs text-[var(--cc-text-secondary)]">
+                                <p className={cn("font-semibold", PORTAL_TEXT)}>{sig.name}</p>
+                                <p className="mt-0.5">{sig.title}</p>
+                                {sig.department ? <p>{sig.department}</p> : null}
+                                <p>{sig.organization}</p>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <>
+                            <div className="grid sm:grid-cols-2 gap-2">
+                              <Input
+                                placeholder="Name"
+                                value={sig.name}
+                                onChange={(e) => {
+                                  const next = [...template.signatories]
+                                  next[idx] = { ...sig, name: e.target.value }
+                                  setTemplate({ ...template, signatories: next })
+                                }}
+                              />
+                              <Input
+                                placeholder="Title"
+                                value={sig.title}
+                                onChange={(e) => {
+                                  const next = [...template.signatories]
+                                  next[idx] = { ...sig, title: e.target.value }
+                                  setTemplate({ ...template, signatories: next })
+                                }}
+                              />
+                            </div>
+                            <Textarea
+                              placeholder="Department (optional)"
+                              rows={2}
+                              value={sig.department}
+                              onChange={(e) => {
+                                const next = [...template.signatories]
+                                next[idx] = { ...sig, department: e.target.value }
+                                setTemplate({ ...template, signatories: next })
+                              }}
+                            />
+                            <Input
+                              placeholder="Organization"
+                              value={sig.organization}
+                              onChange={(e) => {
+                                const next = [...template.signatories]
+                                next[idx] = { ...sig, organization: e.target.value }
+                                setTemplate({ ...template, signatories: next })
+                              }}
+                            />
+                          </>
+                        )}
+                        <div className="flex items-center gap-3">
+                          {sig.signatureImageUrl ? (
+                            <div className="relative h-10 w-24 overflow-hidden rounded border border-[var(--border)] bg-[var(--muted)]">
+                              <Image
+                                src={sig.signatureImageUrl}
+                                alt=""
+                                fill
+                                className="object-contain"
+                                unoptimized
+                              />
+                            </div>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            className={cn("h-8 rounded-lg", solid)}
+                            disabled={uploading === `sig-${sig.id}`}
+                            onClick={() => startUpload("signature", sig.id)}
+                          >
+                            <Upload className="h-3.5 w-3.5 mr-1" />
+                            Upload signature
+                          </Button>
+                        </div>
                       </div>
-                    </div>
                     )
                   })}
                 </AccordionContent>
@@ -846,9 +879,7 @@ export function CampCertificateTemplateEditor({
                         <Label>Certificate ID prefix</Label>
                         <Input
                           value={template.certificateIdPrefix}
-                          onChange={(e) =>
-                            setTemplate({ ...template, certificateIdPrefix: e.target.value })
-                          }
+                          onChange={(e) => setTemplate({ ...template, certificateIdPrefix: e.target.value })}
                         />
                         <p className="text-[11px] text-[var(--cc-text-secondary)]">
                           Preview: {template.certificateIdPrefix}-0001
@@ -881,14 +912,23 @@ export function CampCertificateTemplateEditor({
             </Accordion>
           </div>
 
-          <div className="xl:sticky xl:top-4 space-y-3">
+          <div className="@[800px]/camp:sticky @[800px]/camp:top-0 min-w-0 space-y-3 rounded-2xl bg-[color-mix(in_srgb,var(--cc-text)_5%,transparent)] p-3">
             <div className={cn(card, "p-4")}>
-              <h2 className={cn("font-semibold", PORTAL_TEXT)}>Live preview</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className={cn("font-semibold", PORTAL_TEXT)}>Live preview</h2>
+                <Button type="button" size="sm" variant="outline" onClick={() => setFull(!full)}>
+                  {full ? "Back to editor" : "Expand preview"}
+                </Button>
+              </div>
               <p className="mt-1 text-xs text-[var(--cc-text-secondary)]">
                 Matches the PDF students download. Detailed completion info appears on the verification page only.
               </p>
             </div>
-            <CampCertificatePreview template={template} data={previewData} className="w-full shadow-lg" />
+            <CampCertificatePreview
+              template={template}
+              data={previewData}
+              className="w-full rounded-lg shadow-sm"
+            />
           </div>
         </div>
       )}

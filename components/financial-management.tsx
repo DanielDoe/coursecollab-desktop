@@ -96,6 +96,7 @@ import {
 } from "recharts"
 
 interface Donation {
+  deletedAt?: string | null
   id: number
   amount: number
   donorName: string
@@ -113,6 +114,7 @@ interface Donation {
 }
 
 interface Membership {
+  deletedAt?: string | null
   id: number
   studentId: number
   studentName: string
@@ -1363,7 +1365,7 @@ export function FinancialManagement({ embedInDashboard = false }: { embedInDashb
                               cx="50%"
                               cy="50%"
                               labelLine={false}
-                              label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(1)}%`}
+                              label={({ name, percent }) => `${name}: ${((percent ?? 0) * 100).toFixed(1)}%`}
                               outerRadius={100}
                               fill="#8884d8"
                               dataKey="value"
@@ -1426,8 +1428,8 @@ export function FinancialManagement({ embedInDashboard = false }: { embedInDashb
                                 borderRadius: '8px',
                                 boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'
                               }}
-                              formatter={(value: any, name: string) => 
-                                name === 'amount' ? formatCurrency(value) : `${value} donation${value !== 1 ? 's' : ''}`
+                              formatter={(value, name) => 
+                                String(name).toLowerCase() === 'amount' ? formatCurrency(Number(value)) : `${value} donation${value !== 1 ? 's' : ''}`
                               }
                             />
                             <Legend />
@@ -1474,8 +1476,8 @@ export function FinancialManagement({ embedInDashboard = false }: { embedInDashb
                                 borderRadius: '8px',
                                 boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'
                               }}
-                              formatter={(value: any, name: string) => 
-                                name === 'revenue' ? formatCurrency(value) : `${value} membership${value !== 1 ? 's' : ''}`
+                              formatter={(value, name) => 
+                                String(name).toLowerCase() === 'revenue' ? formatCurrency(Number(value)) : `${value} membership${value !== 1 ? 's' : ''}`
                               }
                             />
                             <Legend />

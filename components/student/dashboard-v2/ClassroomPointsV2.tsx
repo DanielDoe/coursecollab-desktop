@@ -1,15 +1,14 @@
 "use client"
 
-import { useState, useEffect, useCallback, useMemo } from "react"
+import { RewardsSkeleton, RewardsError } from "@/components/student/dashboard-v2/RewardsUI"
+
+import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import {
   Award,
-  TrendingUp,
   Trophy,
   Star,
-  Calendar,
   Gift,
   Medal,
   Crown,
@@ -20,20 +19,15 @@ import {
   Loader2,
   CheckCircle2,
   FileCode,
-  ChevronDown,
-  ChevronUp,
   ChevronLeft,
   ChevronRight,
-  Lightbulb,
   AlertTriangle,
-  Flame,
   BarChart3,
   PenLine,
   type LucideIcon,
 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { motion, AnimatePresence } from "@/components/student/dashboard-v2/light-motion"
-import { Progress } from "@/components/ui/progress"
 import { useToast } from "@/components/ui/use-toast"
 import { QuestionTextRenderer } from "@/components/question-text-renderer"
 import { AiFeedbackMarkdown } from "@/components/ai-feedback-markdown"
@@ -45,29 +39,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import dynamic from "next/dynamic"
 import { CardWrapper } from "./CardWrapper"
 import {
-  SignatureListCard,
-  signatureListStyles,
-} from "@/components/student/dashboard-v2/SignatureListCard"
-import {
   ClassroomPointsBrowseNav,
   type ClassroomPointsBrowseId,
 } from "@/components/student/dashboard-v2/ClassroomPointsBrowseNav"
 import { ClassroomPointsOverviewPanel } from "@/components/student/dashboard-v2/ClassroomPointsOverviewPanel"
-import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
+import { rewardsRead, invalidateRewardsReads } from "@/lib/student-rewards-read"
 import {
   PortalLeaderboardPodium,
   buildPortalPodiumEntries,
 } from "@/components/dashboard-v2/PortalLeaderboardPodium"
 import { cn } from "@/lib/utils"
-import { solidListThumb } from "@/lib/student-color-hunt-theme"
 import { ClassroomPointHistoryCard } from "@/components/classroom-point-history-card"
 import {
-  classroomPointHistoryTitle,
   type ClassroomPointHistoryRow,
 } from "@/components/classroom-point-history-detail"
-import { classroomPointIsProvisional } from "@/lib/classroom-points-ai-feedback.shared"
-import { getStudentModuleTheme, studentModuleSpinnerClass } from "@/lib/student-module-themes"
-import { portalOutlineButtonClass } from "@/lib/portal-module-themes"
+import { getStudentModuleTheme } from "@/lib/student-module-themes"
+import { useAppearance } from "@/components/appearance/AppearanceProvider"
 import {
   PORTAL_CARD,
   PORTAL_CTA,
@@ -75,7 +62,7 @@ import {
   PORTAL_TEXT,
   PORTAL_TEXT_MUTED,
 } from "@/lib/appearance/portal-nav-classes"
-import { CC_MODAL_SCRIM, CC_MODAL_SURFACE } from "@/lib/appearance/modal-ui"
+import { CC_MODAL_SCRIM } from "@/lib/appearance/modal-ui"
 import { PointBoosterModal } from "@/components/point-booster-modal"
 import { PlotUpload } from "@/components/plot-upload"
 import { ClassroomSolutionSubmissionPanel } from "@/components/classroom-solution-submission-panel"
@@ -87,24 +74,31 @@ import {
 import { ClassroomAssignmentAccessNotice } from "@/components/classroom-assignment-access-notice"
 import { isClassroomAssignmentPastDue } from "@/lib/classroom-assignment-access"
 import {
+  type ClassroomAssignmentRow,
   buildClassroomSubmissionsSnapshot,
   getClassroomAccessLockExplanation,
   resolveActiveAssignmentId,
 } from "@/lib/classroom-assignment-access"
 import { useClassroomSubmissionAccessMonitor } from "@/hooks/use-classroom-submission-access-monitor"
-import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
+import { getStudentAuthHeaders, getStudentData, studentApiFetch } from "@/lib/auth"
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false })
 
 function assignmentSuggestsPlot(title: string, description: string): boolean {
   const t = `${title || ""} ${description || ""}`.toLowerCase()
   return (
-    /\b(plot|plotting|fplot|figure|figures|graph|graphs|subplot|legend|mesh|surf|contour|stem|stairs|histogram|fft|bode|nyquist|visualize|visualization|gnuplot|matplotlib|matlab|array\s*plot|discrete)\b/.test(
+    /\b(plot|plotting|fplot|figure|figures|graph|graphs|subplot|legend|mesh|surf|contour|stem|stairs|histogram|fft|bode|nyquist|visualize|visualization|gnuplot|matplotlib|array\s*plot|discrete)\b/.test(
       t,
     ) ||
     /\b(code\s*write\s*plot|writeplot|code\s*\+\s*plot|plot\s*upload)\b/.test(t) ||
     t.includes("chapter 13")
   )
+}
+
+type Assignment = ClassroomAssignmentRow & {
+  description?: string
+  question_config?: unknown
+  classroomPoint?: { points?: number; pointBooster?: number; instructorFeedback?: string }
 }
 
 interface ClassroomPoint extends ClassroomPointHistoryRow {
@@ -143,7 +137,7 @@ using namespace std;
 
 int main() {
     // Your code goes here...
-    
+
     return 0;
 }`
 
@@ -159,26 +153,22 @@ export function ClassroomPointsV2({
   const theme = getStudentModuleTheme("classroom-points")
   const cardVariant = embedInDashboard ? ("inner" as const) : ("default" as const)
   const pageTheme = theme.page
-  const iconWellMd = cn("border shrink-0", pageTheme.iconBg, pageTheme.border)
   const iconAccent = pageTheme.iconText
-  const softPanel = cn("border", pageTheme.softBg, pageTheme.border)
-  const outlineBtn = cn(
-    "shrink-0 rounded-xl w-full sm:w-auto min-h-[44px] sm:min-h-0 touch-manipulation font-medium",
-    portalOutlineButtonClass(theme),
-  )
+  const { isDark } = useAppearance()
   const { toast } = useToast()
   const [points, setPoints] = useState<ClassroomPoint[]>([])
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([])
   const [totalPoints, setTotalPoints] = useState(0)
   const [awardCount, setAwardCount] = useState(0)
   const [myRank, setMyRank] = useState<number | null>(null)
+  const [pointsError, setPointsError] = useState(false)
+  const [assignmentsLoaded, setAssignmentsLoaded] = useState(false)
+  const [assignmentsError, setAssignmentsError] = useState(false)
   const [loading, setLoading] = useState(true)
 
   const session = studentSession || (typeof window !== "undefined" ? sessionStorage.getItem("studentSection") : null)
 
   // Code submission state
-  const [showCodeSubmission, setShowCodeSubmission] = useState(false)
-  const [showSolutionSubmission, setShowSolutionSubmission] = useState(false)
   const [selectedSolutionSubmissionId, setSelectedSolutionSubmissionId] = useState<string>("")
   const [selectedSolutionPendingId, setSelectedSolutionPendingId] = useState<string>("")
   const [selectedSolutionMissingId, setSelectedSolutionMissingId] = useState<string>("")
@@ -187,9 +177,9 @@ export function ClassroomPointsV2({
   const [plotImage, setPlotImage] = useState<string | null>(null)
   const [description, setDescription] = useState("")
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string>("")
-  const [availableSubmissions, setAvailableSubmissions] = useState<any[]>([])
-  const [missingSubmissions, setMissingSubmissions] = useState<any[]>([])
-  const [pendingSubmissions, setPendingSubmissions] = useState<any[]>([])
+  const [availableSubmissions, setAvailableSubmissions] = useState<Assignment[]>([])
+  const [missingSubmissions, setMissingSubmissions] = useState<Assignment[]>([])
+  const [pendingSubmissions, setPendingSubmissions] = useState<Assignment[]>([])
   const [selectedMissingId, setSelectedMissingId] = useState<string>("")
   const [selectedPendingId, setSelectedPendingId] = useState<string>("")
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -243,23 +233,12 @@ export function ClassroomPointsV2({
     setSolutionPendingId: setSelectedSolutionPendingId,
   })
 
-  useEffect(() => {
-    fetchData()
-    fetchSubmissions()
-
-    const interval = setInterval(() => {
-      if (!showSuccessModal) {
-        fetchSubmissions()
-      }
-    }, 10000)
-
-    return () => clearInterval(interval)
-  }, [studentId, session, showSuccessModal])
-
   const isSolutionAssignment = (sub: { submission_kind?: string }) =>
     String(sub?.submission_kind ?? "code").toLowerCase() === "solution"
 
   const codeAvailableSubmissions = availableSubmissions.filter((s) => !isSolutionAssignment(s))
+  const codePending = pendingSubmissions.filter(s => !isSolutionAssignment(s))
+  const codeMissing = missingSubmissions.filter(s => !isSolutionAssignment(s))
   const solutionAvailableSubmissions = availableSubmissions.filter((s) => isSolutionAssignment(s))
   const solutionPendingSubmissions = pendingSubmissions.filter((s) => isSolutionAssignment(s))
   const solutionMissingSubmissions = missingSubmissions.filter((s) => isSolutionAssignment(s))
@@ -341,23 +320,31 @@ export function ClassroomPointsV2({
       return getClassroomAccessLockExplanation(id, submissionsSnapshot, "solution")
     })()
 
-  const fetchSubmissions = async () => {
+  // Poll using the latest selection without resetting the interval when the editor changes.
+  const refreshHandler = useRef(handleSubmissionsRefresh)
+  useEffect(() => { refreshHandler.current = handleSubmissionsRefresh }, [handleSubmissionsRefresh])
+
+  const fetchSubmissions = useCallback(async () => {
     try {
-      const response = await studentApiFetch(`/api/classroom-points/submissions?session=${session || ""}&studentId=${studentId}`, {
+      const response = await rewardsRead(`/api/classroom-points/submissions?session=${session || ""}&studentId=${studentId}`, {
         headers: getStudentAuthHeaders(),
       })
       const data = await response.json()
 
-      const snapshot = handleSubmissionsRefresh(data)
+      if (!response.ok || data.error) throw new Error("Assignments unavailable")
+      setAssignmentsError(false)
+      const snapshot = refreshHandler.current(data)
       setAvailableSubmissions(snapshot.available)
       setPendingSubmissions(snapshot.pending)
       setMissingSubmissions(snapshot.missing)
+      setAssignmentsLoaded(true)
     } catch (error) {
+      setAssignmentsError(true)
       console.error("[ClassroomPointsV2] Error fetching submissions:", error)
     }
-  }
+  }, [session, studentId])
 
-  const fetchData = async (showLoading = true) => {
+  const fetchData = useCallback(async (showLoading = true) => {
     try {
       if (showLoading) {
         setLoading(true)
@@ -367,9 +354,18 @@ export function ClassroomPointsV2({
         session && session !== "ALL"
           ? `/api/classroom-points?studentId=${encodeURIComponent(String(studentId))}&session=${encodeURIComponent(session)}`
           : `/api/classroom-points?studentId=${encodeURIComponent(String(studentId))}`
-      const pointsResponse = await studentApiFetch(pointsUrl, { headers: getStudentAuthHeaders() })
-      const pointsData = await pointsResponse.json()
+      const leaderboardUrl = session
+        ? `/api/classroom-points/leaderboard?session=${session}&studentId=${studentId}`
+        : `/api/classroom-points/leaderboard?studentId=${studentId}`
 
+      if (!showLoading) invalidateRewardsReads()
+      const [pointsResponse, leaderboardResponse] = await Promise.all([
+        rewardsRead(pointsUrl), rewardsRead(leaderboardUrl + "&view=standings")
+      ])
+      if (!pointsResponse.ok || !leaderboardResponse.ok) throw new Error("Points unavailable")
+      const [pointsData, leaderboardData] = await Promise.all([pointsResponse.json(), leaderboardResponse.json()])
+      if (pointsData.error || leaderboardData.error) throw new Error("Points unavailable")
+      setPointsError(false)
       const pointsArray = pointsData.points || []
       const rawTotal = pointsData.summary?.total_points
       const rawCount = pointsData.summary?.award_count
@@ -401,15 +397,11 @@ export function ClassroomPointsV2({
         setPointsForFullGrade(policyCap)
       }
 
-      const leaderboardUrl = session
-        ? `/api/classroom-points/leaderboard?session=${session}&studentId=${studentId}`
-        : `/api/classroom-points/leaderboard?studentId=${studentId}`
-
-      const leaderboardResponse = await studentApiFetch(leaderboardUrl, { headers: getStudentAuthHeaders() })
-      const leaderboardData = await leaderboardResponse.json()
-      const leaderboardArray = classroomPointsLeaderboardForCurrentOffering(
+      const viewer = getStudentData()
+      const enrollment = viewer?.enrollments?.find(row => Number(row.studentRowId) === Number(studentId))
+      const leaderboardArray = classroomPointsLeaderboardForCurrentOffering<LeaderboardEntry>(
         leaderboardData.leaderboard || [],
-        { section: session },
+        { section: session, courseId: viewer?.courseId, academicTermId: enrollment?.academicTermId },
       )
       setLeaderboard(leaderboardArray)
       setBlurLeaderboardPeers(
@@ -422,27 +414,42 @@ export function ClassroomPointsV2({
         leaderboardData.studentSubmissionBlocks?.showSolutionAssignments ?? true,
       )
 
-      const myEntry = leaderboardArray.find((entry: LeaderboardEntry) => entry.student_id === studentId)
-      if (myEntry) {
-        setMyRank(myEntry.rank)
+      const myEntry = leaderboardArray.find(entry => entry.is_current_user || Number(entry.student_id) === Number(studentId)) ?? leaderboardData.currentStudent
+      if (Number(myEntry?.rank) > 0) {
+        setMyRank(Number(myEntry.rank))
       } else {
         setMyRank(null)
       }
     } catch (error) {
+      setPointsError(true)
       console.error("[ClassroomPointsV2] Error fetching data:", error)
     } finally {
       if (showLoading) {
         setLoading(false)
       }
     }
-  }
+  }, [session, studentId])
+
+  useEffect(() => {
+    void fetchData()
+    void fetchSubmissions()
+  }, [fetchData, fetchSubmissions])
+
+  useEffect(() => {
+    if (showSuccessModal) return
+    const interval = setInterval(() => {
+      if (!document.hidden) void fetchSubmissions()
+    }, 10000)
+    return () => clearInterval(interval)
+  }, [fetchSubmissions, showSuccessModal])
 
   const formatTimeRemaining = (expiresAt: string | null | undefined) => {
-    if (!expiresAt) return "Open — no deadline set"
+    if (!expiresAt) return "Check assignment details"
     const now = new Date()
     const expires = new Date(expiresAt)
     const diff = expires.getTime() - now.getTime()
 
+    if (!Number.isFinite(diff)) return "Check assignment details"
     if (diff <= 0) return "Expired"
 
     const hours = Math.floor(diff / (1000 * 60 * 60))
@@ -454,14 +461,14 @@ export function ClassroomPointsV2({
     } else if (hours > 0) {
       return `${hours}h ${minutes}m left`
     } else {
-      return `${minutes}m left`
+      return minutes === 0 ? "Less than a minute left" : `${minutes}m left`
     }
   }
 
-  const formatMissingAssignmentLabel = (submission: { is_active?: boolean; expires_at?: string | null }) =>
+  const formatMissingAssignmentLabel = (submission: ClassroomAssignmentRow) =>
     isAssignmentPastDue(submission)
       ? "Past due — not submitted"
-      : `Expires: ${formatTimeRemaining(submission.expires_at ?? "")}`
+      : `Expires: ${formatTimeRemaining(submission.due_at ?? submission.expires_at)}`
 
   const normalizeCode = (code: string): string => {
     return code
@@ -592,7 +599,7 @@ export function ClassroomPointsV2({
       return
     }
 
-    if (selectedSubmission && new Date(selectedSubmission.expires_at) < new Date()) {
+    if (selectedSubmission && isAssignmentPastDue(selectedSubmission)) {
       toast({
         title: "Deadline passed — submission closed",
         description:
@@ -624,7 +631,7 @@ export function ClassroomPointsV2({
         try {
           const text = await response.text()
           errorData = text ? JSON.parse(text) : { error: `HTTP ${response.status}: ${response.statusText}` }
-        } catch (parseError) {
+        } catch {
           errorData = { error: `HTTP ${response.status}: ${response.statusText || "Unknown error"}` }
         }
 
@@ -676,6 +683,11 @@ export function ClassroomPointsV2({
     }
   }
 
+  const openCodeItems = codeAvailableSubmissions.filter(s => !s.attempted && !isAssignmentPastDue(s))
+  const openCode = showCodeAssignmentsBlock && !assignmentsError ? openCodeItems.length : 0
+  const openSolutionItems = solutionAvailableSubmissions.filter(s => !s.attempted && !isAssignmentPastDue(s))
+  const openSolutions = showSolutionAssignmentsBlock && !assignmentsError ? openSolutionItems.length : 0
+  const nextRank = myRank && myRank > 1 && !blurLeaderboardPeers ? leaderboard.find(row => Number(row.rank) === myRank - 1) : null
   const maxClassroomPoints = pointsForFullGrade
   const classroomGradePoints = classroomRawPointsToGradePoints10(totalPoints, pointsForFullGrade).toFixed(1)
 
@@ -684,18 +696,12 @@ export function ClassroomPointsV2({
   const endIndex = startIndex + pointsPerPage
   const paginatedPoints = points.slice(startIndex, endIndex)
 
-  useEffect(() => {
-    if (browseView === "code") setShowCodeSubmission(true)
-    if (browseView === "solutions") setShowSolutionSubmission(true)
-    if (browseView === "history" && points.length > 0) {
-      setSelectedHistoryId((prev) =>
-        prev != null && points.some((p) => p.id === prev) ? prev : points[0].id,
-      )
-    }
-  }, [browseView, points])
-
-  const selectedHistoryPoint =
-    selectedHistoryId != null ? points.find((p) => p.id === selectedHistoryId) ?? null : null
+  const navigate = (view: ClassroomPointsBrowseId) => {
+    setSelectedHistoryId(null)
+    setPointsHistoryPage(1)
+    setBrowseView(view)
+    document.getElementById("main-content")?.scrollTo({ top: 0 })
+  }
 
   const podiumEntries = useMemo(
     () =>
@@ -723,38 +729,24 @@ export function ClassroomPointsV2({
     [leaderboard, studentId, blurLeaderboardPeers],
   )
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className={cn("animate-spin rounded-full h-10 w-10 border-2 border-[var(--border)]", studentModuleSpinnerClass("classroom-points"))} />
-      </div>
-    )
-  }
+  if (loading) return <RewardsSkeleton />
+  if (pointsError) return <RewardsError label="classroom points" retry={() => void fetchData()} />
 
   return (
-    <div className="space-y-4 sm:space-y-6 w-full min-w-0 overflow-x-hidden">
-      <FacultyModuleSplitLayout
-        className="gap-2 sm:gap-3 lg:min-h-[min(640px,72vh)] lg:gap-4"
-        menuWidthClass="lg:w-52"
-        menu={
+    <div className="space-y-4 w-full min-w-0">
           <ClassroomPointsBrowseNav
             activeId={browseView}
-            onSelect={setBrowseView}
+            onSelect={navigate}
             showCode={showCodeAssignmentsBlock}
             showSolutions={showSolutionAssignmentsBlock}
             counts={{
               history: points.length || undefined,
-              code:
-                codeAvailableSubmissions.length +
-                  missingSubmissions.filter((s) => !isSolutionAssignment(s)).length ||
-                undefined,
-              solutions:
-                solutionAvailableSubmissions.length + solutionMissingSubmissions.length || undefined,
+              code: openCode || undefined,
+              solutions: openSolutions || undefined,
             }}
           />
-        }
-      >
-        <div className="min-w-0 space-y-4 sm:space-y-5">
+      {assignmentsError && <RewardsError label="assignments" retry={() => void fetchSubmissions()} />}
+      <div className="min-w-0 space-y-4 sm:space-y-5">
       {browseView === "overview" ? (
         <ClassroomPointsOverviewPanel
           totalPoints={totalPoints}
@@ -763,26 +755,26 @@ export function ClassroomPointsV2({
           myRank={myRank}
           gradePoints={classroomGradePoints}
           points={points}
-          leaderboard={leaderboard.map((e) => ({
-            rank: e.rank,
-            student_id: e.student_id,
-            total_points: Number(e.total_points),
-          }))}
-          studentId={studentId}
-          openCodeCount={
-            codeAvailableSubmissions.length +
-            missingSubmissions.filter((s) => !isSolutionAssignment(s)).length
-          }
-          openSolutionsCount={solutionAvailableSubmissions.length + solutionMissingSubmissions.length}
+          gap={nextRank?.total_points != null ? Number(nextRank.total_points) - totalPoints : null}
+          assignmentsReady={assignmentsLoaded && !assignmentsError}
+          openCodeCount={openCode}
+          openSolutionsCount={openSolutions}
           pendingReviewCount={pendingSubmissions.length}
-          cardVariant={cardVariant}
-          onNavigate={setBrowseView}
+          onAward={(id) => {
+            const index = points.findIndex(row => row.id === id)
+            if (index < 0) return
+            navigate("history")
+            setPointsHistoryPage(Math.floor(index / pointsPerPage) + 1)
+            setSelectedHistoryId(id)
+
+          }}
+          onNavigate={navigate}
         />
       ) : null}
 
       {/* Code assignments */}
       {browseView === "code" && showCodeAssignmentsBlock ? (
-      <CardWrapper variant={cardVariant} delay={0.25}>
+      <CardWrapper variant={cardVariant} delay={0}>
         <div className="p-4 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4 sm:mb-6">
             <div className="flex items-start gap-3 min-w-0">
@@ -792,71 +784,15 @@ export function ClassroomPointsV2({
               <div className="min-w-0">
                 <h3 className="text-lg sm:text-xl font-semibold text-[var(--cc-text)]">Code Assignments</h3>
                 <p className="text-xs sm:text-sm text-[var(--cc-text-muted)] mt-0.5">
-                  Submit programming assignments from CodeBench or the editor below
+                  Write your solution here or submit from CodeBench.
                 </p>
               </div>
             </div>
-            <Button
-              variant="ghost"
-              onClick={() => setShowCodeSubmission(!showCodeSubmission)}
-              className={outlineBtn}
-            >
-              {showCodeSubmission ? (
-                <>
-                  <ChevronUp className="h-4 w-4 mr-2" />
-                  Hide
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 mr-2" />
-                  Show
-                </>
-              )}
-            </Button>
-          </div>
-
-          <AnimatePresence>
-            {showCodeSubmission && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.3 }}
-                className="space-y-6"
-              >
-                {/* Instructions */}
-                <Alert className="bg-[var(--muted)] border border-[var(--border)]">
-                  <Lightbulb className="h-5 w-5 text-[var(--cc-accent-dark)]" />
-                  <AlertDescription className="text-sm text-[var(--cc-text)]">
-                    <div className="space-y-2">
-                      <p className="font-semibold text-[var(--cc-text)]">
-                        How Code Assignments Work:
-                      </p>
-                      <ul className="list-disc list-inside space-y-1 ml-2">
-                        <li>Select an assignment from the dropdown below</li>
-                        <li>Write your code solution in the editor</li>
-                        <li>
-                          If the assignment asks for a plot or figure, upload a screenshot below (optional for other
-                          assignments)
-                        </li>
-                        <li>Submit for instructor review</li>
-                        <li>
-                          <strong className="text-[var(--cc-accent-dark)]">
-                            Each submission is worth 2.5 points
-                          </strong>{" "}
-                          (default) - your instructor may adjust this
-                        </li>
-                        <li>
-                          You can only submit <strong>once per assignment</strong>
-                        </li>
-                        <li>
-                          <strong>Assignments have limited time</strong> - check the expiration time shown for each assignment
-                        </li>
-                        <li>Your code will be reviewed and points will be awarded after approval</li>
-                      </ul>
-                    </div>
-                  </AlertDescription>
-                </Alert>
+            </div>
+              <div className="space-y-5">
+                <p className="rounded-xl bg-[var(--muted)] p-3 text-sm text-[var(--cc-text-secondary)]">
+                  Check the deadline and attach a screenshot if the task requires a plot. You can submit once per assignment.
+                </p>
 
                 {/* Assignment Selects */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
@@ -880,27 +816,20 @@ export function ClassroomPointsV2({
                         setDescription(selected?.title || "")
                       }}
                     >
-                      <SelectTrigger className="w-full rounded-2xl min-h-[44px] touch-manipulation">
-                        <SelectValue placeholder="Select an assignment..." />
+                      <SelectTrigger aria-label="Code assignment" className="w-full min-w-0 rounded-xl min-h-[44px] touch-manipulation">
+                        <SelectValue placeholder={assignmentsError ? "Unavailable" : !assignmentsLoaded ? "Loading…" : openCodeItems.length ? "Select an assignment" : "No open assignments"} />
                       </SelectTrigger>
                       <SelectContent className="rounded-2xl">
-                        {availableSubmissions.length === 0 ? (
+                        {openCodeItems.length === 0 ? (
                           <SelectItem value="none" disabled>
                             No active assignments
                           </SelectItem>
                         ) : (
-                          availableSubmissions
-                            .filter((submission) => {
-                              if (isSolutionAssignment(submission)) return false
-                              const isExpired = isAssignmentPastDue(submission)
-                              const isAttempted = submission.attempted
-                              return !isExpired && !isAttempted
-                            })
-                            .map((submission) => (
+                          openCodeItems.map((submission) => (
                               <SelectItem key={submission.id} value={submission.id.toString()}>
                                 <div className="flex flex-col">
                                   <span>{submission.title}</span>
-                                  <span className="text-xs text-[var(--cc-text-muted)]">Expires: {formatTimeRemaining(submission.expires_at)}</span>
+                                  <span className="text-xs text-[var(--cc-text-muted)]">Expires: {formatTimeRemaining(submission.due_at ?? submission.expires_at)}</span>
                                 </div>
                               </SelectItem>
                             ))
@@ -923,27 +852,27 @@ export function ClassroomPointsV2({
                         setSelectedPendingId(value)
                         setSelectedSubmissionId("")
                         setSelectedMissingId("")
-                        const selected = pendingSubmissions.find((s) => s.id.toString() === value)
+                        const selected = codePending.find((s) => s.id.toString() === value)
                         setDescription(selected?.title || "")
                       }}
                     >
-                      <SelectTrigger className="w-full rounded-2xl min-h-[44px] touch-manipulation">
-                        <SelectValue placeholder="Awaiting review..." />
+                      <SelectTrigger aria-label="Pending code" className="w-full min-w-0 rounded-xl min-h-[44px] touch-manipulation">
+                        <SelectValue placeholder={assignmentsError ? "Unavailable" : !assignmentsLoaded ? "Loading…" : codePending.length ? "Awaiting review" : "None awaiting review"} />
                       </SelectTrigger>
                       <SelectContent className="rounded-2xl">
-                        {pendingSubmissions.length === 0 ? (
+                        {codePending.length === 0 ? (
                           <SelectItem value="none" disabled>
                             No pending submissions
                           </SelectItem>
                         ) : (
-                          pendingSubmissions.map((submission) => (
+                          codePending.map((submission) => (
                               <SelectItem key={submission.id} value={submission.id.toString()}>
                                 <div className="flex flex-col">
                                   <span>{submission.title}</span>
                                   <span className="text-xs text-[var(--cc-text-muted)]">
                                     {isAssignmentPastDue(submission)
                                       ? "Closed — awaiting review"
-                                      : formatTimeRemaining(submission.expires_at)}
+                                      : formatTimeRemaining(submission.due_at ?? submission.expires_at)}
                                   </span>
                                 </div>
                               </SelectItem>
@@ -968,20 +897,20 @@ export function ClassroomPointsV2({
                         setSelectedSubmissionId("")
                         setSelectedPendingId("")
                         clearCodeNotice()
-                        const selected = missingSubmissions.find((s) => s.id.toString() === value)
+                        const selected = codeMissing.find((s) => s.id.toString() === value)
                         setDescription(selected?.title || "")
                       }}
                     >
-                      <SelectTrigger className="w-full rounded-2xl min-h-[44px] touch-manipulation">
-                        <SelectValue placeholder="Not submitted..." />
+                      <SelectTrigger aria-label="Missing code" className="w-full min-w-0 rounded-xl min-h-[44px] touch-manipulation">
+                        <SelectValue placeholder={assignmentsError ? "Unavailable" : !assignmentsLoaded ? "Loading…" : codeMissing.length ? "Not submitted" : "No missing work"} />
                       </SelectTrigger>
                       <SelectContent className="rounded-2xl">
-                        {missingSubmissions.length === 0 ? (
+                        {codeMissing.length === 0 ? (
                           <SelectItem value="none" disabled>
                             All assignments submitted
                           </SelectItem>
                         ) : (
-                          missingSubmissions.map((submission) => (
+                          codeMissing.map((submission) => (
                               <SelectItem key={submission.id} value={submission.id.toString()}>
                                 <div className="flex flex-col">
                                   <span>{submission.title}</span>
@@ -1002,8 +931,8 @@ export function ClassroomPointsV2({
                 {(selectedSubmissionId || selectedMissingId || selectedPendingId) && (() => {
                   const selectedSubmission =
                     availableSubmissions.find((s) => s.id.toString() === (selectedSubmissionId || selectedMissingId)) ||
-                    pendingSubmissions.find((s) => s.id.toString() === selectedPendingId) ||
-                    missingSubmissions.find((s) => s.id.toString() === selectedMissingId)
+                    codePending.find((s) => s.id.toString() === selectedPendingId) ||
+                    codeMissing.find((s) => s.id.toString() === selectedMissingId)
                   return (
                     <>
                       <div className="p-3 bg-[var(--cc-accent-soft)] border border-[var(--cc-accent-border)]">
@@ -1019,7 +948,7 @@ export function ClassroomPointsV2({
                           ) : null}
                         </p>
                         {selectedCodeIsPending || selectedPendingId ? (() => {
-                          const pending = pendingSubmissions.find(
+                          const pending = codePending.find(
                             (s) =>
                               s.id.toString() === (selectedPendingId || effectiveCodeAssignmentId),
                           )
@@ -1077,8 +1006,8 @@ export function ClassroomPointsV2({
                     const sel =
                       selectedSubmissionId || selectedMissingId || selectedPendingId
                         ? availableSubmissions.find((s) => s.id.toString() === (selectedSubmissionId || selectedMissingId)) ||
-                          pendingSubmissions.find((s) => s.id.toString() === selectedPendingId) ||
-                          missingSubmissions.find((s) => s.id.toString() === selectedMissingId)
+                          codePending.find((s) => s.id.toString() === selectedPendingId) ||
+                          codeMissing.find((s) => s.id.toString() === selectedMissingId)
                         : null
                     const suggestPlot = sel ? assignmentSuggestsPlot(sel.title || "", sel.description || "") : false
                     return (
@@ -1129,10 +1058,20 @@ export function ClassroomPointsV2({
                   <div className="border-2 border-[var(--border)] rounded-2xl overflow-hidden shadow-sm hover:border-[var(--cc-accent-border)] transition-colors min-h-[280px] sm:min-h-[350px]">
                     <MonacoEditor
                       height="clamp(280px, 60vh, 450px)"
-                      language="cpp"
+                      language={
+                        /\bmatlab\b/i.test(
+                          (
+                            availableSubmissions.find(
+                              (s) => s.id.toString() === (selectedSubmissionId || selectedMissingId),
+                            ) || codePending.find((s) => s.id.toString() === selectedPendingId)
+                          )?.title || "",
+                        )
+                          ? "matlab"
+                          : "cpp"
+                      }
                       value={code}
                       onChange={(value) => setCode(value || "")}
-                      theme="vs-dark"
+                      theme={isDark ? "vs-dark" : "vs"}
                       options={{
                         minimap: { enabled: false },
                         fontSize: 13,
@@ -1150,7 +1089,7 @@ export function ClassroomPointsV2({
                 {/* Submit Button */}
                 <Button
                   onClick={handleCodeSubmit}
-                  disabled={isSubmitting || !code.trim() || code.trim().length < 10}
+                  disabled={!selectedSubmissionId || isSubmitting || !code.trim() || code.trim().length < 10}
                   variant="ghost"
                   className={cn("w-full rounded-xl font-semibold py-6 sm:py-7 text-base sm:text-lg min-h-[48px] sm:min-h-[52px] touch-manipulation disabled:opacity-60 disabled:cursor-not-allowed", PORTAL_CTA)}
                   size="lg"
@@ -1179,16 +1118,14 @@ export function ClassroomPointsV2({
                     Your code will be reviewed by your instructor. Points will be awarded after grading and approval.
                   </AlertDescription>
                 </Alert>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </div>
         </div>
       </CardWrapper>
       ) : null}
 
       {/* Solution assignments (worked solutions — circuits, problem sets) */}
       {browseView === "solutions" && showSolutionAssignmentsBlock ? (
-      <CardWrapper variant={cardVariant} delay={0.28}>
+      <CardWrapper variant={cardVariant} delay={0}>
           <div className="p-4 sm:p-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4 sm:mb-6">
               <div className="flex items-start gap-3 min-w-0">
@@ -1200,67 +1137,15 @@ export function ClassroomPointsV2({
                     Solution Assignments
                   </h3>
                   <p className="text-xs sm:text-sm text-[var(--cc-text-muted)] mt-0.5">
-                    Upload PDF or photos, or use the ink workspace — same as circuit homework submissions
+                    Upload a PDF or photos, or draw your solution here.
                   </p>
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                onClick={() => setShowSolutionSubmission(!showSolutionSubmission)}
-                className={outlineBtn}
-              >
-                {showSolutionSubmission ? (
-                  <>
-                    <ChevronUp className="h-4 w-4 mr-2" />
-                    Hide
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="h-4 w-4 mr-2" />
-                    Show
-                  </>
-                )}
-              </Button>
-            </div>
-
-            <AnimatePresence>
-              {showSolutionSubmission ? (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.3 }}
-                  className="space-y-6"
-                >
-                  <Alert className="bg-[var(--muted)] border border-[var(--border)]">
-                    <Lightbulb className="h-5 w-5 text-[var(--cc-accent-dark)]" />
-                    <AlertDescription className="text-sm text-[var(--cc-text)]">
-                      <div className="space-y-2">
-                        <p className="font-semibold text-[var(--cc-text)]">
-                          How Solution Assignments Work:
-                        </p>
-                        <ul className="list-disc list-inside space-y-1 ml-2">
-                          <li>Select an assignment from the dropdown below</li>
-                          <li>Upload PDF or photos of your worked solution, or draw in the ink workspace</li>
-                          <li>Submit for instructor review</li>
-                          <li>
-                            <strong className="text-[var(--cc-accent-dark)]">
-                              Each submission is worth 2.5 points
-                            </strong>{" "}
-                            (default) - your instructor may adjust this
-                          </li>
-                          <li>
-                            You can only submit <strong>once per assignment</strong>
-                          </li>
-                          <li>
-                            <strong>Assignments have limited time</strong> - check the expiration time shown for each
-                            assignment
-                          </li>
-                          <li>Your work will be reviewed and points will be awarded after approval</li>
-                        </ul>
-                      </div>
-                    </AlertDescription>
-                  </Alert>
+              </div>
+              <div className="space-y-5">
+                <p className="rounded-xl bg-[var(--muted)] p-3 text-sm text-[var(--cc-text-secondary)]">
+                    Check your work and the deadline before submitting. Your instructor reviews each submission for points. You can submit once per assignment.
+                  </p>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
                     <div className="space-y-2">
@@ -1282,27 +1167,21 @@ export function ClassroomPointsV2({
                           setSolutionDescription(selected?.title || "")
                         }}
                       >
-                        <SelectTrigger className="w-full rounded-2xl min-h-[44px] touch-manipulation">
-                          <SelectValue placeholder="Select an assignment..." />
+                        <SelectTrigger aria-label="Solution assignment" className="w-full min-w-0 rounded-xl min-h-[44px] touch-manipulation">
+                          <SelectValue placeholder={assignmentsError ? "Unavailable" : !assignmentsLoaded ? "Loading…" : openSolutionItems.length ? "Select an assignment" : "No open assignments"} />
                         </SelectTrigger>
                         <SelectContent className="rounded-2xl">
-                          {solutionAvailableSubmissions.length === 0 ? (
+                          {openSolutionItems.length === 0 ? (
                             <SelectItem value="none" disabled>
                               No active assignments
                             </SelectItem>
                           ) : (
-                            solutionAvailableSubmissions
-                              .filter((submission) => {
-                                const isExpired = isAssignmentPastDue(submission)
-                                const isAttempted = submission.attempted
-                                return !isExpired && !isAttempted
-                              })
-                              .map((submission) => (
+                            openSolutionItems.map((submission) => (
                                 <SelectItem key={submission.id} value={submission.id.toString()}>
                                   <div className="flex flex-col">
                                     <span>{submission.title}</span>
                                     <span className="text-xs text-[var(--cc-text-muted)]">
-                                      Expires: {formatTimeRemaining(submission.expires_at)}
+                                      Expires: {formatTimeRemaining(submission.due_at ?? submission.expires_at)}
                                     </span>
                                   </div>
                                 </SelectItem>
@@ -1329,8 +1208,8 @@ export function ClassroomPointsV2({
                           setSolutionDescription(selected?.title || "")
                         }}
                       >
-                        <SelectTrigger className="w-full rounded-2xl min-h-[44px] touch-manipulation">
-                          <SelectValue placeholder="Awaiting review..." />
+                        <SelectTrigger aria-label="Pending solution" className="w-full min-w-0 rounded-xl min-h-[44px] touch-manipulation">
+                          <SelectValue placeholder={assignmentsError ? "Unavailable" : !assignmentsLoaded ? "Loading…" : solutionPendingSubmissions.length ? "Awaiting review" : "None awaiting review"} />
                         </SelectTrigger>
                         <SelectContent className="rounded-2xl">
                           {solutionPendingSubmissions.length === 0 ? (
@@ -1343,9 +1222,9 @@ export function ClassroomPointsV2({
                                   <div className="flex flex-col">
                                     <span>{submission.title}</span>
                                     <span className="text-xs text-[var(--cc-text-muted)]">
-                                      {submission.is_active === false || new Date(submission.expires_at) <= new Date()
+                                      {isAssignmentPastDue(submission)
                                         ? "Closed — awaiting review"
-                                        : `Expires: ${formatTimeRemaining(submission.expires_at)}`}
+                                        : `Expires: ${formatTimeRemaining(submission.due_at ?? submission.expires_at)}`}
                                     </span>
                                   </div>
                                 </SelectItem>
@@ -1373,8 +1252,8 @@ export function ClassroomPointsV2({
                           setSolutionDescription(selected?.title || "")
                         }}
                       >
-                        <SelectTrigger className="w-full rounded-2xl min-h-[44px] touch-manipulation">
-                          <SelectValue placeholder="Not submitted..." />
+                        <SelectTrigger aria-label="Missing solution" className="w-full min-w-0 rounded-xl min-h-[44px] touch-manipulation">
+                          <SelectValue placeholder={assignmentsError ? "Unavailable" : !assignmentsLoaded ? "Loading…" : solutionMissingSubmissions.length ? "Not submitted" : "No missing work"} />
                         </SelectTrigger>
                         <SelectContent className="rounded-2xl">
                           {solutionMissingSubmissions.length === 0 ? (
@@ -1494,20 +1373,18 @@ export function ClassroomPointsV2({
                       ) : null}
                     </>
                   ) : null}
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
+                </div>
           </div>
         </CardWrapper>
       ) : null}
 
       {/* Points History */}
       {browseView === "history" ? (
-      <div className="space-y-4 sm:space-y-5 px-1 sm:px-2 lg:px-3">
+      <div className="space-y-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 sm:p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-0.5">
           <div className="min-w-0">
             <h3 className={cn("text-lg sm:text-xl font-semibold", PORTAL_TEXT)}>Points history</h3>
-            <p className={cn("text-xs sm:text-sm", PORTAL_TEXT_MUTED)}>Recent points you've earned</p>
+            <p className={cn("text-xs sm:text-sm", PORTAL_TEXT_MUTED)}>Select an award to see feedback and submission details.</p>
           </div>
           {session && (
             <Badge variant="outline" className="text-xs sm:text-sm border-[var(--border)] text-[var(--cc-text-muted)] w-fit self-start sm:self-auto">
@@ -1527,57 +1404,21 @@ export function ClassroomPointsV2({
           </div>
         ) : (
           <>
-            <div className={cn(signatureListStyles.list, "rounded-2xl border border-[var(--border)] bg-[var(--muted)]/15 p-3 sm:p-4")}>
-              {paginatedPoints.map((point, idx) => {
-                const categoryInfo = CATEGORY_LABELS[point.category] || CATEGORY_LABELS.other
-                const displayPts =
-                  point.category === "code_submission" || point.category === "solution_submission"
-                    ? resolveClassroomDisplayPoints(
-                        Number(point.points) || 0,
-                        Math.max(1, Number(point.point_booster) || 1),
-                      )
-                    : Number(point.points) || 0
-                const provisional = classroomPointIsProvisional(point)
-                const absoluteIdx = startIndex + idx
-                return (
-                  <SignatureListCard
-                    key={point.id}
-                    title={classroomPointHistoryTitle(point)}
-                    subtitle={categoryInfo.label}
-                    meta={new Date(point.awarded_at).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
-                    trailingValue={`+${Number(displayPts).toFixed(1)}`}
-                    statusLabel={provisional ? "Provisional" : undefined}
-                    statusPositive={!provisional}
-                    icon={categoryInfo.lucide}
-                    thumb={solidListThumb(absoluteIdx)}
-                    onClick={() => setSelectedHistoryId(point.id)}
-                    className={cn(
-                      selectedHistoryId === point.id && "ring-2 ring-[var(--cc-accent)] border-[var(--cc-accent-border)]",
-                    )}
-                  />
-                )
-              })}
+            <div className="space-y-2">
+              {paginatedPoints.map(point => (
+                <ClassroomPointHistoryCard
+                  key={point.id}
+                  point={point}
+                  categoryInfo={CATEGORY_LABELS[point.category] || CATEGORY_LABELS.other}
+                  initiallyOpen={selectedHistoryId === point.id}
+                  className="overflow-hidden rounded-xl border border-[var(--border)]"
+                />
+              ))}
             </div>
-
-            {selectedHistoryPoint ? (
-              <ClassroomPointHistoryCard
-                point={selectedHistoryPoint}
-                categoryInfo={CATEGORY_LABELS[selectedHistoryPoint.category] || CATEGORY_LABELS.other}
-                animationDelay={0}
-                embedInDashboard={embedInDashboard}
-              />
-            ) : (
-              <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Select an award to view details.</p>
-            )}
-
             {points.length > pointsPerPage && (
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-[var(--border)]">
                 <div className="text-xs sm:text-sm text-[var(--cc-text-muted)] text-center sm:text-left">
-                  Showing {startIndex + 1}-{Math.min(endIndex, points.length)} of {points.length} points
+                  Showing {startIndex + 1}-{Math.min(endIndex, points.length)} of {points.length} awards
                 </div>
                 <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
                   <Button
@@ -1640,7 +1481,7 @@ export function ClassroomPointsV2({
 
       {/* Leaderboard */}
       {browseView === "leaderboard" ? (
-      <CardWrapper variant={cardVariant} delay={0.35}>
+      <CardWrapper variant={cardVariant} delay={0}>
         <div className="p-4 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 sm:mb-6">
             <div className="flex items-center gap-3 min-w-0">
@@ -1654,10 +1495,10 @@ export function ClassroomPointsV2({
                 <p className="text-xs sm:text-sm text-[var(--cc-text-muted)]">
                   {blurLeaderboardPeers
                     ? session
-                      ? `Your rank in section ${session} — other students hidden for privacy`
+                      ? `Only your details are visible.`
                       : "Your rank — other students hidden for privacy"
                     : session
-                      ? `Section ${session} rankings — names and points visible to the class`
+                      ? `Classmates can see names and points.`
                       : "Class rankings — names and points visible to the class"}
                 </p>
               </div>
@@ -1683,16 +1524,16 @@ export function ClassroomPointsV2({
 
           <div className="space-y-3">
             {leaderboard.slice(0, 10).map((entry, idx) => {
-              const isMe = entry.is_current_user || entry.student_id === studentId
+              const isMe = entry.is_current_user || Number(entry.student_id) === Number(studentId)
               const isTopThree = entry.rank <= 3
               return (
                 <motion.div
                   key={`rank-${entry.rank}-${idx}`}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.05 }}
+                  transition={{ duration: 0.15 }}
                   className={cn(
-                    "p-5 rounded-xl border transition-all",
+                    "p-3 sm:p-4 rounded-xl border transition-colors",
                     isMe
                       ? cn("ring-2 ring-[var(--cc-accent-border)]", pageTheme.softBg, pageTheme.border)
                       : cn(PORTAL_CARD, "hover:shadow-md"),
@@ -1728,7 +1569,7 @@ export function ClassroomPointsV2({
                           className={cn(
                             "text-xs mt-0.5",
                             PORTAL_TEXT_MUTED,
-                            blurLeaderboardPeers && !isMe && "blur-[6px] select-none",
+
                           )}
                         >
                           {blurLeaderboardPeers && !isMe
@@ -1759,7 +1600,7 @@ export function ClassroomPointsV2({
       </CardWrapper>
       ) : null}
         </div>
-      </FacultyModuleSplitLayout>
+
 
       {/* Template Warning Modal */}
       <AnimatePresence>

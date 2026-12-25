@@ -6,7 +6,7 @@ import { ArrowLeft, BookOpen, Clock, Users, Zap, CheckCircle2, AlertCircle } fro
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { logoutStudent, getStudentData, studentApiFetch } from "@/lib/auth";
+import { getStudentData, studentApiFetch } from "@/lib/auth";
 import { StudentHeader } from "@/components/student-header";
 import { QuizResults } from "@/components/quiz-results";
 import { motion } from "framer-motion";
@@ -81,9 +81,6 @@ function HomeworkResultsContent({ homeworkId }: { homeworkId: string }) {
     }
   };
 
-  const handleLogout = () => {
-    logoutStudent();
-  };
 
   const handleBackToHomework = () => {
     router.push("/student/homework");
@@ -92,7 +89,7 @@ function HomeworkResultsContent({ homeworkId }: { homeworkId: string }) {
   if (loading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
-        <StudentHeader onLogout={handleLogout} />
+        <StudentHeader />
         <div className="max-w-4xl mx-auto px-4 py-8">
           <div className="flex items-center justify-center py-12">
             <div className="flex items-center gap-3">
@@ -108,7 +105,7 @@ function HomeworkResultsContent({ homeworkId }: { homeworkId: string }) {
   if (!homework) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
-        <StudentHeader onLogout={handleLogout} />
+        <StudentHeader />
         <div className="max-w-4xl mx-auto px-4 py-8">
           <Card className="border-2 border-red-200 dark:border-red-800 bg-white/85 dark:bg-slate-800/85 backdrop-blur-sm shadow-lg">
             <CardContent className="p-6 text-center">
@@ -132,7 +129,7 @@ function HomeworkResultsContent({ homeworkId }: { homeworkId: string }) {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
-      <StudentHeader onLogout={handleLogout} />
+      <StudentHeader />
       
       <div className="max-w-4xl mx-auto px-4 py-8">
         {/* Header */}

@@ -11,7 +11,8 @@ import {
   Italic,
   List,
   ListOrdered,
-  SendHorizontal,
+  ArrowUp,
+  CaseSensitive,
   Plus,
   Paperclip,
   Camera,
@@ -33,8 +34,6 @@ import {
   uploadMessageAttachment,
 } from "@/lib/direct-messages/upload-message-attachment-client"
 import { mediaDisplayUrl } from "@/lib/media/display-url"
-import { MessageQuoteCard } from "@/components/messages/MessageQuoteCard"
-import type { MessageQuote } from "@/lib/direct-messages/message-quote"
 import {
   LOCAL_DEVICE_FILE_PASTE_ERROR,
   messageIsOnlyLocalDeviceFile,
@@ -100,9 +99,6 @@ type MessageComposerProps = {
   sending?: boolean
   sendDisabled?: boolean
   className?: string
-  replyQuote?: (MessageQuote & { quotingSelf?: boolean }) | null
-  onDismissReplyQuote?: () => void
-  focusRequest?: number
 }
 
 function FormatButton({
@@ -233,10 +229,7 @@ function ComposerPlusMenu({
           aria-label="Add attachment or emoji"
           disabled={disabled}
           className={cn(
-            "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-200",
-            "text-slate-500 dark:text-slate-400",
-            "hover:bg-white/10 dark:hover:bg-white/10",
-            theme.page.iconText,
+            "inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700 transition-all duration-200 hover:bg-slate-100 dark:border-white/15 dark:text-slate-100 dark:hover:bg-white/10",
             "active:scale-95 disabled:opacity-40 disabled:pointer-events-none",
             open && cn(theme.page.softBg, theme.page.iconText, "rotate-45"),
           )}
@@ -377,20 +370,21 @@ function SendButton({
     <button
       type="button"
       aria-label="Send message"
+      title={compact ? "Send (Enter) · Shift + Enter for a new line" : "Send (Ctrl or ⌘ + Enter)"}
       disabled={disabled || !canSend}
       onClick={onClick}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-full transition-all duration-200",
-        compact ? "h-10 w-10" : "h-11 w-11",
+        "h-10 w-10",
         canSend && !disabled
           ? cn(theme.page.cta, "shadow-md hover:brightness-105 active:scale-95")
-          : "bg-slate-200/90 dark:bg-slate-700/80 text-slate-400 dark:text-slate-500 cursor-not-allowed",
+          : "bg-slate-200 dark:bg-white/15 text-slate-500 dark:text-slate-300 cursor-not-allowed",
       )}
     >
       {sending ? (
         <Loader2 className="h-[18px] w-[18px] animate-spin" />
       ) : (
-        <SendHorizontal className={cn("h-[18px] w-[18px]", canSend && "-mr-0.5")} strokeWidth={2.25} />
+        <ArrowUp className="h-5 w-5" strokeWidth={2.5} />
       )}
     </button>
   )
@@ -410,9 +404,6 @@ export function MessageComposer({
   sending,
   sendDisabled,
   className,
-  replyQuote = null,
-  onDismissReplyQuote,
-  focusRequest = 0,
 }: MessageComposerProps) {
   const theme = useMessagesTheme()
   const fileInputId = useId()
@@ -421,12 +412,19 @@ export function MessageComposer({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const photoInputRef = useRef<HTMLInputElement>(null)
+  const [formatting, setFormatting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const uploadFileRef = useRef<(file: File) => void>(() => {})
   const recoverPhotoRef = useRef<() => void>(() => {})
   const attachmentsRef = useRef(attachments)
   attachmentsRef.current = attachments
+  const live = useRef(true)
+  useEffect(() => {live.current=true; return () => {live.current=false}}, [])
+  const submitLatest = useRef<()=>void>(()=>{})
+  submitLatest.current = () => {
+    if (!sending && !disabled && !sendDisabled && !uploading && composerCanSend(value,attachmentsRef.current)) onSubmit?.()
+  }
   const uploadChainRef = useRef<Promise<void>>(Promise.resolve())
   const activeUploadsRef = useRef(0)
 
@@ -467,21 +465,21 @@ export function MessageComposer({
           "prose prose-sm dark:prose-invert max-w-none focus:outline-none",
           "text-slate-900 dark:text-slate-100",
           "[&_p]:my-0.5 [&_ul]:my-1 [&_ol]:my-1",
-          compact ? "text-[15px] leading-relaxed" : "text-sm",
+          "text-base sm:text-[15px] leading-6 [overflow-wrap:anywhere]",
+          "[&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)] [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:text-slate-500 dark:[&_.is-editor-empty:first-child]:before:text-slate-400",
         ),
-        style: `min-height:${compact ? 24 : minHeight}px`,
+        role: "textbox",
+        "aria-label": placeholder,
+        "aria-multiline": "true",
+        "aria-keyshortcuts": compact ? "Enter" : "Control+Enter Meta+Enter",
+        spellcheck: "true",
+        style: `min-height:${compact ? 30 : minHeight}px`,
       },
       handleKeyDown: (_view, event) => {
-        if (event.key === "Enter" && !event.shiftKey && compact && showSend) {
+        if (event.isComposing || event.keyCode === 229) return false
+        if (event.key === "Enter" && ((!event.shiftKey && compact && showSend) || event.metaKey || event.ctrlKey)) {
           event.preventDefault()
-          if (!isComposerEmpty(value, attachments) && !disabled && !sending) {
-            onSubmit?.()
-          }
-          return true
-        }
-        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-          event.preventDefault()
-          onSubmit?.()
+          submitLatest.current()
           return true
         }
         return false
@@ -551,7 +549,8 @@ export function MessageComposer({
       if (!editor) return
       const href = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`
       const text = (label?.trim() || href).replace(/</g, "")
-      editor.chain().focus().insertContent(`<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a> `).run()
+      if(!text.trim())return
+      editor.chain().focus().insertContent([{type:"text",text,marks:[{type:"link",attrs:{href,target:"_blank",rel:"noopener noreferrer"}}]},{type:"text",text:" "}]).run()
     },
     [editor],
   )
@@ -575,17 +574,19 @@ export function MessageComposer({
       onAttachmentsChange(withPending)
 
       const task = uploadChainRef.current.then(async () => {
-        setUploadError(null)
+        if (!live.current) return
         setUploadingCount(1)
         try {
           const uploaded = await uploadMessageAttachment(file)
+          if (!live.current) return
           const next = attachmentsRef.current.map((a) =>
             a.localKey === localKey ? { ...uploaded, localKey: undefined } : a,
           )
           attachmentsRef.current = next
           onAttachmentsChange(next)
         } catch (e) {
-          const next = attachmentsRef.current.filter((a) => a.localKey !== localKey)
+          if (!live.current) return
+          const next = attachmentsRef.current.map(a=>a.localKey===localKey?{...a,uploadState:"error" as const}:a)
           attachmentsRef.current = next
           onAttachmentsChange(next)
           setUploadError(e instanceof Error ? e.message : "Upload failed")
@@ -640,16 +641,14 @@ export function MessageComposer({
       })
   }
 
-  useEffect(() => {
-    if (!focusRequest) return
-    editor?.commands.focus("end")
-  }, [editor, focusRequest])
-
   const hasContent = composerCanSend(value, attachments)
 
   return (
-    <div className={cn("flex flex-col gap-2", className)}>
-      {!compact && (
+    <div className={cn(
+      "flex min-w-0 flex-col gap-2 rounded-[1.6rem] border border-slate-200 bg-white p-2.5 text-slate-900 shadow-[0_3px_14px_rgba(15,23,42,0.07)] transition-shadow focus-within:border-indigo-400 focus-within:ring-[3px] focus-within:ring-indigo-500/10 dark:border-white/15 dark:bg-[#202126] dark:text-slate-100 dark:focus-within:border-indigo-400",
+      className,
+    )}>
+      {formatting && (
         <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/50 border border-slate-200/60 dark:border-white/[0.06]">
           <FormatButton
             label="Bold"
@@ -716,7 +715,7 @@ export function MessageComposer({
       )}
 
       {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-1">
+        <div className="flex max-h-32 flex-wrap gap-2 overflow-y-auto px-1">
           {attachments.map((a) => (
             <div
               key={a.localKey ?? a.fileUrl ?? a.fileName}
@@ -727,8 +726,9 @@ export function MessageComposer({
               ) : a.mimeType?.startsWith("image/") && a.fileUrl ? (
                 <img
                   src={mediaDisplayUrl(a.fileUrl, "thumbnail")}
-                  alt=""
-                  className="h-8 w-8 rounded-lg object-cover shrink-0 bg-slate-100 dark:bg-slate-900"
+                  onError={e=>{if(!e.currentTarget.dataset.original){e.currentTarget.dataset.original="1";e.currentTarget.src=a.fileUrl!}}}
+                  alt={a.fileName}
+                  className="h-14 w-14 rounded-lg object-cover shrink-0 bg-slate-100 dark:bg-slate-900"
                 />
               ) : a.mimeType?.startsWith("image/") ? (
                 <ImageIcon className={cn("h-3.5 w-3.5 shrink-0", theme.page.iconText)} />
@@ -736,16 +736,18 @@ export function MessageComposer({
                 <FileText className={cn("h-3.5 w-3.5 shrink-0", theme.page.iconText)} />
               )}
               <span className="max-w-[120px] sm:max-w-[180px] truncate text-slate-700 dark:text-slate-200">
-                {a.uploadState === "uploading" ? "Uploading…" : a.fileName}
+                {a.uploadState === "uploading" ? "Uploading…" : a.uploadState==="error"? "Failed · "+a.fileName:a.fileName}
               </span>
               <button
                 type="button"
                 aria-label={`Remove ${a.fileName}`}
                 disabled={a.uploadState === "uploading"}
-                className="inline-flex h-5 w-5 items-center justify-center rounded-full text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors disabled:opacity-30"
-                onClick={() =>
-                  onAttachmentsChange(attachments.filter((x) => (x.localKey ?? x.fileUrl) !== (a.localKey ?? a.fileUrl)))
-                }
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-500 hover:text-red-500 hover:bg-red-500/10 transition-colors disabled:opacity-30"
+                onClick={() => {
+                  attachmentsRef.current=attachmentsRef.current.filter(x=>(x.localKey??x.fileUrl)!==(a.localKey??a.fileUrl))
+                  onAttachmentsChange(attachmentsRef.current)
+                  setUploadError(null)
+                }}
               >
                 <X className="h-3 w-3" />
               </button>
@@ -754,64 +756,42 @@ export function MessageComposer({
         </div>
       )}
 
-      {/* Unified chat input bar */}
-      <div
-        className={cn(
-          "flex items-end gap-1.5 sm:gap-2 rounded-[1.35rem] border p-1.5 sm:p-2 transition-shadow",
-          "border-slate-200/90 dark:border-white/10",
-          "bg-slate-50/90 dark:bg-slate-900/70",
-          "shadow-sm focus-within:shadow-md",
-          theme.page.border,
-          "focus-within:ring-2 focus-within:ring-amber-500/15 dark:focus-within:ring-amber-500/25",
-        )}
-      >
-        <div className="flex items-center shrink-0 pb-0.5">
-          <button
-            type="button"
-            aria-label="Add photo"
-            disabled={disabled || uploading}
-            onClick={() => photoInputRef.current?.click()}
-            className={cn(
-              "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-all",
-              "text-slate-500 dark:text-slate-400 active:scale-95",
-              "disabled:opacity-40 disabled:pointer-events-none",
-              theme.page.iconText,
-            )}
-          >
-            <ImageIcon className="h-5 w-5" strokeWidth={2.25} />
-          </button>
+      <div className="max-h-[min(26dvh,14rem)] min-w-0 overflow-y-auto overscroll-contain px-2.5 pt-1.5">
+        <EditorContent editor={editor} />
+      </div>
+      <div className="flex items-center justify-between gap-1">
+        <div className="flex items-center gap-1">
           <ComposerPlusMenu
             disabled={disabled || uploading}
             uploading={uploading}
-            side={compact ? "top" : "bottom"}
+            side="top"
             onAttachFile={() => fileInputRef.current?.click()}
             onTakePhoto={() => cameraInputRef.current?.click()}
             onChoosePhoto={() => photoInputRef.current?.click()}
             onPickEmoji={insertEmoji}
             onInsertLink={insertLink}
           />
+          <button
+            type="button"
+            aria-label="Add photo"
+            title="Add photo"
+            disabled={disabled || uploading}
+            onClick={() => photoInputRef.current?.click()}
+            className="grid size-10 place-items-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-white/10"
+          >
+            <ImageIcon className="size-5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Text formatting"
+            title="Text formatting"
+            aria-pressed={formatting}
+            onClick={() => setFormatting(v => !v)}
+            className="grid size-10 place-items-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 aria-pressed:bg-indigo-100 aria-pressed:text-indigo-700 dark:text-slate-300 dark:hover:bg-white/10 dark:aria-pressed:bg-indigo-400/20 dark:aria-pressed:text-indigo-200"
+          >
+            <CaseSensitive className="size-6" />
+          </button>
         </div>
-
-        <div
-          className={cn(
-            "flex-1 min-w-0 rounded-2xl px-3 py-2",
-            "bg-white/90 dark:bg-slate-950/50",
-            "border border-transparent focus-within:border-slate-200/80 dark:focus-within:border-white/[0.08]",
-          )}
-        >
-          {replyQuote ? (
-            <div className="mb-2">
-              <MessageQuoteCard
-                senderName={replyQuote.senderName}
-                excerpt={replyQuote.excerpt}
-                quotingSelf={replyQuote.quotingSelf}
-                onDismiss={onDismissReplyQuote}
-              />
-            </div>
-          ) : null}
-          <EditorContent editor={editor} />
-        </div>
-
         {showSend && (
           <div className="pb-0.5 shrink-0">
             <SendButton
@@ -821,7 +801,7 @@ export function MessageComposer({
               uploading={uploading}
               sending={sending}
               extraDisabled={sendDisabled}
-              onClick={onSubmit}
+              onClick={()=>submitLatest.current()}
             />
           </div>
         )}
@@ -832,7 +812,7 @@ export function MessageComposer({
         ref={fileInputRef}
         type="file"
         className="hidden"
-        accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.heic,.heif,.doc,.docx,.txt,.csv,.zip"
+        accept="image/*,application/pdf,text/plain,text/csv,application/zip"
         onChange={(e) => {
           const file = e.target.files?.[0]
           if (file) queueUpload(file)
@@ -866,16 +846,9 @@ export function MessageComposer({
       />
 
       {uploadError && (
-        <p className="px-1 text-xs text-red-600 dark:text-red-400">{uploadError}</p>
+        <p role="alert" className="px-1 text-xs text-red-600 dark:text-red-400">{uploadError} {attachments.some(a=>a.uploadState==="error")&&"Remove the failed file to retry or send the rest."}</p>
       )}
 
-      {!compact && hasContent && (
-        <p className="px-1 text-[10px] text-slate-400">⌘/Ctrl + Enter to send</p>
-      )}
-
-      {compact && (
-        <p className="px-1 text-[10px] text-slate-400 hidden sm:block">Enter to send · Shift+Enter for new line</p>
-      )}
     </div>
   )
 }

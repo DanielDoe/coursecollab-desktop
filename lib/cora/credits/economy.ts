@@ -31,6 +31,45 @@ export const STUDENT_CORA_MONTHLY: Record<StudentCoraTier, number> = {
   Trailblazer: 75000,
 }
 
+/**
+ * Allowances before Explorer and Trailblazer were raised 10×.
+ * Existing wallets granted at these caps get the difference once.
+ */
+export const STUDENT_CORA_MONTHLY_BEFORE_RAISE: Record<StudentCoraTier, number> = {
+  Scholar: 250,
+  Explorer: 3000,
+  Trailblazer: 7500,
+}
+
+/**
+ * Credits to add when the monthly allowance grew and this period's wallet
+ * was still granted at the previous cap. Returns 0 once the wallet is on
+ * the current allowance, including after the student has spent it down.
+ */
+export function membershipAllocationTopUp(params: {
+  tier: StudentCoraTier
+  allocation: number
+  membershipCredits: number
+  recordedBaseline: number | null
+}): { delta: number; baseline: number } {
+  const allocation = Math.max(0, Math.round(params.allocation))
+  const membership = Math.max(0, Math.round(params.membershipCredits))
+  const recorded = params.recordedBaseline
+  if (allocation <= 0) return { delta: 0, baseline: recorded ?? 0 }
+  if (recorded != null && Number.isFinite(recorded)) {
+    const baseline = Math.max(0, Math.round(recorded))
+    return {
+      delta: baseline < allocation ? allocation - baseline : 0,
+      baseline: Math.max(baseline, allocation),
+    }
+  }
+  const previous = STUDENT_CORA_MONTHLY_BEFORE_RAISE[params.tier] ?? allocation
+  if (previous < allocation && membership <= previous) {
+    return { delta: allocation - previous, baseline: allocation }
+  }
+  return { delta: 0, baseline: allocation }
+}
+
 export type InstructorCoraTier = "Free" | "Pro" | "Teams"
 
 /** Semester included credits (faculty). Available as a semester pool. */

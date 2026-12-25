@@ -23,16 +23,21 @@ type Props = {
   buyerId: number | string | null
   className?: string
   title?: string
+  onConfirmed?: () => void
   subtitle?: string
 }
 
 export function CoraCreditPacksPanel({
   audience,
   buyerId,
+  onConfirmed,
   className,
   title = "Cora Credit Packs",
   subtitle = "Purchased credits do not expire with your monthly allowance reset.",
 }: Props) {
+  const [retry, setRetry] = useState(0)
+  const [packError, setPackError] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
   const [packs, setPacks] = useState<PackRow[]>([])
   const [loading, setLoading] = useState(true)
   const [buyingId, setBuyingId] = useState<string | null>(null)
@@ -42,11 +47,14 @@ export function CoraCreditPacksPanel({
     let cancelled = false
     ;(async () => {
       try {
+        await Promise.resolve()
+        if (cancelled) return
         const res = await fetch(`/api/cora-credits/packs?audience=${audience}`)
         const data = await res.json()
+        if (!res.ok || !Array.isArray(data.packs)) throw Error()
         if (!cancelled) setPacks(Array.isArray(data.packs) ? data.packs : [])
       } catch {
-        if (!cancelled) setError("Could not load credit packs.")
+        if (!cancelled) setPackError(true)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -54,7 +62,7 @@ export function CoraCreditPacksPanel({
     return () => {
       cancelled = true
     }
-  }, [audience])
+  }, [audience, retry])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -62,18 +70,32 @@ export function CoraCreditPacksPanel({
     if (params.get("cora_pack") !== "success") return
     const sessionId = params.get("session_id")
     if (!sessionId) return
-    void fetch("/api/cora-credits/confirm-purchase", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId }),
-    }).finally(() => {
-      params.delete("cora_pack")
-      params.delete("pack")
-      params.delete("session_id")
-      const next = `${window.location.pathname}${params.toString() ? `?${params}` : ""}`
-      window.history.replaceState({}, "", next)
-    })
-  }, [])
+    let active = true
+    void Promise.resolve()
+      .then(async () => {
+        if (!active) return
+        const response = await fetch("/api/cora-credits/confirm-purchase", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId }),
+        })
+        if (!response.ok || !(await response.json()).success) throw Error()
+        if (!active) return
+        setConfirmed(true)
+        onConfirmed?.()
+        params.delete("cora_pack")
+        params.delete("pack")
+        params.delete("session_id")
+        const next = `${window.location.pathname}${params.toString() ? `?${params}` : ""}`
+        window.history.replaceState(window.history.state, "", next)
+      })
+      .catch(() => {
+        if (active) setError("Couldn’t confirm this purchase. Check billing before buying again.")
+      })
+    return () => {
+      active = false
+    }
+  }, [onConfirmed])
 
   const buy = useCallback(
     async (packId: string) => {
@@ -85,12 +107,14 @@ export function CoraCreditPacksPanel({
       setError(null)
       try {
         const endpoint =
-          audience === "student"
-            ? "/api/student/cora-credits/checkout"
-            : "/api/instructor/cora-credits/checkout"
+          audience === "student" ? "/api/student/cora-credits/checkout" : "/api/instructor/cora-credits/checkout"
         const body =
           audience === "student"
-            ? { studentId: buyerId, packId }
+            ? {
+                studentId: buyerId,
+                packId,
+                fromCredits: window.location.pathname === "/student/dashboard-v2/cora-credits",
+              }
             : { instructorId: buyerId, packId }
         const res = await fetch(endpoint, {
           method: "POST",
@@ -125,10 +149,31 @@ export function CoraCreditPacksPanel({
         </div>
       </div>
 
-      {loading ? (
+      {confirmed && (
+        <p className="mb-3 text-sm text-teal-700 dark:text-teal-300" role="status">
+          Credit purchase confirmed.
+        </p>
+      )}
+      {packError ? (
+        <div role="alert">
+          Could not load credit packs.{" "}
+          <Button
+            variant="outline"
+            onClick={() => {
+              setPackError(false)
+              setLoading(true)
+              setRetry((n) => n + 1)
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : loading ? (
         <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Loading packs…</p>
+      ) : !packs.length ? (
+        <p>No credit packs are available right now.</p>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
           {packs.map((pack, idx) => {
             const thumb = solidListThumb(idx)
             return (
@@ -146,9 +191,9 @@ export function CoraCreditPacksPanel({
                 <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>{pack.perThousandDisplay}</p>
                 <p className={cn("mt-2 flex-1 text-sm", PORTAL_TEXT_MUTED)}>{pack.description}</p>
                 <Button
-                  className="mt-4 w-full rounded-xl border-0 hover:opacity-90"
+                  className="mt-4 min-h-11 w-full rounded-xl border-0 hover:opacity-90"
                   style={{ backgroundColor: thumb.fill, color: thumb.icon }}
-                  disabled={!buyerId || buyingId === pack.id}
+                  disabled={!buyerId || buyingId !== null}
                   onClick={() => buy(pack.id)}
                 >
                   {buyingId === pack.id ? "Starting checkout…" : "Buy pack"}
@@ -159,7 +204,11 @@ export function CoraCreditPacksPanel({
         </div>
       )}
 
-      {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
     </div>
   )
 }

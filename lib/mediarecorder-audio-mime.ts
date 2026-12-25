@@ -16,7 +16,8 @@ export function createAudioMediaRecorder(stream: MediaStream): MediaRecorder {
   for (const mimeType of candidates) {
     if (!MediaRecorder.isTypeSupported(mimeType)) continue
     try {
-      return new MediaRecorder(stream, { mimeType })
+      // Target 21.6 MB of speech for 90 minutes, leaving room for the container.
+      return new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
     } catch {
       continue
     }

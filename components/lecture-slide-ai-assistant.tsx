@@ -9,14 +9,13 @@ import {
   Copy,
   FileText,
   Loader2,
-  MessageSquare,
   ScanText,
   Sparkles,
   User,
   X,
 } from "lucide-react"
 import { CoraBotMark } from "@/components/cora/CoraBotMark"
-import { CoraThinkingIndicator } from "@/components/cora/CoraThinkingIndicator"
+
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -28,15 +27,18 @@ import {
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/components/ui/use-toast"
-import { LectureAiMarkdown } from "@/components/lecture-ai-markdown"
+import dynamic from "next/dynamic"
 import {
   actionNeedsSlideCapture,
   captureFullSlideForAi,
   captureSlideRegion,
 } from "@/lib/capture-slide-region"
-import { CORA_NAME, CORA_TAGLINE } from "@/lib/cora/constants"
+import { CORA_NAME } from "@/lib/cora/constants"
 import { cn } from "@/lib/utils"
 import type { LectureAiAction } from "@/lib/lecture-ai-assistant-prompt"
+
+const LectureAiMarkdown = dynamic(() => import("@/components/lecture-ai-markdown").then(m => m.LectureAiMarkdown),
+  { loading: () => <span role="status">Formatting answer…</span> })
 
 type ChatMessage = {
   id: string
@@ -54,29 +56,19 @@ type LectureSlideAiAssistantProps = {
   slideNumber: number
   onSlideNumberChange: (n: number) => void
   /** Read the viewer's current page when opening the assistant (PDF iframe / legacy slides). */
+  getPageCount?: () => number
   resolveActiveSlideNumber?: () => number
   /** Scroll the lecture viewer to a page when the student edits PDF page in the assistant. */
   onRequestViewerPage?: (page: number) => void
 }
 
-function threadStorageKey(lectureId: number) {
-  return `lecture-ai-thread-${lectureId}`
-}
+type SavedTurn = { id: number; threadId: string | null; question: string; aiResponse: string; screenshotUrl?: string; slideNumber: number }
 
 function createThreadId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID()
   }
   return `thread-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
-}
-
-function getOrCreateThreadId(lectureId: number): string {
-  const key = threadStorageKey(lectureId)
-  const existing = sessionStorage.getItem(key)
-  if (existing) return existing
-  const id = createThreadId()
-  sessionStorage.setItem(key, id)
-  return id
 }
 
 export function LectureSlideAiAssistant({
@@ -86,6 +78,7 @@ export function LectureSlideAiAssistant({
   captureTargetRef,
   slideNumber,
   onSlideNumberChange,
+  getPageCount,
   resolveActiveSlideNumber,
   onRequestViewerPage,
 }: LectureSlideAiAssistantProps) {
@@ -99,9 +92,30 @@ export function LectureSlideAiAssistant({
   const [pendingScreenshot, setPendingScreenshot] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [remaining, setRemaining] = useState<number | null>(null)
-  const [threadId, setThreadId] = useState(() =>
-    typeof window !== "undefined" ? getOrCreateThreadId(lectureId) : "",
-  )
+  const [threadId, setThreadId] = useState(createThreadId)
+  const [turns, setTurns] = useState<SavedTurn[]>([])
+  const [historyError, setHistoryError] = useState(false)
+  const [unsaved, setUnsaved] = useState(false)
+  const historyLoaded = useRef(false)
+  const historyRequest = useRef(false)
+  const lastSlide = useRef<number | null>(null)
+  const conversations = new Map<string, string>()
+  for (const turn of turns) {
+    const key = turn.threadId || "legacy"
+    conversations.set(key, `P${turn.slideNumber} · ${turn.question.slice(0, 42)}`)
+  }
+  const selectThread = useCallback((id: string, rows: SavedTurn[]) => {
+    const saved = rows.filter(row => (row.threadId || "legacy") === id)
+    setThreadId(id)
+    lastSlide.current = saved[0]?.slideNumber ?? null
+    setQuestion("")
+    setPendingScreenshot(null)
+    setUnsaved(false)
+    setMessages(saved.reverse().flatMap<ChatMessage>(row => [
+      { id: "u-" + row.id, role: "user", content: row.question, screenshotPreview: row.screenshotUrl },
+      { id: "a-" + row.id, role: "assistant", content: row.aiResponse, noteId: row.id },
+    ]))
+  }, [])
   const chatEndRef = useRef<HTMLDivElement>(null)
   const isEditingPageRef = useRef(false)
   const manualPageRef = useRef<number | null>(null)
@@ -132,13 +146,13 @@ export function LectureSlideAiAssistant({
   }, [slideNumber])
 
   const commitPageDraft = useCallback(() => {
-    const next = Math.max(1, Number.parseInt(pageDraft, 10) || 1)
+    const next = Math.min(getPageCount?.() || slideNumber, Math.max(1, Number.parseInt(pageDraft, 10) || 1))
     isEditingPageRef.current = false
     manualPageRef.current = next
     setPageDraft(String(next))
     onSlideNumberChange(next)
     onRequestViewerPage?.(next)
-  }, [pageDraft, onSlideNumberChange, onRequestViewerPage])
+  }, [pageDraft, onSlideNumberChange, onRequestViewerPage, getPageCount, slideNumber])
 
   const openAssistant = useCallback(() => {
     syncSlideNumberFromViewer()
@@ -154,44 +168,30 @@ export function LectureSlideAiAssistant({
   )
 
   const scrollToBottom = useCallback(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" })
+    const log = chatEndRef.current?.closest('[role="log"]')
+    if (log) log.scrollTop = 0
   }, [])
 
   const loadThreadHistory = useCallback(async () => {
-    if (!studentRosterId || !threadId) return
+    if (!studentRosterId || historyRequest.current || historyLoaded.current) return
+    historyRequest.current = true
     setLoadingHistory(true)
+    setHistoryError(false)
     try {
-      const q = new URLSearchParams({
-        studentId: studentRosterId,
-        lectureId: String(lectureId),
-        threadId,
-      })
-      const res = await studentApiFetch(`/api/student/lecture-notes?${q}`)
-      const data = await res.json()
-      if (!res.ok) return
-
-      const restored: ChatMessage[] = []
-      for (const note of data.notes || []) {
-        restored.push({
-          id: `u-n-${note.id}`,
-          role: "user",
-          content: note.question,
-          screenshotPreview: note.screenshotUrl,
-        })
-        restored.push({
-          id: `a-n-${note.id}`,
-          role: "assistant",
-          content: note.aiResponse,
-          noteId: note.id,
-        })
-      }
-      if (restored.length) setMessages(restored)
+      const q = new URLSearchParams({ studentId: studentRosterId, lectureId: String(lectureId) })
+      const res = await studentApiFetch(`/api/student/lecture-notes?${q}`, { cache: "reload" })
+      if (!res.ok) throw new Error("Could not load history")
+      const rows: SavedTurn[] = (await res.json()).notes
+      setTurns(rows)
+      if (rows.length) selectThread(rows[0].threadId || "legacy", rows)
+      historyLoaded.current = true
     } catch {
-      /* ignore */
+      setHistoryError(true)
     } finally {
+      historyRequest.current = false
       setLoadingHistory(false)
     }
-  }, [studentRosterId, threadId, lectureId])
+  }, [studentRosterId, lectureId, selectThread])
 
   useEffect(() => {
     if (open) {
@@ -225,15 +225,6 @@ export function LectureSlideAiAssistant({
     ])
   }, [open, messages.length])
 
-  useEffect(() => {
-    if (!open) return
-    syncSlideNumberFromViewer()
-    const interval = window.setInterval(() => {
-      if (!isEditingPageRef.current) syncSlideNumberFromViewer()
-    }, 500)
-    return () => window.clearInterval(interval)
-  }, [open, syncSlideNumberFromViewer])
-
   const resolveSlideScreenshot = async (
     action: LectureAiAction,
     existing: string | null,
@@ -242,7 +233,7 @@ export function LectureSlideAiAssistant({
     if (existing?.startsWith("data:image/")) {
       return { screenshot: existing, slideText: null }
     }
-    if (!actionNeedsSlideCapture(action, messages.length) && action !== "screenshot_region") {
+    if (lastSlide.current === pageNumber && !actionNeedsSlideCapture(action, messages.length) && action !== "screenshot_region") {
       return { screenshot: null, slideText: null }
     }
 
@@ -268,6 +259,7 @@ export function LectureSlideAiAssistant({
       return
     }
 
+    if (loading || loadingHistory) return
     const q = (customQuestion ?? question).trim()
     if (action === "custom" && !q) {
       toast({ title: "Enter a question first", variant: "destructive" })
@@ -275,7 +267,11 @@ export function LectureSlideAiAssistant({
     }
 
     const selectedText =
-      typeof window !== "undefined" ? window.getSelection()?.toString().trim() || "" : ""
+      action === "explain_selection" ? (q || window.getSelection()?.toString().trim() || "") : ""
+    if (action === "explain_selection" && !selectedText) {
+      toast({ title: "Paste a passage in the question box, then choose Selection." })
+      return
+    }
 
     const userLabel =
       q ||
@@ -297,13 +293,12 @@ export function LectureSlideAiAssistant({
     if (activeSlideNumber !== slideNumber) {
       onSlideNumberChange(activeSlideNumber)
     }
-    onRequestViewerPage?.(activeSlideNumber)
 
     const { screenshot, slideText } = await resolveSlideScreenshot(
       action,
       pendingScreenshot,
       activeSlideNumber,
-    )
+    ).catch(() => ({ screenshot: null, slideText: null }))
 
     if (
       (action === "explain_slide" || action === "summarize_slide") &&
@@ -335,7 +330,7 @@ export function LectureSlideAiAssistant({
     setStatusLine("Thinking…")
 
     const history = messages
-      .filter((m) => !m.content.startsWith("⚠️"))
+      .filter((m, i) => !m.content.startsWith("⚠️") && !messages[i + 1]?.content.startsWith("⚠️"))
       .slice(-10)
       .map((m) => ({ role: m.role, content: m.content }))
 
@@ -359,8 +354,8 @@ export function LectureSlideAiAssistant({
 
       const data = await res.json().catch(() => ({}))
 
-      if (!res.ok) {
-        throw new Error(data.error || "Request failed")
+      if (!res.ok || data.isConfigured === false || !data.response?.trim()) {
+        throw new Error(data.error || data.response || "Cora could not answer. Try again.")
       }
 
       setMessages((prev) => [
@@ -372,9 +367,16 @@ export function LectureSlideAiAssistant({
           noteId: data.noteId ?? undefined,
         },
       ])
+      lastSlide.current = activeSlideNumber
+      historyLoaded.current = true
+      if (data.noteId) {
+        setTurns(prev => [{ id: data.noteId, threadId, question: userLabel, aiResponse: data.response,
+          slideNumber: activeSlideNumber, screenshotUrl: data.screenshotUrl }, ...prev])
+      } else setUnsaved(true)
       if (typeof data.remainingToday === "number") setRemaining(data.remainingToday)
       setPendingScreenshot(null)
     } catch (err: unknown) {
+      setQuestion(q)
       const msg = err instanceof Error ? err.message : "Something went wrong"
       toast({ title: CORA_NAME, description: msg, variant: "destructive" })
       setMessages((prev) => [
@@ -438,11 +440,8 @@ export function LectureSlideAiAssistant({
   }
 
   const startNewThread = () => {
-    const newId = createThreadId()
-    sessionStorage.setItem(threadStorageKey(lectureId), newId)
-    setThreadId(newId)
-    setMessages([])
-    setPendingScreenshot(null)
+    selectThread(createThreadId(), [])
+    historyLoaded.current = true
     toast({ title: "New conversation started" })
   }
 
@@ -466,7 +465,7 @@ export function LectureSlideAiAssistant({
         size="lg"
         onClick={openAssistant}
         className={cn(
-          "fixed bottom-4 right-4 z-40 h-12 w-12 rounded-full p-0 sm:bottom-5 sm:right-5 sm:h-14 sm:w-14",
+          "fixed bottom-4 right-4 z-[86] h-11 gap-2 rounded-full px-4 sm:bottom-5 sm:right-5 sm:h-12",
           "bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-primary/30",
           "border-2 border-white/90 dark:border-white/20",
           "transition-transform hover:scale-105",
@@ -476,62 +475,50 @@ export function LectureSlideAiAssistant({
         aria-hidden={open || capturing}
         tabIndex={open || capturing ? -1 : 0}
       >
-        <MessageSquare className="h-5 w-5 sm:h-6 sm:w-6" />
+        <Sparkles className="size-4" /> Ask Cora
       </Button>
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
-          showCloseButton
+          onOpenAutoFocus={event => event.preventDefault()}
+          showCloseButton={false}
           className={cn(
-            "lecture-ai-dialog z-[60] grid w-full max-w-none grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden border-0 bg-white p-0 shadow-2xl dark:bg-[#0B1120]",
+            "lecture-ai-dialog z-[60] grid w-full max-w-none grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden border-0 bg-white p-0 shadow-2xl dark:bg-[#141417]",
             "max-sm:top-0 max-sm:left-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-full max-sm:max-w-none max-sm:translate-none max-sm:rounded-none",
-            "sm:h-[min(94dvh,780px)] sm:w-[calc(100vw-1rem)] sm:max-w-2xl",
-            "[&_[data-slot=dialog-close]]:z-10 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:hover:text-white/90 [&_[data-slot=dialog-close]]:top-3 [&_[data-slot=dialog-close]]:right-3 sm:[&_[data-slot=dialog-close]]:top-4 sm:[&_[data-slot=dialog-close]]:right-4",
+            "sm:h-[min(94dvh,780px)] sm:w-[calc(100vw-1rem)] sm:max-w-2xl sm:rounded-3xl",
           )}
         >
-          <div className="shrink-0 min-w-0">
-            <div className="bg-primary px-3 py-3 pr-12 text-primary-foreground sm:px-5 sm:py-4 sm:pr-12">
-              <DialogHeader className="space-y-1 text-left sm:space-y-1.5">
-                <DialogTitle className="flex items-center gap-2 text-base font-semibold text-primary-foreground sm:gap-2.5 sm:text-lg">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/20 sm:h-9 sm:w-9 sm:rounded-xl">
-                    <MessageSquare className="h-4 w-4 sm:h-5 sm:w-5" />
-                  </span>
-                  <span className="min-w-0">{CORA_NAME}</span>
-                  <span className="text-[10px] font-normal text-[var(--cc-text-muted)]">{CORA_TAGLINE}</span>
+          <div className="relative shrink-0 min-w-0">
+            <button type="button" aria-label="Close" onClick={() => setOpen(false)}
+              className="absolute right-2 top-2 grid size-10 place-items-center rounded-full text-slate-700 hover:bg-black/5 dark:text-zinc-100 dark:hover:bg-white/10">
+              <X className="size-5" />
+            </button>
+            <div className="border-b border-[var(--border)] bg-[var(--card)] px-4 py-3 pr-12 sm:px-6 sm:py-4 sm:pr-14">
+              <DialogHeader className="space-y-1 text-left">
+                <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
+                  <CoraBotMark size="xs" />{CORA_NAME}
+                  <span className="rounded-full bg-[var(--cc-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--cc-accent)] dark:text-violet-300">Study tutor · Slide {slideNumber}</span>
                 </DialogTitle>
-                <DialogDescription className="text-primary-foreground/85 text-xs sm:text-sm">
-                  {lectureTitle ? (
-                    <span className="line-clamp-2 break-words sm:line-clamp-1">{lectureTitle}</span>
-                  ) : (
-                    "Contextual explanations for this lecture"
-                  )}
-                  {remaining != null ? (
-                    <span className="mt-1 block text-[11px] text-primary-foreground/75 sm:text-xs">
-                      {remaining} questions left today · explanations only
-                    </span>
-                  ) : (
-                    <span className="mt-1 block text-[11px] text-primary-foreground/75 sm:text-xs">
-                      Explanations only — not assignment answers
-                    </span>
-                  )}
+                <DialogDescription className="truncate text-xs text-slate-600 dark:text-zinc-300">
+                  {lectureTitle || "Lecture"}{remaining != null && ` · ${remaining} questions left today`}
                 </DialogDescription>
               </DialogHeader>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 border-b border-slate-200/80 bg-slate-50/80 px-2 py-2 dark:border-white/[0.08] dark:bg-white/[0.02] sm:flex sm:flex-nowrap sm:gap-2 sm:overflow-x-auto sm:px-4 sm:py-3">
-              <QuickAction icon={FileText} label="Explain slide" shortLabel="Explain" disabled={loading} onClick={() => ask("explain_slide")} />
-              <QuickAction icon={Bot} label="Summarize" shortLabel="Summary" disabled={loading} onClick={() => ask("summarize_slide")} />
-              <QuickAction icon={ScanText} label="Selection" shortLabel="Select" disabled={loading} onClick={() => ask("explain_selection")} />
-              <QuickAction icon={Camera} label="Capture" shortLabel="Capture" disabled={loading} onClick={startRegionCapture} />
+            <div className="grid grid-cols-4 gap-1.5 border-b border-slate-200/80 bg-slate-50/80 px-2 py-2 dark:border-white/[0.08] dark:bg-white/[0.02] sm:grid-cols-4 sm:gap-2 sm:px-4 sm:py-3">
+              <QuickAction icon={FileText} label="Explain slide" shortLabel="Explain" disabled={loading || loadingHistory} onClick={() => ask("explain_slide")} />
+              <QuickAction icon={Bot} label="Summarize" shortLabel="Summary" disabled={loading || loadingHistory} onClick={() => ask("summarize_slide")} />
+              <QuickAction icon={ScanText} label="Selection" shortLabel="Select" disabled={loading || loadingHistory} onClick={() => ask("explain_selection")} />
+              <QuickAction icon={Camera} label="Capture" shortLabel="Capture" disabled={loading || loadingHistory} onClick={startRegionCapture} />
               {pendingScreenshot ? (
                 <QuickAction
                   icon={Sparkles}
                   label="Explain capture"
                   shortLabel="Explain"
-                  disabled={loading}
+                  disabled={loading || loadingHistory}
                   onClick={() => ask("screenshot_region")}
                   active
-                  className="col-span-2 sm:col-span-1"
+                  className="col-span-4"
                 />
               ) : null}
             </div>
@@ -556,22 +543,24 @@ export function LectureSlideAiAssistant({
             ) : null}
           </div>
 
-          <div className="min-h-0 overflow-y-auto overscroll-contain bg-white dark:bg-[#0B1120]">
-            <div className="space-y-3 px-3 py-3 sm:space-y-4 sm:px-4 sm:py-4">
+          <div role="log" aria-label="Cora conversation" className={cn("min-h-0 min-w-0 overflow-y-auto overscroll-contain bg-white dark:bg-[#141417]", messages.length > 0 && "flex flex-col-reverse")}>
+            <div className="shrink-0 space-y-3 px-3 py-3 sm:space-y-4 sm:px-4 sm:py-4">
+              {historyError && <button className="underline" onClick={loadThreadHistory}>History unavailable. Retry</button>}
+              {unsaved && <p role="alert">This chat has unsaved replies. Copy them before leaving.</p>}
               {loadingHistory && messages.length === 0 ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-600 dark:text-zinc-300">
                   <Loader2 className="h-4 w-4 animate-spin" />
                   Loading conversation…
                 </div>
               ) : messages.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-200/90 bg-slate-50/50 px-3 py-6 text-center dark:border-white/10 dark:bg-white/[0.02] sm:rounded-2xl sm:px-4 sm:py-10">
-                  <MessageSquare className="mx-auto mb-2 h-7 w-7 text-primary/70 sm:mb-3 sm:h-8 sm:w-8" />
-                  <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
-                    Ask about this slide
-                  </p>
-                  <p className="mt-1 text-[11px] text-muted-foreground leading-relaxed sm:mt-1.5 sm:text-xs">
-                    Tap Explain to capture this page. Follow-ups stay in context and save to your notes.
-                  </p>
+                <div className="mx-auto max-w-md px-1 py-4 sm:py-7">
+                  <h3 className="text-xl font-semibold tracking-tight text-foreground">What would you like to understand?</h3>
+                  <p className="mb-4 mt-1 text-sm text-slate-600 dark:text-zinc-300">Choose a starting point or ask in your own words.</p>
+                  {["Walk me through this slide step by step", "Show me a real-world example", "Quiz me with one question at a time"].map(prompt =>
+                    <button key={prompt} onClick={() => setQuestion(prompt)}
+                      className="mb-2 flex w-full items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-3 text-left text-sm text-foreground hover:border-[var(--cc-accent)]">
+                      <Sparkles className="size-4 shrink-0 text-[var(--cc-accent)]" />{prompt}
+                    </button>)}
                 </div>
               ) : (
                 messages.map((m) => (
@@ -579,16 +568,18 @@ export function LectureSlideAiAssistant({
                 ))
               )}
               {(loading || statusLine) && (
-                <CoraThinkingIndicator mode="explain" compact className="max-w-md" />
+                <div role="status" className="flex items-center gap-2 text-sm text-slate-600 dark:text-zinc-300">
+                  <Loader2 className="size-4 animate-spin" />{statusLine === "Thinking…" ? "Preparing your explanation…" : statusLine || "Reading the slide…"}
+                </div>
               )}
               <div ref={chatEndRef} />
             </div>
           </div>
 
-          <div className="shrink-0 border-t border-slate-200/80 bg-white px-2.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:border-white/[0.08] dark:bg-[#0B1120] sm:px-4 sm:py-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="shrink-0 border-t border-slate-200/80 bg-white px-2.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:border-white/[0.08] dark:bg-[#141417] sm:px-4 sm:py-3">
+            <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
-                <label htmlFor="ai-slide-page" className="shrink-0 text-[11px] font-medium text-muted-foreground sm:text-xs">
+                <label htmlFor="ai-slide-page" className="shrink-0 text-[11px] font-medium text-slate-600 dark:text-zinc-300 sm:text-xs">
                   <span className="sm:hidden">Page</span>
                   <span className="hidden sm:inline">PDF page</span>
                 </label>
@@ -596,7 +587,7 @@ export function LectureSlideAiAssistant({
                   id="ai-slide-page"
                   type="number"
                   min={1}
-                  className="h-8 w-12 rounded-lg sm:w-16"
+                  className="h-9 w-14 rounded-lg sm:w-16"
                   value={pageDraft}
                   onFocus={() => {
                     isEditingPageRef.current = true
@@ -616,27 +607,36 @@ export function LectureSlideAiAssistant({
                   }}
                 />
               </div>
+              {conversations.size > 0 && <select aria-label="Chat history" value={threadId}
+                disabled={loading || loadingHistory}
+                onChange={e => selectThread(e.target.value, turns)}
+                className="h-9 min-w-0 flex-1 rounded-lg border bg-[var(--card)] px-2 text-xs text-foreground">
+                {!conversations.has(threadId) && <option value={threadId}>New chat</option>}
+                {Array.from(conversations, ([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>}
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 shrink-0 px-2 text-[11px] text-muted-foreground sm:text-xs"
+                className="h-7 shrink-0 px-2 text-[11px] text-slate-600 dark:text-zinc-300 sm:text-xs"
+                disabled={loading || loadingHistory}
                 onClick={startNewThread}
               >
                 <span className="sm:hidden">New chat</span>
                 <span className="hidden sm:inline">New conversation</span>
               </Button>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex items-end gap-1 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 focus-within:border-[var(--cc-accent)]">
               <Textarea
-                placeholder="Ask a follow-up…"
+                aria-label="Ask Cora"
+                placeholder={messages.length ? "Ask a follow-up…" : "Ask about this slide or paste a passage…"}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 rows={2}
-                className="min-h-[44px] w-full min-w-0 resize-none rounded-xl border-slate-200/80 text-sm dark:border-white/10 sm:min-h-[48px] sm:flex-1"
-                disabled={loading}
+                className="min-h-11 min-w-0 flex-1 resize-none border-0 placeholder:text-slate-500 dark:placeholder:text-zinc-400 bg-transparent px-2 text-base shadow-none focus-visible:ring-0 sm:text-sm"
+                disabled={loading || loadingHistory}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault()
                     if (!loading) void ask("custom")
                   }
@@ -644,13 +644,14 @@ export function LectureSlideAiAssistant({
               />
               <Button
                 type="button"
-                className="h-10 w-full shrink-0 rounded-xl bg-primary px-4 hover:bg-primary/90 shadow-purple sm:h-10 sm:w-auto sm:min-w-[5.5rem]"
-                disabled={loading || !question.trim()}
+                className="h-11 shrink-0 rounded-xl bg-primary px-4 hover:bg-primary/90"
+                disabled={loading || loadingHistory || !question.trim()}
                 onClick={() => ask("custom")}
               >
                 Send
               </Button>
             </div>
+            <p className="mt-1.5 text-center text-[11px] text-slate-600 dark:text-zinc-400">Chats save to AI Notes. Instructors see slide and topic counts.</p>
           </div>
         </DialogContent>
       </Dialog>
@@ -707,7 +708,7 @@ function ChatBubble({
             type="button"
             variant="ghost"
             size="sm"
-            className="mt-2 h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-primary"
+            className="mt-2 h-7 gap-1 px-2 text-xs text-slate-600 dark:text-zinc-300 hover:text-primary"
             onClick={() => onCopy(message.content)}
           >
             <Copy className="h-3 w-3" />
@@ -752,7 +753,7 @@ function QuickAction({
         className,
       )}
     >
-      <Icon className="h-4 w-4 shrink-0 text-primary sm:h-3.5 sm:w-3.5" />
+      <Icon className="h-4 w-4 shrink-0 text-primary dark:text-violet-300 sm:h-3.5 sm:w-3.5" />
       <span className="max-w-full truncate sm:hidden">{mobileLabel}</span>
       <span className="hidden max-w-full truncate sm:inline">{label}</span>
     </button>

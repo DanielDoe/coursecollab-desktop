@@ -13,13 +13,12 @@ export function CourseScopeRemountBoundary({ children }: { children: ReactNode }
   const { courseScopeVersion } = useInstructorDashboardV2()
   const pathname = usePathname()
   const router = useRouter()
-  const skipNextUrlSync = useRef(true)
+  const previousScope = useRef(courseScopeVersion)
 
   useEffect(() => {
-    if (skipNextUrlSync.current) {
-      skipNextUrlSync.current = false
-      return
-    }
+    // Ordinary navigation must preserve filters and editor return paths.
+    if (previousScope.current === courseScopeVersion) return
+    previousScope.current = courseScopeVersion
     if (typeof window === "undefined") return
     const nextSearch = stripCourseScopedSearchParams(window.location.search)
     const currentSearch = window.location.search

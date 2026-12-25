@@ -88,7 +88,9 @@ export function applyFacultySessionRefreshPayload(data: FacultySessionRefreshRes
     window.dispatchEvent(new Event("faculty-session-ready"))
   }
 
-  void syncInstructorMembershipTierCache(instructor.id)
+  if (typeof instructor.id === "string" || typeof instructor.id === "number") {
+    void syncInstructorMembershipTierCache(instructor.id)
+  }
 
   return true
 }
@@ -148,12 +150,13 @@ export async function tryRestoreFacultySessionFromRefresh(opts?: {
   inflightFacultyRestore = (async () => {
     if (typeof window === "undefined") return false
     const { shouldBlockSessionRestore } = await import("@/lib/session-restore-guard")
-    if (shouldBlockSessionRestore() || hasFacultyExplicitSignOut()) return false
+    if (shouldBlockSessionRestore("instructor") || hasFacultyExplicitSignOut()) return false
 
     try {
       const res = await fetch(
         "/api/auth/refresh",
         withDesktopRefreshInit({
+          headers: { "x-cc-portal": "instructor" },
           method: "POST",
           credentials: "include",
         }),
@@ -180,10 +183,10 @@ export async function tryRestoreFacultySessionFromRefresh(opts?: {
       return true
     } catch {
       return false
-    } finally {
-      inflightFacultyRestore = null
     }
-  })()
+  })().finally(() => {
+    inflightFacultyRestore = null
+  })
 
   return inflightFacultyRestore
 }

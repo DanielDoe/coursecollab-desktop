@@ -1,15 +1,9 @@
 "use client"
+import { useQuery } from "@tanstack/react-query"
+import { facultyOfferingsQuery } from "@/lib/data/faculty-offerings"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import {
-  Plus,
-  Edit,
-  Trash2,
-  UserCog,
-  Loader2,
-  BookOpen,
-  Shield,
-} from "lucide-react"
+import { useCallback, useEffect, useMemo, useState, useRef } from "react"
+import { Plus, Edit, Trash2, UserCog, Loader2, BookOpen, Shield } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -37,7 +31,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useToast } from "@/components/ui/use-toast"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { PORTAL_CARD, PORTAL_OUTLINE_BTN, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import {
+  PORTAL_CARD,
+  PORTAL_OUTLINE_BTN,
+  PORTAL_TEXT,
+  PORTAL_TEXT_MUTED,
+} from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 import {
   FacultyAdministrationWorkspace,
@@ -95,9 +94,41 @@ export function InstructorTeachingAssistantsHub() {
   const chrome = facultyEmbedChrome("teaching-assistants")
   const headers = () => buildInstructorApiHeaders()
 
-  const [tas, setTas] = useState<TaRow[]>([])
-  const [courses, setCourses] = useState<InstructorCourse[]>([])
-  const [loading, setLoading] = useState(true)
+  const accessRequest = useRef(0)
+  const scope = facultyOfferingsQuery()
+  const roster = useQuery({
+    queryKey: ["faculty-assistants", ...scope.queryKey.slice(1)],
+    enabled: Boolean(headers()["x-instructor-id"]),
+    staleTime: 30000,
+    gcTime: 120000,
+    meta: { persist: false },
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const res = await instructorApiFetch("/api/instructor/teaching-assistants", {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
+      })
+      const data = await res.json()
+      if (!res.ok || !Array.isArray(data.tas))
+        throw Object.assign(Error(data.error || "Could not load assistants"), { status: res.status })
+      return data.tas as TaRow[]
+    },
+  })
+  const { data: tas = [], isError: failed, isLoading: loading, refetch: loadTas } = roster
+  const restricted = (roster.error as { status?: number } | null)?.status === 403
+  const offerings = useQuery(scope)
+  const courses = useMemo(
+    () =>
+      Array.from(
+        new Map<number, InstructorCourse>(
+          (offerings.data?.offerings ?? []).map((c) => [
+            c.id,
+            { id: c.id, course_code: c.course_code, course_title: c.course_title, semester: c.term_label },
+          ]),
+        ).values(),
+      ),
+    [offerings.data],
+  )
   const [search, setSearch] = useState("")
 
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -113,48 +144,6 @@ export function InstructorTeachingAssistantsHub() {
   const [moduleGrants, setModuleGrants] = useState<Record<TaNavModuleId, TaModuleGrantState> | null>(null)
   const [moduleSaving, setModuleSaving] = useState<string | null>(null)
   const [moduleAccessLoading, setModuleAccessLoading] = useState(false)
-
-  const loadCourses = useCallback(async () => {
-    try {
-      const res = await instructorApiFetch("/api/instructor/courses", { headers: headers() })
-      const data = await res.json()
-      if (res.ok) {
-        setCourses(
-          (data.courses ?? []).map((c: InstructorCourse) => ({
-            id: c.id,
-            course_code: c.course_code,
-            course_title: c.course_title,
-            semester: c.semester,
-          })),
-        )
-      }
-    } catch {
-      setCourses([])
-    }
-  }, [])
-
-  const loadTas = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await instructorApiFetch("/api/instructor/teaching-assistants", { headers: headers() })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to load")
-      setTas(data.tas ?? [])
-    } catch (e) {
-      toast({
-        title: "Could not load teaching assistants",
-        description: e instanceof Error ? e.message : "Unknown error",
-        variant: "destructive",
-      })
-    } finally {
-      setLoading(false)
-    }
-  }, [toast])
-
-  useEffect(() => {
-    void loadCourses()
-    void loadTas()
-  }, [loadCourses, loadTas])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -194,24 +183,26 @@ export function InstructorTeachingAssistantsHub() {
 
   const loadModuleAccess = useCallback(
     async (taId: number, courseId: string) => {
+      const token = ++accessRequest.current
       if (!courseId) {
         setModuleGrants(null)
         return
       }
+      setModuleGrants(null)
       setModuleAccessLoading(true)
       try {
-        const res = await fetch(
-          `/api/instructor/ta-permissions?taId=${taId}&courseId=${courseId}`,
-          { headers: headers() },
-        )
+        const res = await fetch(`/api/instructor/ta-permissions?taId=${taId}&courseId=${courseId}`, {
+          headers: headers(),
+        })
         const data = await res.json()
+        if (token !== accessRequest.current) return
         if (!res.ok) throw new Error(data.error || "Failed to load permissions")
         const codes = (data.rbacCodes as string[]) ?? []
         setModuleGrants(
-          (data.moduleGrants as Record<TaNavModuleId, TaModuleGrantState>) ??
-            buildTaModuleGrantState(codes),
+          (data.moduleGrants as Record<TaNavModuleId, TaModuleGrantState>) ?? buildTaModuleGrantState(codes),
         )
       } catch (e) {
+        if (token !== accessRequest.current) return
         setModuleGrants(null)
         toast({
           title: "Could not load module access",
@@ -219,7 +210,7 @@ export function InstructorTeachingAssistantsHub() {
           variant: "destructive",
         })
       } finally {
-        setModuleAccessLoading(false)
+        if (token === accessRequest.current) setModuleAccessLoading(false)
       }
     },
     [toast],
@@ -228,6 +219,10 @@ export function InstructorTeachingAssistantsHub() {
   useEffect(() => {
     if (!dialogOpen || !editing || !permCourseId || dialogTab !== "access") return
     void loadModuleAccess(editing.id, permCourseId)
+    const pending = accessRequest
+    return () => {
+      pending.current++
+    }
   }, [dialogOpen, editing, permCourseId, dialogTab, loadModuleAccess])
 
   const saveTa = async () => {
@@ -305,12 +300,9 @@ export function InstructorTeachingAssistantsHub() {
     }
   }
 
-  const toggleModule = async (
-    moduleId: TaNavModuleId,
-    level: "crud" | "publish",
-    enabled: boolean,
-  ) => {
+  const toggleModule = async (moduleId: TaNavModuleId, level: "crud" | "publish", enabled: boolean) => {
     if (!editing || !permCourseId || !moduleGrants) return
+    const token = accessRequest.current
     const saveKey = `${moduleId}-${level}`
     setModuleSaving(saveKey)
     const cfg = TA_NAV_MODULE_CONFIG[moduleId]
@@ -334,10 +326,10 @@ export function InstructorTeachingAssistantsHub() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to save")
+      if (token !== accessRequest.current) return
       const codes = (data.rbacCodes as string[]) ?? []
       setModuleGrants(
-        (data.moduleGrants as Record<TaNavModuleId, TaModuleGrantState>) ??
-          buildTaModuleGrantState(codes),
+        (data.moduleGrants as Record<TaNavModuleId, TaModuleGrantState>) ?? buildTaModuleGrantState(codes),
       )
       toast({
         title: enabled
@@ -351,7 +343,7 @@ export function InstructorTeachingAssistantsHub() {
             : "The TA dashboard will reflect this after they refresh or re-select the course.",
       })
     } catch (e) {
-      void loadModuleAccess(editing.id, permCourseId)
+      if (token === accessRequest.current) void loadModuleAccess(editing.id, permCourseId)
       toast({
         title: "Save failed",
         description: e instanceof Error ? e.message : "Unknown error",
@@ -374,118 +366,150 @@ export function InstructorTeachingAssistantsHub() {
 
   return (
     <>
-    <FacultyAdministrationWorkspace
-      moduleId="teaching-assistants"
-      search={search}
-      onSearchChange={setSearch}
-      onSearchClear={() => setSearch("")}
-      searchPlaceholder="Search by name, username, or email…"
-      meta={facultyAdminMetaLine(
-        `${tas.length} teaching assistant${tas.length === 1 ? "" : "s"}${filtered.length !== tas.length ? ` · ${filtered.length} shown` : ""}`,
-      )}
-      trailing={
-        <Button onClick={openCreate} className={cn("h-9 shrink-0 gap-2 rounded-lg", chrome.cta)}>
-          <Plus className="h-4 w-4" />
-          Add teaching assistant
-        </Button>
-      }
-    >
-      {loading ? (
-        <InstructorPolicyLoadingState moduleId="teaching-assistants" label="Loading teaching assistants…" />
-      ) : filtered.length === 0 ? (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-6 py-12 text-center">
-          <span className={cn("mx-auto flex size-12 items-center justify-center rounded-2xl", chrome.p.softBg, chrome.p.iconText)}>
-            <UserCog className="h-5 w-5" aria-hidden />
-          </span>
-          <p className={cn("mt-3 text-sm", PORTAL_TEXT_MUTED)}>
-            No teaching assistants yet. Add one to help with homework, attendance, quizzes, and more.
-          </p>
-          <Button className={cn("mt-4 h-9 rounded-lg", chrome.cta)} onClick={openCreate}>
+      <FacultyAdministrationWorkspace
+        moduleId="teaching-assistants"
+        search={search}
+        onSearchChange={setSearch}
+        onSearchClear={() => setSearch("")}
+        searchPlaceholder="Search by name, username, or email…"
+        meta={
+          loading || failed
+            ? null
+            : facultyAdminMetaLine(
+                `${tas.length} teaching assistant${tas.length === 1 ? "" : "s"}${filtered.length !== tas.length ? ` · ${filtered.length} shown` : ""}`,
+              )
+        }
+        trailing={
+          <Button
+            hidden={restricted}
+            disabled={loading || failed || !offerings.data}
+            onClick={openCreate}
+            className={cn("h-9 shrink-0 gap-2 rounded-lg", chrome.cta)}
+          >
+            <Plus className="h-4 w-4" />
             Add teaching assistant
           </Button>
-        </div>
-      ) : (
-        <div className={cn(PORTAL_CARD, "overflow-hidden")}>
-          <table className="w-full text-sm">
-            <thead className={cn("text-left text-xs font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
-              <tr className="border-b border-[var(--border)] bg-[var(--muted)]/40">
-                <th className="px-4 py-3">Name</th>
-                <th className="hidden px-4 py-3 sm:table-cell">Username</th>
-                <th className="px-4 py-3">Courses</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border)]">
-              {filtered.map((ta) => (
-                <tr key={ta.id} className="transition-colors hover:bg-[var(--cc-accent-soft)]/45">
-                  <td className="px-4 py-3">
-                    <div className={cn("font-medium", PORTAL_TEXT)}>{ta.name}</div>
-                    <div className={cn("text-xs sm:hidden", PORTAL_TEXT_MUTED)}>{ta.username}</div>
-                  </td>
-                  <td className={cn("hidden px-4 py-3 sm:table-cell", PORTAL_TEXT_MUTED)}>
-                    {ta.username}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1">
-                      {(ta.course_codes ?? []).length === 0 ? (
-                        <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>No courses</span>
-                      ) : (
-                        ta.course_codes.map((code) => (
-                          <Badge key={code} variant="secondary" className="text-xs">
-                            {code}
-                          </Badge>
-                        ))
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <Badge variant={ta.is_active ? "default" : "secondary"}>
-                      {ta.is_active ? "Active" : "Inactive"}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex justify-end gap-1">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className={cn("h-8 gap-1.5 rounded-lg", PORTAL_OUTLINE_BTN)}
-                        onClick={() => openEdit(ta, "access")}
-                      >
-                        <Edit className="h-3.5 w-3.5" />
-                        Edit access
-                      </Button>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 text-[var(--cc-sem-danger)] hover:bg-[var(--cc-accent-soft)]/45"
-                        onClick={() => {
-                          setToDelete(ta)
-                          setDeleteOpen(true)
-                        }}
-                        aria-label={`Deactivate ${ta.name}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </td>
+        }
+      >
+        {failed || offerings.isError ? (
+          <div role="alert" className="p-4 text-sm">
+            {restricted
+              ? roster.error?.message
+              : failed
+                ? "Could not load teaching assistants."
+                : "Could not load courses."}{" "}
+            {!restricted && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (failed) void loadTas()
+                  if (offerings.isError) void offerings.refetch()
+                }}
+              >
+                Try again
+              </Button>
+            )}
+          </div>
+        ) : loading || offerings.isLoading ? (
+          <InstructorPolicyLoadingState moduleId="teaching-assistants" label="Loading teaching assistants…" />
+        ) : filtered.length === 0 ? (
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-6 py-12 text-center">
+            <span
+              className={cn(
+                "mx-auto flex size-12 items-center justify-center rounded-2xl",
+                chrome.p.softBg,
+                chrome.p.iconText,
+              )}
+            >
+              <UserCog className="h-5 w-5" aria-hidden />
+            </span>
+            <p className={cn("mt-3 text-sm", PORTAL_TEXT_MUTED)}>
+              {tas.length ? "No teaching assistants match your search." : "No teaching assistants yet."}
+            </p>
+            <Button className={cn("mt-4 h-9 rounded-lg", chrome.cta)} onClick={openCreate}>
+              Add teaching assistant
+            </Button>
+          </div>
+        ) : (
+          <div className={cn(PORTAL_CARD, "overflow-hidden")}>
+            <table className="w-full text-sm">
+              <thead className={cn("text-left text-xs font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+                <tr className="border-b border-[var(--border)] bg-[var(--muted)]/40">
+                  <th className="px-4 py-3">Name</th>
+                  <th className="hidden px-4 py-3 sm:table-cell">Username</th>
+                  <th className="px-4 py-3">Courses</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </FacultyAdministrationWorkspace>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {filtered.map((ta) => (
+                  <tr key={ta.id} className="transition-colors hover:bg-[var(--cc-accent-soft)]/45">
+                    <td className="px-4 py-3">
+                      <div className={cn("font-medium", PORTAL_TEXT)}>{ta.name}</div>
+                      <div className={cn("text-xs sm:hidden", PORTAL_TEXT_MUTED)}>{ta.username}</div>
+                    </td>
+                    <td className={cn("hidden px-4 py-3 sm:table-cell", PORTAL_TEXT_MUTED)}>{ta.username}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap gap-1">
+                        {(ta.course_codes ?? []).length === 0 ? (
+                          <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>No courses</span>
+                        ) : (
+                          ta.course_codes.map((code) => (
+                            <Badge key={code} variant="secondary" className="text-xs">
+                              {code}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge variant={ta.is_active ? "default" : "secondary"}>
+                        {ta.is_active ? "Active" : "Inactive"}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className={cn("h-8 gap-1.5 rounded-lg", PORTAL_OUTLINE_BTN)}
+                          onClick={() => openEdit(ta, "access")}
+                        >
+                          <Edit className="h-3.5 w-3.5" />
+                          Edit access
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-[var(--cc-sem-danger)] hover:bg-[var(--cc-accent-soft)]/45"
+                          onClick={() => {
+                            setToDelete(ta)
+                            setDeleteOpen(true)
+                          }}
+                          aria-label={`Deactivate ${ta.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </FacultyAdministrationWorkspace>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{editing ? "Edit teaching assistant" : "Add teaching assistant"}</DialogTitle>
             <DialogDescription>
-              TAs inherit the standard TA role (homework grading, attendance, groups, lectures, etc.).
-              Enable extra modules per course in the Access tab.
+              TAs inherit the standard TA role (homework grading, attendance, groups, lectures, etc.). Enable extra
+              modules per course in the Access tab.
             </DialogDescription>
           </DialogHeader>
 
@@ -532,9 +556,7 @@ export function InstructorTeachingAssistantsHub() {
                   />
                 </div>
                 <div className="space-y-2 sm:col-span-2">
-                  <Label htmlFor="ta-password">
-                    {editing ? "New password (optional)" : "Initial password"}
-                  </Label>
+                  <Label htmlFor="ta-password">{editing ? "New password (optional)" : "Initial password"}</Label>
                   <Input
                     id="ta-password"
                     type="password"
@@ -580,7 +602,7 @@ export function InstructorTeachingAssistantsHub() {
                           onChange={() => toggleCourse(String(c.id))}
                           className="rounded border-slate-300"
                         />
-                          <span className="text-sm">
+                        <span className="text-sm">
                           <span className={cn("font-medium", PORTAL_TEXT)}>{c.course_code}</span>
                           <span className={PORTAL_TEXT_MUTED}> — {c.course_title}</span>
                         </span>
@@ -603,7 +625,11 @@ export function InstructorTeachingAssistantsHub() {
                     <select
                       className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                       value={permCourseId}
-                      onChange={(e) => setPermCourseId(e.target.value)}
+                      disabled={!!moduleSaving}
+                      onChange={(e) => {
+                        setModuleGrants(null)
+                        setPermCourseId(e.target.value)
+                      }}
                     >
                       {form.course_ids.length === 0 ? (
                         <option value="">Assign courses in Profile tab first</option>
@@ -627,12 +653,14 @@ export function InstructorTeachingAssistantsHub() {
                   ) : moduleGrants ? (
                     <div className="space-y-6">
                       <p className="text-xs text-muted-foreground">
-                        Access lets TAs create and edit. Publish lets them release content to students.
-                        Turning off Access also removes Publish.
+                        Access lets TAs create and edit. Publish lets them release content to students. Turning off
+                        Access also removes Publish.
                       </p>
                       {TA_MODULE_UI_GROUPS.map((group) => (
                         <div key={group.title}>
-                          <h3 className={cn("mb-2 text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+                          <h3
+                            className={cn("mb-2 text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}
+                          >
                             {group.title}
                           </h3>
                           <div className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)]">
@@ -660,7 +688,7 @@ export function InstructorTeachingAssistantsHub() {
                                       <Switch
                                         id={`ta-module-${moduleId}-crud`}
                                         checked={grant.crud}
-                                        disabled={moduleSaving === `${moduleId}-crud`}
+                                        disabled={!!moduleSaving}
                                         onCheckedChange={(v) => void toggleModule(moduleId, "crud", v)}
                                         aria-label={`${cfg.label} access`}
                                       />
@@ -671,9 +699,7 @@ export function InstructorTeachingAssistantsHub() {
                                         <Switch
                                           id={`ta-module-${moduleId}-publish`}
                                           checked={grant.publish}
-                                          disabled={
-                                            !grant.crud || moduleSaving === `${moduleId}-publish`
-                                          }
+                                          disabled={!grant.crud || !!moduleSaving}
                                           onCheckedChange={(v) => void toggleModule(moduleId, "publish", v)}
                                           aria-label={`${cfg.label} publish`}
                                         />
@@ -716,16 +742,13 @@ export function InstructorTeachingAssistantsHub() {
           <AlertDialogHeader>
             <AlertDialogTitle>Deactivate teaching assistant?</AlertDialogTitle>
             <AlertDialogDescription>
-              {toDelete?.name} will no longer be able to sign in. Course assignments will be removed.
-              Contact an administrator to restore the account.
+              {toDelete?.name} will no longer be able to sign in. Course assignments will be removed. Contact an
+              administrator to restore the account.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-red-600 hover:bg-red-700"
-              onClick={() => void confirmDelete()}
-            >
+            <AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={() => void confirmDelete()}>
               Deactivate
             </AlertDialogAction>
           </AlertDialogFooter>

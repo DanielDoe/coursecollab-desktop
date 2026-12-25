@@ -4,9 +4,7 @@ import { useMemo, useState } from "react"
 import Link from "next/link"
 import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis } from "recharts"
 import { Button } from "@/components/ui/button"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { CoraActionCard } from "@/components/cora/CoraActionCard"
-import { CoraMathText } from "@/components/cora/CoraMathText"
 import type { CoraActionProposal } from "@/lib/cora/confirmations/action-proposals"
 import type {
   CoraLecturePackData,
@@ -56,70 +54,6 @@ async function proposeDraft(portal: Portal, id: number) {
   return data.proposal
 }
 
-function choiceMatchesAnswer(choice: string, answer: string, index: number): boolean {
-  const norm = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ")
-  const picked = norm(choice)
-  const expected = norm(answer)
-  if (!picked || !expected) return false
-  if (picked === expected) return true
-  const letter = String.fromCharCode(97 + index)
-  if (expected === letter) return true
-  return picked.startsWith(`${expected})`) || picked.startsWith(`${expected}.`) || picked.startsWith(`${expected} `)
-}
-
-function ChoiceRadios({
-  name,
-  prompt,
-  choices,
-  answer,
-}: {
-  name: string
-  prompt: string
-  choices: string[]
-  answer?: string
-}) {
-  const [picked, setPicked] = useState<string | null>(null)
-  const pickedIndex = choices.findIndex((choice) => choice === picked)
-  const isCorrect =
-    picked != null && answer ? choiceMatchesAnswer(picked, answer, Math.max(0, pickedIndex)) : null
-
-  return (
-    <div className="mt-3 space-y-2">
-      <CoraMathText text={prompt} compact className="text-sm font-medium text-[var(--cc-text)]" />
-      <RadioGroup
-        value={picked ?? ""}
-        onValueChange={setPicked}
-        className="gap-2"
-        aria-label={prompt}
-      >
-        {choices.map((choice, index) => {
-          const id = `${name}-${index}`
-          return (
-            <label
-              key={id}
-              htmlFor={id}
-              className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2 text-sm",
-                picked === choice ? "border-[var(--cc-accent)] bg-[var(--muted)]/40" : "border-[var(--border)]",
-              )}
-            >
-              <RadioGroupItem value={choice} id={id} className="mt-0.5" />
-              <CoraMathText text={choice} compact className="min-w-0 flex-1 text-sm text-[var(--cc-text)]" />
-            </label>
-          )
-        })}
-      </RadioGroup>
-      {picked == null ? (
-        <p className="text-xs text-[var(--cc-text-muted)]">Choose an option to continue.</p>
-      ) : isCorrect == null ? null : isCorrect ? (
-        <p className="text-xs text-emerald-700 dark:text-emerald-300">That matches this item.</p>
-      ) : (
-        <p className="text-xs text-amber-700 dark:text-amber-300">Not this one. Pick another option.</p>
-      )}
-    </div>
-  )
-}
-
 function Shell({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <div className={cn("mb-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 [overflow-anchor:none]", className)}>
@@ -134,9 +68,8 @@ function WalkthroughCard({ ui }: { ui: Extract<CoraUiPayload, { type: "walkthrou
   const [picked, setPicked] = useState<string | null>(null)
   const step = ui.steps[index] as CoraWalkthroughStepPayload | undefined
   if (!step) return null
-  const hintText = hintLevel === 0 ? "" : hintLevel === 1 ? "Name the given and the quantity this step needs." : step.hint
-  const selectedOption = step.checkpoint?.options.find((option) => option.id === picked) ?? null
-  const waitingForChoice = Boolean(step.checkpoint?.options.length) && !picked
+  const hintText=hintLevel ? step.hint || "List what you know and what this step asks you to find." : ""
+  const graded=step.checkpoint?.options.filter(o=>o.correct).length===1
   return (
     <Shell>
       <p className="text-sm font-semibold text-[var(--cc-text)]">{ui.title}</p>
@@ -145,75 +78,50 @@ function WalkthroughCard({ ui }: { ui: Extract<CoraUiPayload, { type: "walkthrou
         Step {index + 1} of {ui.steps.length}
       </p>
       <p className="mt-1 text-sm font-medium text-[var(--cc-text)]">{step.title}</p>
-      <CoraMathText text={step.explanation} className="mt-1 text-sm leading-relaxed text-[var(--cc-text)]" />
+      <p className="mt-1 text-sm leading-relaxed text-[var(--cc-text)]">{step.explanation}</p>
       {step.equation ? (
-        <div className="mt-3 overflow-x-auto rounded-xl bg-[var(--muted)]/40 px-3 py-2">
-          <CoraMathText text={step.equation} display align="center" compact className="text-sm" />
-        </div>
+        <pre className="mt-3 overflow-x-auto rounded-xl bg-[var(--muted)]/40 px-3 py-2 text-sm">{step.equation}</pre>
       ) : null}
       {step.code ? (
         <pre className="mt-3 overflow-x-auto rounded-xl bg-[var(--muted)]/40 px-3 py-2 text-xs">{step.code}</pre>
       ) : null}
       {step.checkpoint ? (
         <div className="mt-3 space-y-2">
-          <CoraMathText text={step.checkpoint.prompt} compact className="text-sm font-medium text-[var(--cc-text)]" />
-          <RadioGroup
-            value={picked ?? ""}
-            onValueChange={setPicked}
-            className="gap-2"
-            aria-label={step.checkpoint.prompt}
-          >
-            {step.checkpoint.options.map((option) => {
-              const id = `${step.id}-${step.checkpoint?.id ?? "checkpoint"}-${option.id}`
-              return (
-                <label
-                  key={option.id}
-                  htmlFor={id}
-                  className={cn(
-                    "flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2 text-left text-sm",
-                    picked === option.id ? "border-[var(--cc-accent)] bg-[var(--muted)]/40" : "border-[var(--border)]",
-                  )}
-                >
-                  <RadioGroupItem value={option.id} id={id} className="mt-0.5" />
-                  <CoraMathText text={option.label} compact className="min-w-0 flex-1 text-sm text-[var(--cc-text)]" />
-                </label>
-              )
-            })}
-          </RadioGroup>
-          {waitingForChoice ? (
-            <p className="text-xs text-[var(--cc-text-muted)]">Choose an option to continue.</p>
-          ) : selectedOption ? (
-            <CoraMathText
-              text={
-                selectedOption.feedback ||
-                (selectedOption.correct ? "That matches this step." : "Not this one. Pick another option.")
-              }
-              compact
+          <p className="text-sm font-medium text-[var(--cc-text)]">{step.checkpoint.prompt}</p>
+          {step.checkpoint.options.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={picked===option.id} onClick={() => setPicked(option.id)}
               className={cn(
-                "text-xs",
-                selectedOption.correct
-                  ? "text-emerald-700 dark:text-emerald-300"
-                  : "text-amber-700 dark:text-amber-300",
+                "block w-full rounded-xl border px-3 py-2 text-left text-sm",
+                picked === option.id ? "border-[var(--cc-accent)] bg-[var(--muted)]/40" : "border-[var(--border)]",
               )}
-            />
-          ) : null}
+            >
+              {option.label}
+              {picked === option.id && <span role="status" className={cn("mt-1 block text-sm font-medium",graded?(option.correct?"text-emerald-700 dark:text-emerald-300":"text-amber-700 dark:text-amber-300"):"text-muted-foreground")}>
+                 {graded?option.correct?"Correct. ":"Try again. ":"Self-check only. "}
+                 {option.feedback || (graded && !option.correct && !step.hintBlocked ? step.hint : !graded?"Ask Cora to check your reasoning.":"")}
+              </span>}
+            </button>
+          ))}
         </div>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" className="rounded-full" onClick={() => setHintLevel((level) => Math.min(2, level + 1))}>
-          Hint
+        <Button type="button" size="sm" variant="outline" className="rounded-full" onClick={() => setHintLevel(level=>level?0:1)}>
+          {hintLevel?"Hide hint":"Hint"}
         </Button>
-        <Button type="button" size="sm" variant="ghost" className="rounded-full" disabled={index === 0} onClick={() => { setIndex((value) => value - 1); setHintLevel(0); setPicked(null) }}>
+        <Button type="button" size="sm" variant="ghost" className="rounded-full" hidden={index===0} disabled={index === 0} onClick={() => { setIndex((value) => value - 1); setHintLevel(0); setPicked(null) }}>
           Back
         </Button>
-        <Button type="button" size="sm" className="rounded-full" disabled={waitingForChoice || index >= ui.steps.length - 1} onClick={() => { setIndex((value) => value + 1); setHintLevel(0); setPicked(null) }}>
+        <Button type="button" size="sm" className="rounded-full" hidden={index>=ui.steps.length-1} disabled={index >= ui.steps.length - 1} onClick={() => { setIndex((value) => value + 1); setHintLevel(0); setPicked(null) }}>
           Next step
         </Button>
       </div>
       {step.hintBlocked ? (
         <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Hint blocked — it would give away a live assessment.</p>
       ) : hintText ? (
-        <CoraMathText text={hintText} compact className="mt-2 text-xs text-[var(--cc-text-muted)]" />
+        <p className="mt-2 text-xs text-[var(--cc-text-muted)]">{hintText}</p>
       ) : null}
     </Shell>
   )
@@ -250,37 +158,6 @@ function QuestionCard({
     } finally {
       setBusy(false)
     }
-  }
-
-  if (portal === "student") {
-    return (
-      <Shell>
-        <p className="text-sm text-[var(--cc-text)]">{ui.message}</p>
-        <p className="mt-2 text-xs text-[var(--cc-text-muted)]">
-          Item {index + 1} of {items.length}
-        </p>
-        <CoraMathText text={item.stem} className="mt-3 text-sm leading-relaxed text-[var(--cc-text)]" />
-        {item.choices.length ? (
-          <ChoiceRadios
-            key={item.id}
-            name={item.id}
-            prompt="Choose one"
-            choices={item.choices}
-            answer={item.answer}
-          />
-        ) : (
-          <p className="mt-2 text-xs text-[var(--cc-text-muted)]">No choices were attached to this item.</p>
-        )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="ghost" className="rounded-full" disabled={index === 0} onClick={() => setIndex((value) => value - 1)}>
-            Previous
-          </Button>
-          <Button type="button" size="sm" variant="ghost" className="rounded-full" disabled={index >= items.length - 1} onClick={() => setIndex((value) => value + 1)}>
-            Next
-          </Button>
-        </div>
-      </Shell>
-    )
   }
 
   return (
@@ -340,7 +217,7 @@ function QuestionCard({
         </ul>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="ghost" className="rounded-full" disabled={index === 0} onClick={() => setIndex((value) => value - 1)}>
+        <Button type="button" size="sm" variant="ghost" className="rounded-full" hidden={index===0} disabled={index === 0} onClick={() => setIndex((value) => value - 1)}>
           Previous
         </Button>
         <Button type="button" size="sm" variant="ghost" className="rounded-full" disabled={index >= items.length - 1} onClick={() => setIndex((value) => value + 1)}>
@@ -367,8 +244,8 @@ function LecturePackCard({ data, portal }: { data: CoraLecturePackData; portal: 
         <ul className="mt-3 space-y-2">
           {data.deck.map((card) => (
             <li key={card.front} className="rounded-xl border border-[var(--border)] px-3 py-2 text-sm">
-              <CoraMathText text={card.front} compact className="text-sm font-medium text-[var(--cc-text)]" />
-              <CoraMathText text={card.back} compact className="text-sm text-[var(--cc-text-muted)]" />
+              <p className="font-medium text-[var(--cc-text)]">{card.front}</p>
+              <p className="text-[var(--cc-text-muted)]">{card.back}</p>
             </li>
           ))}
         </ul>
@@ -377,29 +254,12 @@ function LecturePackCard({ data, portal }: { data: CoraLecturePackData; portal: 
         <dl className="mt-3 space-y-2">
           {data.glossary.map((entry) => (
             <div key={entry.term}>
-              <dt className="text-sm font-medium text-[var(--cc-text)]">
-                <CoraMathText text={entry.term} compact />
-              </dt>
-              <dd className="text-sm text-[var(--cc-text-muted)]">
-                <CoraMathText text={entry.definition} compact />
-              </dd>
+              <dt className="text-sm font-medium text-[var(--cc-text)]">{entry.term}</dt>
+              <dd className="text-sm text-[var(--cc-text-muted)]">{entry.definition}</dd>
             </div>
           ))}
         </dl>
       ) : null}
-      {portal === "student"
-        ? (data.practice ?? [])
-            .filter((item) => item.choices.length > 0)
-            .map((item) => (
-              <ChoiceRadios
-                key={item.id}
-                name={`lecture-${item.id}`}
-                prompt={item.stem}
-                choices={item.choices}
-                answer={item.answer}
-              />
-            ))
-        : null}
       <Button
         type="button"
         size="sm"

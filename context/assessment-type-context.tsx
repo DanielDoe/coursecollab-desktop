@@ -87,3 +87,8 @@ export function useAssessmentType() {
   }
   return context
 }
+
+/** Null outside AssessmentTypeProvider. Prefer this over try/catch around the throwing hook. */
+export function useAssessmentTypeOptional() {
+  return useContext(AssessmentTypeContext) ?? null
+}

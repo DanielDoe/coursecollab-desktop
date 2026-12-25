@@ -105,7 +105,7 @@ export function CoraRichReply({ content, theme = "dark", tone = "default", class
       <ErrorAnalysisShell line={parsed.line} isLight={isLight} className={className}>
         <div className="mb-2 text-[13px] leading-snug">
           <span className={lineLabelClass}>Line {parsed.line}:</span>{" "}
-          <FeedbackTextRenderer text={parsed.problem} className={cn(proseClass, "mt-1 [&>div]:!mb-0")} />
+          <FeedbackTextRenderer text={parsed.problem ?? ""} className={cn(proseClass, "mt-1 [&>div]:!mb-0")} />
         </div>
         <div className="text-[13px] leading-snug">
           <span className={fixLabelClass}>Fix:</span>{" "}

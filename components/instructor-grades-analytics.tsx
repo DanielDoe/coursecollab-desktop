@@ -15,7 +15,7 @@ import {
   Line,
   Legend,
 } from "recharts";
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers";
+import { instructorApiFetch } from "@/lib/instructor-api-headers";
 
 interface InstructorGradesAnalyticsProps {
   instructorId: number;
@@ -29,9 +29,7 @@ export function InstructorGradesAnalytics({ instructorId, session = "ALL", dataR
 
   useEffect(() => {
     setLoading(true);
-    studentApiFetch(`/api/grades/analytics?instructorId=${instructorId}&session=${session}`, {
-      headers: buildInstructorApiHeaders(),
-    })
+    instructorApiFetch(`/api/grades/analytics?instructorId=${instructorId}&session=${session}`)
       .then((r) => r.json())
       .then((data) => setAnalytics(data))
       .catch(console.error)

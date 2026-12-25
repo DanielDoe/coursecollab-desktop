@@ -1,22 +1,16 @@
 "use client"
 
-import { motion } from "framer-motion"
-import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
+import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { FacultyCourseDiscussions } from "@/components/instructor/discussions/FacultyCourseDiscussions"
+import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
 
 export default function CommunicationDiscussionsPage() {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className="w-full min-w-0"
-    >
-      <CardWrapper delay={0} hover={false}>
-        <div className="w-full min-w-0 overflow-x-hidden p-3 sm:p-4 md:p-5 lg:p-6">
-          <FacultyCourseDiscussions />
-        </div>
-      </CardWrapper>
-    </motion.div>
+    <PageEnter className={dashboardV2PageRootClass}>
+      <EmbedModuleCard>
+        <FacultyCourseDiscussions />
+      </EmbedModuleCard>
+    </PageEnter>
   )
 }

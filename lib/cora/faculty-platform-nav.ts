@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react"
 import {
   Home,
+  Blocks,
   MessageSquare,
   Sparkles,
   Wand2,
@@ -15,6 +16,7 @@ import {
 export type FacultyCoraPlatformTab =
   | "home"
   | "workspace"
+  | "tools"
   | "create"
   | "improve"
   | "analyze"
@@ -28,21 +30,23 @@ export type FacultyCoraPlatformTab =
 export type FacultyCoraNavItem = {
   id: FacultyCoraPlatformTab
   label: string
+  section: string
   icon: LucideIcon
 }
 
 export const FACULTY_CORA_PLATFORM_NAV: FacultyCoraNavItem[] = [
-  { id: "home", label: "Home", icon: Home },
-  { id: "workspace", label: "Chat", icon: MessageSquare },
-  { id: "create", label: "Create", icon: Sparkles },
-  { id: "improve", label: "Improve", icon: Wand2 },
-  { id: "analyze", label: "Analyze", icon: BarChart3 },
-  { id: "explain", label: "Explain", icon: Lightbulb },
-  { id: "automate", label: "Automate", icon: Zap },
-  { id: "review", label: "Review", icon: CheckCircle2 },
-  { id: "assistant", label: "Assistant", icon: MessageSquare },
-  { id: "insights", label: "Insights", icon: TrendingUp },
-  { id: "preferences", label: "Preferences", icon: Settings },
+  { section: "Workspace", id: "home", label: "Overview", icon: Home },
+  { section: "Workspace", id: "workspace", label: "Chat", icon: MessageSquare },
+  { section: "Workspace", id: "tools", label: "Teaching tools", icon: Blocks },
+  { section: "Prepare", id: "create", label: "Create materials", icon: Sparkles },
+  { section: "Prepare", id: "improve", label: "Improve content", icon: Wand2 },
+  { section: "Prepare", id: "explain", label: "Explain concepts", icon: Lightbulb },
+  { section: "Prepare", id: "review", label: "Review drafts", icon: CheckCircle2 },
+  { section: "Course", id: "analyze", label: "Analyze results", icon: BarChart3 },
+  { section: "Course", id: "insights", label: "Course insights", icon: TrendingUp },
+  { section: "Course", id: "automate", label: "Automations", icon: Zap },
+  { section: "Course", id: "assistant", label: "Ask about course", icon: MessageSquare },
+  { section: "Course", id: "preferences", label: "Preferences", icon: Settings },
 ]
 
 export const FACULTY_CORA_CAPABILITY_TABS = [

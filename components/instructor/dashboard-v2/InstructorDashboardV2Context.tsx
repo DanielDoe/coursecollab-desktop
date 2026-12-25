@@ -5,6 +5,7 @@ import {
   useContext,
   useState,
   useCallback,
+  useRef,
   useEffect,
   useMemo,
   type ReactNode,
@@ -41,6 +42,7 @@ interface InstructorDashboardV2ContextValue {
   setSidebarCollapsed: (collapsed: boolean) => void
   basePath: string
   dashboardLink: NavItem
+  homeNavLinks: NavItem[]
   navGroups: NavGroup[]
   loginPath: string
   courseScopeVersion: number
@@ -83,18 +85,27 @@ export function InstructorDashboardV2Provider({
     typeof window !== "undefined" ? facultyHasSelectedCourse() : false,
   )
 
+  const permissionRequest = useRef<AbortController | null>(null)
   const refreshPermissions = useCallback(async () => {
     if (portal === "admin") return
+    permissionRequest.current?.abort()
+    const controller = new AbortController()
+    permissionRequest.current = controller
     const data = getInstructorData()
-    if (data?.coursePermissions?.length) {
+    if (!data?.coursePermissions?.length) {
+      setPermissions([])
+      setStaffRoleForCourse(data?.staffRoleForCourse ?? null)
+    } else {
       setPermissions(data.coursePermissions as string[])
       setStaffRoleForCourse((data.staffRoleForCourse as string) ?? null)
     }
     if (!data?.selectedCourseId) return
     try {
-      const res = await fetch("/api/faculty/permissions", { headers: buildInstructorApiHeaders() })
+      await Promise.resolve()
+      if (controller.signal.aborted) return
+      const res = await fetch("/api/faculty/permissions", { signal: controller.signal, headers: buildInstructorApiHeaders() })
       const json = await res.json()
-      if (!res.ok) return
+      if (!res.ok || controller.signal.aborted) return
       const perms = json.permissions ?? []
       setPermissions(perms)
       setStaffRoleForCourse(json.staffRole ?? null)
@@ -121,6 +132,7 @@ export function InstructorDashboardV2Provider({
     window.addEventListener("instructor-session-updated", onSync)
     window.addEventListener(portalCfg.courseScopeEvent, onSync)
     return () => {
+      permissionRequest.current?.abort()
       window.removeEventListener("instructor-session-updated", onSync)
       window.removeEventListener(portalCfg.courseScopeEvent, onSync)
     }
@@ -128,7 +140,7 @@ export function InstructorDashboardV2Provider({
 
   const nav = useMemo(() => {
     if (portal === "admin") {
-      return { dashboardLink: ADMIN_DASHBOARD_LINK, navGroups: ADMIN_NAV_GROUPS }
+      return { dashboardLink: ADMIN_DASHBOARD_LINK, homeNavLinks: [], navGroups: ADMIN_NAV_GROUPS }
     }
     const accountRole =
       typeof window !== "undefined" ? getInstructorData()?.role : undefined
@@ -180,6 +192,7 @@ export function InstructorDashboardV2Provider({
         setSidebarCollapsed,
         basePath: portalCfg.basePath,
         dashboardLink: nav.dashboardLink,
+        homeNavLinks: nav.homeNavLinks,
         navGroups: nav.navGroups,
         loginPath: portalCfg.loginPath,
         courseScopeVersion,
@@ -215,6 +228,7 @@ export function useInstructorDashboardV2() {
       setSidebarCollapsed: () => {},
       basePath: FACULTY_DASHBOARD_BASE,
       dashboardLink: fallbackNav.dashboardLink,
+      homeNavLinks: [],
       navGroups: fallbackNav.navGroups,
       loginPath: "/faculty/login",
       courseScopeVersion: 0,

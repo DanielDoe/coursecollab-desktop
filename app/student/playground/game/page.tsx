@@ -48,9 +48,17 @@ type PlaygroundPriorAnswer = {
   isCorrect: boolean
 }
 
-interface QuestionLeaderboardEntry extends LeaderboardEntry {}
+type QuestionLeaderboardEntry = LeaderboardEntry
+type RoundSession = {
+  sessionId: number
+  resultId: number
+  currentQuestionIndex: number
+  durationSec: number
+  mode: "PERSONAL" | "CLASSROOM"
+}
 
 const CLASSROOM_LEADERBOARD_MS = 5000
+const SOLO_REVEAL_MS = 3200
 
 export default function PlaygroundGame() {
   const router = useRouter()
@@ -61,13 +69,20 @@ export default function PlaygroundGame() {
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null)
   const [selectedAnswers, setSelectedAnswers] = useState<string[]>([])
   const [timeLeft, setTimeLeft] = useState(10)
+  const locked=useRef(false)
+  const [saving,setSaving]=useState(false)
+  const [failure,fail]=useState<"load"|"answer"|"complete"|null>(null)
+  const pending=useRef<{answer:string|null;ms:number}|null>(null)
+  const lastChoice=useRef<string|null>(null)
+  const advance=useRef<ReturnType<typeof setTimeout>|null>(null)
+  useEffect(()=>()=>{if(advance.current)clearTimeout(advance.current)},[])
   const [score, setScore] = useState(0)
   const [isRevealing, setIsRevealing] = useState(false)
   const [correctAnswer, setCorrectAnswer] = useState<string | null>(null)
   const [earnedPoints, setEarnedPoints] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
-  const [sessionData, setSessionData] = useState<any>(null)
-  const [studentData, setStudentData] = useState<any>(null)
+  const [sessionData, setSessionData] = useState<RoundSession | null>(null)
+  const [studentData, setStudentData] = useState<{ studentId: string | number } | null>(null)
   const [gameEnded, setGameEnded] = useState(false)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
   const questionStartTime = useRef<number>(Date.now())
@@ -102,7 +117,7 @@ export default function PlaygroundGame() {
       if (showSpinner) setLeaderboardLoading(true)
       try {
         const response = await fetch(
-          `/api/playground/question-leaderboard?sessionId=${sessionData.sessionId}&questionId=${questionId}`,
+          `/api/playground/question-leaderboard?sessionId=${sessionData.sessionId}&questionId=${questionId}`,{headers:getStudentAuthHeaders()},
         )
         if (response.ok) {
           const data = await response.json()
@@ -216,7 +231,7 @@ export default function PlaygroundGame() {
             setAccumulatedPoints(data.points.playground_points || 0)
           }
         }
-      } catch (error) {
+      } catch {
         // Error fetching accumulated points
       }
     }
@@ -229,7 +244,11 @@ export default function PlaygroundGame() {
 
     const fetchQuestions = async () => {
       try {
-        const response = await fetch(`/api/playground/questions?sessionId=${sessionData.sessionId}`)
+        const options={headers:getStudentAuthHeaders(),signal:AbortSignal.timeout(15000)}
+        if (process.env.NODE_ENV === "development") {
+          void fetch("/api/playground/submit", { method: "HEAD", ...options }).catch(() => {})
+        }
+        const [response,answersRes]=await Promise.all([fetch(`/api/playground/questions?sessionId=${sessionData.sessionId}`,options),fetch(`/api/playground/my-answers?resultId=${sessionData.resultId}`,options)])
         if (response.status === 403) {
           const data = await response.json().catch(() => ({}))
           if (data.sessionEnded) {
@@ -242,11 +261,12 @@ export default function PlaygroundGame() {
         const data = await response.json()
         setQuestions(data.questions)
 
-        let answeredMap = new Map<number, PlaygroundPriorAnswer>()
+        const answeredMap = new Map<number, PlaygroundPriorAnswer>()
         try {
-          const answersRes = await fetch(`/api/playground/my-answers?resultId=${sessionData.resultId}`)
+          if(!answersRes.ok)throw new Error("Could not restore answers")
           if (answersRes.ok) {
             const answersData = await answersRes.json()
+            setScore(Number(answersData.score??0))
             for (const row of answersData.answers || []) {
               answeredMap.set(Number(row.questionId), {
                 selectedAnswer: row.selectedAnswer ?? null,
@@ -256,7 +276,7 @@ export default function PlaygroundGame() {
             setAnsweredByQuestionId(answeredMap)
           }
         } catch {
-          /* non-critical */
+          throw new Error("Could not restore answers")
         }
 
         let startIndex = sessionData.currentQuestionIndex > 0 ? sessionData.currentQuestionIndex : 0
@@ -285,7 +305,7 @@ export default function PlaygroundGame() {
           startIndex = Math.max(startIndex, lock.lockedIndex)
         }
 
-        setCurrentQuestionIndex(startIndex)
+        setCurrentQuestionIndex(Math.min(startIndex,Math.max(0,data.questions.length-1)))
         setTimeLeft(sessionData.durationSec)
 
         if (sessionData.sessionId && sessionData.resultId) {
@@ -308,7 +328,8 @@ export default function PlaygroundGame() {
 
         questionStartTime.current = Date.now()
         setIsLoading(false)
-      } catch (error) {
+      } catch {
+        fail("load")
         toast({
           title: "Error",
           description: "Failed to load questions",
@@ -325,7 +346,7 @@ export default function PlaygroundGame() {
     const currentQuestion = questions[currentQuestionIndex]
     if (!currentQuestion) return
     const prior = answeredByQuestionId.get(currentQuestion.id)
-    if (!prior) return
+    if (!prior || locked.current) return
 
     if (isPlaygroundSelectAll(currentQuestion.questionType)) {
       try {
@@ -390,7 +411,7 @@ export default function PlaygroundGame() {
     fetchQuestionLeaderboard(currentQuestion.id, { showSpinner: questionLeaderboard.length === 0 })
     const interval = setInterval(() => {
       fetchQuestionLeaderboard(currentQuestion.id)
-    }, 800)
+    }, 2000)
     return () => clearInterval(interval)
   }, [isRevealing, sessionData?.mode, currentQuestionIndex, questions, fetchQuestionLeaderboard])
 
@@ -431,7 +452,7 @@ export default function PlaygroundGame() {
   }, [readyCountdown, showReadyCountdown])
 
   useEffect(() => {
-    if (isLoading || isRevealing || gameEnded || showStartCountdown || showReadyCountdown || !canAnswer) {
+    if (!sessionData || saving || failure || isLoading || isRevealing || gameEnded || showStartCountdown || showReadyCountdown || !canAnswer) {
       if (timerRef.current) {
         clearInterval(timerRef.current)
         timerRef.current = null
@@ -439,15 +460,12 @@ export default function PlaygroundGame() {
       return
     }
 
-    timerRef.current = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          handleTimeUp()
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
+    const deadline=questionStartTime.current+Number(sessionData.durationSec)*1000
+    timerRef.current=setInterval(()=>{
+      const remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000))
+      setTimeLeft(remaining)
+      if(!remaining)void handleTimeUp()
+    },150)
 
     return () => {
       if (timerRef.current) {
@@ -455,34 +473,33 @@ export default function PlaygroundGame() {
         timerRef.current = null
       }
     }
-  }, [isLoading, isRevealing, currentQuestionIndex, gameEnded, showStartCountdown, showReadyCountdown, canAnswer])
+  }, [saving,failure,isLoading, isRevealing, currentQuestionIndex, gameEnded, showStartCountdown, showReadyCountdown, canAnswer])
 
   const handleTimeUp = async () => {
     if (timerRef.current) {
       clearInterval(timerRef.current)
       timerRef.current = null
     }
-    const currentQuestion = questions[currentQuestionIndex]
-    const answerPayload = isPlaygroundSelectAll(currentQuestion?.questionType)
-      ? JSON.stringify(selectedAnswers)
-      : selectedAnswer
-    await submitAnswer(answerPayload)
+    await submitAnswer(lastChoice.current)
   }
 
   const submitAnswer = async (answer: string | null) => {
-    if (isRevealing) return
+    if (!sessionData || isRevealing || locked.current) return
 
     const currentQuestion = questions[currentQuestionIndex]
     if (!currentQuestion) return
 
-    setIsRevealing(true)
-    const responseTimeMs = Date.now() - questionStartTime.current
+    locked.current=true
+    setSaving(true)
+    fail(null)
+    const responseTimeMs = pending.current?.ms??Math.max(0,Date.now()-questionStartTime.current)
+    pending.current={answer,ms:responseTimeMs}
     const timeTaken = Math.floor(responseTimeMs / 1000)
 
     try {
       const response = await fetch("/api/playground/submit", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...getStudentAuthHeaders(), "Content-Type": "application/json" },signal:AbortSignal.timeout(15000),
         body: JSON.stringify({
           resultId: sessionData.resultId,
           questionId: currentQuestion.id,
@@ -503,7 +520,11 @@ export default function PlaygroundGame() {
       if (!response.ok) throw new Error("Failed to submit answer")
 
       const data = await response.json()
+      setSaving(false)
       if (data.alreadyAnswered) {
+        setSelectedAnswer(data.selectedAnswer??null)
+        setCanAnswer(false)
+        setScore(prev=>data.score??prev)
         setAnsweredByQuestionId((prev) => {
           const next = new Map(prev)
           next.set(currentQuestion.id, {
@@ -513,7 +534,7 @@ export default function PlaygroundGame() {
           return next
         })
         recordPlaygroundAnswerLock(currentQuestion.id, currentQuestionIndex + 1)
-        setTimeout(() => {
+        advance.current=setTimeout(() => {
           moveToNextQuestion()
         }, 800)
         return
@@ -528,7 +549,8 @@ export default function PlaygroundGame() {
           (data.correctAnswer != null ? String(data.correctAnswer) : null)
       setCorrectAnswer(resolvedCorrect)
       setEarnedPoints(data.points)
-      setScore((prev) => prev + data.points)
+      setIsRevealing(true)
+      setScore((prev) => data.score??prev + data.points)
       setAnsweredByQuestionId((prev) => {
         const next = new Map(prev)
         next.set(currentQuestion.id, {
@@ -542,15 +564,11 @@ export default function PlaygroundGame() {
       // Note: Points will be synced when game completes, not after each answer
       // This avoids unnecessary API calls during gameplay
 
-      if (sessionData.mode === "CLASSROOM") {
-        await fetchQuestionLeaderboard(currentQuestion.id, { showSpinner: true })
-      }
-
-      setTimeout(() => {
-        moveToNextQuestion()
-      }, sessionData.mode === "CLASSROOM" ? CLASSROOM_LEADERBOARD_MS : 2000)
-    } catch (error) {
-      setIsRevealing(false)
+      advance.current=setTimeout(()=>void moveToNextQuestion(),sessionData.mode==="CLASSROOM"?CLASSROOM_LEADERBOARD_MS:SOLO_REVEAL_MS)
+    } catch {
+      setSaving(false)
+      locked.current=false
+      fail("answer")
       toast({
         title: "Error",
         description: "Failed to submit answer",
@@ -560,6 +578,7 @@ export default function PlaygroundGame() {
   }
 
   const moveToNextQuestion = async () => {
+    if (!sessionData) return
     if (currentQuestionIndex < questions.length - 1) {
       const nextIndex = currentQuestionIndex + 1
       setCurrentQuestionIndex(nextIndex)
@@ -567,6 +586,9 @@ export default function PlaygroundGame() {
       if (lock) {
         upsertPlaygroundSessionLock({ ...lock, lockedIndex: Math.max(lock.lockedIndex, nextIndex) })
       }
+      locked.current=false
+      pending.current=null
+      lastChoice.current=null
       setSelectedAnswer(null)
       setSelectedAnswers([])
       setIsRevealing(false)
@@ -583,7 +605,7 @@ export default function PlaygroundGame() {
         // First mark as completed
         const completeResponse = await fetch("/api/playground/complete", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { ...getStudentAuthHeaders(), "Content-Type": "application/json" },signal:AbortSignal.timeout(15000),
           body: JSON.stringify({
             resultId: sessionData.resultId,
           }),
@@ -612,14 +634,15 @@ export default function PlaygroundGame() {
                 if (pointsData.points) {
                   setAccumulatedPoints(pointsData.points.playground_points || 0)
                 }
-              } catch (err) {
+              } catch {
                 // Error refreshing points
               }
             }, 2000) // Increased delay to ensure completion is processed
           }
         }
-      } catch (error) {
-        // Error completing game
+      } catch {
+        fail("complete")
+        return
       }
       completePlaygroundSessionLock()
       setGameEnded(true);
@@ -628,12 +651,13 @@ export default function PlaygroundGame() {
 
   const handleAnswerSelect = (answer: string) => {
     const currentQuestion = questions[currentQuestionIndex]
-    if (isRevealing || !canAnswer || answeredByQuestionId.has(currentQuestion?.id)) return
+    if (locked.current || failure || isRevealing || !canAnswer || answeredByQuestionId.has(currentQuestion?.id)) return
     if (isPlaygroundSelectAll(currentQuestion?.questionType)) {
-      setSelectedAnswers((prev) =>
-        prev.includes(answer) ? prev.filter((a) => a !== answer) : [...prev, answer].sort(),
-      )
+      const next=selectedAnswers.includes(answer)?selectedAnswers.filter(a=>a!==answer):[...selectedAnswers,answer].sort()
+      lastChoice.current=JSON.stringify(next)
+      setSelectedAnswers(next)
     } else {
+      lastChoice.current=answer
       setSelectedAnswer(answer)
     }
   }
@@ -653,6 +677,7 @@ export default function PlaygroundGame() {
   const handleViewLeaderboard = () => {
     const fromV2 = sessionStorage.getItem("playgroundFromDashboardV2") === "true"
     const base = fromV2 ? "/student/dashboard-v2/playground" : "/student/playground"
+    if (!sessionData) return
     router.push(`${base}/leaderboard?sessionId=${sessionData.sessionId}&mode=${sessionData.mode}`)
   }
 
@@ -708,6 +733,11 @@ export default function PlaygroundGame() {
     ? "min-h-[70vh] w-full text-[var(--cc-text)]"
     : "min-h-[100dvh] bg-[var(--cc-background)] text-[var(--cc-text)]"
 
+  if(failure)return <div className="mx-auto max-w-md rounded-2xl border bg-card p-6 text-center" role="alert">
+      <h2 className="text-lg font-semibold">{failure==="load"?"Couldn’t load this round":failure==="answer"?"Answer not confirmed":"Couldn’t confirm your final score"}</h2>
+      <p className="my-4 text-sm text-muted-foreground">Check your connection and retry this step.</p>
+      <Button onClick={()=>{if(failure==="load")location.reload();else if(failure==="answer")void submitAnswer(pending.current?.answer??null);else {fail(null);void moveToNextQuestion()}}}>Retry</Button>
+    </div>
   if (showStartCountdown && !isLoading && questions.length > 0) {
     return (
       <div className={stageFill}>
@@ -726,7 +756,7 @@ export default function PlaygroundGame() {
           ) : (
             <>
               <div className="mb-3 text-6xl font-bold text-[var(--cc-accent)] sm:mb-4 sm:text-7xl md:text-8xl lg:text-9xl">GO!</div>
-              <p className="text-base text-[var(--cc-text-muted)] sm:text-lg md:text-xl lg:text-2xl">Let's play!</p>
+              <p className="text-base text-[var(--cc-text-muted)] sm:text-lg md:text-xl lg:text-2xl">Let&apos;s play!</p>
             </>
           )}
         </motion.div>
@@ -738,7 +768,7 @@ export default function PlaygroundGame() {
     return (
       <div className={stageFill}>
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[var(--cc-accent)] mx-auto mb-4"></div>
+          <div className="motion-safe:animate-pulse rounded-2xl h-40 w-72 bg-muted mx-auto mb-4"></div>
           <p className="text-muted-foreground">Loading questions...</p>
         </div>
       </div>
@@ -777,28 +807,25 @@ export default function PlaygroundGame() {
         </header>
         )}
 
-        <main className="container mx-auto px-4 py-12">
+        <section className="container mx-auto px-2 py-6 sm:py-10">
           <motion.div
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             className="mx-auto max-w-2xl text-center"
           >
-            <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-[var(--cc-accent-soft)] mb-6">
-              <Trophy className="h-12 w-12 text-[var(--cc-accent)]" />
+            <div className="mb-5 rounded-3xl bg-[#171b38] p-6 text-white sm:p-9">
+              <Trophy className="mx-auto mb-4 size-10 text-amber-300"/>
+              <h2 className="text-xl font-semibold">Game Complete!</h2>
+              <div className="mt-5 text-6xl font-bold text-teal-200">{score}</div>
+              <p className="mt-1 text-sm text-slate-300">Round points</p>
+              <div className="mt-6 flex flex-wrap justify-center gap-2" aria-label="Answer history">
+                {questions.map((q,i)=>{const saved=answeredByQuestionId.get(q.id);return <span key={q.id} className="rounded-lg bg-white/10 px-3 py-2 text-sm">{i+1} {saved?.isCorrect?"✓":saved?"×":"–"}</span>})}
+              </div>
+              <p className="mt-4 text-sm">{Array.from(answeredByQuestionId.values()).filter(a=>a.isCorrect).length} correct · {answeredByQuestionId.size} answered</p>
             </div>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold text-[var(--cc-text)] mb-3 sm:mb-4">Game Complete!</h2>
-            <Card className="mb-4 border border-[var(--border)] bg-[var(--card)] text-[var(--cc-text)] sm:mb-5 md:mb-6">
-              <CardContent className="pt-4 sm:pt-5 md:pt-6 px-4 sm:px-6">
-                <div className="text-4xl sm:text-5xl md:text-6xl font-bold text-[var(--cc-accent-dark)] mb-1 sm:mb-2">{score}</div>
-                <p className="text-base sm:text-lg text-muted-foreground">Total Points</p>
-                <div className="mt-3 sm:mt-4 pt-3 sm:pt-4 border-t border-border">
-                  <p className="text-xs sm:text-sm text-muted-foreground">{questions.length} questions answered</p>
-                </div>
-              </CardContent>
-            </Card>
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center w-full sm:w-auto">
               <Button onClick={handleViewLeaderboard} size="lg" className="w-full sm:w-auto text-sm sm:text-base">
-                View Leaderboard
+                {sessionData?.mode==="PERSONAL"?"Personal records":"View Leaderboard"}
               </Button>
               <Button
                 onClick={() =>
@@ -812,7 +839,7 @@ export default function PlaygroundGame() {
               </Button>
             </div>
           </motion.div>
-        </main>
+        </section>
       </div>
     )
   }
@@ -825,6 +852,12 @@ export default function PlaygroundGame() {
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[var(--cc-accent)]" />
       </div>
     )
+  }
+
+  if (!sessionData) return null
+  let streak = 0
+  if (isRevealing) {
+    for (let i = currentQuestionIndex; i >= 0 && answeredByQuestionId.get(questions[i].id)?.isCorrect; i--) streak++
   }
 
   const questionPanel = (
@@ -848,12 +881,17 @@ export default function PlaygroundGame() {
           isRevealing={isRevealing}
           revealedCorrectAnswer={correctAnswer}
           earnedPoints={earnedPoints}
-          canAnswer={canAnswer}
+          isCorrect={answeredByQuestionId.get(currentQuestion.id)?.isCorrect === true}
+          streak={streak}
+          revealMs={sessionData.mode === "CLASSROOM" ? CLASSROOM_LEADERBOARD_MS : SOLO_REVEAL_MS}
+          saving={saving}
+          canAnswer={canAnswer&&!saving}
           showReadyCountdown={showReadyCountdown}
           readyCountdown={readyCountdown}
           timeLeft={timeLeft}
           durationSec={sessionData.durationSec}
         />
+
 
         {isRevealing && sessionData?.mode === "CLASSROOM" && (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}>

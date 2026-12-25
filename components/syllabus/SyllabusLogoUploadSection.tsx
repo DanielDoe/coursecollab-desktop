@@ -36,22 +36,28 @@ export function SyllabusLogoUploadSection({
 }: SyllabusLogoUploadSectionProps) {
   const chrome = facultyEmbedChrome("syllabus")
   const inputRef = useRef<HTMLInputElement>(null)
+  const [error, setError] = useState("")
   const [dragActive, setDragActive] = useState(false)
 
   const rawDisplayUrl = logoUrl || fallbackLogoUrl
-  const displayUrl = rawDisplayUrl
-    ? questionMediaDisplayUrl(rawDisplayUrl) || rawDisplayUrl
-    : undefined
+  const displayUrl = rawDisplayUrl ? questionMediaDisplayUrl(rawDisplayUrl) || rawDisplayUrl : undefined
   const hasCustomLogo = Boolean(logoUrl)
 
   const pickFile = async (file: File | undefined) => {
-    if (!file || !file.type.startsWith("image/")) return
+    if (!file) return
+    if (!file.size || file.size > 5 * 1024 * 1024 || !/^image\/(jpeg|png|webp|gif)$/i.test(file.type)) {
+      setError("Choose a JPG, PNG, WebP or GIF up to 5 MB.")
+      if (inputRef.current) inputRef.current.value = ""
+      return
+    }
+    setError("")
     await onUpload(file)
     if (inputRef.current) inputRef.current.value = ""
   }
 
   return (
     <div className="space-y-4">
+      {error && <p role="alert">{error}</p>}
       <div className={cn(PORTAL_CARD, "space-y-4 p-4 sm:p-5")}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -96,9 +102,7 @@ export function SyllabusLogoUploadSection({
             <p className={cn("text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
               University identity
             </p>
-            <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>
-              {universityName || "CourseCollab"}
-            </p>
+            <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>{universityName || "CourseCollab"}</p>
             <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
               Header colors stay with the university brand. The logo above is what students see first.
             </p>

@@ -1,18 +1,20 @@
 "use client"
+import { formatCentralDateTime, centralDateISO } from "@/lib/timezone"
+
 
 import Link from "next/link"
 import {
   addDays,
   format,
-  isToday,
+  isSameDay,
   max as maxDate,
   min as minDate,
-  startOfDay,
 } from "date-fns"
 import type { LucideIcon } from "lucide-react"
 import {
   ArrowUpRight,
   BookOpen,
+  CalendarDays,
   ClipboardList,
   Code2,
   FileText,
@@ -21,6 +23,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
+  timelineLane,
   timelineStatusLabel,
   TIMELINE_TYPE_LABELS,
   type SemesterTimelineItem,
@@ -34,40 +37,56 @@ const TYPE_ICONS = {
   final: GraduationCap,
   code_submission: Code2,
   syllabus: ScrollText,
+  class: CalendarDays,
 } as const
 
 const TYPE_ACCENT: Record<SemesterTimelineItem["type"], string> = {
-  quiz: "#06B6D4",
-  homework: "#EC4899",
-  midterm: "#6366F1",
-  final: "#8B5CF6",
-  code_submission: "#F59E0B",
-  syllabus: "#64748B",
+  quiz: "#0E7490",
+  homework: "#BE185D",
+  midterm: "#4F46E5",
+  final: "#7C3AED",
+  code_submission: "#B45309",
+  syllabus: "#475569",
+  class: "#0369A1",
+}
+
+function courseDay(value:Date|string|number) {
+  const day=typeof value==="string" && /^\d{4}-\d{2}-\d{2}$/.test(value)?value:centralDateISO(value)
+  return new Date(day+"T00:00:00")
 }
 
 function itemAnchorDate(item: SemesterTimelineItem): Date {
-  return startOfDay(new Date(item.sortAt))
+  return courseDay(item.sortAt)
 }
 
 function itemWindow(item: SemesterTimelineItem): { start: Date | null; end: Date | null } {
-  const start = item.opensAt ? startOfDay(new Date(item.opensAt)) : null
-  const end = item.dueDate ? startOfDay(new Date(item.dueDate)) : null
+  const start = item.opensAt ? courseDay(item.opensAt) : null
+  const end = item.dueDate ? courseDay(item.dueDate) : null
   return { start, end }
 }
 
 function formatWhenShort(item: SemesterTimelineItem): string {
   const { start, end } = itemWindow(item)
+  if (timelineLane(item) === "planned") {
+    const when = item.dateLabel || format(itemAnchorDate(item), "MMM d, yyyy")
+    const from = item.syllabusSource ? ` · ${item.syllabusSource}` : ""
+    return `Syllabus plan · ${when}${from}`
+  }
+  if (item.type === "class") {
+    if (item.dateLabel) return item.dateLabel
+    return format(itemAnchorDate(item), "MMM d, yyyy")
+  }
   if (item.status === "coming_soon" && start) {
     return `Opens ${format(start, "MMM d")}`
   }
-  if (end) return `Due ${format(end, "MMM d, h:mm a")}`
+  if (end) return `Due ${formatCentralDateTime(item.dueDate!, "MMM d, h:mm a z")}`
   if (item.dateLabel) return item.dateLabel
   if (start) return format(start, "MMM d, yyyy")
   return format(itemAnchorDate(item), "MMM d, yyyy")
 }
 
 function semesterBounds(items: SemesterTimelineItem[]): { start: Date; end: Date } {
-  const now = startOfDay(new Date())
+  const now = courseDay(new Date())
   if (items.length === 0) {
     return { start: addDays(now, -14), end: addDays(now, 60) }
   }
@@ -105,11 +124,11 @@ function StatusBadge({
     <span
       className={cn(
         "shrink-0 rounded-full font-semibold uppercase tracking-wide",
-        compact ? "px-2 py-0.5 text-[9px]" : "px-2.5 py-0.5 text-[10px]",
+        compact ? "px-2.5 py-1 text-[10px] normal-case" : "px-2.5 py-0.5 text-[10px]",
       )}
       style={{
         backgroundColor: positive ? `${color}22` : `${color}18`,
-        color,
+        color: compact ? `color-mix(in srgb, ${color} 55%, var(--cc-text))` : color,
       }}
     >
       {timelineStatusLabel(item.status)}
@@ -158,15 +177,18 @@ function ScheduleRow({
   bounds,
   compact,
   isLast,
+  isNow,
 }: {
   item: SemesterTimelineItem
   bounds: { start: Date; end: Date }
   compact?: boolean
   isLast?: boolean
+  isNow?: boolean
 }) {
-  const Icon: LucideIcon = TYPE_ICONS[item.type]
+  const planned = timelineLane(item) === "planned"
+  const Icon: LucideIcon = TYPE_ICONS[item.type] ?? CalendarDays
   const accent = TYPE_ACCENT[item.type]
-  const locked = item.status === "coming_soon" || item.status === "syllabus"
+  const locked = planned || item.status === "coming_soon"
   const href = locked ? undefined : (item.href ?? item.moduleHref)
   const anchor = itemAnchorDate(item)
   const dayLabel = format(anchor, "MMM d")
@@ -176,24 +198,27 @@ function ScheduleRow({
   const statusColor = TIMELINE_STATUS_COLORS[item.status]
 
   const scoreLine =
-    item.status === "completed" && item.gradeReleased && typeof item.score === "number"
-      ? `${item.score}%`
-      : item.status === "completed" && !item.gradeReleased
-        ? "Under review"
-        : null
+    item.source !== "assessment"
+      ? null
+      : item.status === "completed" && item.gradeReleased && typeof item.score === "number"
+        ? `${item.score}%`
+        : item.status === "completed" && !item.gradeReleased
+          ? "Under review"
+          : null
 
   const inner = (
     <div
       className={cn(
         "group relative flex min-w-0 gap-3 sm:gap-4",
-        compact ? "py-2" : "py-3",
+        compact ? "py-1.5 gap-1.5 sm:gap-3" : "py-3",
         href && "cursor-pointer",
       )}
+      data-timeline-now={isNow ? "true" : undefined}
     >
-      <div className="flex w-14 shrink-0 flex-col items-end pt-0.5 sm:w-16">
+      <div className="flex w-12 shrink-0 flex-col items-end pt-0.5 sm:w-16">
         <span className="text-xs font-bold tabular-nums text-[var(--cc-text)]">{dayLabel}</span>
         <span className="text-[10px] uppercase tracking-wide text-[var(--cc-text-muted)]">{weekday}</span>
-        {isToday(anchor) ? (
+        {isSameDay(anchor, courseDay(new Date())) ? (
           <span className="mt-1 rounded-full bg-[var(--cc-accent-soft)] px-1.5 py-0.5 text-[8px] font-bold uppercase text-[var(--cc-accent-dark)]">
             Today
           </span>
@@ -203,7 +228,7 @@ function ScheduleRow({
       <div className="relative flex w-5 shrink-0 justify-center sm:w-6">
         {!isLast ? (
           <span
-            className="absolute top-4 bottom-0 w-px bg-[var(--border)]"
+            className={cn("absolute top-4 w-px bg-[var(--border)]", compact ? "-bottom-4" : "bottom-0")}
             aria-hidden
           />
         ) : null}
@@ -218,8 +243,9 @@ function ScheduleRow({
 
       <div
         className={cn(
-          "min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] transition-colors",
-          compact ? "px-3 py-2.5" : "px-3.5 py-3 sm:px-4",
+          "min-w-0 flex-1 rounded-xl border bg-[var(--card)] transition-colors",
+          planned ? "border-dashed border-[var(--border)] opacity-90" : "border-solid border-[var(--border)]",
+          compact ? "px-2.5 sm:px-4 py-3 bg-[var(--muted)]/25" : "px-3.5 py-3 sm:px-4",
           href && "group-hover:border-[var(--cc-accent)]/35 group-hover:bg-[var(--cc-accent-soft)]/20",
         )}
       >
@@ -239,8 +265,8 @@ function ScheduleRow({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
-                    className="rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
-                    style={{ backgroundColor: accent }}
+                    className={compact ? "text-[10px] font-semibold uppercase tracking-wider text-[var(--cc-text-secondary)]" : "rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"}
+                    style={compact ? undefined : { backgroundColor: accent }}
                   >
                     {typeLabel}
                   </span>
@@ -258,7 +284,7 @@ function ScheduleRow({
                 >
                   {item.title}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[var(--cc-text-muted)]">{when}</p>
+                {!compact || when !== "Class meeting" ? <p className="mt-0.5 text-xs text-[var(--cc-text-secondary)]">{when}</p> : null}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <StatusBadge item={item} compact={compact} />
@@ -267,7 +293,7 @@ function ScheduleRow({
                 ) : null}
               </div>
             </div>
-            <WindowBar item={item} bounds={bounds} compact={compact} />
+            {planned ? null : <WindowBar item={item} bounds={bounds} compact={compact} />}
           </div>
         </div>
       </div>
@@ -294,6 +320,9 @@ export function SemesterScheduleView({
   className?: string
 }) {
   const bounds = semesterBounds(items)
+  const nowMs = courseDay(new Date()).getTime()
+  const nowIndex = items.findIndex((item) => itemAnchorDate(item).getTime() >= nowMs)
+  const highlightIndex = nowIndex >= 0 ? nowIndex : Math.max(0, items.length - 1)
 
   if (items.length === 0) return null
 
@@ -307,6 +336,7 @@ export function SemesterScheduleView({
             bounds={bounds}
             compact={compact}
             isLast={index === items.length - 1}
+            isNow={index === highlightIndex}
           />
         ))}
       </div>
@@ -325,8 +355,8 @@ export function SemesterScheduleTable({
 
   return (
     <div className={cn("overflow-x-auto rounded-xl border border-[var(--border)]", className)}>
-      <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-        <thead>
+      <table className="block w-full border-collapse text-left text-sm md:table md:min-w-[640px]">
+        <thead className="sr-only md:not-sr-only">
           <tr className="border-b border-[var(--border)] bg-[var(--muted)]/30 text-[10px] font-semibold uppercase tracking-wider text-[var(--cc-text-muted)]">
             <th className="px-3 py-2.5 sm:px-4">Date</th>
             <th className="px-3 py-2.5 sm:px-4">Type</th>
@@ -336,15 +366,17 @@ export function SemesterScheduleTable({
             <th className="px-3 py-2.5 sm:px-4" />
           </tr>
         </thead>
-        <tbody>
+        <tbody className="block md:table-row-group">
           {items.map((item) => {
             const anchor = itemAnchorDate(item)
-            const locked = item.status === "coming_soon" || item.status === "syllabus"
+            const planned = timelineLane(item) === "planned"
+            const locked = planned || item.status === "coming_soon"
             const href = locked ? undefined : (item.href ?? item.moduleHref)
             const accent = TYPE_ACCENT[item.type]
             const { start, end } = itemWindow(item)
-            const windowLabel =
-              start && end
+            const windowLabel = planned
+              ? `Syllabus plan · ${item.dateLabel || format(anchor, "MMM d, yyyy")}`
+              : start && end
                 ? `${format(start, "MMM d")} → ${format(end, "MMM d")}`
                 : start
                   ? `Opens ${format(start, "MMM d")}`
@@ -356,7 +388,7 @@ export function SemesterScheduleTable({
               <tr
                 key={item.id}
                 className={cn(
-                  "border-b border-[var(--border)] last:border-0",
+                  "grid grid-cols-2 items-center border-b border-[var(--border)] p-2 last:border-0 max-md:[&>td]:p-2 md:table-row md:p-0",
                   href && "hover:bg-[var(--cc-accent-soft)]/15",
                 )}
               >
@@ -366,16 +398,16 @@ export function SemesterScheduleTable({
                 </td>
                 <td className="px-3 py-3 align-top sm:px-4">
                   <span
-                    className="inline-block rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase text-white"
+                    className="inline-block rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase text-white"
                     style={{ backgroundColor: accent }}
                   >
                     {TIMELINE_TYPE_LABELS[item.type]}
                   </span>
                 </td>
-                <td className="max-w-[220px] px-3 py-3 align-top font-medium text-[var(--cc-text)] sm:max-w-none sm:px-4">
+                <td className="col-span-2 break-words px-3 py-3 align-top font-medium text-[var(--cc-text)] sm:max-w-none sm:px-4">
                   {item.title}
                 </td>
-                <td className="whitespace-nowrap px-3 py-3 align-top text-xs text-[var(--cc-text-muted)] sm:px-4">
+                <td className="col-span-2 px-3 py-3 align-top text-xs text-[var(--cc-text-muted)] sm:px-4">
                   {windowLabel}
                 </td>
                 <td className="px-3 py-3 align-top sm:px-4">
@@ -385,7 +417,7 @@ export function SemesterScheduleTable({
                   {href ? (
                     <Link
                       href={href}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--cc-accent-dark)] hover:underline"
+                      className="inline-flex min-h-10 items-center gap-1 text-xs font-semibold text-[var(--cc-accent-dark)] hover:underline"
                     >
                       Open
                       <ArrowUpRight className="size-3" />

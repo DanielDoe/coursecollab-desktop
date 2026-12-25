@@ -1,0 +1,59 @@
+.picker {
+  display: flex;
+  gap: .375rem;
+  align-items: center;
+}
+
+.terms {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% - .5rem) / 2);
+  gap: .5rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.terms::-webkit-scrollbar { display: none; }
+.terms > button {
+  scroll-snap-align: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  outline-offset: -3px;
+}
+
+@container (max-width: 335px) {
+  .picker:has(> button) .terms { grid-auto-columns: 100%; }
+}
+
+@container (min-width: 540px) {
+  .terms { grid-auto-columns: calc((100% - 1rem) / 3); }
+}
+
+.panels {
+  display: grid;
+  gap: .75rem;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 680px) {
+  .terms { grid-auto-columns: calc((100% - 2.25rem) / 4); gap: .75rem; }
+  .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+}
+
+@container (max-width: 440px) {
+  .terms > button {
+    padding: .625rem .5rem;
+    align-content: start;
+  }
+  .terms > button > span:first-child { font-size: .8125rem; }
+  .terms > button > span:first-child svg { display: none; }
+  .terms > button > span:last-child {
+    gap: .25rem;
+    font-size: .6875rem;
+  }
+}

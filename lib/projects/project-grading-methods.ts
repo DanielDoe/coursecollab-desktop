@@ -1,4 +1,7 @@
-import { defaultGradingComponentsForMode, legacyPeerInstructorComponents } from "@/lib/projects/project-grading-config"
+import {
+  defaultGradingComponentsForMode,
+  legacyPeerInstructorComponents,
+} from "@/lib/projects/project-grading-config"
 import type {
   CourseProjectAssignmentRecord,
   ProjectGradingComponent,
@@ -42,10 +45,13 @@ export function readGradingMethodFlags(assignment: CourseProjectAssignmentRecord
 
   const aiGrading =
     assignment.grading_mode === "AI_ONLY" ||
-    (ai?.enabled === true && (Number(ai.weight_percent) || 0) > 0 && assignment.grading_mode !== "INSTRUCTOR_WITH_AI_ASSIST")
+    (ai?.enabled === true &&
+      (Number(ai.weight_percent) || 0) > 0 &&
+      assignment.grading_mode !== "INSTRUCTOR_WITH_AI_ASSIST")
 
   const instructorAiAssist =
-    assignment.grading_mode === "INSTRUCTOR_WITH_AI_ASSIST" || Boolean(assignment.presentation.instructor_ai_assist)
+    assignment.grading_mode === "INSTRUCTOR_WITH_AI_ASSIST" ||
+    Boolean(assignment.presentation?.instructor_ai_assist)
 
   return {
     studentVoting,
@@ -146,7 +152,9 @@ export function formatGradingMethodsSummary(assignment: CourseProjectAssignmentR
   return parts.join(" + ")
 }
 
-export function applyLegacyTemplateDefaults(assignment: CourseProjectAssignmentRecord): CourseProjectAssignmentRecord {
+export function applyLegacyTemplateDefaults(
+  assignment: CourseProjectAssignmentRecord,
+): CourseProjectAssignmentRecord {
   return {
     ...applyGradingMethodFlags(assignment, {
       studentVoting: true,

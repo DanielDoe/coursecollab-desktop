@@ -1,21 +1,35 @@
 "use client"
 
-import { BookOpen } from "lucide-react"
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion"
+import { BookOpen, Target } from "lucide-react"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { structureClassroomPrompt } from "@/lib/classroom-question-layout"
 import { syntaxCardsForClassroomPrompt } from "@/lib/classroom-syntax-reference"
 
-function promptSentences(paragraphs: string[]): string[] {
-  return paragraphs.flatMap((paragraph) =>
-    paragraph
-      .split(/(?<=[.!?])\s+(?=[A-Z])/)
-      .map((sentence) => sentence.trim())
-      .filter(Boolean),
+function PromptText({ paragraphs }: { paragraphs: string[] }) {
+  const text = paragraphs.join("\n\n")
+  const marker = /(?:^|\s)starter task:\s*/i.exec(text)
+  const instructions = marker ? text.slice(0, marker.index).trim() : text
+  const task = marker ? text.slice(marker.index + marker[0].length).trim() : ""
+  return (
+    <section className="space-y-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
+      {task && (
+        <div className="rounded-2xl bg-indigo-50 p-4 text-indigo-950 dark:bg-indigo-400/10 dark:text-indigo-100">
+          <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+            <Target size={16} />
+            Starter task
+          </h3>
+          <p className="whitespace-pre-wrap font-medium first-letter:uppercase">{task}</p>
+        </div>
+      )}
+      {instructions && (
+        <div>
+          <h3 className="mb-2 text-sm font-semibold">{task ? "Class instructions" : "Problem statement"}</h3>
+          <p className="whitespace-pre-wrap text-[color-mix(in_srgb,var(--foreground)_82%,var(--card))]">
+            {instructions}
+          </p>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -36,7 +50,9 @@ function RuleRow({
         {item.label ? (
           <div className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
             <span className="text-sm text-[var(--cc-text)]">{item.label}</span>
-            <span className="shrink-0 font-mono text-sm font-semibold text-[var(--cc-text)]">{item.text}</span>
+            <span className="shrink-0 font-mono text-sm font-semibold text-[var(--cc-text)]">
+              {item.text}
+            </span>
           </div>
         ) : (
           <span className="text-sm leading-relaxed text-[var(--cc-text)]">{item.text}</span>
@@ -52,7 +68,9 @@ function RuleRow({
               {child.label ? (
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-xs font-medium text-[var(--cc-text)]">{child.label}</span>
-                  <span className="text-right text-xs text-[var(--cc-text-secondary,var(--cc-text-muted))]">{child.text}</span>
+                  <span className="text-right text-xs text-[var(--cc-text-secondary,var(--cc-text-muted))]">
+                    {child.text}
+                  </span>
                 </div>
               ) : (
                 <span className="text-xs leading-relaxed text-[var(--cc-text)]">{child.text}</span>
@@ -69,13 +87,15 @@ export function ClassroomQuestionContent({
   title,
   questionText,
   showSyntaxReference = false,
+  syntaxOnly = false,
 }: {
   title: string
   questionText: string
   showSyntaxReference?: boolean
+  syntaxOnly?: boolean
 }) {
-  const blocks = structureClassroomPrompt(questionText)
-  const cards = showSyntaxReference ? syntaxCardsForClassroomPrompt(title, questionText) : []
+  const blocks = syntaxOnly ? [] : structureClassroomPrompt(questionText)
+  const cards = showSyntaxReference || syntaxOnly ? syntaxCardsForClassroomPrompt(title, questionText) : []
 
   return (
     <div className="space-y-4">
@@ -108,30 +128,14 @@ export function ClassroomQuestionContent({
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-secondary,var(--cc-text-muted))]">
                 {block.title}
               </p>
-              <p className="mt-1 font-mono text-sm font-semibold tracking-tight text-[var(--cc-text)]">{block.body}</p>
+              <p className="mt-1 font-mono text-sm font-semibold tracking-tight text-[var(--cc-text)]">
+                {block.body}
+              </p>
             </section>
           )
         }
         if (block.type === "prose") {
-          const sentences = promptSentences(block.paragraphs)
-          return (
-            <section
-              key={`prose-${index}`}
-              className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-sm"
-            >
-              <p className="border-b border-[var(--border)] px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-secondary,var(--cc-text-muted))]">
-                Prompt
-              </p>
-              <ol className="divide-y divide-[var(--border)]">
-                {sentences.map((sentence, sentenceIndex) => (
-                  <li key={`${sentenceIndex}-${sentence.slice(0, 24)}`} className="flex gap-2.5 px-3 py-2.5">
-                    <span className="mt-0.5 text-[11px] font-semibold text-[var(--cc-accent)]">{sentenceIndex + 1}</span>
-                    <span className="text-sm leading-relaxed text-[var(--cc-text)]">{sentence}</span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-          )
+          return <PromptText key={index} paragraphs={block.paragraphs} />
         }
         if (block.type === "list") {
           return (
@@ -182,7 +186,9 @@ export function ClassroomQuestionContent({
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
                     Sample input
                   </p>
-                  <pre className="mt-1 whitespace-pre-wrap font-mono text-sm text-[var(--cc-text)]">{block.input}</pre>
+                  <pre className="mt-1 whitespace-pre-wrap font-mono text-sm text-[var(--cc-text)]">
+                    {block.input}
+                  </pre>
                 </div>
               ) : null}
               {block.output ? (
@@ -190,7 +196,9 @@ export function ClassroomQuestionContent({
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
                     Expected output
                   </p>
-                  <pre className="mt-1 whitespace-pre-wrap font-mono text-sm text-[var(--cc-text)]">{block.output}</pre>
+                  <pre className="mt-1 whitespace-pre-wrap font-mono text-sm text-[var(--cc-text)]">
+                    {block.output}
+                  </pre>
                 </div>
               ) : null}
               {block.variants?.map((variant) => (
@@ -203,7 +211,9 @@ export function ClassroomQuestionContent({
                       {variant.caption}
                     </p>
                   ) : null}
-                  <pre className="mt-1 whitespace-pre-wrap font-mono text-sm text-[var(--cc-text)]">{variant.output}</pre>
+                  <pre className="mt-1 whitespace-pre-wrap font-mono text-sm text-[var(--cc-text)]">
+                    {variant.output}
+                  </pre>
                 </div>
               ))}
             </section>
@@ -213,7 +223,7 @@ export function ClassroomQuestionContent({
           return (
             <div
               key={`note-${index}`}
-              className="rounded-lg border-l-2 border-[var(--cc-accent)] bg-[color-mix(in_srgb,var(--cc-accent)_6%,transparent)] px-3 py-2 text-sm leading-relaxed text-[var(--cc-text)]"
+              className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--cc-accent)_6%,transparent)] px-3 py-2 text-sm leading-relaxed text-[var(--cc-text)]"
             >
               {block.body}
             </div>
@@ -223,27 +233,27 @@ export function ClassroomQuestionContent({
       })}
 
       {cards.length > 0 ? (
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--background)]">
+        <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)]">
           <div className="flex items-start gap-2 border-b border-[var(--border)] px-3 py-2.5">
             <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--cc-accent)]" />
             <div>
               <p className="text-xs font-semibold text-[var(--cc-text)]">Syntax reference</p>
               <p className="text-[11px] leading-snug text-[var(--cc-text-secondary,var(--cc-text-muted))]">
-                Blank patterns for this question. They are not the answer.
+                Adapt these patterns to your solution.
               </p>
             </div>
           </div>
           <Accordion type="multiple" className="px-3">
             {cards.map((card) => (
               <AccordionItem key={card.id} value={card.id}>
-                <AccordionTrigger className="py-2.5 text-sm hover:no-underline">
+                <AccordionTrigger className="py-3 text-left text-sm hover:no-underline">
                   {card.title}
                 </AccordionTrigger>
                 <AccordionContent className="pb-3">
                   <p className="mb-2 text-xs leading-relaxed text-[var(--cc-text-secondary,var(--cc-text-muted))]">
                     {card.note}
                   </p>
-                  <pre className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--cc-text)_4%,var(--card))] p-3 font-mono text-[12px] leading-relaxed text-[var(--cc-text)]">
+                  <pre className="overflow-x-auto rounded-xl bg-[#16192d] p-3 font-mono text-[12px] leading-relaxed text-indigo-50">
                     {card.code}
                   </pre>
                 </AccordionContent>

@@ -4,13 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { StudentModuleMenu } from "@/components/student/dashboard-v2/StudentModuleMenu"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
-import { buildStudentScopedSearchParams } from "@/lib/student-session-ids"
 import type {
   ProjectSectionContentType,
   ProjectSectionRevisionContent,
@@ -33,13 +30,14 @@ import {
 import { ProjectSectionEditor } from "@/components/projects/ProjectSectionEditor"
 import { ProjectSectionFieldForm } from "@/components/projects/ProjectSectionFieldForm"
 import { ProjectWorkspaceFiles } from "@/components/projects/ProjectWorkspaceFiles"
-import { compressUploadImageFile } from "@/lib/media/compress-image-client"
+import { uploadProjectWorkspaceFile } from "@/lib/projects/upload-project-workspace-file"
 import type { ProjectResponseField } from "@/lib/projects/project-template-types"
+import { isSlideDeckField } from "@/lib/projects/project-slide-limits"
 import { fieldTracksTyping, type ProjectFieldMeta, type ProjectFieldTypingFrame } from "@/lib/projects/project-template-types"
 import { blockHasContent, blockStamp, blockWords, claimFieldMeta, summarizeContributions } from "@/lib/projects/project-contribution"
 
 type WorkspacePayload = {
-  project: { id: number; title: string; status: string }
+  project: { id: number; title: string; status: string; summary?: string | null; target_platform?: string | null }
   workspace: { id: number; submission_status: string }
   sections: Array<Record<string, unknown>>
   members: Array<{ id: number; full_name: string; student_id: string }>
@@ -66,7 +64,9 @@ type WorkspacePayload = {
     instructions?: string | null
     title?: string
     submission_workflow?: { allow_file_upload?: boolean }
+    closesAt?: string | null
   } | null
+  cover?: { course: string | null; instructor: string | null; term: string | null }
 }
 
 function sectionStatusLabel(status: string) {
@@ -185,8 +185,8 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
   const [replyTo, setReplyTo] = useState<number | null>(null)
   const [replyBody, setReplyBody] = useState("")
   const [commentFilter, setCommentFilter] = useState<"all" | "open" | "resolved">("all")
-  const [refForm, setRefForm] = useState({ title: "", authors: "", year: "", url: "" })
   const [saving, setSaving] = useState(false)
+  const [saveNote, setSaveNote] = useState<string | null>(null)
   const [studentDbId, setStudentDbId] = useState<number | null>(null)
   const [studentName, setStudentName] = useState("")
   const typingRef = useRef<Record<string, ProjectFieldTypingFrame[]>>({})
@@ -200,7 +200,8 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
     if (session) {
       try {
         const s = JSON.parse(session)
-        if (s.studentId) h["x-student-id"] = String(s.studentId)
+        if (s.databaseId) h["x-student-id"] = String(s.databaseId)
+        else if (s.studentId) h["x-student-id"] = String(s.studentId)
         if (s.databaseId) setStudentDbId(Number(s.databaseId))
         if (s.fullName || s.full_name || s.name) setStudentName(String(s.fullName || s.full_name || s.name))
       } catch {
@@ -242,14 +243,25 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
       Object.entries(meta).map(([id, row]) => [id, row.typing ?? []]),
     )
     let next = fields.length ? loaded : loaded.length ? loaded : [{ id: "main-text", type: "text" as const, html: "" }]
-    const roster = next.find((block) => block.id === "cover-members")
-    const rosterText = roster?.type === "text" ? roster.html.trim() : ""
-    const groupNames = (data?.members ?? []).map((member) => member.full_name).filter(Boolean)
-    if (fields.some((field) => field.id === "cover-members") && !rosterText && groupNames.length) {
-      next = [...next.filter((block) => block.id !== "cover-members"), { id: "cover-members", type: "text", html: groupNames.join("\n") }]
+    const blank = (id: string) => {
+      const block = next.find((item) => item.id === id)
+      return !(block?.type === "text" && block.html.trim())
     }
+    const fill = (id: string, value: string | null | undefined) => {
+      if (!value || !fields.some((field) => field.id === id) || !blank(id)) return
+      next = [...next.filter((block) => block.id !== id), { id, type: "text", html: value }]
+    }
+    const groupNames = (data?.members ?? []).map((member) => member.full_name).filter(Boolean)
+    fill("cover-members", groupNames.join("\n"))
+    fill("cover-title", data?.project?.title)
+    fill("s1-name", data?.project?.title)
+    fill("s1-summary", data?.project?.summary)
+    fill("need-problem", data?.project?.summary)
+    fill("cover-course", data?.cover?.course)
+    fill("cover-instructor", data?.cover?.instructor)
+    fill("cover-term", data?.cover?.term)
     setBlocks(next)
-  }, [activeSection])
+  }, [activeSection, data])
 
   const refreshComments = useCallback(async () => {
     const res = await fetch(`/api/projects/workspace/${projectId}/comments`, { headers })
@@ -275,13 +287,14 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
     })()
   }, [activeSectionId, headers, tab])
 
-  const saveSection = async (markComplete?: boolean) => {
-    if (!activeSectionId) return
-    setSaving(true)
+  const saveSection = async (markComplete?: boolean, source?: SectionContentBlock[], quiet?: boolean) => {
+    if (!activeSectionId || !activeSection) return false
+    const snapshot = source ?? blocks
+    if (!quiet) setSaving(true)
     try {
       const fields = ((activeSection.config as { response_fields?: ProjectResponseField[] })?.response_fields ?? [])
       const field_meta: Record<string, ProjectFieldMeta> = { ...metaRef.current }
-      for (const block of blocks) {
+      for (const block of snapshot) {
         const prev = savedBlocksRef.current.find((item) => item.id === block.id)
         if (blockStamp(block) === blockStamp(prev)) continue
         if (!blockHasContent(block)) continue
@@ -295,11 +308,11 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
         )
       }
       const content: ProjectSectionRevisionContent = {
-        blocks,
+        blocks: snapshot,
         collab: { version: 1, provider: "none" },
         field_meta,
       }
-      await fetch(`/api/projects/workspace/sections/${activeSectionId}/revision`, {
+      const res = await fetch(`/api/projects/workspace/sections/${activeSectionId}/revision`, {
         method: "PUT",
         headers,
         body: JSON.stringify({
@@ -308,11 +321,58 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
           markComplete,
         }),
       })
-      await load()
+      if (!res.ok) {
+        const failed = await res.json().catch(() => null)
+        const reason = typeof failed?.error === "string" ? failed.error : "Could not save this section."
+        setSaveNote(quiet ? `The image was uploaded, but the report did not save. ${reason}` : reason)
+        return false
+      }
+      savedBlocksRef.current = snapshot
+      setSaveNote(null)
+      if (!quiet) await load()
+      return true
     } finally {
-      setSaving(false)
+      if (!quiet) setSaving(false)
     }
   }
+
+  const sectionDirty = () =>
+    blocks.length !== savedBlocksRef.current.length ||
+    blocks.some((block) => blockStamp(block) !== blockStamp(savedBlocksRef.current.find((item) => item.id === block.id)))
+
+  const selectSection = async (id: number, openReport = false) => {
+    const status = String(data?.workspace?.submission_status || "")
+    const locked = status === "SUBMITTED" || status === "FINALIZED"
+    if (id !== activeSectionId && !locked && sectionDirty()) {
+      const ok = await saveSection(false)
+      if (!ok) return
+    }
+    setActiveSectionId(id)
+    if (openReport) setTab("report")
+  }
+
+  const figureSignature = (list: SectionContentBlock[]) =>
+    list
+      .map((block) => {
+        if ((block.type === "image" || block.type === "figure" || block.type === "diagram") && block.url) {
+          return `${block.id}:${block.url}`
+        }
+        if (
+          block.type === "link" &&
+          block.url &&
+          /vercel-storage\.com|\.(png|jpe?g|webp|gif|pdf|pptx?)(\?|$)/i.test(block.url)
+        ) {
+          return `${block.id}:${block.url}`
+        }
+        if (block.type === "text" && block.html) {
+          const srcs = [...block.html.matchAll(/\bsrc="([^"]+)"/gi)].map((match) => match[1])
+          if (srcs.length) return `${block.id}:${srcs.join("|")}`
+        }
+        return ""
+      })
+      .filter(Boolean)
+      .join("\n")
+
 
   const postComment = async (input?: { body: string; parentCommentId?: number; sectionId?: number | null; topic?: string }) => {
     const textBody = (input?.body ?? comment).trim()
@@ -342,42 +402,25 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
     await load()
   }
 
-  const addReference = async () => {
-    if (!refForm.title.trim()) return
-    await fetch(`/api/projects/workspace/${projectId}/references`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(refForm),
-    })
-    setRefForm({ title: "", authors: "", year: "", url: "" })
-    await load()
-  }
-
   const uploadFile = async (file: File) => {
     setSaving(true)
-    const prepared = file.type.startsWith("image/") ? await compressUploadImageFile(file) : file
-    const fd = new FormData()
-    fd.append("file", prepared)
-    if (activeSectionId) fd.append("workspaceSectionId", String(activeSectionId))
-    const session = localStorage.getItem("studentSession")
-    const h: Record<string, string> = {}
-    if (session) {
-      const s = JSON.parse(session)
-      if (s.studentId) h["x-student-id"] = String(s.studentId)
+    setSaveNote(null)
+    try {
+      await uploadProjectWorkspaceFile({
+        projectId,
+        file,
+        workspaceSectionId: activeSectionId,
+      })
+      await load()
+    } catch (err) {
+      setSaveNote(err instanceof Error ? err.message : "Could not upload that file.")
+    } finally {
+      setSaving(false)
     }
-    await fetch(`/api/projects/workspace/${projectId}/files`, { method: "POST", headers: h, body: fd })
-    await load()
-    setSaving(false)
   }
 
   const deleteFile = async (fileId: number) => {
-    const session = localStorage.getItem("studentSession")
-    const h: Record<string, string> = {}
-    if (session) {
-      const s = JSON.parse(session)
-      if (s.studentId) h["x-student-id"] = String(s.studentId)
-    }
-    const res = await fetch(`/api/projects/workspace/${projectId}/files/${fileId}`, { method: "DELETE", headers: h })
+    const res = await fetch(`/api/projects/workspace/${projectId}/files/${fileId}`, { method: "DELETE", headers })
     if (!res.ok) return
     await load()
   }
@@ -392,7 +435,7 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
     await refreshComments()
   }
 
-  const confirmSubmit = async (action: "confirm" | "submit") => {
+  const confirmSubmit = async (action: "confirm" | "submit" | "reopen") => {
     const res = await fetch(`/api/projects/workspace/${projectId}/submission`, {
       method: "POST",
       headers,
@@ -434,6 +477,22 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
   const iConfirmed = viewerId != null && confirmedIds.has(Number(viewerId))
   const openChecklist = data.checklist.filter((item) => !item.ok).map((item) => item.label)
   const canSubmit = isLeader && allConfirmed && readyToSubmit
+  const submissionStatus = String(data.workspace.submission_status || "")
+  const reportLocked = submissionStatus === "SUBMITTED" || submissionStatus === "FINALIZED"
+  const closesAtMs = data.assignment?.closesAt ? new Date(data.assignment.closesAt).getTime() : NaN
+  const revisionOpen = submissionStatus === "SUBMITTED" && (!Number.isFinite(closesAtMs) || closesAtMs > Date.now())
+  const closeLabel =
+    Number.isFinite(closesAtMs)
+      ? new Date(closesAtMs).toLocaleString("en-US", {
+          timeZone: "America/Chicago",
+          weekday: "long",
+          month: "long",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          timeZoneName: "short",
+        })
+      : null
 
   const openSubmissionPreview = async () => {
     setPreviewOpen(true)
@@ -472,21 +531,9 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
         </Button>
       </div>
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 rounded-xl border border-[var(--border)] bg-transparent p-1">
-          {workspaceTabs.map((item) => (
-            <TabsTrigger
-              key={item.id}
-              value={item.id}
-              className="h-9 flex-none gap-1.5 rounded-lg px-3 text-xs data-[state=active]:border-transparent data-[state=active]:bg-[var(--cc-accent)] data-[state=active]:text-white data-[state=active]:shadow-none"
-            >
-              <item.icon className="h-3.5 w-3.5" />
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+      <StudentModuleMenu moduleId="projects" title="Project workspace" items={workspaceTabs} activeId={tab} onSelect={setTab}>
 
-        <TabsContent value="overview" className="mt-4 space-y-4">
+        {tab === "overview" && <section aria-label="Overview" className="space-y-4">
           {data.assignment?.description ? (
             <p className={cn("text-sm leading-relaxed", PORTAL_TEXT)}>{data.assignment.description}</p>
           ) : null}
@@ -527,13 +574,10 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                     key={String(section.id)}
                     type="button"
                     className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/40"
-                    onClick={() => {
-                      setActiveSectionId(Number(section.id))
-                      setTab("report")
-                    }}
+                    onClick={() => void selectSection(Number(section.id), true)}
                   >
                     {status === "COMPLETE" ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--cc-sem-success,#16a34a)]" />
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--cc-sem-success-text,#166534)]" />
                     ) : (
                       <Circle className="h-4 w-4 shrink-0 text-[var(--cc-text-muted)]" />
                     )}
@@ -556,9 +600,9 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
               This project uses freeform submission. Use the projects page for the legacy fields.
             </p>
           )}
-        </TabsContent>
+        </section>}
 
-        <TabsContent value="report" className="mt-4">
+        {tab === "report" && <section aria-label="Report">
           {!structured || data.sections.length === 0 ? (
             <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>No structured report template linked to this project yet.</p>
           ) : (
@@ -576,11 +620,11 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                         "w-full rounded-lg px-2.5 py-2 text-left",
                         selected ? "bg-[var(--cc-accent-soft)]" : "hover:bg-muted/40",
                       )}
-                      onClick={() => setActiveSectionId(Number(s.id))}
+                      onClick={() => void selectSection(Number(s.id))}
                     >
                       <span className="flex items-start gap-2">
                         {status === "COMPLETE" ? (
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--cc-sem-success,#16a34a)]" />
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--cc-sem-success-text,#166534)]" />
                         ) : progress.ratio > 0 ? (
                           <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 fill-[var(--cc-accent)] text-[var(--cc-accent)]" />
                         ) : (
@@ -620,6 +664,12 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                         </div>
                       )
                     })()}
+                    {reportLocked ? (
+                      <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
+                        This report is submitted{submissionStatus === "FINALIZED" ? " and finalized" : ""}. Reopen it from the Submit tab before editing.
+                      </p>
+                    ) : null}
+                    <div className={reportLocked ? "pointer-events-none opacity-60" : undefined}>
                     {(() => {
                       const fields = ((activeSection.config as { response_fields?: ProjectResponseField[] })?.response_fields ?? [])
                       if (fields.length > 0) {
@@ -633,6 +683,8 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                               const fields = ((activeSection.config as { response_fields?: ProjectResponseField[] })?.response_fields ?? [])
                               const now = Date.now()
                               if (!typingOrigin.current) typingOrigin.current = now
+                              const gap = Math.min(Math.max(now - typingOrigin.current, 40), 1200)
+                              let recorded = false
                               for (const block of next) {
                                 if (block.type !== "text") continue
                                 const field = fields.find((item) => item.id === block.id)
@@ -640,27 +692,27 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                                 const frames = typingRef.current[block.id] ?? []
                                 const last = frames[frames.length - 1]
                                 if (last?.v === block.html) continue
-                                frames.push({ t: now - typingOrigin.current, v: block.html.slice(0, 8000) })
+                                frames.push({
+                                  t: frames.length ? (last?.t ?? 0) + gap : 0,
+                                  v: block.html.slice(0, 8000),
+                                })
                                 typingRef.current[block.id] = frames.slice(-120)
+                                recorded = true
                               }
+                              if (recorded) typingOrigin.current = now
                               setBlocks(next)
-                            }}
-                            onUpload={async (file) => {
-                              const prepared = file.type.startsWith("image/") ? await compressUploadImageFile(file) : file
-                              const fd = new FormData()
-                              fd.append("file", prepared)
-                              if (activeSectionId) fd.append("workspaceSectionId", String(activeSectionId))
-                              const session = localStorage.getItem("studentSession")
-                              const h: Record<string, string> = {}
-                              if (session) {
-                                const parsed = JSON.parse(session)
-                                if (parsed.studentId) h["x-student-id"] = String(parsed.studentId)
+                              if (figureSignature(next) !== figureSignature(blocks)) {
+                                void saveSection(false, next, true)
                               }
-                              const up = await fetch(`/api/projects/workspace/${projectId}/files`, { method: "POST", headers: h, body: fd })
-                              if (!up.ok) return null
-                              const uploaded = await up.json()
-                              const url = uploaded?.file?.storage_url || uploaded?.storage_url
-                              return url ? String(url) : null
+                            }}
+                            onUpload={async (file, fieldId) => {
+                              const uploadedField = fields.find((item) => item.id === fieldId)
+                              return uploadProjectWorkspaceFile({
+                                projectId,
+                                file,
+                                workspaceSectionId: activeSectionId,
+                                evidenceKind: isSlideDeckField(uploadedField ?? { id: fieldId }) ? "slides" : undefined,
+                              })
                             }}
                           />
                         )
@@ -692,26 +744,18 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                       }
                       onChange={setBlocks}
                       onAttachFigure={async (file) => {
-                        const prepared = file.type.startsWith("image/") ? await compressUploadImageFile(file) : file
-                        const fd = new FormData()
-                        fd.append("file", prepared)
-                        if (activeSectionId) fd.append("workspaceSectionId", String(activeSectionId))
-                        const session = localStorage.getItem("studentSession")
-                        const h: Record<string, string> = {}
-                        if (session) {
-                          const parsed = JSON.parse(session)
-                          if (parsed.studentId) h["x-student-id"] = String(parsed.studentId)
-                        }
-                        const up = await fetch(`/api/projects/workspace/${projectId}/files`, { method: "POST", headers: h, body: fd })
-                        if (!up.ok) return null
-                        await load()
-                        const latest = data?.files?.[0] as { storage_url?: string } | undefined
-                        return latest?.storage_url ? { url: String(latest.storage_url) } : null
+                        const url = await uploadProjectWorkspaceFile({
+                          projectId,
+                          file,
+                          workspaceSectionId: activeSectionId,
+                        })
+                        return { url }
                       }}
                     />
                     </div>
                       )
                     })()}
+                    </div>
 
                     {revisions.length ? (
                       <div className="rounded-lg bg-muted/30 p-3 text-xs space-y-1">
@@ -724,10 +768,11 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                       </div>
                     ) : null}
                     <div className="flex flex-wrap gap-2">
-                      <Button type="button" disabled={saving} onClick={() => void saveSection(false)}>
+                      {saveNote ? <p className="w-full text-xs text-[var(--cc-sem-danger)]">{saveNote}</p> : null}
+                      <Button type="button" disabled={saving || reportLocked} onClick={() => void saveSection(false)}>
                         {saving ? "Saving…" : "Save draft"}
                       </Button>
-                      <Button type="button" variant="secondary" disabled={saving} onClick={() => void saveSection(true)}>
+                      <Button type="button" variant="secondary" disabled={saving || reportLocked} onClick={() => void saveSection(true)}>
                         Mark complete
                       </Button>
                       <Button type="button" variant="outline" asChild>
@@ -741,9 +786,9 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
               </div>
             </div>
           )}
-        </TabsContent>
+        </section>}
 
-        <TabsContent value="files" className="mt-4 space-y-4">
+        {tab === "files" && <section aria-label="Files" className="space-y-4">
           {allowFileUpload ? (
             <ProjectWorkspaceFiles
               files={data.files}
@@ -763,9 +808,9 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
               </Button>
             </div>
           )}
-        </TabsContent>
+        </section>}
 
-        <TabsContent value="comments" className="mt-4">
+        {tab === "comments" && <section aria-label="Comments">
           {(() => {
             const selectedTopic = commentTopic || (data.sections[0] ? `section:${data.sections[0].id}` : "topic:general")
             const roots = sectionComments
@@ -953,9 +998,9 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
               </div>
             )
           })()}
-        </TabsContent>
+        </section>}
 
-        <TabsContent value="activity" className="mt-4">
+        {tab === "activity" && <section aria-label="Activity">
           {(() => {
             const people = [...new Set(data.activity.map((event) => event.actor_name || (event.actor_instructor_id ? "Instructor" : "Member")))]
             const visible = data.activity.filter((event) => {
@@ -1050,15 +1095,74 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
               </div>
             )
           })()}
-        </TabsContent>
+        </section>}
 
-        <TabsContent value="presentation" className="mt-4">
+        {tab === "presentation" && <section aria-label="Presentation">
           <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Use the existing Presentations scheduler to book your slot.</p>
-        </TabsContent>
+        </section>}
 
-        <TabsContent value="submission" className="mt-4">
+        {tab === "submission" && <section aria-label="Submission">
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
             <div className="space-y-4">
+
+              <div className="space-y-3 rounded-xl border border-[var(--border)] p-4">
+                <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Submit the report</p>
+                <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>
+                  Confirm your part, then the group leader submits. The status changes to SUBMITTED.
+                </p>
+                <Button type="button" variant="outline" className="w-full" disabled={iConfirmed || reportLocked} onClick={() => void confirmSubmit("confirm")}>
+                  {iConfirmed ? "Part confirmed" : "Confirm my part"}
+                </Button>
+                {revisionOpen ? (
+                  <>
+                    <Button type="button" className="w-full" onClick={() => void confirmSubmit("reopen")}>
+                      Revise and resubmit
+                    </Button>
+                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                      The report is already submitted. Reopening keeps what you wrote, clears confirmations, and lets the group edit and submit again
+                      {closeLabel ? ` before ${closeLabel}` : " before the deadline"}. The new submission is graded again.
+                    </p>
+                  </>
+                ) : null}
+                {isLeader && !reportLocked ? (
+                  <>
+                    <Button
+                      type="button"
+                      className="w-full"
+                      onClick={() => setSubmitGate({ missing: missingConfirmations.map((member) => member.full_name), openItems: openChecklist })}
+                    >
+                      Submit group project
+                    </Button>
+                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                      {canSubmit
+                        ? "Everyone has confirmed. Submit asks you once more before the report is sent."
+                        : missingConfirmations.length
+                          ? `Waiting on ${missingConfirmations.map((member) => member.full_name).join(", ")}. Submit lists what is still missing.`
+                          : "The checklist is still open. Submit lists what to finish first."}
+                    </p>
+                  </>
+                ) : (
+                  <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                    {reportLocked
+                      ? submissionStatus === "FINALIZED"
+                        ? "This report is finalized."
+                        : revisionOpen
+                          ? `This report is submitted. Anyone in the group can reopen it${closeLabel ? ` until ${closeLabel}` : ""} and keep editing.`
+                          : closeLabel
+                            ? `This report is submitted. The deadline was ${closeLabel}.`
+                            : "This report is submitted."
+                      : "Only the group leader can submit, after every member confirms their part."}
+                  </p>
+                )}
+                <Button type="button" variant="outline" className="w-full" onClick={() => void openSubmissionPreview()}>
+                  Preview submission
+                </Button>
+                <Button type="button" variant="outline" className="w-full" onClick={() => void downloadSubmissionPdf()}>
+                  <Download className="mr-1.5 h-3.5 w-3.5" />
+                  Download PDF
+                </Button>
+              </div>
+
               <div className="rounded-xl border border-[var(--border)] p-4">
                 <div className="flex items-end justify-between gap-3">
                   <div>
@@ -1094,10 +1198,7 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                         <button
                           type="button"
                           className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[color-mix(in_srgb,var(--cc-text)_4%,transparent)]"
-                          onClick={() => {
-                            setActiveSectionId(Number(section.id))
-                            setTab("report")
-                          }}
+                          onClick={() => void selectSection(Number(section.id), true)}
                         >
                           <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-full", done ? "bg-[var(--cc-accent)] text-white" : "bg-[color-mix(in_srgb,var(--cc-accent)_16%,transparent)] text-[var(--cc-accent)]")}>
                             {done ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
@@ -1126,7 +1227,7 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
               <div className="overflow-hidden rounded-xl border border-[var(--border)]">
                 <div className="border-b border-[var(--border)] px-4 py-3">
                   <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Effort</p>
-                  <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Share of the saved writing, by the person who last edited each field.</p>
+                  <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Share from the sections each person worked and how much they wrote. One long section does not outweigh the rest.</p>
                 </div>
                 {contributions.length ? (
                   <ul className="divide-y divide-[var(--border)]">
@@ -1191,48 +1292,10 @@ export function ProjectGroupWorkspace({ projectId }: { projectId: number }) {
                 </div>
               </div>
 
-              <div className="space-y-3 rounded-xl border border-[var(--border)] p-4">
-                <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Submission preview</p>
-                <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>
-                  The report uses the school seal, the project title, and the answers saved in each field.
-                </p>
-                <Button type="button" className="w-full" onClick={() => void openSubmissionPreview()}>
-                  Preview submission
-                </Button>
-                <Button type="button" variant="outline" className="w-full" onClick={() => void downloadSubmissionPdf()}>
-                  <Download className="mr-1.5 h-3.5 w-3.5" />
-                  Download PDF
-                </Button>
-                <Button type="button" variant="outline" className="w-full" disabled={iConfirmed} onClick={() => void confirmSubmit("confirm")}>
-                  {iConfirmed ? "Part confirmed" : "Confirm my part"}
-                </Button>
-                {isLeader ? (
-                  <>
-                    <Button
-                      type="button"
-                      className="w-full"
-                      onClick={() => setSubmitGate({ missing: missingConfirmations.map((member) => member.full_name), openItems: openChecklist })}
-                    >
-                      Submit group project
-                    </Button>
-                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-                      {canSubmit
-                        ? "Everyone has confirmed. Submit asks you once more before the report is sent."
-                        : missingConfirmations.length
-                          ? `Waiting on ${missingConfirmations.map((member) => member.full_name).join(", ")}. Submit lists what is still missing.`
-                          : "The checklist is still open. Submit lists what to finish first."}
-                    </p>
-                  </>
-                ) : (
-                  <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-                    Only the group leader can submit, after every member confirms their part.
-                  </p>
-                )}
-              </div>
             </div>
           </div>
-        </TabsContent>
-      </Tabs>
+        </section>}
+      </StudentModuleMenu>
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="grid h-[min(85vh,860px)] max-w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-4xl">
           <DialogHeader className="border-b border-[var(--border)] px-5 py-4 pr-12">

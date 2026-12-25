@@ -14,10 +14,10 @@ export type MessageSendOutboxEntry = {
   sendUrl: string
 }
 
-function readOutbox(): MessageSendOutboxEntry[] {
+function readOutbox(scope: string): MessageSendOutboxEntry[] {
   if (typeof window === "undefined") return []
   try {
-    const raw = window.localStorage.getItem(OUTBOX_KEY)
+    const raw = window.localStorage.getItem(OUTBOX_KEY + ":" + scope)
     if (!raw) return []
     const parsed = JSON.parse(raw) as MessageSendOutboxEntry[]
     return Array.isArray(parsed) ? parsed : []
@@ -26,39 +26,59 @@ function readOutbox(): MessageSendOutboxEntry[] {
   }
 }
 
-function writeOutbox(entries: MessageSendOutboxEntry[]): void {
+function writeOutbox(entries: MessageSendOutboxEntry[], scope: string): void {
   if (typeof window === "undefined") return
   try {
     if (entries.length === 0) {
-      window.localStorage.removeItem(OUTBOX_KEY)
+      window.localStorage.removeItem(OUTBOX_KEY + ":" + scope)
       return
     }
-    window.localStorage.setItem(OUTBOX_KEY, JSON.stringify(entries.slice(0, 5)))
+    window.localStorage.setItem(OUTBOX_KEY + ":" + scope, JSON.stringify(entries.slice(0, 5)))
   } catch {
     // ignore quota
   }
 }
 
-export function listMessageSendOutbox(): MessageSendOutboxEntry[] {
-  return readOutbox()
+export function listMessageSendOutbox(scope: string): MessageSendOutboxEntry[] {
+  return readOutbox(scope)
 }
 
-export function saveMessageSendOutbox(entry: Omit<MessageSendOutboxEntry, "id" | "createdAt">): void {
+type PendingMessage = Omit<MessageSendOutboxEntry, "id" | "createdAt" | "sendUrl">
+
+export function samePendingMessage(a: PendingMessage, b: PendingMessage) {
+  return (
+    a.threadId === b.threadId &&
+    a.recipientKind === b.recipientKind &&
+    a.recipientId === b.recipientId &&
+    (a.subject ?? null) === (b.subject ?? null) &&
+    a.bodyHtml === b.bodyHtml &&
+    a.attachments.length === b.attachments.length &&
+    a.attachments.every((file, index) => file.fileUrl === b.attachments[index].fileUrl)
+  )
+}
+
+export function saveMessageSendOutbox(
+  entry: Omit<MessageSendOutboxEntry, "id" | "createdAt">,
+  scope: string,
+): void {
   const next: MessageSendOutboxEntry = {
     ...entry,
-    id:
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `${Date.now()}`,
+    id: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}`,
     createdAt: new Date().toISOString(),
   }
-  writeOutbox([next, ...readOutbox().filter((e) => e.id !== next.id)].slice(0, 5))
+  writeOutbox([next, ...readOutbox(scope).filter((e) => !samePendingMessage(e, next))].slice(0, 5), scope)
 }
 
-export function clearMessageSendOutbox(id: string): void {
-  writeOutbox(readOutbox().filter((e) => e.id !== id))
+export function clearMessageSendOutbox(id: string, scope: string): void {
+  writeOutbox(
+    readOutbox(scope).filter((e) => e.id !== id),
+    scope,
+  )
 }
 
 export function clearAllMessageSendOutbox(): void {
-  writeOutbox([])
+  if (typeof window === "undefined") return
+  for (const key of Object.keys(window.localStorage)) {
+    if (key === OUTBOX_KEY || key.startsWith(OUTBOX_KEY + ":")) window.localStorage.removeItem(key)
+  }
 }

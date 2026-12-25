@@ -1,20 +1,9 @@
 "use client"
 
-import {
-  Award,
-  Code,
-  LayoutDashboard,
-  PenLine,
-  Trophy,
-} from "lucide-react"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import { Award, Code, LayoutDashboard, PenLine, Trophy } from "lucide-react"
+import { RewardsNav } from "./RewardsUI"
 
-export type ClassroomPointsBrowseId =
-  | "overview"
-  | "code"
-  | "solutions"
-  | "history"
-  | "leaderboard"
+export type ClassroomPointsBrowseId = "overview" | "code" | "solutions" | "history" | "leaderboard"
 
 export function ClassroomPointsBrowseNav({
   activeId,
@@ -35,14 +24,12 @@ export function ClassroomPointsBrowseNav({
 }) {
   const items = [
     { id: "overview" as const, label: "Overview", icon: LayoutDashboard },
-    ...(showCode
-      ? [{ id: "code" as const, label: "Code assignments", icon: Code, badge: counts?.code }]
-      : []),
+    ...(showCode ? [{ id: "code" as const, label: "Code", icon: Code, badge: counts?.code }] : []),
     ...(showSolutions
       ? [
           {
             id: "solutions" as const,
-            label: "Solution assignments",
+            label: "Solutions",
             icon: PenLine,
             badge: counts?.solutions,
           },
@@ -50,23 +37,12 @@ export function ClassroomPointsBrowseNav({
       : []),
     {
       id: "history" as const,
-      label: "Points history",
+      label: "History",
       icon: Award,
       badge: counts?.history,
     },
-    { id: "leaderboard" as const, label: "Leaderboard", icon: Trophy },
+    { id: "leaderboard" as const, label: "Leaders", icon: Trophy },
   ]
 
-  return (
-    <FacultyModuleSideMenu
-      embedded
-      className="lg:border-r lg:border-[var(--border)] lg:pr-4"
-      moduleId="classroom-points"
-      accent="theme"
-      title="Browse"
-      activeId={activeId}
-      onSelect={(id) => onSelect(id as ClassroomPointsBrowseId)}
-      items={items}
-    />
-  )
+  return <RewardsNav label="Classroom points" activeId={activeId} onSelect={onSelect} items={items} />
 }

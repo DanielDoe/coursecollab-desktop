@@ -1,5 +1,6 @@
 "use client"
 
+import {CollaborationHeader} from "./CollaborationHeader"
 import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
@@ -46,7 +47,7 @@ export function PlaygroundLobbyDashboardV2() {
   const [classPasscode, setClassPasscode] = useState("")
   const [mode, setMode] = useState<"CLASSROOM" | "PERSONAL">("CLASSROOM")
   const [isJoining, setIsJoining] = useState(false)
-  const [studentData, setStudentData] = useState<any>(null)
+  const [studentData, setStudentData] = useState<ReturnType<typeof getStudentData> | null>(null)
   const [accumulatedPoints, setAccumulatedPoints] = useState<number | null>(null)
   const [bestScore, setBestScore] = useState<number | null>(null)
   const [averageScore, setAverageScore] = useState<number | null>(null)
@@ -63,6 +64,18 @@ export function PlaygroundLobbyDashboardV2() {
     tier?: string
     daysUntilReset?: number
   }>({})
+  const [sets,setSets]=useState<{id:number;label:string;questionCount:number;durationSec:number}[]>([])
+  const [setId,choose]=useState(0)
+  const [setsStatus,status]=useState("loading")
+  async function loadSets(){
+    status("loading")
+    try{
+      const res=await studentApiFetch("/api/playground/practice-sets",{signal:AbortSignal.timeout(12000)})
+      if(!res.ok)throw new Error()
+      const list=(await res.json()).practiceSets??[]
+      setSets(list);choose(list[0]?.id??0);status("ready")
+    }catch{status("failed")}
+  }
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -75,6 +88,7 @@ export function PlaygroundLobbyDashboardV2() {
     setStudentName(data.name || "")
     setStudentId(data.id || "")
     setMounted(true)
+    void loadSets()
   }, [router])
 
   useEffect(() => {
@@ -89,11 +103,11 @@ export function PlaygroundLobbyDashboardV2() {
 
         if (!studentDbId) return
 
-        await studentApiFetch(`/api/student/membership/refresh?studentId=${studentDbId}`).catch(() => {})
-
-        const pointsResponse = await studentApiFetch(
-          `/api/trade-center/points?studentId=${studentDbId}&session=${sessionCode}`,
-        )
+        const [pointsResponse,scoresResponse,creditsResponse]=await Promise.all([
+          studentApiFetch(`/api/trade-center/points?studentId=${studentDbId}&session=${encodeURIComponent(sessionCode)}`),
+          studentApiFetch(`/api/playground/scores?studentId=${studentDbId}`),
+          studentApiFetch(`/api/student/membership/refresh?studentId=${studentDbId}`).catch(()=>{}).then(()=>studentApiFetch(`/api/playground/credits?studentId=${studentDbId}`))
+        ])
         if (pointsResponse.ok) {
           const pointsData = await pointsResponse.json()
           if (pointsData.points) {
@@ -101,7 +115,7 @@ export function PlaygroundLobbyDashboardV2() {
           }
         }
 
-        const scoresResponse = await studentApiFetch(`/api/playground/scores?studentId=${studentDbId}`)
+
         if (scoresResponse.ok) {
           const scoresData = await scoresResponse.json()
           const games = Number(scoresData.totalGames ?? 0)
@@ -115,7 +129,7 @@ export function PlaygroundLobbyDashboardV2() {
           }
         }
 
-        const creditsResponse = await studentApiFetch(`/api/playground/credits?studentId=${studentDbId}`)
+
         if (creditsResponse.ok) {
           const creditsData = await creditsResponse.json()
           setPlaygroundCredits(creditsData.credits || 0)
@@ -219,6 +233,7 @@ export function PlaygroundLobbyDashboardV2() {
           studentId,
           mode,
           nickname: nickname.trim() || null,
+          practiceSetId:mode==="PERSONAL"?setId:undefined,
           passcode: mode === "CLASSROOM" ? classPasscode.trim().toUpperCase() : undefined,
         }),
       })
@@ -276,7 +291,8 @@ export function PlaygroundLobbyDashboardV2() {
                   studentId,
                   mode,
                   nickname: nickname.trim() || null,
-                  passcode: mode === "CLASSROOM" ? classPasscode.trim().toUpperCase() : undefined,
+                  practiceSetId:mode==="PERSONAL"?setId:undefined,
+          passcode: mode === "CLASSROOM" ? classPasscode.trim().toUpperCase() : undefined,
                 }),
               })
               if (retryResponse.ok) {
@@ -303,11 +319,11 @@ export function PlaygroundLobbyDashboardV2() {
 
       const data = await response.json()
       goToPlayground(data)
-    } catch (error: any) {
+    } catch (error) {
       if (!showAccessModal) {
         toast({
           title: "Error",
-          description: error?.message || "Failed to join playground. Please try again.",
+          description: (error instanceof Error && error.message) || "Failed to join playground. Please try again.",
           variant: "destructive",
         })
       }
@@ -378,17 +394,11 @@ export function PlaygroundLobbyDashboardV2() {
       className="space-y-4 w-full min-w-0 overflow-x-hidden"
     >
       <StudentPlaygroundLobbyNotice />
-      <div className="min-w-0">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-          Playground
-        </p>
-        <p className="mt-0.5 text-sm text-[var(--cc-text)]">
-          Join a live classroom battle or practice solo at your own pace.
-        </p>
-      </div>
-
+      <CollaborationHeader title="Playground" detail="Race the clock with classmates or practice a set on your own.">
+       <div className="flex items-center gap-3 text-xs text-teal-200"><span className="inline-block rounded-xl bg-teal-200 px-3 py-2 font-mono text-base font-bold text-slate-950 motion-safe:animate-[bounce_1s_ease-in-out_2]" aria-hidden>{"{•‿•}"}</span>My circuits are warmed up.</div>
+      </CollaborationHeader>
       {showStats ? (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 max-sm:[&>div]:p-3 max-sm:[&>div>div:first-child]:gap-1 max-sm:[&>div>div:first-child>div:last-child]:size-7 max-sm:[&_p:nth-child(2)]:text-xl">
           {accumulatedPoints !== null ? (
             <ThemeKpiCard
               label="Playground pts"
@@ -413,7 +423,7 @@ export function PlaygroundLobbyDashboardV2() {
               value={averageScore.toLocaleString()}
               icon={Target}
               thumb={solidListThumb(2)}
-              footer={totalGames != null ? `${totalGames} games played` : "Across sessions"}
+              footer={totalGames != null ? `${totalGames} game${totalGames===1?"":"s"} played` : "Across sessions"}
             />
           ) : null}
           {playgroundCredits !== null ? (
@@ -435,7 +445,7 @@ export function PlaygroundLobbyDashboardV2() {
       ) : null}
 
       <p className="text-xs text-[var(--cc-text-muted)]">
-        10s per question · +100 correct · +10 speed bonus
+        Correct answers earn points. Faster answers can earn a bonus.
         {creditsLabel ? ` · ${creditsLabel}` : ""}
       </p>
 
@@ -446,11 +456,11 @@ export function PlaygroundLobbyDashboardV2() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button
             type="button"
-            onClick={() => setMode("CLASSROOM")}
+            aria-pressed={mode==="CLASSROOM"} onClick={() => setMode("CLASSROOM")}
             className={cn(
-              "flex min-h-[104px] w-full items-center gap-3 rounded-xl border px-3 text-left sm:px-4",
+              "flex min-h-[112px] w-full items-center gap-4 rounded-2xl border transition-colors aria-pressed:ring-2 aria-pressed:ring-indigo-400/30 px-4 text-left sm:px-4",
               mode === "CLASSROOM"
-                ? "border-[var(--cc-accent)] bg-[var(--card)]"
+                ? "border-[var(--cc-accent)]/20 bg-[var(--cc-accent-soft)]"
                 : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--muted)]/40",
             )}
           >
@@ -476,11 +486,11 @@ export function PlaygroundLobbyDashboardV2() {
           </button>
           <button
             type="button"
-            onClick={() => setMode("PERSONAL")}
+            aria-pressed={mode==="PERSONAL"} onClick={() => setMode("PERSONAL")}
             className={cn(
-              "flex min-h-[104px] w-full items-center gap-3 rounded-xl border px-3 text-left sm:px-4",
+              "flex min-h-[112px] w-full items-center gap-4 rounded-2xl border transition-colors aria-pressed:ring-2 aria-pressed:ring-indigo-400/30 px-4 text-left sm:px-4",
               mode === "PERSONAL"
-                ? "border-[var(--cc-accent)] bg-[var(--card)]"
+                ? "border-[var(--cc-accent)]/20 bg-[var(--cc-accent-soft)]"
                 : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--muted)]/40",
             )}
           >
@@ -563,6 +573,11 @@ export function PlaygroundLobbyDashboardV2() {
           </p>
         </div>
 
+        {mode==="PERSONAL"&&<div className="min-w-0 space-y-2">
+          <label htmlFor="practice-set" className="text-sm font-semibold">Practice set</label>
+          {setsStatus==="failed"?<button type="button" className="ml-3 underline" onClick={()=>void loadSets()}>Retry loading sets</button>:setsStatus==="loading"?<div className="h-11 rounded-xl bg-muted motion-safe:animate-pulse"/>:!sets.length?<p>No practice sets for this section yet.</p>:<select id="practice-set" className="block h-12 w-full min-w-0 rounded-xl border bg-background px-3 text-sm" value={setId} onChange={e=>choose(Number(e.target.value))}>
+          {sets.map(set=><option key={set.id} value={set.id}>{set.label} · {set.questionCount} questions · {set.durationSec}s each</option>)}</select>}
+        </div>}
         {mode === "CLASSROOM" ? (
           <div className="space-y-1.5">
             <Label htmlFor="playground-passcode" className="text-sm font-medium text-[var(--cc-text)]">
@@ -583,7 +598,7 @@ export function PlaygroundLobbyDashboardV2() {
         ) : null}
         <Button
           onClick={handleJoinClick}
-          disabled={isJoining || outOfPlaygroundCredits}
+          disabled={isJoining || outOfPlaygroundCredits || (mode==="PERSONAL"&&!setId)}
           className="h-11 w-full rounded-xl border-0 shadow-none hover:opacity-90"
           style={{ backgroundColor: "var(--cc-accent)", color: "#FFFFFF" }}
         >

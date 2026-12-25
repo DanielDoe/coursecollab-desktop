@@ -39,7 +39,10 @@ export function SyllabusTableEditor({ columns, rows, onChange }: SyllabusTableEd
   }
 
   const addColumn = () => {
-    onChange([...safeColumns, `Column ${safeColumns.length + 1}`], safeRows.map((row) => [...row, ""]))
+    onChange(
+      [...safeColumns, `Column ${safeColumns.length + 1}`],
+      safeRows.map((row) => [...row, ""]),
+    )
   }
 
   const removeColumn = (colIndex: number) => {
@@ -76,6 +79,7 @@ export function SyllabusTableEditor({ columns, rows, onChange }: SyllabusTableEd
                     variant="ghost"
                     size="sm"
                     className="h-8 w-8 shrink-0 p-0 text-destructive"
+                    aria-label={"Remove column " + (colIndex + 1)}
                     onClick={() => removeColumn(colIndex)}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -104,6 +108,7 @@ export function SyllabusTableEditor({ columns, rows, onChange }: SyllabusTableEd
                   variant="ghost"
                   size="sm"
                   className="h-8 w-8 p-0 text-destructive"
+                  aria-label={"Remove row " + (rowIndex + 1)}
                   onClick={() => removeRow(rowIndex)}
                 >
                   <Trash2 className="h-4 w-4" />

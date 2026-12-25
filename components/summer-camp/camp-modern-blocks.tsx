@@ -1107,8 +1107,8 @@ export function CampTopicDeckBlock({ content }: { content: Record<string, unknow
           </div>
           {rows.map((row, index) => (
             <div key={`${index}-${row.left}`} className="grid grid-cols-2 border-t border-slate-200/70 dark:border-white/10">
-              <div className="px-3 py-2.5 text-slate-800">{row.left}</div>
-              <div className="px-3 py-2.5 border-l border-slate-200/70 dark:border-white/10 text-slate-800">{row.right}</div>
+              <div className="px-3 py-2.5 text-[var(--cc-text)]">{row.left}</div>
+              <div className="px-3 py-2.5 border-l border-[var(--border)] text-[var(--cc-text)]">{row.right}</div>
             </div>
           ))}
         </div>
@@ -1151,7 +1151,7 @@ export function CampTopicDeckBlock({ content }: { content: Record<string, unknow
         })}
       </div>
       {footer ? (
-        <p className="text-sm font-medium text-slate-800 border-t border-slate-200/70 pt-4 leading-relaxed">{footer}</p>
+        <p className="text-sm font-medium text-[var(--cc-text)] border-t border-[var(--border)] pt-4 leading-relaxed">{footer}</p>
       ) : null}
     </CampModernSurface>
   )
@@ -1623,7 +1623,7 @@ export function CampPromptWorkshopBlock({ content }: { content: Record<string, u
             variant="outline"
             onClick={() => setRevealed(true)}
             disabled={!checked}
-            className="font-semibold text-slate-800 border-slate-300"
+            className="font-semibold text-[var(--cc-text)] border-[var(--border)]"
           >
             <Eye className="h-4 w-4 mr-1.5" />
             Reveal instructor answer

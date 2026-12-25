@@ -11,6 +11,7 @@ import { Plus, Trash2, Copy, GripVertical, Upload, ChevronDown } from "lucide-re
 import type { ProjectResponseField, ProjectResponseFieldKind, ProjectSubmissionMode, ProjectTemplateSection } from "@/lib/projects/project-template-types"
 import { DEFAULT_SECTION_CONFIG } from "@/lib/projects/project-template-types"
 import { eleg4325FinalProjectSections } from "@/lib/projects/eleg4325-final-project-template"
+import { eleg1301SoftwareAppSections } from "@/lib/projects/eleg1301-software-app-template"
 import { useToast } from "@/hooks/use-toast"
 import { slugifySectionKey } from "@/lib/projects/project-template-utils"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
@@ -281,6 +282,16 @@ export function ProjectTemplateBuilder({
               }}
             >
               ELEG 4325 final project
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={disabled}
+              onSelect={() => {
+                setMode("STRUCTURED_REPORT")
+                setAllowFileUpload(false)
+                setSections(eleg1301SoftwareAppSections())
+              }}
+            >
+              ELEG 1301/1304 software application
             </DropdownMenuItem>
             <DropdownMenuItem disabled={disabled} onSelect={() => pdfInputRef.current?.click()}>
               <Upload className="mr-2 h-4 w-4" />

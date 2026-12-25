@@ -1,5 +1,6 @@
 "use client"
 
+import { formatTimerMmSs } from "@/lib/assessment-timer"
 import Link from "next/link"
 import {
   ArrowLeft,
@@ -18,7 +19,11 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import type { QuestionSection } from "@/lib/assessment-sections"
 import { cn } from "@/lib/utils"
-import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/assessments/assessment-management-surface-classes"
+import {
+  PORTAL_CARD,
+  PORTAL_TEXT,
+  PORTAL_TEXT_MUTED,
+} from "@/lib/assessments/assessment-management-surface-classes"
 import { Skeleton } from "@/components/ui/skeleton"
 
 const PURPLE = "#582c83"
@@ -26,8 +31,7 @@ const PURPLE = "#582c83"
 /** Readable secondary copy on faculty embed surfaces (dark themes). */
 const EMBED_BODY = "text-[var(--cc-text-secondary)]"
 const EMBED_LABEL = "text-[var(--cc-text-secondary)]/90"
-const EMBED_STAT_BOX =
-  "flex flex-col rounded-xl border border-[var(--border)] bg-[var(--muted)]/50 px-4 py-3"
+const EMBED_STAT_BOX = "flex flex-col rounded-xl border border-[var(--border)] bg-[var(--muted)]/50 px-4 py-3"
 
 function accentColor(embedded?: boolean) {
   return embedded ? "var(--cc-accent)" : PURPLE
@@ -97,12 +101,7 @@ export function QuizPreviewLoading({ embedded }: { embedded?: boolean }) {
     )
   }
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center justify-center gap-3",
-        embedded ? "min-h-[50vh]" : "py-16",
-      )}
-    >
+    <div className={cn("flex flex-col items-center justify-center gap-3", embedded ? "min-h-[50vh]" : "py-16")}>
       <div className="size-9 animate-spin rounded-full border-2 border-[#582c83] border-t-transparent" />
       <p className="text-sm text-slate-500 dark:text-slate-400">Loading preview…</p>
     </div>
@@ -132,15 +131,38 @@ export function QuizPreviewInstructions({
     <div
       className={cn(
         "flex items-center justify-center",
-        embedded ? "min-h-[calc(100dvh-4rem)] bg-[var(--background)] px-4 py-8" : "min-h-screen bg-gradient-to-br from-slate-50 via-white to-violet-50 px-4 py-10 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800",
+        embedded
+          ? "min-h-[calc(100dvh-4rem)] bg-[var(--background)] px-4 py-8"
+          : "min-h-screen bg-gradient-to-br from-slate-50 via-white to-violet-50 px-4 py-10 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800",
       )}
     >
       <div className="w-full max-w-lg">
-        <div className={cn("overflow-hidden rounded-2xl", embedded ? PORTAL_CARD : "border border-slate-200/80 bg-white shadow-xl shadow-violet-900/5 dark:border-slate-700 dark:bg-slate-900")}>
-          <div className={cn("border-b px-6 py-5", embedded ? "border-[var(--border)] bg-[var(--muted)]/40" : "border-slate-100 bg-gradient-to-r from-[#582c83]/10 via-violet-50 to-amber-50 dark:border-slate-800 dark:from-[#582c83]/20 dark:via-slate-900 dark:to-slate-900")}>
+        <div
+          className={cn(
+            "overflow-hidden rounded-2xl",
+            embedded
+              ? PORTAL_CARD
+              : "border border-slate-200/80 bg-white shadow-xl shadow-violet-900/5 dark:border-slate-700 dark:bg-slate-900",
+          )}
+        >
+          <div
+            className={cn(
+              "border-b px-6 py-5",
+              embedded
+                ? "border-[var(--border)] bg-[var(--muted)]/40"
+                : "border-slate-100 bg-gradient-to-r from-[#582c83]/10 via-violet-50 to-amber-50 dark:border-slate-800 dark:from-[#582c83]/20 dark:via-slate-900 dark:to-slate-900",
+            )}
+          >
             <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider", embedded ? "border-[var(--cc-accent)]/25 bg-[var(--cc-accent)]/10 text-[var(--cc-accent)]" : "border-[#582c83]/20 bg-white/80 text-[#582c83] dark:bg-slate-800")}>
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider",
+                    embedded
+                      ? "border-[var(--cc-accent)]/25 bg-[var(--cc-accent)]/10 text-[var(--cc-accent)]"
+                      : "border-[#582c83]/20 bg-white/80 text-[#582c83] dark:bg-slate-800",
+                  )}
+                >
                   <Eye className="size-3.5" />
                   Student preview
                 </span>
@@ -155,36 +177,83 @@ export function QuizPreviewInstructions({
                 </Badge>
               </div>
             </div>
-            <h1 className={cn("text-xl font-bold tracking-tight sm:text-2xl", embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white")}>
+            <h1
+              className={cn(
+                "text-xl font-bold tracking-tight sm:text-2xl",
+                embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white",
+              )}
+            >
               {title}
             </h1>
             {description ? (
-              <p className={cn("mt-2 text-sm leading-relaxed", embedded ? EMBED_BODY : "text-slate-600 dark:text-slate-300")}>
+              <p
+                className={cn(
+                  "mt-2 text-sm leading-relaxed",
+                  embedded ? EMBED_BODY : "text-slate-600 dark:text-slate-300",
+                )}
+              >
                 {description}
               </p>
             ) : null}
           </div>
 
           <div className="space-y-5 px-6 py-6">
-            <p className={cn("text-sm leading-relaxed", embedded ? EMBED_BODY : "text-slate-600 dark:text-slate-300")}>
-              Walk through exactly what students see — answer questions, test timers, and view
-              scores. Nothing is saved to the gradebook.
+            <p
+              className={cn(
+                "text-sm leading-relaxed",
+                embedded ? EMBED_BODY : "text-slate-600 dark:text-slate-300",
+              )}
+            >
+              Walk through exactly what students see — answer questions, test timers, and view scores. Nothing is
+              saved to the gradebook.
             </p>
 
             <div className="grid grid-cols-2 gap-3">
-              <div className={embedded ? EMBED_STAT_BOX : "rounded-xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/50"}>
-                <p className={cn("text-[11px] font-semibold uppercase tracking-wide", embedded ? EMBED_LABEL : "text-slate-500")}>
+              <div
+                className={
+                  embedded
+                    ? EMBED_STAT_BOX
+                    : "rounded-xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/50"
+                }
+              >
+                <p
+                  className={cn(
+                    "text-[11px] font-semibold uppercase tracking-wide",
+                    embedded ? EMBED_LABEL : "text-slate-500",
+                  )}
+                >
                   Questions
                 </p>
-                <p className={cn("mt-1 text-2xl font-bold tabular-nums", embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white")}>
+                <p
+                  className={cn(
+                    "mt-1 text-2xl font-bold tabular-nums",
+                    embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white",
+                  )}
+                >
                   {questionCount}
                 </p>
               </div>
-              <div className={embedded ? EMBED_STAT_BOX : "rounded-xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/50"}>
-                <p className={cn("text-[11px] font-semibold uppercase tracking-wide", embedded ? EMBED_LABEL : "text-slate-500")}>
+              <div
+                className={
+                  embedded
+                    ? EMBED_STAT_BOX
+                    : "rounded-xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/50"
+                }
+              >
+                <p
+                  className={cn(
+                    "text-[11px] font-semibold uppercase tracking-wide",
+                    embedded ? EMBED_LABEL : "text-slate-500",
+                  )}
+                >
                   Default timer
                 </p>
-                <p className={cn("mt-1 text-2xl font-bold tabular-nums", embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white")}>
+                <p
+                  className={cn(
+                    "mt-1 text-2xl font-bold tabular-nums",
+                    embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white",
+                  )}
+                >
                   {timePerQuestion ? `${timePerQuestion}s` : "—"}
                 </p>
               </div>
@@ -193,7 +262,11 @@ export function QuizPreviewInstructions({
             <div className="flex flex-col gap-3">
               <Button
                 onClick={onStart}
-                className={embedded ? "w-full bg-[var(--cc-accent)] text-white hover:opacity-90" : "w-full bg-[#582c83] hover:bg-[#4a2470]"}
+                className={
+                  embedded
+                    ? "w-full bg-[var(--cc-accent)] text-white hover:opacity-90"
+                    : "w-full bg-[#582c83] hover:bg-[#4a2470]"
+                }
               >
                 <Sparkles className="mr-2 size-4" />
                 Start preview
@@ -260,9 +333,7 @@ export function QuizPreviewNavigator({
         )}
       >
         {idx + 1}
-        {isFlagged ? (
-          <Flag className="absolute -right-1 -top-1 size-3 fill-amber-500 text-amber-500" />
-        ) : null}
+        {isFlagged ? <Flag className="absolute -right-1 -top-1 size-3 fill-amber-500 text-amber-500" /> : null}
       </button>
     )
   }
@@ -272,7 +343,9 @@ export function QuizPreviewNavigator({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Grid3x3 className={cn("size-4", embedded ? "text-[var(--cc-accent)]" : "text-[#582c83]")} />
-          <span className={cn("text-sm font-semibold", embedded ? PORTAL_TEXT : "text-slate-800 dark:text-slate-100")}>
+          <span
+            className={cn("text-sm font-semibold", embedded ? PORTAL_TEXT : "text-slate-800 dark:text-slate-100")}
+          >
             Questions
           </span>
         </div>
@@ -281,9 +354,17 @@ export function QuizPreviewNavigator({
         </span>
       </div>
 
-      <div className={cn("h-1.5 overflow-hidden rounded-full", embedded ? "bg-muted" : "bg-slate-200 dark:bg-slate-700")}>
+      <div
+        className={cn(
+          "h-1.5 overflow-hidden rounded-full",
+          embedded ? "bg-muted" : "bg-slate-200 dark:bg-slate-700",
+        )}
+      >
         <div
-          className={cn("h-full rounded-full transition-all duration-300", embedded ? "bg-[var(--cc-accent)]" : "bg-gradient-to-r from-[#582c83] to-violet-500")}
+          className={cn(
+            "h-full rounded-full transition-all duration-300",
+            embedded ? "bg-[var(--cc-accent)]" : "bg-gradient-to-r from-[#582c83] to-violet-500",
+          )}
           style={{ width: `${((currentIndex + 1) / questionCount) * 100}%` }}
         />
       </div>
@@ -292,7 +373,12 @@ export function QuizPreviewNavigator({
         <div className="space-y-4">
           {sections.map((section) => (
             <div key={section.sectionIndex} className="space-y-2">
-              <p className={cn("text-[11px] font-semibold uppercase tracking-wide", embedded ? PORTAL_TEXT_MUTED : "text-slate-500")}>
+              <p
+                className={cn(
+                  "text-[11px] font-semibold uppercase tracking-wide",
+                  embedded ? PORTAL_TEXT_MUTED : "text-slate-500",
+                )}
+              >
                 {section.title}
                 {section.weightPercent > 0 ? ` · ${section.weightPercent}%` : ""}
               </p>
@@ -342,7 +428,7 @@ export function QuizPreviewToolbar({
   assessmentLabel: string
   currentIndex: number
   questionCount: number
-  timeLeft: number
+  timeLeft: number | null
   isTimerActive: boolean
   isFlagged: boolean
   showNavigator: boolean
@@ -353,30 +439,52 @@ export function QuizPreviewToolbar({
   embedded?: boolean
 }) {
   return (
-    <div className={cn("sticky top-0 z-20 border-b backdrop-blur-md", embedded ? "border-[var(--border)] bg-[var(--card)]/95" : "border-slate-200/80 bg-white/95 dark:border-slate-700 dark:bg-slate-900/95")}>
+    <div
+      className={cn(
+        "sticky top-0 z-20 border-b backdrop-blur-md",
+        embedded
+          ? "border-[var(--border)] bg-[var(--card)]/95"
+          : "border-slate-200/80 bg-white/95 dark:border-slate-700 dark:bg-slate-900/95",
+      )}
+    >
       <div className="flex items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
-        <QuizPreviewBackLink
-          backUrl={backUrl}
-          label={`Back to ${assessmentLabel}`}
-          embedded={embedded}
-        />
+        <QuizPreviewBackLink backUrl={backUrl} label={`Back to ${assessmentLabel}`} embedded={embedded} />
 
-        <div className={cn("hidden h-8 w-px shrink-0 sm:block", embedded ? "bg-[var(--border)]" : "bg-slate-200 dark:bg-slate-700")} />
+        <div
+          className={cn(
+            "hidden h-8 w-px shrink-0 sm:block",
+            embedded ? "bg-[var(--border)]" : "bg-slate-200 dark:bg-slate-700",
+          )}
+        />
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <Badge
               variant="outline"
-              className={embedded ? "border-[var(--cc-accent)]/25 bg-[var(--cc-accent)]/5 text-[10px] font-bold uppercase tracking-wide text-[var(--cc-accent)]" : "border-[#582c83]/25 bg-[#582c83]/5 text-[10px] font-bold uppercase tracking-wide text-[#582c83]"}
+              className={
+                embedded
+                  ? "border-[var(--cc-accent)]/25 bg-[var(--cc-accent)]/5 text-[10px] font-bold uppercase tracking-wide text-[var(--cc-accent)]"
+                  : "border-[#582c83]/25 bg-[#582c83]/5 text-[10px] font-bold uppercase tracking-wide text-[#582c83]"
+              }
             >
               <Eye className="mr-1 size-3" />
               Preview
             </Badge>
-            <span className={cn("hidden text-[11px] font-semibold uppercase tracking-wide sm:inline", embedded ? PORTAL_TEXT_MUTED : "text-slate-500")}>
+            <span
+              className={cn(
+                "hidden text-[11px] font-semibold uppercase tracking-wide sm:inline",
+                embedded ? PORTAL_TEXT_MUTED : "text-slate-500",
+              )}
+            >
               {assessmentLabel}
             </span>
           </div>
-          <p className={cn("truncate text-sm font-semibold sm:text-base", embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white")}>
+          <p
+            className={cn(
+              "truncate text-sm font-semibold sm:text-base",
+              embedded ? PORTAL_TEXT : "text-slate-900 dark:text-white",
+            )}
+          >
             {title}
           </p>
         </div>
@@ -385,13 +493,13 @@ export function QuizPreviewToolbar({
           <div
             className={cn(
               "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold tabular-nums sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-sm",
-              timeLeft <= 10 && isTimerActive
+              timeLeft !== null && timeLeft <= 10 && isTimerActive
                 ? "border-red-300 bg-red-50 text-red-700"
                 : "border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100",
             )}
           >
             <Clock className="size-3.5 shrink-0 sm:size-4" />
-            {timeLeft}s
+            {timeLeft === null ? "Untimed" : formatTimerMmSs(timeLeft)}
           </div>
 
           <Badge variant="secondary" className="hidden tabular-nums md:inline-flex">
@@ -441,6 +549,7 @@ export function QuizPreviewFeedbackPanel({
   isCorrect,
   isMultiSelect,
   correctAnswerText,
+  instructorExplanation,
 }: {
   feedback: {
     isCorrect: boolean
@@ -451,8 +560,10 @@ export function QuizPreviewFeedbackPanel({
   isCorrect: boolean
   isMultiSelect: boolean
   correctAnswerText: string
+  instructorExplanation?: string | null
 }) {
   const positive = feedback ? feedback.isCorrect : isCorrect
+  const explanationBody = feedback?.explanation?.trim() || instructorExplanation?.trim() || null
 
   return (
     <div
@@ -485,22 +596,29 @@ export function QuizPreviewFeedbackPanel({
           </p>
         </div>
       ) : (
-        <div className="flex items-center gap-2">
-          {isCorrect ? (
-            <>
-              <CheckCircle2 className="size-5 text-emerald-600" />
-              <span className="font-semibold text-emerald-800 dark:text-emerald-300">Correct!</span>
-            </>
-          ) : (
-            <>
-              <XCircle className="size-5 text-red-600" />
-              <span className="font-semibold text-red-800 dark:text-red-300">
-                {isMultiSelect
-                  ? "Incorrect — check the highlighted answers."
-                  : `Incorrect — correct answer: ${correctAnswerText}`}
-              </span>
-            </>
-          )}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            {isCorrect ? (
+              <>
+                <CheckCircle2 className="size-5 text-emerald-600" />
+                <span className="font-semibold text-emerald-800 dark:text-emerald-300">Correct!</span>
+              </>
+            ) : (
+              <>
+                <XCircle className="size-5 text-red-600" />
+                <span className="font-semibold text-red-800 dark:text-red-300">
+                  {isMultiSelect
+                    ? "Incorrect — check the highlighted answers."
+                    : `Incorrect — correct answer: ${correctAnswerText}`}
+                </span>
+              </>
+            )}
+          </div>
+          {explanationBody ? (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+              {explanationBody}
+            </p>
+          ) : null}
         </div>
       )}
     </div>
@@ -532,7 +650,7 @@ export function QuizPreviewActionBar({
   isCorrect: boolean
   onPrevious: () => void
   onNext: () => void
-  onStartTimer: () => void
+  onStartTimer?: () => void
   onSubmit: () => void
   onRetry: () => void
   onNextAfterFeedback: () => void
@@ -546,7 +664,7 @@ export function QuizPreviewActionBar({
       </Button>
 
       <div className="flex flex-wrap items-center justify-center gap-2">
-        {!isTimerActive && !showFeedback ? (
+        {onStartTimer && !isTimerActive && !showFeedback ? (
           <Button type="button" variant="outline" size="sm" onClick={onStartTimer}>
             <Clock className="mr-1.5 size-4" />
             Start timer

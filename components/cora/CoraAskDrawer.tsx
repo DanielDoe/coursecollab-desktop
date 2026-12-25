@@ -1,14 +1,38 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { AnimatePresence, motion } from "framer-motion"
 import { MessageSquare, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { CodebenchAskCoraPanel } from "@/components/codebench/CodebenchAskCoraPanel"
 import { CORA_NAME } from "@/lib/cora/constants"
 import type { CoraProblemContext } from "@/lib/cora/types"
 import { cn } from "@/lib/utils"
+
+// Keep optional tutoring code and its charts out of the assessment startup path.
+function createPanel() {
+  return lazy(() => import("@/components/codebench/CodebenchAskCoraPanel")
+    .then(module => ({ default: module.CodebenchAskCoraPanel })))
+}
+
+let CodebenchAskCoraPanel = createPanel()
+
+class TutorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch() {
+    // React.lazy retains a failed import. Opening the drawer again should retry.
+    CodebenchAskCoraPanel = createPanel()
+  }
+  render() {
+    if (this.state.failed) return (
+      <p role="alert" className="p-3 text-sm text-[var(--cc-text)]">
+        Cora couldn’t load. Close and reopen this panel to try again.
+      </p>
+    )
+    return this.props.children
+  }
+}
 
 type Props = {
   open: boolean
@@ -96,19 +120,22 @@ function CoraAskDrawerBody({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-4">
         {problem ? (
-          <CodebenchAskCoraPanel
-            key={panelKey}
-            code=""
-            studentId={studentId}
-            theme={theme}
-            learningMode="intermediate"
-            assessmentEmbed
-            skipHandoffConsume
-            retainImportedQuestion
-            initialImportedQuestion={problem}
-            initialImportedLabel={importedLabel}
-            className="h-full min-h-0"
-          />
+          <TutorBoundary key={panelKey}>
+            <Suspense fallback={<p role="status" className="p-3 text-sm text-[var(--cc-text-muted)]">Loading Cora…</p>}>
+              <CodebenchAskCoraPanel
+                code=""
+                studentId={studentId}
+                theme={theme}
+                learningMode="intermediate"
+                assessmentEmbed
+                skipHandoffConsume
+                retainImportedQuestion
+                initialImportedQuestion={problem}
+                initialImportedLabel={importedLabel}
+                className="h-full min-h-0"
+              />
+            </Suspense>
+          </TutorBoundary>
         ) : null}
       </div>
     </>

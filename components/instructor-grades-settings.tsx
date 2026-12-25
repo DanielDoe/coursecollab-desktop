@@ -1,7 +1,6 @@
 "use client"
 
 
-import { studentApiFetch } from "@/lib/auth"
 import { useEffect, useState } from "react"
 import { Loader2, Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -26,7 +25,7 @@ import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
 import { CC_FIELD } from "@/lib/appearance/ui-primitives"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
+import { instructorApiFetch, readInstructorApiJson } from "@/lib/instructor-api-headers"
 
 interface InstructorGradesSettingsProps {
   instructorId: number
@@ -74,8 +73,11 @@ export function InstructorGradesSettings({
   const spinner = facultyModuleSpinnerClass("grading-policies")
 
   const total = Object.values(weights).reduce((sum, v) => sum + v, 0)
-  const canSave = Math.abs(total - 100) < 0.01
-  const isBalanced = canSave
+  const canSave = WEIGHT_KEYS.every(({ key }) => {
+    const value = weights[key]
+    return Number.isFinite(value) && value >= 0 && value <= 100
+  })
+  const isBalanced = Math.abs(total - 100) < 0.01
 
   useEffect(() => {
     setSession(propSession)
@@ -83,9 +85,7 @@ export function InstructorGradesSettings({
 
   useEffect(() => {
     setLoading(true)
-    studentApiFetch(`/api/grades/weights?session=${encodeURIComponent(session)}`, {
-      headers: buildInstructorApiHeaders(),
-    })
+    instructorApiFetch(`/api/grades/weights?session=${encodeURIComponent(session)}`)
       .then((r) => r.json())
       .then((data) => {
         if (data.weights) {
@@ -107,15 +107,15 @@ export function InstructorGradesSettings({
 
   const handleSave = async () => {
     if (!canSave) {
-      toast({ title: "Invalid", description: "Grade weights must total 100%.", variant: "destructive" })
+      toast({ title: "Invalid", description: "Each category must be between 0% and 100%.", variant: "destructive" })
       return
     }
 
     setSaving(true)
     try {
-      const response = await studentApiFetch("/api/grades/adjust-weight", {
+      const response = await instructorApiFetch("/api/grades/adjust-weight", {
         method: "POST",
-        headers: { ...buildInstructorApiHeaders(), "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session,
           quizWeight: weights.quiz,
@@ -128,12 +128,12 @@ export function InstructorGradesSettings({
           engagementWeight: weights.engagement,
         }),
       })
+      const parsed = await readInstructorApiJson<{ weights?: unknown }>(response, "Grade weights")
 
-      if (response.ok) {
+      if (parsed.ok) {
         toast({ title: "Grade weights saved" })
       } else {
-        const data = await response.json()
-        toast({ title: "Error", description: data.error || "Failed to update", variant: "destructive" })
+        toast({ title: "Error", description: parsed.error || "Failed to update", variant: "destructive" })
       }
     } catch {
       toast({ title: "Error", description: "Failed to update weights", variant: "destructive" })
@@ -202,13 +202,13 @@ export function InstructorGradesSettings({
       </div>
 
       {!canSave ? (
-        <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>Increase at least one category weight to save.</p>
+        <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>Each category must stay between 0% and 100%.</p>
       ) : !isBalanced ? (
         <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>
-          Totals above or below 100% are allowed. Course grades reflect this weighting scheme.
+          Total is {total.toFixed(1)}%. A perfect score in every category earns {total.toFixed(1)} course points.
         </p>
       ) : (
-        <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>Weights sum to 100% for this section scope.</p>
+        <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>Weights sum to 100% for this course.</p>
       )}
 
       {bare ? (
@@ -255,7 +255,7 @@ export function InstructorGradesSettings({
   return (
     <InstructorPolicySurfaceCard
       title="Grade weight configuration"
-      description="Adjust how each category contributes to the course grade. Weights can total over 100% if you use that scheme (e.g. 110%); each slider is still 0–100% per category."
+      description="Set each category from 0% to 100%. The course total can be above or below 100%. A 100% category score earns that many course points."
     >
       <div className="space-y-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">

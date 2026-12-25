@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { type MembershipTier, getQuizAttemptsLimit, getAITutorAccess } from "@/lib/membership-utils"
+import type { MembershipTier } from "@/lib/membership-constants"
+import { getQuizAttemptsLimit, getAITutorAccess } from "@/lib/membership-utils"
 
 export function useMembership() {
   const [tier, setTier] = useState<MembershipTier>("Scholar")

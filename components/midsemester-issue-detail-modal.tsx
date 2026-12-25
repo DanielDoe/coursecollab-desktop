@@ -150,8 +150,8 @@ export function MidSemesterIssueDetailModal({
                       key={comment.id}
                       className={`p-2 sm:p-3 rounded-lg shadow-sm transition-all ${
                         comment.commenter_role === "admin"
-                          ? "bg-blue-50/80 dark:bg-blue-900/30 border-l-4 border-blue-400 dark:border-blue-500"
-                          : "bg-white/80 dark:bg-slate-700/50 border-l-4 border-slate-300 dark:border-slate-600"
+                          ? "bg-blue-50/80 dark:bg-blue-900/30"
+                          : "bg-white/80 dark:bg-slate-700/50"
                       }`}
                     >
                       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1 sm:gap-0 mb-1">

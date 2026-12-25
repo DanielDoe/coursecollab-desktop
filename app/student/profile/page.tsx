@@ -43,6 +43,7 @@ import { Separator } from "@/components/ui/separator"
 import { useToast } from "@/components/ui/use-toast"
 import { useSmartHomeLink } from "@/hooks/useSmartHomeLink"
 import { initialsFromName } from "@/lib/initials-from-name"
+import { StudentSelfReportForm } from "@/components/student/student-self-report-form"
 // Zod schema for form validation
 const profileSchema = z.object({
   fullName: z.string().min(2, "Name must be at least 2 characters").max(50, "Name must be less than 50 characters"),
@@ -564,6 +565,8 @@ export default function StudentProfilePage() {
                   </form>
                 </CardContent>
               </Card>
+
+              <StudentSelfReportForm />
 
               {/* Social Links */}
               <Card className="border-0 shadow-xl bg-white/90 dark:bg-slate-800/90 backdrop-blur-sm">

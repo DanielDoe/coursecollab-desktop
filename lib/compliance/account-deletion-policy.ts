@@ -9,6 +9,7 @@ export const ACCOUNT_DELETION_POLICY = {
   deleted: [
     "Password and MFA credentials",
     "Active sessions and refresh tokens (all devices)",
+    "eCourses access tokens and refresh tokens",
     "Expo push notification tokens",
     "Cora conversation text and personal learning memory the account owns",
     "Guest career profile fields that are not academic records",

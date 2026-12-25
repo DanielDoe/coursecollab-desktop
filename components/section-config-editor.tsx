@@ -41,6 +41,7 @@ interface SectionConfigEditorProps {
   sections: SectionConfig[]
   onChange: (sections: SectionConfig[]) => void
   disabled?: boolean
+  hideTimer?: boolean
   assessmentType?: string
 }
 
@@ -49,6 +50,7 @@ export function SectionConfigEditor({
   onChange,
   disabled = false,
   assessmentType = "quiz",
+  hideTimer = false,
 }: SectionConfigEditorProps) {
   const addSection = () => {
     const nextNum = sections.length + 1
@@ -56,7 +58,12 @@ export function SectionConfigEditor({
       ...sections,
       {
         title: `Section ${nextNum}`,
-        question_types: nextNum === 1 ? ["mcq", "true_false", "select_all"] : nextNum === 2 ? ["code_write"] : ["code_write_plot"],
+        question_types:
+          nextNum === 1
+            ? ["mcq", "true_false", "select_all"]
+            : nextNum === 2
+              ? ["code_write"]
+              : ["code_write_plot"],
         weight_percent: nextNum === 1 ? 20 : nextNum === 2 ? 40 : 40,
       },
     ])
@@ -69,22 +76,26 @@ export function SectionConfigEditor({
     if (Math.abs(totalWeight - 100) >= 0.01 && next.length > 0) {
       const perSection = Math.round(100 / next.length)
       next.forEach((s, i) => {
-        next[i] = { ...s, weight_percent: i === next.length - 1 ? 100 - perSection * (next.length - 1) : perSection }
+        next[i] = {
+          ...s,
+          weight_percent: i === next.length - 1 ? 100 - perSection * (next.length - 1) : perSection,
+        }
       })
     }
     onChange(next)
   }
 
-  const updateSectionField = (
-    index: number,
-    patch: Partial<SectionConfig>,
-  ) => {
+  const updateSectionField = (index: number, patch: Partial<SectionConfig>) => {
     const next = [...sections]
     next[index] = { ...next[index], ...patch }
     onChange(next)
   }
 
-  const updateSection = (index: number, field: keyof SectionConfig, value: string | number | string[] | boolean) => {
+  const updateSection = (
+    index: number,
+    field: keyof SectionConfig,
+    value: string | number | string[] | boolean,
+  ) => {
     const next = [...sections]
     if (field === "question_types") {
       next[index] = { ...next[index], question_types: value as string[] }
@@ -107,8 +118,7 @@ export function SectionConfigEditor({
 
   const totalWeight = sections.reduce((s, x) => s + (Number(x.weight_percent) || 0), 0)
   const weightValid = Math.abs(totalWeight - 100) < 0.01
-  const examSharedSeconds =
-    getExamSharedTimerSeconds(sections) ?? defaultExamWideTimerSeconds(assessmentType)
+  const examSharedSeconds = getExamSharedTimerSeconds(sections) ?? defaultExamWideTimerSeconds(assessmentType)
 
   const setExamSharedMinutes = (minutes: number) => {
     const mins = Math.max(1, Math.floor(Number(minutes) || Math.round(examSharedSeconds / 60)))
@@ -116,59 +126,58 @@ export function SectionConfigEditor({
   }
 
   return (
-    <Card className="border border-slate-200 dark:border-slate-700">
-      <CardHeader>
-        <CardTitle className="text-base">Section configuration</CardTitle>
-        <CardDescription>
-          Each section gets a <strong>percentage of the exam score</strong> (e.g. 20 / 40 / 40). The grade is{" "}
-          <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 rounded">Σ (section points earned ÷ section max) × weight%</code>
-          , so the reported score is always 0–100. You can keep every question at <strong>1 raw point</strong>; changing
-          these weights later does not require recalculating individual question points—only this table.
-        </CardDescription>
+    <Card className="min-w-0 gap-0 border-0 p-0 shadow-none">
+      <CardHeader className="px-0 py-3">
+        <CardTitle className="text-base">Section weights</CardTitle>
+        <CardDescription>Each section contributes its score multiplied by its weight.</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="rounded-lg border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/60 dark:bg-indigo-950/30 p-4 space-y-3">
-          <div className="space-y-1">
-            <Label className="text-sm font-medium text-slate-800 dark:text-slate-100">
-              Assessment timer
-            </Label>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Students get one countdown for the whole assessment and decide how to spend it. MCQ, true/false, and select-all are not timed separately.
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <CardContent className="space-y-4 px-0">
+        {!hideTimer && assessmentType !== "homework" && (
+          <div className="rounded-lg border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/60 dark:bg-indigo-950/30 p-4 space-y-3">
             <div className="space-y-1">
-              <Label className="text-xs text-slate-500">Total time (minutes)</Label>
-              <Input
-                type="number"
-                min={1}
-                value={Math.round(examSharedSeconds / 60)}
-                onChange={(e) => setExamSharedMinutes(Number(e.target.value))}
-                disabled={disabled}
-              />
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Shared pool: {formatTimerMmSs(examSharedSeconds)} across all sections.
+              <Label className="text-sm font-medium text-slate-800 dark:text-slate-100">Assessment timer</Label>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Students get one countdown for the whole assessment and decide how to spend it. MCQ, true/false,
+                and select-all are not timed separately.
               </p>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="space-y-1">
+                <Label className="text-xs text-slate-500">Total time (minutes)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={Math.round(examSharedSeconds / 60)}
+                  onChange={(e) => setExamSharedMinutes(Number(e.target.value))}
+                  disabled={disabled}
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Shared pool: {formatTimerMmSs(examSharedSeconds)} across all sections.
+                </p>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
         {sections.map((section, idx) => (
           <div
             key={idx}
             className="border border-slate-200 dark:border-slate-600 rounded-lg p-4 space-y-3 bg-slate-50/50 dark:bg-slate-800/30"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <GripVertical className="h-4 w-4 text-slate-400" />
               <Input
                 value={section.title}
                 onChange={(e) => updateSection(idx, "title", e.target.value)}
                 placeholder="Section title"
-                className="flex-1 max-w-[200px]"
+                className="min-w-0 flex-1 basis-40 max-w-full"
                 disabled={disabled}
               />
-              <div className="flex items-center gap-2">
-                <Label className="text-xs text-slate-500 whitespace-nowrap" title="Share of the 0–100 exam score for this section">
-                  Section % (of exam)
+              <div className="flex flex-wrap items-center gap-2">
+                <Label
+                  className="text-xs text-slate-500 whitespace-nowrap"
+                  title="Share of the 0–100 exam score for this section"
+                >
+                  Weight %
                 </Label>
                 <Input
                   type="number"
@@ -188,13 +197,10 @@ export function SectionConfigEditor({
                 disabled={disabled || sections.length <= 1}
                 className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 aria-label="Remove section" className="h-4 w-4" />
               </Button>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Uses the exam-wide {Math.round(examSharedSeconds / 60)}-minute pool ({formatTimerMmSs(examSharedSeconds)}).
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 border-t border-slate-200/80 dark:border-slate-600/80 pt-3">
+            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] border-t border-slate-200/80 dark:border-slate-600/80 pt-3">
               <div className="space-y-1">
                 <Label className="text-xs text-slate-500">Section scoring mode</Label>
                 <select
@@ -235,7 +241,8 @@ export function SectionConfigEditor({
                     disabled={disabled}
                   />
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Students select any {section.questions_required ?? 8} questions; section score uses N/N not N/total pool.
+                    Students select any {section.questions_required ?? 8} questions; section score uses N/N not
+                    N/total pool.
                   </p>
                 </div>
               )}
@@ -281,7 +288,8 @@ export function SectionConfigEditor({
           <p
             className={`text-sm ${weightValid ? "text-slate-600 dark:text-slate-400" : "text-amber-600 dark:text-amber-400"}`}
           >
-            Section percentages total: <span className="font-mono font-medium">{Math.round(totalWeight * 100) / 100}%</span>
+            Section percentages total:{" "}
+            <span className="font-mono font-medium">{Math.round(totalWeight * 100) / 100}%</span>
             {weightValid ? " (OK — exam score uses these shares)." : " — adjust so the total equals 100%."}
           </p>
         )}

@@ -48,11 +48,11 @@ export function LeaderboardWidget() {
             (
               e: {
                 rank?: number
-                full_name?: string
+                full_name?: string | null
                 name?: string
                 student_id?: string
                 id?: string
-                total_points?: number
+                total_points?: number | string
                 points?: number
                 is_current_user?: boolean
               },
@@ -63,7 +63,7 @@ export function LeaderboardWidget() {
                   String(e.student_id) === studentId ||
                   String(e.id) === studentId
               )
-              const points = e.total_points ?? e.points ?? 0
+              const points = Number(e.total_points ?? e.points ?? 0)
               return {
                 rank: e.rank ?? i + 1,
                 name: shouldBlur && !isCurrentUser

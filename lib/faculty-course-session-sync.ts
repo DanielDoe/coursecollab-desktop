@@ -112,8 +112,6 @@ export function findOfferingMatch(
     )
     if (bySessionSameCourse) return bySessionSameCourse
 
-    // Keep the selected lab section. A course+term row without session_id would
-    // blank the switcher and drop x-session-id so students never see the live class.
     return undefined
   }
 
@@ -138,7 +136,6 @@ export function findOfferingMatch(
   return undefined
 }
 
-/** Keep localStorage course scope aligned with server-side TA assignments. */
 export function reconcileFacultySelectedCourse(
   session: SessionRecord,
   courses: FacultyCourseOption[],
@@ -153,7 +150,6 @@ export function reconcileFacultySelectedCourse(
   const hasSelectedCourse = Number.isFinite(selectedNum)
 
   if (courses.length === 0) {
-    // Empty list is a fetch miss, not "this instructor has no courses".
     return { session: next, changed: false, valid: true }
   }
 
@@ -231,44 +227,12 @@ export function reconcileFacultySelectedCourse(
   return { session: next, changed, valid: false }
 }
 
-/**
- * Cookie refresh returns the instructor account without the dashboard's course
- * section. Keep the section already chosen in this browser.
- */
-export function retainFacultyCourseScopeOnRefresh(
-  incoming: SessionRecord,
-  existing: SessionRecord | null | undefined,
-): SessionRecord {
-  if (!existing || existing.selectedCourseId == null) return incoming
-  const next: SessionRecord = {
-    ...incoming,
-    selectedCourseId: existing.selectedCourseId,
-    selectedCourseCode: existing.selectedCourseCode,
-    selectedCourseTitle: existing.selectedCourseTitle,
-    selectedAcademicTermId: existing.selectedAcademicTermId,
-    selectedTermLabel: existing.selectedTermLabel,
-    selectedUniversityId: incoming.selectedUniversityId ?? existing.selectedUniversityId,
-    coursePermissions: existing.coursePermissions,
-    staffRoleForCourse: existing.staffRoleForCourse,
-    courseScopeSkipped: existing.courseScopeSkipped,
-  }
-  if (existing.selectedCatalogCourseCode != null) {
-    next.selectedCatalogCourseCode = existing.selectedCatalogCourseCode
-  }
-  if (existing.selectedSessionId != null) {
-    next.selectedSessionId = existing.selectedSessionId
-    next.selectedSessionCode = existing.selectedSessionCode
-  }
-  return next
-}
-
 export function facultyCourseSelectValue(session: SessionRecord): string {
   const courseId = session.selectedCourseId
   if (courseId == null || String(courseId).trim() === "") return ""
   return facultyOfferingKey(Number(courseId), sessionTermId(session), sessionScopeId(session))
 }
 
-/** Map stored scope onto a Select item key that actually exists in the loaded offerings. */
 export function resolveFacultyCourseSelectValue(
   session: SessionRecord,
   offerings: FacultyCourseOption[],
@@ -316,4 +280,30 @@ export async function fetchFacultyCourseOptions(
 ): Promise<FacultyCourseOption[]> {
   const { offerings } = await fetchFacultyCourseOfferings(portal)
   return offerings
+}
+export function retainFacultyCourseScopeOnRefresh(
+  incoming: SessionRecord,
+  existing: SessionRecord | null | undefined,
+): SessionRecord {
+  if (!existing || existing.selectedCourseId == null) return incoming
+  const next: SessionRecord = {
+    ...incoming,
+    selectedCourseId: existing.selectedCourseId,
+    selectedCourseCode: existing.selectedCourseCode,
+    selectedCourseTitle: existing.selectedCourseTitle,
+    selectedAcademicTermId: existing.selectedAcademicTermId,
+    selectedTermLabel: existing.selectedTermLabel,
+    selectedUniversityId: incoming.selectedUniversityId ?? existing.selectedUniversityId,
+    coursePermissions: existing.coursePermissions,
+    staffRoleForCourse: existing.staffRoleForCourse,
+    courseScopeSkipped: existing.courseScopeSkipped,
+  }
+  if (existing.selectedCatalogCourseCode != null) {
+    next.selectedCatalogCourseCode = existing.selectedCatalogCourseCode
+  }
+  if (existing.selectedSessionId != null) {
+    next.selectedSessionId = existing.selectedSessionId
+    next.selectedSessionCode = existing.selectedSessionCode
+  }
+  return next
 }

@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { AnimatePresence, motion } from "framer-motion"
 import { BookOpenCheck, Calendar, Clock, Code2, PenLine, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -22,6 +21,8 @@ type Props = {
   open: boolean
   onClose: () => void
   assignment: InstructorClassroomHandoff | null
+  /** Sit beside the editor instead of covering it. */
+  docked?: boolean
 }
 
 export function useInstructorClassroomQuestionDrawer() {
@@ -82,11 +83,14 @@ function formatDueLabel(value: string | null) {
   })
 }
 
-export function InstructorClassroomQuestionDrawer({ open, onClose, assignment }: Props) {
+export function InstructorClassroomQuestionDrawer({ open, onClose, assignment, docked = false }: Props) {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose()
+      if (event.key !== "Escape") return
+      const target = event.target
+      if (target instanceof HTMLElement && target.closest(".monaco-editor")) return
+      onClose()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -151,28 +155,16 @@ export function InstructorClassroomQuestionDrawer({ open, onClose, assignment }:
     [assignment?.submissionId],
   )
 
+  if (!open || !assignment) return null
+
   return (
-    <AnimatePresence>
-      {open && assignment ? (
-        <>
-          <motion.button
-            type="button"
-            key="classroom-question-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            aria-label="Close question panel"
-            onClick={onClose}
-            className="fixed inset-0 z-[55] bg-black/20 backdrop-blur-[1px]"
-          />
-          <motion.aside
-            key="classroom-question-drawer"
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ type: "spring", damping: 26, stiffness: 220 }}
-            className="fixed right-0 top-16 z-[70] flex h-[calc(100vh-4rem)] w-full flex-col bg-[var(--card)] shadow-2xl md:w-[min(100%,28rem)] lg:w-[min(100%,32rem)]"
-            onClick={(event) => event.stopPropagation()}
+            <aside
+            className={cn(
+              "flex min-h-0 flex-col bg-[var(--card)]",
+              docked
+                ? "h-full w-[min(22rem,38%)] shrink-0 overflow-hidden border-l border-[var(--border)]"
+                : "fixed right-0 top-16 z-[40] h-[calc(100vh-4rem)] w-[min(100%,22rem)] shadow-2xl sm:w-[min(100%,28rem)]",
+            )}
           >
             <header className="shrink-0 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--cc-accent)_8%,var(--card))] px-4 py-3">
               <div className="flex items-start justify-between gap-3">
@@ -287,9 +279,6 @@ export function InstructorClassroomQuestionDrawer({ open, onClose, assignment }:
                 </div>
               </div>
             </div>
-          </motion.aside>
-        </>
-      ) : null}
-    </AnimatePresence>
+    </aside>
   )
 }

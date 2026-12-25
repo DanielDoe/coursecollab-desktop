@@ -1,9 +1,16 @@
 "use client"
+import { useSidebarMotion } from "@/src/router/sidebar-motion"
+import { StudentPlaygroundLobbyNoticeHost } from "@/components/playground/StudentPlaygroundLobbyBanner"
 
+import { useAssessmentCache } from "./assessment-cache"
+import { useRef as useIntentTimer } from "react"
 import type { ReactNode } from "react"
 import { useIsLg } from "@/hooks/use-breakpoint"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { prefetchRouteData } from "@/lib/data/prefetch"
+import { prepareStudentModule } from "@/lib/data/prepare-student-module"
 import { useIntentPrefetch } from "@/hooks/data/use-intent-prefetch"
 import {
   LayoutDashboard,
@@ -23,13 +30,13 @@ import {
   CalendarClock,
   CalendarDays,
   Trophy,
+  ChevronRight,
   Gem,
   Megaphone,
   Layers,
   Zap,
   Presentation,
   Lock,
-  LockOpen,
   Settings,
   HelpCircle,
   LifeBuoy,
@@ -53,11 +60,12 @@ import { useDashboardV2 } from "./DashboardV2Context"
 import { ShellSidebarHeader } from "@/components/dashboard-v2/ShellSidebarHeader"
 import { ShellSidebarFooter } from "@/components/dashboard-v2/ShellSidebarFooter"
 import { magnificShellCardClass, magnificSidebarNavIconClass, magnificSidebarNavItemActiveClass, magnificSidebarNavItemClass } from "@/lib/appearance/magnific-shell"
+import { useDesktopAppChrome } from "@/hooks/use-desktop-app-chrome"
 import { useEffect, useState } from "react"
+import { rewardsRead } from "@/lib/student-rewards-read"
 import { getStudentData, studentApiFetch } from "@/lib/auth"
-import { StudentPlaygroundLobbyNoticeHost } from "@/components/playground/StudentPlaygroundLobbyBanner"
 import { COURSE_SWITCH_EVENT } from "@/lib/data/types"
-import { cachedFetchJson } from "@/lib/student-client-cache"
+import { loadStudentTier } from "@/lib/student-tier-client"
 import {
   CAMPER_NAV_GROUPS,
   SUMMER_CAMP_DASHBOARD_BASE,
@@ -69,13 +77,17 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 
+const assessmentCatalogTypes = new Map([
+    ["quizzes","quiz"], ["homework","homework"], ["mid-semester-exams","mid_semester"], ["final-exams","final"]
+  ])
+
 type MembershipTier = "Scholar" | "Explorer" | "Trailblazer"
 
 type NavItem = {
   id: string
   label: string
   href: string
-  icon: React.ComponentType<{ className?: string }>
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>
   locked?: boolean
   /** Minimum tier required to unlock (Explorer+ or Trailblazer) */
   minTier?: MembershipTier
@@ -97,7 +109,7 @@ function hasAccessToModule(tier: MembershipTier | null, minTier?: MembershipTier
 type NavGroup = {
   id: string
   label: string
-  icon: React.ComponentType<{ className?: string }>
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>
   items: NavItem[]
 }
 
@@ -127,7 +139,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "ai-notetaker", label: "AI Notetaker", href: "/student/dashboard-v2/ai-notetaker", icon: Mic, locked: true, minTier: "Explorer" },
       { id: "practice", label: "Practice Hub", href: "/student/dashboard-v2/practice", icon: Lightbulb, locked: true, minTier: "Explorer" },
       { id: "ai-tutor", label: CORA_NAV_LABEL, href: "/student/dashboard-v2/ai-tutor", icon: CoraSidebarMark },
-      { id: "codebench", label: "CodeBench", href: "/student/dashboard-v2/codebench", icon: Code2, locked: true, minTier: "Trailblazer" },
+      { id: "codebench", label: "CodeBench", href: "/student/dashboard-v2/codebench", icon: Code2 },
     ],
   },
   {
@@ -262,7 +274,6 @@ function NavLink({
   collapsed,
   onNavigate,
   membershipTier,
-  navGroupId,
 }: {
   item: NavItem
   isActive: boolean
@@ -272,18 +283,52 @@ function NavLink({
   navGroupId?: string
 }) {
   const { onIntentEnter, onIntentLeave } = useIntentPrefetch()
+  const queryClient = useQueryClient()
+  const cache = useAssessmentCache()
+  const timer = useIntentTimer<number | undefined>(undefined)
   const Icon = item.icon
   const hasAccess = item.locked && item.minTier ? hasAccessToModule(membershipTier, item.minTier) : false
-  const showLocked = item.locked && !item.proBadge && !hasAccess
-  const showUnlocked = item.locked && !item.proBadge && hasAccess
+  const showLocked = membershipTier !== null && item.locked && !item.proBadge && !hasAccess
 
+  const catalogType = assessmentCatalogTypes.get(item.id)
+  const warm = () => {
+    if (!isActive && !showLocked && catalogType) cache?.warmCatalog(catalogType)
+  }
+  const enter = () => {
+    onIntentEnter(item.href)
+    if (catalogType) {
+      clearTimeout(timer.current)
+      timer.current = window.setTimeout(warm,140)
+    }
+  }
+  const leave = () => { clearTimeout(timer.current); onIntentLeave() }
   const link = (
     <Link
       href={item.href}
-      onClick={onNavigate}
-      onMouseEnter={() => onIntentEnter(item.href)}
-      onMouseLeave={onIntentLeave}
-      onFocus={() => onIntentEnter(item.href)}
+      aria-label={item.label}
+      aria-current={isActive ? "page" : undefined}
+      onClick={(event) => {
+        clearTimeout(timer.current)
+        if (!isActive && !showLocked && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          if (["calendar", "office-hours", "course-info/policies", "timeline"].some(path => item.href === "/student/dashboard-v2/" + path)) {
+            prefetchRouteData(queryClient, item.href)
+          }
+          else prepareStudentModule(item.href)
+        }
+        warm()
+        if (item.id === "trade-center" && !isActive && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          const student = getStudentData()
+          // Begin reconciliation on navigation only. The page shares the scoped in-flight read.
+          if (student?.databaseId && student.section) {
+            void rewardsRead(`/api/trade-center/points?studentId=${student.databaseId}&session=${encodeURIComponent(student.section)}`).catch(() => {})
+          }
+        }
+        onNavigate()
+      }}
+      onMouseEnter={enter}
+      onMouseLeave={leave}
+      onFocus={enter}
+      onBlur={leave}
       className={cn(
         "group",
         SIDEBAR_NAV_ROW,
@@ -321,12 +366,6 @@ function NavLink({
           <Lock className="h-[11px] w-[11px] text-[var(--cc-drawer-label-secondary)]" strokeWidth={2.25} />
         </span>
       )}
-      {!collapsed && showUnlocked && (
-        <LockOpen
-          className="h-4 w-4 shrink-0 text-[var(--cc-drawer-primary)]"
-          aria-label="Unlocked"
-        />
-      )}
     </Link>
   )
 
@@ -357,7 +396,7 @@ function FlatNavSection({
   return (
     <section className="pt-0.5" data-tour={`nav-${group.id}`}>
       {showLeadingDivider ? (
-        <div className="my-2 border-t border-[#EBEBEB] dark:border-[#262626]" aria-hidden />
+        <div className="my-2 border-t border-[var(--border)]" aria-hidden />
       ) : null}
       <div className="space-y-0.5">
         {group.items.map((item) => (
@@ -385,6 +424,7 @@ export function StudentSidebarV2() {
     setSearchOpen,
   } = useDashboardV2()
   const pathname = usePathname()
+  const motionProps = useSidebarMotion(pathname ?? "")
   const isLg = useIsLg()
   const [membershipTier, setMembershipTier] = useState<MembershipTier | null>(null)
   const [studentName, setStudentName] = useState("")
@@ -393,7 +433,25 @@ export function StudentSidebarV2() {
 
   const isOnSummerCampRoute = Boolean(pathname?.startsWith(SUMMER_CAMP_DASHBOARD_BASE))
   const showSummerCampNav = isSummerCamper || isOnSummerCampRoute
-  const navGroups = showSummerCampNav ? CAMPER_NAV_GROUPS : NAV_GROUPS
+  const [enrollment, setEnrollment] = useState("")
+  const visibility = useQuery({
+    queryKey: ["student-course-shortcuts", enrollment],
+    enabled: Boolean(enrollment) && !showSummerCampNav,
+    staleTime: 60_000,
+    gcTime: 300_000,
+    retry: false,
+    meta: { persist: false },
+    queryFn: async ({ signal }) => {
+      const res = await studentApiFetch("/api/student/courses/modules", { signal, cache: "no-store" })
+      if (!res.ok) throw Error("Could not check course shortcuts")
+      const data = await res.json()
+      const active = getStudentData()
+      if (active?.courseId && Number(active.courseId) !== data.courseId) return []
+      return Array.isArray(data.hidden) ? data.hidden as string[] : []
+    },
+  })
+  const navGroups = showSummerCampNav ? CAMPER_NAV_GROUPS : !visibility.data?.length ? NAV_GROUPS :
+    NAV_GROUPS.map(group => ({ ...group, items: group.items.filter(item => !visibility.data.includes(item.id)) }))
   const dashboardLink = DASHBOARD_LINK
 
   useEffect(() => {
@@ -403,6 +461,8 @@ export function StudentSidebarV2() {
       setIsSummerCamper(
         !!(data?.isSummerCamper || isSummerProgramRole(data?.studentProgramRole ?? "")),
       )
+      setEnrollment(data?.databaseId && !data.isPlatformGuest
+        ? JSON.stringify([data.databaseId, data.universityId, data.courseId, data.section]) : "")
       setShowMyCourses((data?.enrollments?.length ?? 0) > 1)
     }
     sync()
@@ -419,22 +479,11 @@ export function StudentSidebarV2() {
     const studentId = typeof window !== "undefined" ? sessionStorage.getItem("studentDatabaseId") : null
     if (!studentId) return
 
-    void cachedFetchJson(
-      `membership:${studentId}`,
-      async () => {
-        const res = await studentApiFetch(`/api/student/membership?studentId=${studentId}`)
-        if (!res.ok) throw new Error("membership")
-        return res.json()
-      },
-      300_000,
-    )
-      .then((data) => {
-        const tier = data?.membership?.tier || "Scholar"
-        setMembershipTier(
-          ["Scholar", "Explorer", "Trailblazer"].includes(tier) ? (tier as MembershipTier) : "Scholar",
-        )
-      })
-      .catch(() => setMembershipTier("Scholar"))
+    let active = true
+    void loadStudentTier(studentId)
+      .then((tier) => { if (active) setMembershipTier(tier) })
+      .catch(() => { if (active) setMembershipTier("Scholar") })
+    return () => { active = false }
   }, [showSummerCampNav])
 
   /** Icon-only rail is desktop-only; mobile drawer always shows labels. */
@@ -445,15 +494,19 @@ export function StudentSidebarV2() {
     setMobileSidebarOpen(false)
   }
 
-  const desktopSidebarWidthClass = sidebarCollapsed
-    ? "lg:w-[72px] lg:min-w-[72px] lg:max-w-[72px]"
-    : "lg:w-[230px] lg:min-w-[230px] lg:max-w-[230px]"
+  const desktopChrome = useDesktopAppChrome()
+  const desktopSidebarWidthClass = desktopChrome
+    ? sidebarCollapsed
+      ? "lg:w-[72px] lg:min-w-[72px] lg:max-w-[72px]"
+      : "lg:w-[230px] lg:min-w-[230px] lg:max-w-[230px]"
+    : sidebarCollapsed
+      ? "lg:w-20 lg:min-w-20 lg:max-w-20"
+      : "lg:w-72 lg:min-w-72 lg:max-w-72"
 
   const homeHref = showSummerCampNav ? SUMMER_CAMP_DASHBOARD_BASE : "/student/dashboard-v2"
 
   return (
     <>
-      <StudentPlaygroundLobbyNoticeHost />
       <div
         className={cn(
           "fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] lg:hidden transition-opacity duration-300",
@@ -463,28 +516,50 @@ export function StudentSidebarV2() {
         aria-hidden
       />
 
+      <StudentPlaygroundLobbyNoticeHost />
       <aside
         data-tour="sidebar"
         className={cn(
           "z-50 flex shrink-0 flex-col overflow-hidden transition-[width] duration-300 ease-out",
           desktopSidebarWidthClass,
-          /* Desktop: floating card — inset from shell padding, rounded, shadow */
-          magnificShellCardClass,
-          "lg:h-full",
-          /* Mobile: slide-in panel */
-          "max-lg:fixed max-lg:left-0 max-lg:top-0 max-lg:h-[100dvh] max-lg:w-[min(80vw,280px)] max-lg:max-w-[280px]",
-          "max-lg:rounded-r-2xl max-lg:border-r max-lg:border-[#EBEBEB] max-lg:bg-white max-lg:shadow-xl",
-          "dark:max-lg:bg-[#111111] dark:max-lg:border-[#262626]",
-          mobileSidebarOpen ? "max-lg:translate-x-0" : "max-lg:-translate-x-full",
+          desktopChrome
+            ? cn(
+                magnificShellCardClass,
+                "lg:h-full",
+                "max-lg:fixed max-lg:left-0 max-lg:top-0 max-lg:h-[100dvh] max-lg:w-[min(80vw,280px)] max-lg:max-w-[280px]",
+                "max-lg:rounded-r-2xl max-lg:border-r max-lg:border-[#EBEBEB] max-lg:bg-white max-lg:shadow-xl",
+                "dark:max-lg:bg-[#111111] dark:max-lg:border-[#262626]",
+                mobileSidebarOpen ? "max-lg:translate-x-0" : "max-lg:-translate-x-full",
+              )
+            : cn(
+                "fixed left-0 top-16 z-50 h-[calc(100dvh-4rem)]",
+                "max-lg:w-[min(80vw,280px)] max-lg:max-w-[280px]",
+                "bg-[var(--cc-drawer-panel-bg)]",
+                "border-r border-[var(--cc-drawer-border)]",
+                "rounded-r-2xl sm:rounded-r-3xl",
+                "shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.2)]",
+                "lg:translate-x-0",
+                mobileSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+              ),
         )}
       >
-        <nav className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-2 pt-1 sm:px-2.5">
+        <nav
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-hidden",
+            desktopChrome ? "px-2 pb-2 pt-1 sm:px-2.5" : "px-2 pt-4 sm:px-3 sm:pt-6",
+            // Keep the local Next.js indicator clear of the plan shortcut.
+            !desktopChrome && (process.env.NODE_ENV === "development"
+              ? "pb-16"
+              : "pb-[max(.75rem,env(safe-area-inset-bottom))]"),
+          )}
+        >
           <TooltipProvider delayDuration={300}>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ShellSidebarHeader collapsed={iconOnlySidebar} homeHref={homeHref} />
+            {desktopChrome ? <ShellSidebarHeader collapsed={iconOnlySidebar} homeHref={homeHref} /> : null}
 
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden scrollbar-hide overscroll-contain">
-            {!iconOnlySidebar ? (
+            <div {...motionProps} className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain pb-3 scroll-pb-3">
+            {desktopChrome ? (
+            !iconOnlySidebar ? (
               <SidebarCollapsedTooltip label="Search" collapsed={false}>
                 <button
                   type="button"
@@ -514,7 +589,8 @@ export function StudentSidebarV2() {
                   <Search className="size-[18px]" strokeWidth={1.75} />
                 </button>
               </SidebarCollapsedTooltip>
-            )}
+            )
+            ) : null}
 
             <div className="min-h-0 flex-1 space-y-0.5">
             {/* Dashboard — regular students only; campers use Dashboard inside Summer Camp group */}
@@ -554,7 +630,7 @@ export function StudentSidebarV2() {
 
             {!showSummerCampNav && (
               <>
-                <div className="my-2 border-t border-[#EBEBEB] dark:border-[#262626]" aria-hidden />
+                <div className="my-2 border-t border-[var(--border)]" aria-hidden />
                 <NavLink
                   item={SETTINGS_LINK}
                   isActive={pathname === SETTINGS_LINK.href || pathname.startsWith(SETTINGS_LINK.href + "/")}
@@ -574,6 +650,7 @@ export function StudentSidebarV2() {
             </div>
             </div>
 
+            {desktopChrome ? (
             <ShellSidebarFooter
               collapsed={iconOnlySidebar}
               userName={studentName}
@@ -581,6 +658,32 @@ export function StudentSidebarV2() {
               membershipHref="/student/dashboard-v2/membership"
               onMembershipNavigate={onNavigate}
             />
+            ) : !showSummerCampNav ? (
+              <div className="shrink-0 border-t border-[var(--cc-drawer-soft-border)] pt-3">
+                <Link
+                  href="/student/dashboard-v2/membership"
+                  onClick={onNavigate}
+                  aria-label={membershipTier ? membershipTier + " plan and usage" : "View membership plans"}
+                  className={cn(
+                    "group flex items-center justify-center gap-3 rounded-2xl bg-gradient-to-br from-[#25254e] to-[#171833] text-white shadow-sm ring-1 ring-inset ring-indigo-300/20 hover:ring-indigo-300/60 focus-visible:outline-2 focus-visible:outline-indigo-400",
+                    iconOnlySidebar ? "mx-auto size-11" : "px-3 py-2.5",
+                  )}
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-indigo-300/15 text-teal-200">
+                    <Gem size={19} aria-hidden />
+                  </span>
+                  {!iconOnlySidebar && (
+                    <>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-white">{membershipTier || "Membership"}</span>
+                        <span className="block text-xs text-indigo-100">{membershipTier === "Trailblazer" ? "Plan & usage" : "Compare plans"}</span>
+                      </span>
+                      <ChevronRight aria-hidden size={16} className="text-indigo-100 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
+                    </>
+                  )}
+                </Link>
+              </div>
+            ) : null}
             </div>
           </TooltipProvider>
         </nav>

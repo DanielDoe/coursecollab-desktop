@@ -73,10 +73,10 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
       }
 
       try {
-        const today = new Date().toISOString().split("T")[0]
+        const today = new Intl.DateTimeFormat("sv-SE", {timeZone: "America/Chicago"}).format(new Date())
         
         // Check if challenge already completed today
-        const saved = localStorage.getItem(`codebench_challenge_${today}`)
+        const saved = localStorage.getItem(`codebench_challenge_${studentId}_${today}`)
         if (saved) {
           try {
             const savedData = JSON.parse(saved)
@@ -91,7 +91,7 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
                 body: JSON.stringify({ studentId, code, learningMode }),
               })
               
-              const data = await parseCodebenchCoraJson<Challenge>(
+              const data = await parseCodebenchCoraJson<Challenge & Record<string, unknown>>(
                 response,
                 "Failed to load daily challenge",
               )
@@ -114,7 +114,7 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
           body: JSON.stringify({ studentId, code, learningMode }),
         })
 
-        const data = await parseCodebenchCoraJson<Challenge>(
+        const data = await parseCodebenchCoraJson<Challenge & Record<string, unknown>>(
           response,
           "Failed to load daily challenge",
         )
@@ -237,7 +237,7 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
         // Mark as completed
         setChallenge({ ...challenge, completed: true })
         localStorage.setItem(
-          `codebench_challenge_${challenge.date}`,
+          `codebench_challenge_${studentId}_${challenge.date}`,
           JSON.stringify({ completed: true, completedAt: Date.now() })
         )
 
@@ -317,7 +317,7 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
   if (!challenge) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="text-slate-400">No challenge available</div>
+        <div className="text-[var(--cc-text-muted)]">No challenge available</div>
       </div>
     )
   }
@@ -366,7 +366,7 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
             <Target
               className={cn(
                 "h-5 w-5",
-                embedInDashboard ? "text-[var(--cc-accent-dark)]" : "text-blue-400",
+                embedInDashboard ? "text-[var(--cc-accent-dark)]" : "text-[var(--cc-accent-dark)]",
               )}
             />
             <h3
@@ -555,12 +555,12 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
   }
 
   return (
-    <Card className="bg-gradient-to-br from-slate-800/90 to-slate-900/90 border-slate-700/50 shadow-xl">
+    <Card className="bg-[var(--card)] border-[var(--border)] shadow-sm">
       <CardHeader>
         <div className="flex items-center justify-between">
           <CardTitle className="flex items-center gap-2 text-xl">
-            <Target className="h-5 w-5 text-blue-400" />
-            <span className="bg-gradient-to-r from-blue-400 to-cyan-400 bg-clip-text text-transparent">
+            <Target className="h-5 w-5 text-[var(--cc-accent-dark)]" />
+            <span className="text-[var(--cc-text)]">
               Today's Challenge
             </span>
           </CardTitle>
@@ -571,12 +571,12 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
       </CardHeader>
       <CardContent className="space-y-6">
         {/* Challenge Description */}
-        <div className="p-4 bg-slate-900/50 rounded-lg border border-slate-700/50">
-          <h3 className="text-lg font-semibold text-slate-200 mb-3 flex items-center gap-2">
-            <BookOpen className="h-5 w-5 text-blue-400" />
+        <div className="p-4 bg-[var(--card)] rounded-lg border border-[var(--border)]">
+          <h3 className="text-lg font-semibold text-[var(--cc-text)] mb-3 flex items-center gap-2">
+            <BookOpen className="h-5 w-5 text-[var(--cc-accent-dark)]" />
             {challenge.title}
           </h3>
-          <div className="prose prose-invert prose-sm max-w-none text-slate-300 leading-relaxed">
+          <div className="prose dark:prose-invert prose-sm max-w-none text-[var(--cc-text-secondary)] leading-relaxed">
             <ReactMarkdown>
               {formatDescription(challenge.description)}
             </ReactMarkdown>
@@ -585,25 +585,25 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
 
         {/* Rewards Info */}
         <div className="flex items-center gap-2 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
-          <Zap className="h-4 w-4 text-yellow-400" />
-          <span className="text-sm text-slate-300">
-            Reward: <span className="font-semibold text-yellow-400">{challenge.xpReward} XP</span>
+          <Zap className="h-4 w-4 text-[var(--cc-warning)]" />
+          <span className="text-sm text-[var(--cc-text-secondary)]">
+            Reward: <span className="font-semibold text-[var(--cc-warning)]">{challenge.xpReward} XP</span>
             {" + "}
-            <span className="font-semibold text-yellow-400">1.25-2.5 Practice Points</span>
+            <span className="font-semibold text-[var(--cc-warning)]">1.25-2.5 Practice Points</span>
             {" (pending instructor approval)"}
           </span>
         </div>
 
         {challenge.completed ? (
           <div className="flex items-center gap-2 p-4 bg-green-500/10 border border-green-500/20 rounded-lg">
-            <CheckCircle2 className="h-5 w-5 text-green-400" />
-            <span className="text-green-400 font-semibold">Challenge Completed!</span>
+            <CheckCircle2 className="h-5 w-5 text-[var(--cc-success)]" />
+            <span className="text-[var(--cc-success)] font-semibold">Challenge Completed!</span>
           </div>
         ) : (
           <>
             {/* Code Editor */}
             <div className="space-y-2">
-              <label className="text-sm font-semibold text-slate-300 flex items-center gap-2">
+              <label className="text-sm font-semibold text-[var(--cc-text-secondary)] flex items-center gap-2">
                 <Code className="h-4 w-4" />
                 Your Solution Code
               </label>
@@ -611,7 +611,7 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
                 value={challengeCode}
                 onChange={(e) => setChallengeCode(e.target.value)}
                 placeholder="Write your solution code here..."
-                className="min-h-[200px] font-mono text-sm bg-slate-900/50 border-slate-700/50 text-slate-200 placeholder:text-slate-500 focus:border-blue-500/50 focus:ring-blue-500/20"
+                className="min-h-[200px] font-mono text-sm bg-[var(--card)] border-[var(--border)] text-[var(--cc-text)] placeholder:text-slate-500 focus:border-blue-500/50 focus:ring-blue-500/20"
               />
             </div>
 
@@ -619,7 +619,7 @@ export function DailyChallengeTab({ code, studentId, embedInDashboard, onXpEarne
             <Button
               onClick={handleSubmitCode}
               disabled={!challengeCode.trim() || isSubmitting}
-              className="w-full border-0 bg-[#582c83] py-6 text-base font-semibold text-white shadow-md shadow-[#582c83]/25 hover:bg-[#48256d]"
+              className="w-full border-0 bg-[var(--cc-accent)] py-6 text-base font-semibold text-white hover:bg-[var(--cc-accent-hover)]"
             >
               {isSubmitting ? (
                 <>

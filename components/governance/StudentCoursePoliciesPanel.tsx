@@ -1,5 +1,6 @@
 "use client"
 
+import { CourseDesk } from "@/components/student/dashboard-v2/CourseDesk"
 import {
   Award,
   BookOpen,
@@ -42,8 +43,8 @@ function yesNo(v: boolean) {
 
 function PolicyRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-      <dt className="text-xs text-[var(--cc-text-muted)]">{label}</dt>
+    <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+      <dt className="text-sm text-[var(--cc-text-muted)]">{label}</dt>
       <dd className="text-sm font-medium text-[var(--cc-text)] sm:text-right">{value}</dd>
     </div>
   )
@@ -63,15 +64,15 @@ function PolicySection({
   className?: string
 }) {
   return (
-    <section className={cn("rounded-xl bg-[var(--muted)]/30 overflow-hidden", className)}>
-      <div className="px-4 pt-4 pb-2 sm:px-5">
+    <section tabIndex={-1} id={title.toLowerCase().replace(/[^a-z]+/g,"-")} className={cn("scroll-mt-24 overflow-hidden rounded-2xl border border-[var(--border)] shadow-sm target:ring-2 target:ring-indigo-400", className)}>
+      <div className="bg-[var(--muted)]/50 p-4 sm:px-5">
         <div className="flex items-center gap-2">
-          <Icon className="h-4 w-4 shrink-0 text-[var(--cc-accent-dark)]" aria-hidden />
-          <h2 className="text-sm font-semibold text-[var(--cc-text)]">{title}</h2>
+          <Icon className="size-9 rounded-xl bg-indigo-500/10 p-2 shrink-0 text-indigo-700 dark:text-indigo-300" aria-hidden />
+          <h2 className="text-base font-semibold tracking-tight text-[var(--cc-text)]">{title}</h2>
         </div>
         {description ? <p className="mt-0.5 text-xs text-[var(--cc-text-muted)]">{description}</p> : null}
       </div>
-      <dl className="space-y-1 px-4 pb-4 sm:px-5 sm:pb-5">{children}</dl>
+      <dl className="divide-y divide-[var(--border)] px-4 py-1 sm:px-5">{children}</dl>
     </section>
   )
 }
@@ -90,28 +91,39 @@ export function StudentCoursePoliciesPanel({ data }: { data: StudentCoursePolici
 
   return (
     <div className="space-y-5">
-      <section className="rounded-xl bg-[var(--muted)]/30 overflow-hidden">
-        <div className="px-4 pt-4 pb-2 sm:px-5">
+      <CourseDesk kind="policies">{data.source_label}</CourseDesk>
+      <nav aria-label="Jump to policy" className="grid grid-cols-2 gap-2 md:grid-cols-3">
+        {([
+          ["Attendance",CalendarCheck,att.minimum_attendance_percent+"% minimum","text-teal-700 dark:text-teal-300 bg-teal-500/10"],
+          ["Classroom points",Award,rew.points_for_full_grade+" for full credit","text-amber-700 dark:text-amber-300 bg-amber-500/10"],
+          ["Projects & teams",Users,proj.min_team_size+"–"+proj.max_team_size+" per team","text-sky-700 dark:text-sky-300 bg-sky-500/10"],
+          ["Assessment defaults",ClipboardList,"Retakes and proctoring","text-indigo-700 dark:text-indigo-300 bg-indigo-500/10"],
+          ["Playground",FlaskConical,data.playground_policy.default_duration_sec+" sec per question","text-rose-700 dark:text-rose-300 bg-rose-500/10"],
+          ["Practice Hub",Brain,"Practice rules","text-violet-700 dark:text-violet-300 bg-violet-500/10"],
+        ] as const).map(([title,Icon,detail,tone])=>
+          <a key={title} href={"#"+title.toLowerCase().replace(/[^a-z]+/g,"-")} className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--border)] p-3 text-sm shadow-sm motion-safe:transition hover:border-indigo-400 hover:shadow-md sm:p-4">
+            <Icon aria-hidden className={cn("size-10 rounded-xl p-2.5",tone)}/><span className="min-w-0 flex-[1_1_8rem] font-semibold">{title}<span className="mt-1 block text-xs font-normal text-[var(--cc-text-muted)]">{detail}</span></span>
+          </a>)}
+      </nav>
+      <section className="overflow-hidden rounded-2xl bg-[var(--muted)]/30">
+        <div className="bg-[var(--muted)]/50 p-4 sm:px-5">
           <div className="flex flex-wrap items-center gap-2">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--cc-accent-dark)]" aria-hidden />
-            <h2 className="text-sm font-semibold text-[var(--cc-text)]">Assessment governance</h2>
-            <span className="rounded-full bg-[var(--cc-accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-accent-dark)]">
-              {data.source_label}
-            </span>
+            <ShieldCheck className="size-9 rounded-xl bg-indigo-500/10 p-2 shrink-0 text-indigo-700 dark:text-indigo-300" aria-hidden />
+            <h2 className="text-base font-semibold tracking-tight text-[var(--cc-text)]">Who sets the rules?</h2>
           </div>
           <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
             How membership, Trade Center, and instructor settings interact for quizzes and graded work.
           </p>
         </div>
         <div className="grid gap-3 p-4 sm:grid-cols-3 sm:p-5">
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/30 p-3">
+          <div className="rounded-xl bg-[var(--card)] p-4 shadow-sm">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-accent-dark)]">Instructor</p>
             <p className="mt-1 text-sm font-medium text-[var(--cc-text)]">Always controls grading rules</p>
             <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
               Attempts, deadlines, extensions, and accommodations are set per assessment unless noted below.
             </p>
           </div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/30 p-3">
+          <div className="rounded-xl bg-[var(--card)] p-4 shadow-sm">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-accent-dark)]">Membership perks</p>
             <p className="mt-1 text-sm font-medium text-[var(--cc-text)]">
               {perks.membershipPlatformPerks ? "May apply" : "Not enabled"}
@@ -122,7 +134,7 @@ export function StudentCoursePoliciesPanel({ data }: { data: StudentCoursePolici
                 : "Membership does not add quiz attempts or grading changes in this course."}
             </p>
           </div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/30 p-3">
+          <div className="rounded-xl bg-[var(--card)] p-4 shadow-sm">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-accent-dark)]">Trade Center</p>
             <p className="mt-1 text-sm font-medium text-[var(--cc-text)]">
               {perks.tradeCenterRedemptions ? "May apply" : "Not enabled"}
@@ -294,6 +306,7 @@ export function StudentCoursePoliciesPanel({ data }: { data: StudentCoursePolici
               {" "}
               Last updated{" "}
               {new Date(data.updated_at).toLocaleDateString("en-US", {
+                timeZone: "America/Chicago",
                 month: "short",
                 day: "numeric",
                 year: "numeric",

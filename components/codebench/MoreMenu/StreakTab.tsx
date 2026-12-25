@@ -1,9 +1,11 @@
 "use client"
+import { readCodebenchStats } from "@/lib/codebench-student-stats"
+import { resolveStudentDatabaseId } from "@/lib/auth"
 
 import { useMemo, useState, useEffect } from "react"
 import { Flame, Calendar } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { useToast } from "@/components/ui/use-toast"
+import { centralDateISO } from "@/lib/timezone"
 import { EMBED_MATERIAL_PANEL } from "@/components/student/dashboard-v2/embed-module-ui"
 import { SolidListThumbTile } from "@/components/student/dashboard-v2/SignatureListCard"
 import { useCodebenchChrome } from "@/hooks/use-codebench-chrome"
@@ -26,41 +28,6 @@ type DayCell = {
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
-/** Frontend-only preview heat when the API has no activity yet. */
-function buildDemoCalendar(): { calendar: Record<string, number>; streakDays: number; stats: { totalSubmissions: number; activeDays: number } } {
-  const calendar: Record<string, number> = {}
-  const today = new Date()
-  let activeDays = 0
-  let total = 0
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(today)
-    d.setDate(d.getDate() - i)
-    const key = d.toISOString().split("T")[0]!
-    // Pseudo pattern: weekdays more active, weekends quieter
-    const dow = d.getDay()
-    if (i === 0) {
-      calendar[key] = 2
-    } else if (dow === 0 || dow === 6) {
-      calendar[key] = i % 5 === 0 ? 1 : 0
-    } else if (i % 3 === 0) {
-      calendar[key] = 3
-    } else if (i % 2 === 0) {
-      calendar[key] = 2
-    } else {
-      calendar[key] = i % 4 === 0 ? 0 : 1
-    }
-    if (calendar[key]! > 0) {
-      activeDays++
-      total += calendar[key]!
-    }
-  }
-  return {
-    calendar,
-    streakDays: 3,
-    stats: { totalSubmissions: total, activeDays },
-  }
-}
-
 function toLevel(value: boolean | number | undefined): 0 | 1 | 2 | 3 {
   if (value == null || value === false || value === 0) return 0
   if (value === true) return 2
@@ -76,77 +43,47 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
   const [streakDays, setStreakDays] = useState(0)
   const [calendarData, setCalendarData] = useState<Record<string, boolean | number>>({})
   const [loading, setLoading] = useState(true)
-  const [usingDemo, setUsingDemo] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
   const [activityStats, setActivityStats] = useState({ totalSubmissions: 0, activeDays: 0 })
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const { toast } = useToast()
-
   useEffect(() => {
-    const fetchStreak = async () => {
-      setLoading(true)
+    let active = true
+    setLoading(true)
+    setFailed(false)
+    void (async () => {
       try {
-        const studentId = sessionStorage.getItem("studentDatabaseId")
-        if (!studentId) {
-          const demo = buildDemoCalendar()
-          setCalendarData(demo.calendar)
-          setStreakDays(demo.streakDays)
-          setActivityStats(demo.stats)
-          setUsingDemo(true)
-          return
-        }
-
-        const response = await fetch(`/api/codebench/streak?studentId=${studentId}`)
-        if (response.ok) {
-          const data = await response.json()
-          const cal = (data.calendarData || {}) as Record<string, boolean | number>
-          const hasActivity = Object.values(cal).some((v) => toLevel(v) > 0)
-          if (!hasActivity) {
-            const demo = buildDemoCalendar()
-            setCalendarData(demo.calendar)
-            setStreakDays(Math.max(data.streakDays || 0, demo.streakDays))
-            setActivityStats(demo.stats)
-            setUsingDemo(true)
-          } else {
-            setStreakDays(data.streakDays || 0)
-            setCalendarData(cal)
-            setActivityStats(data.activityStats || { totalSubmissions: 0, activeDays: 0 })
-            setUsingDemo(false)
-          }
-
-          if (typeof window !== "undefined") {
-            localStorage.setItem("codebench_streak_days", String(data.streakDays || 0))
-            localStorage.setItem("codebench_streak_calendar", JSON.stringify(cal))
-          }
-        } else {
-          const demo = buildDemoCalendar()
-          setCalendarData(demo.calendar)
-          setStreakDays(demo.streakDays)
-          setActivityStats(demo.stats)
-          setUsingDemo(true)
-        }
-      } catch (error) {
-        console.error("Failed to fetch streak:", error)
-        const demo = buildDemoCalendar()
-        setCalendarData(demo.calendar)
-        setStreakDays(demo.streakDays)
-        setActivityStats(demo.stats)
-        setUsingDemo(true)
+        const id = resolveStudentDatabaseId()
+        if (!id) throw new Error("Missing account")
+        const response = await readCodebenchStats(`/api/codebench/streak?studentId=${encodeURIComponent(id)}`)
+        if (!response.ok) throw new Error("Unavailable")
+        const data = await response.json()
+        if (!active) return
+        setStreakDays(data.streakDays ?? 0)
+        setCalendarData(data.calendarData ?? {})
+        setActivityStats(data.activityStats ?? { totalSubmissions: 0, activeDays: 0 })
+        try {
+          localStorage.setItem(`codebench_streak_days:${id}`, String(data.streakDays ?? 0))
+        } catch {}
+      } catch {
+        if (active) setFailed(true)
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
+    })()
+    return () => {
+      active = false
     }
-
-    fetchStreak()
-  }, [toast])
+  }, [attempt])
 
   const calendarDays: DayCell[] = useMemo(() => {
     const days: DayCell[] = []
-    const today = new Date()
+    const today = new Date(centralDateISO(new Date()) + "T12:00:00Z")
     const todayKey = today.toISOString().split("T")[0]!
 
     for (let i = 29; i >= 0; i--) {
       const date = new Date(today)
-      date.setDate(date.getDate() - i)
+      date.setUTCDate(date.getUTCDate() - i)
       const key = date.toISOString().split("T")[0]!
       const level = toLevel(calendarData[key])
       days.push({
@@ -160,7 +97,8 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
     return days
   }, [calendarData])
 
-  const selected = calendarDays.find((d) => d.key === selectedKey) ?? calendarDays.find((d) => d.isToday) ?? null
+  const selected =
+    calendarDays.find((d) => d.key === selectedKey) ?? calendarDays.find((d) => d.isToday) ?? null
 
   const heatFill = (level: 0 | 1 | 2 | 3) => {
     if (level === 0) return undefined
@@ -188,17 +126,29 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
     return <CodebenchStreakSkeleton />
   }
 
+  if (failed)
+    return (
+      <div role="alert" className="p-5">
+        Activity unavailable.{" "}
+        <button className="underline" onClick={() => retry((n) => n + 1)}>
+          Retry
+        </button>
+      </div>
+    )
   const calendarPanel = (
-    <div className={cn("p-4 sm:p-5", embedInDashboard ? EMBED_MATERIAL_PANEL : "rounded-xl border border-slate-700/50 bg-slate-900/80 p-6")}>
+    <div
+      className={cn(
+        "p-4 sm:p-5",
+        embedInDashboard ? EMBED_MATERIAL_PANEL : "rounded-xl border border-slate-700/50 bg-slate-900/80 p-6",
+      )}
+    >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <SolidListThumbTile thumb={roles.icon} icon={Calendar} size="compact" />
           <div>
             <h2 className={cn("text-lg font-semibold", PORTAL_TEXT)}>Activity Calendar</h2>
             <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-              {usingDemo
-                ? "Preview heat map — click a day (frontend only)"
-                : "Last 30 days — click a day for details"}
+              Last 30 days in Central Time · Select a day for details
             </p>
           </div>
         </div>
@@ -206,13 +156,19 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
 
       <div className="mb-2 grid grid-cols-7 gap-1.5">
         {WEEKDAYS.map((d) => (
-          <div key={d} className={cn("text-center text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+          <div
+            key={d}
+            className={cn("text-center text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}
+          >
             {d}
           </div>
         ))}
       </div>
 
       <div className="grid grid-cols-7 gap-1.5" role="grid" aria-label="Activity calendar">
+        {Array.from({ length: calendarDays[0]?.date.getUTCDay() ?? 0 }, (_, i) => (
+          <span key={i} aria-hidden />
+        ))}
         {calendarDays.map((day) => {
           const isSelected = selected?.key === day.key
           const fill = heatFill(day.level)
@@ -223,6 +179,7 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
               role="gridcell"
               aria-pressed={isSelected}
               aria-label={`${day.date.toLocaleDateString(undefined, {
+                timeZone: "UTC",
                 weekday: "long",
                 month: "short",
                 day: "numeric",
@@ -231,9 +188,11 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
               className={cn(
                 "relative flex aspect-square items-center justify-center rounded-lg text-xs font-semibold transition-all",
                 "hover:scale-[1.06] hover:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)] focus-visible:ring-offset-2",
-                !day.active && "border border-[var(--border)] bg-[var(--muted)]/35 hover:bg-[var(--muted)]/55",
+                !day.active &&
+                  "border border-[var(--border)] bg-[var(--muted)]/35 hover:bg-[var(--muted)]/55",
                 day.isToday && !isSelected && "ring-2 ring-[var(--cc-accent)]/50",
-                isSelected && "ring-2 ring-[var(--cc-accent)] ring-offset-2 ring-offset-[var(--card)] scale-[1.06] z-10 shadow-md",
+                isSelected &&
+                  "ring-2 ring-[var(--cc-accent)] ring-offset-2 ring-offset-[var(--card)] scale-[1.06] z-10 shadow-md",
               )}
               style={
                 day.active
@@ -245,7 +204,7 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
                   : undefined
               }
             >
-              {day.date.getDate()}
+              {day.date.getUTCDate()}
             </button>
           )
         })}
@@ -271,6 +230,7 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
             <div>
               <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>
                 {selected.date.toLocaleDateString(undefined, {
+                  timeZone: "UTC",
                   weekday: "long",
                   month: "long",
                   day: "numeric",
@@ -301,39 +261,44 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
   if (embedInDashboard) {
     return (
       <div className="space-y-5">
-        <div className={cn("p-4 sm:p-5", EMBED_MATERIAL_PANEL)}>
-          <div className="mb-4 flex items-center gap-2.5">
-            <SolidListThumbTile thumb={codebenchChromeKpi(0, roles)} icon={Flame} size="compact" />
-            <h2 className={cn("text-lg font-semibold", PORTAL_TEXT)}>Current Streak</h2>
-          </div>
-          <div className="py-4 text-center">
-            <div className={cn("mb-2 text-6xl font-bold tabular-nums", PORTAL_TEXT)}>{streakDays}</div>
-            <div className={cn("mb-4 text-lg", PORTAL_TEXT_MUTED)}>days in a row</div>
-            {badge ? (
-              <div
-                className="mt-2 inline-block rounded-xl px-5 py-2.5 text-sm font-bold"
-                style={{ backgroundColor: roles.cta.fill, color: roles.cta.icon }}
-              >
-                {badge}
-              </div>
-            ) : null}
-            <div className="mt-6 grid grid-cols-2 gap-3 text-sm">
-              <div className="rounded-xl bg-[var(--muted)]/35 p-3">
-                <div className={PORTAL_TEXT_MUTED}>Total Activities</div>
-                <div className={cn("text-xl font-bold tabular-nums", PORTAL_TEXT)}>
-                  {activityStats.totalSubmissions}
-                </div>
-              </div>
-              <div className="rounded-xl bg-[var(--muted)]/35 p-3">
-                <div className={PORTAL_TEXT_MUTED}>Active Days</div>
-                <div className={cn("text-xl font-bold tabular-nums", PORTAL_TEXT)}>
-                  {activityStats.activeDays}
-                </div>
-              </div>
+        <header className="cb-banner">
+          <div>
+            <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-orange-200">
+              <Flame size={18} />
+              Current streak
             </div>
+            <h2>
+              {streakDays} {streakDays === 1 ? "day" : "days"} in a row
+            </h2>
+            <p>{badge || "Build a habit with a little coding each day."}</p>
+          </div>
+          <div className="grid grid-cols-7 gap-1" aria-label="Last seven days">
+            {calendarDays.slice(-7).map((day) => (
+              <div className="text-center text-xs text-indigo-100" key={day.key}>
+                {day.date.toLocaleDateString("en-US", { weekday: "narrow", timeZone: "UTC" })}
+                <div
+                  className={cn(
+                    "mt-2 size-3 rounded-full sm:size-5",
+                    day.active ? "bg-teal-300" : "bg-white/20",
+                    day.isToday && "ring-1 ring-white ring-offset-2 ring-offset-[#191b36]",
+                  )}
+                />
+              </div>
+            ))}
+          </div>
+        </header>
+        <div className="cb-panel" data-tone="2">
+          <div className="cb-head mb-3">
+            <h3 className="font-semibold">Last 30 days</h3>
+            <span className="cb-caption">
+              {activityStats.totalSubmissions} submissions · {activityStats.activeDays} active{" "}
+              {activityStats.activeDays === 1 ? "day" : "days"}
+            </span>
+          </div>
+          <div className="cb-progress">
+            <span style={{ width: Math.min(100, (activityStats.activeDays / 30) * 100) + "%" }} />
           </div>
         </div>
-
         {calendarPanel}
       </div>
     )
@@ -348,7 +313,9 @@ export function StreakTab({ embedInDashboard }: StreakTabProps = {}) {
         </div>
         <div className="py-6 text-center">
           <div className={cn("mb-3 text-6xl font-bold", PORTAL_TEXT)}>{streakDays}</div>
-          <div className={cn("mb-4 text-lg", PORTAL_TEXT_MUTED)}>days in a row</div>
+          <div className={cn("mb-4 text-lg", PORTAL_TEXT_MUTED)}>
+            {streakDays === 1 ? "day" : "days"} in a row
+          </div>
         </div>
       </div>
       {calendarPanel}

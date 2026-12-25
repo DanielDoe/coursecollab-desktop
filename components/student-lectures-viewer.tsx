@@ -70,7 +70,7 @@ interface Lecture {
   description: string
   materials_url: string | null
   created_at: string
-  status?: "Available" | "Pending" | "Completed"
+  status?: "Available" | "Pending" | "Completed" | "completed" | "in_progress" | "not_started"
 }
 
 interface Comment {

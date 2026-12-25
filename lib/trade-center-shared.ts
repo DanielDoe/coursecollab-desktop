@@ -146,29 +146,20 @@ export function mergeCapsFromConfig(config: TradeCenterConfigRow): TradeCenterPo
   }
 }
 
-/** Week start for a configured reset day (0=Sun … 6=Sat; default 1=Mon). */
+/** Texas course weeks. Calendar arithmetic uses UTC only after extracting the Central date. */
+const centralDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Chicago" })
+
 export function getWeekStartDateString(reference = new Date(), resetDay = 1): string {
-  const d = new Date(reference)
-  d.setHours(0, 0, 0, 0)
-  const day = d.getDay()
+  const d = new Date(centralDay.format(reference) + "T00:00:00Z")
   const normalizedReset = ((resetDay % 7) + 7) % 7
-  const diff = (day - normalizedReset + 7) % 7
-  d.setDate(d.getDate() - diff)
-  return formatLocalYmd(d)
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() - normalizedReset + 7) % 7)
+  return d.toISOString().slice(0, 10)
 }
 
-/** Exclusive end of the trade week (start + 7 days). */
 export function getWeekEndExclusiveDateString(weekStartYmd: string): string {
-  const d = new Date(`${weekStartYmd}T12:00:00`)
-  d.setDate(d.getDate() + 7)
-  return formatLocalYmd(d)
-}
-
-function formatLocalYmd(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, "0")
-  const day = String(d.getDate()).padStart(2, "0")
-  return `${y}-${m}-${day}`
+  const d = new Date(weekStartYmd + "T00:00:00Z")
+  d.setUTCDate(d.getUTCDate() + 7)
+  return d.toISOString().slice(0, 10)
 }
 
 /** @deprecated Use getWeekStartDateString(ref, 1) */

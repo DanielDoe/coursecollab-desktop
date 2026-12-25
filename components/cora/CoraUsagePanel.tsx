@@ -80,11 +80,13 @@ export function CoraUsagePanel({
   /** Optional link to full searchable history (settings/profile). */
   historyHref?: string
 }) {
+  const [activityLoaded, setActivityLoaded] = useState(false)
   const [balance, setBalance] = useState<BalancePayload | null>(null)
   const [activity, setActivity] = useState<ActivityRow[]>([])
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal] = useState(0)
+  const [retryPage, setRetryPage] = useState(1)
   const [loadingPage, setLoadingPage] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -105,6 +107,7 @@ export function CoraUsagePanel({
         total?: number
       }
       setActivity(a.activity ?? [])
+      setActivityLoaded(true)
       setPage(a.page ?? nextPage)
       setTotalPages(a.totalPages ?? 1)
       setTotal(a.total ?? (a.activity ?? []).length)
@@ -122,19 +125,19 @@ export function CoraUsagePanel({
       if (!bRes.ok) throw new Error((await bRes.json().catch(() => ({}))).error || "Balance failed")
       const b = (await bRes.json()) as BalancePayload
       setBalance(b)
-      await fetchActivityPage(1)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load usage")
     } finally {
       setLoading(false)
     }
-  }, [userId, role, fetchActivityPage])
+  }, [userId, role])
 
   const goToPage = useCallback(
     async (nextPage: number) => {
       if (!userId || loadingPage) return
       const target = Math.max(1, Math.min(totalPages, nextPage))
       if (target === page && activity.length) return
+      setRetryPage(target)
       setLoadingPage(true)
       setError(null)
       try {
@@ -149,7 +152,20 @@ export function CoraUsagePanel({
   )
 
   useEffect(() => {
-    void load()
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      setPage(1)
+      setTotalPages(1)
+      setActivityLoaded(false)
+      setActivity([])
+      setTotal(0)
+      setBalance(null)
+      void load()
+    })
+    return () => {
+      active = false
+    }
   }, [load])
 
   if (!userId) return null
@@ -174,10 +190,25 @@ export function CoraUsagePanel({
       </CardHeader>
       <CardContent>
         {loading && <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Loading usage…</p>}
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}{" "}
+            <button
+              className="min-h-11 underline"
+              onClick={() => (balance ? void goToPage(retryPage) : void load())}
+            >
+              Retry
+            </button>
+          </p>
+        )}
         {!loading && balance && (
-          <Tabs defaultValue="overview">
-            <TabsList className="mb-4 grid w-full grid-cols-4">
+          <Tabs
+            defaultValue="overview"
+            onValueChange={(v) => {
+              if (v === "activity" && !activityLoaded) void goToPage(1)
+            }}
+          >
+            <TabsList className="mb-4 grid !h-auto w-full grid-cols-2 sm:grid-cols-4 [&_button]:min-h-10">
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>
               <TabsTrigger value="tokens">Tokens</TabsTrigger>
@@ -189,11 +220,7 @@ export function CoraUsagePanel({
                 <Stat
                   icon={<Coins className="h-4 w-4" />}
                   label="Available"
-                  value={
-                    balance.coraMode === "lite"
-                      ? "Cora Lite"
-                      : `${fmt(balance.credits)} credits`
-                  }
+                  value={balance.coraMode === "lite" ? "Cora Lite" : `${fmt(balance.credits)} credits`}
                   hint={balance.isLow ? "Low balance" : balance.periodKey}
                 />
                 <Stat
@@ -212,7 +239,7 @@ export function CoraUsagePanel({
             </TabsContent>
 
             <TabsContent value="activity" className="space-y-3">
-              {activity.length === 0 && !loadingPage ? (
+              {activity.length === 0 && !loadingPage && !error ? (
                 <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>No AI activity recorded yet.</p>
               ) : loadingPage ? (
                 <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Loading page…</p>
@@ -223,7 +250,11 @@ export function CoraUsagePanel({
                       <div>
                         <p className={cn("font-medium capitalize", PORTAL_TEXT)}>{activityLabel(row)}</p>
                         <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-                          {row.model || "model"} · {new Date(row.createdAt).toLocaleString()}
+                          {row.model || "model"} ·{" "}
+                          {new Date(row.createdAt).toLocaleString("en-US", {
+                            timeZone: "America/Chicago",
+                            timeZoneName: "short",
+                          })}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
@@ -236,12 +267,12 @@ export function CoraUsagePanel({
               )}
 
               {total > 0 ? (
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => void goToPage(page - 1)}
                     disabled={!canPrev || loadingPage}
-                    className="rounded-md border border-border/60 bg-muted/30 px-3 py-1.5 text-sm font-medium disabled:opacity-40"
+                    className="min-h-11 rounded-xl border border-[var(--border)] bg-[var(--muted)] px-3 py-1.5 text-sm font-medium disabled:opacity-40"
                   >
                     Previous
                   </button>
@@ -253,7 +284,7 @@ export function CoraUsagePanel({
                     type="button"
                     onClick={() => void goToPage(page + 1)}
                     disabled={!canNext || loadingPage}
-                    className="rounded-md border border-border/60 bg-muted/30 px-3 py-1.5 text-sm font-medium disabled:opacity-40"
+                    className="min-h-11 rounded-xl border border-[var(--border)] bg-[var(--muted)] px-3 py-1.5 text-sm font-medium disabled:opacity-40"
                   >
                     Next
                   </button>
@@ -262,7 +293,7 @@ export function CoraUsagePanel({
 
               <a
                 href={historyHref ?? defaultHistoryHref}
-                className="inline-flex text-sm font-medium text-[var(--cc-accent-dark)] hover:underline dark:text-[var(--cc-accent)]"
+                className="inline-flex text-sm font-medium text-[var(--cc-accent-dark)] hover:underline"
               >
                 Detailed history & search
               </a>

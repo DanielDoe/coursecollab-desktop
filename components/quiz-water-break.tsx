@@ -82,7 +82,7 @@ const presetBtnClass = (selected: boolean) =>
   cn(
     "h-12 rounded-xl text-base font-semibold transition-colors border shadow-xs",
     selected
-      ? "border-teal-600 bg-teal-600 text-white hover:bg-teal-700"
+      ? "border-transparent bg-[var(--cc-accent)] text-white hover:bg-[var(--cc-accent-hover)]"
       : "border-[var(--border)] bg-[var(--cc-modal-muted,var(--muted))]/70 text-[var(--cc-text)] hover:bg-[var(--muted)]",
   )
 
@@ -189,7 +189,7 @@ export function WaterBreakDurationDialog({
           <Button
             disabled={!canStart}
             onClick={handleStart}
-            className="rounded-xl bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50"
+            className="rounded-xl bg-[var(--cc-accent)] text-white hover:bg-[var(--cc-accent-hover)] disabled:opacity-50"
           >
             Start break
           </Button>
@@ -272,9 +272,9 @@ export function WaterBreakOverlay({
             <p className="font-mono text-5xl font-bold tabular-nums tracking-tight text-[var(--cc-text)]">
               {formatCountdown(secondsLeft)}
             </p>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-teal-500/20">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--cc-accent-soft)]">
               <div
-                className="h-full rounded-full bg-teal-600 transition-[width] duration-1000 ease-linear"
+                className="h-full rounded-full bg-[var(--cc-accent)] transition-[width] duration-1000 ease-linear"
                 style={{ width: `${Math.round(progress * 100)}%` }}
               />
             </div>
@@ -287,7 +287,7 @@ export function WaterBreakOverlay({
         <Button
           size="lg"
           onClick={onResume}
-          className="mt-6 min-w-[220px] rounded-xl bg-teal-600 px-8 text-base font-semibold text-white hover:bg-teal-700"
+          className="mt-6 min-w-[220px] rounded-xl bg-[var(--cc-accent)] px-8 text-base font-semibold text-white hover:bg-[var(--cc-accent-hover)]"
         >
           {resumeLabel}
         </Button>

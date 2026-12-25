@@ -79,7 +79,7 @@ function QuestionCard({
   expanded: boolean
   onToggleExpand: () => void
   savedAttempt?: {
-    student_answer: unknown
+    student_answer?: unknown
     result?: LectureSamplePracticeEvaluateResult
   } | null
   isInstructorPreview?: boolean
@@ -317,7 +317,7 @@ function QuestionCard({
                   </p>
                   {part.explanation ? (
                     <div className="rounded-lg border border-slate-200/70 bg-white/80 p-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
-                      <ExplanationTextRenderer text={part.explanation} />
+                      <ExplanationTextRenderer text={unescapeSamplePracticeText(part.explanation)} />
                     </div>
                   ) : null}
                 </div>

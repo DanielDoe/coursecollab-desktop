@@ -25,7 +25,7 @@ export function useRememberedFacultyAuthRedirect(userHasPicked?: () => boolean) 
   useEffect(() => {
     if (searchParams.get("next") !== "faculty") return
     if (searchParams.get("change") === "1" || searchParams.get("signed_out") === "1" || hasFacultyExplicitSignOut()) {
-      clearLeftoverClientSessions()
+      clearLeftoverClientSessions("instructor")
       return
     }
 
@@ -36,7 +36,7 @@ export function useRememberedFacultyAuthRedirect(userHasPicked?: () => boolean) 
       })
       if (cancelled || userHasPickedRef.current?.()) return
       if (hasFacultyExplicitSignOut()) {
-        clearLeftoverClientSessions()
+        clearLeftoverClientSessions("instructor")
         return
       }
       if (restored) {
@@ -49,7 +49,7 @@ export function useRememberedFacultyAuthRedirect(userHasPicked?: () => boolean) 
         return
       }
 
-      clearLeftoverClientSessions()
+      clearLeftoverClientSessions("instructor")
       if (!hasRememberedFacultyUniversity()) return
       hydrateFacultySessionUniversityFromRemembered()
       router.replace("/faculty/login")

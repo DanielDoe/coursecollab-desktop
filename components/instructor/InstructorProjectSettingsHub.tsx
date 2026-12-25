@@ -1,30 +1,18 @@
 "use client"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
 
 import { useMemo, useState, type ReactNode } from "react"
-import {
-  Bot,
-  FileText,
-  FolderCog,
-  Loader2,
-  Presentation,
-  Save,
-  Scale,
-  Shield,
-  Sparkles,
-} from "lucide-react"
+import { FileText, FolderCog, Loader2, Presentation, Save, Scale, Shield, Sparkles } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import {
+  FacultyModuleSideMenu,
+  facultyInnerMenuProps,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
 import {
   InstructorAdminQuickLink,
   InstructorPolicyDividedList,
@@ -36,12 +24,9 @@ import { useInstructorCoursePolicies } from "@/components/instructor/useInstruct
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
-import {
-  DEFAULT_PROJECT_MODULE_DEFAULTS,
-  type ProjectModuleDefaults,
-} from "@/lib/course-policy-settings"
+import { DEFAULT_PROJECT_MODULE_DEFAULTS, type ProjectModuleDefaults } from "@/lib/course-policy-settings"
 import { CC_FIELD } from "@/lib/appearance/ui-primitives"
-import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
 type Section = "defaults" | "grading" | "report" | "integrity" | "presentation"
@@ -103,7 +88,7 @@ export function InstructorProjectSettingsHub() {
   const [section, setSection] = useState<Section>("defaults")
   const chrome = facultyEmbedChrome("project-settings")
   const spinner = facultyModuleSpinnerClass("project-settings")
-  const { policies, setPolicies, loading, saving, save } = useInstructorCoursePolicies()
+  const { policies, setPolicies, failed, reload, loading, saving, save } = useInstructorCoursePolicies()
 
   const d = policies.project_policy.module_defaults
 
@@ -159,7 +144,9 @@ export function InstructorProjectSettingsHub() {
       cora_policy: "guided",
     })
 
-  const enabledCount = [d.voting_enabled, d.instructor_grading_enabled, d.ai_grading_enabled].filter(Boolean).length
+  const enabledCount = [d.voting_enabled, d.instructor_grading_enabled, d.ai_grading_enabled].filter(
+    Boolean,
+  ).length
   const weightTotal =
     (d.voting_enabled ? d.voting_weight_percent : 0) +
     (d.instructor_grading_enabled ? d.instructor_weight_percent : 0) +
@@ -190,28 +177,35 @@ export function InstructorProjectSettingsHub() {
     }
   }, [section, d])
 
+  if (!loading && failed) return <PolicyRetry retry={reload} />
   if (loading) {
     return <InstructorPolicyLoadingState moduleId="project-settings" />
   }
 
   const switchClass = chrome.switchChecked
-  const handleSave = () => void save({ project_policy: policies.project_policy })
+  const handleSave = () =>
+    void save({ project_policy: { module_defaults: policies.project_policy.module_defaults } })
 
   return (
     <FacultyModuleSplitLayout
-      menuWidthClass="lg:w-52 xl:w-56"
+      menuWidthClass="lg:w-48 xl:w-52"
+      className="min-h-0 flex-1 lg:gap-4"
       menu={
         <FacultyModuleSideMenu
           moduleId="project-settings"
           title="Project settings"
           activeId={section}
           onSelect={(id) => setSection(id as Section)}
-          items={SECTIONS.map(({ id, label, icon }) => ({ id, label, icon }))}
-          accent="theme"
+          items={SECTIONS.map(({ id, label, icon }) => ({ id, label, icon, section: "Defaults" }))}
+          {...facultyInnerMenuProps}
+          mobileHorizontal
         />
       }
     >
-      <div className="flex min-w-0 flex-col gap-4">
+      <div
+        key={section}
+        className="min-h-0 flex-1 min-w-0 space-y-4 overflow-y-auto overscroll-contain pr-1 motion-safe:animate-in motion-safe:fade-in"
+      >
         <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>{metaLine}</p>
 
         {section === "defaults" ? (
@@ -225,7 +219,9 @@ export function InstructorProjectSettingsHub() {
                 <Label className={cn("text-xs font-medium", PORTAL_TEXT_MUTED)}>Default project mode</Label>
                 <Select
                   value={d.project_mode}
-                  onValueChange={(v) => patchDefaults({ project_mode: v as ProjectModuleDefaults["project_mode"] })}
+                  onValueChange={(v) =>
+                    patchDefaults({ project_mode: v as ProjectModuleDefaults["project_mode"] })
+                  }
                 >
                   <SelectTrigger className={FIELD}>
                     <SelectValue />
@@ -317,7 +313,10 @@ export function InstructorProjectSettingsHub() {
                 checked={d.ai_grading_enabled}
                 onCheckedChange={(v) => {
                   if (!v && !d.voting_enabled && !d.instructor_grading_enabled) return
-                  patchDefaults({ ai_grading_enabled: v, instructor_ai_assist: v ? false : d.instructor_ai_assist })
+                  patchDefaults({
+                    ai_grading_enabled: v,
+                    instructor_ai_assist: v ? false : d.instructor_ai_assist,
+                  })
                 }}
                 switchClass={switchClass}
               />
@@ -353,10 +352,17 @@ export function InstructorProjectSettingsHub() {
                 ) : null}
               </div>
             ) : (
-              <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>One source on — it counts as 100% of the project grade.</p>
+              <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                One source on — it counts as 100% of the project grade.
+              </p>
             )}
             {enabledCount > 1 ? (
-              <p className={cn("text-xs font-medium", Math.abs(weightTotal - 100) > 0.01 ? "text-destructive" : PORTAL_TEXT_MUTED)}>
+              <p
+                className={cn(
+                  "text-xs font-medium",
+                  Math.abs(weightTotal - 100) > 0.01 ? "text-destructive" : PORTAL_TEXT_MUTED,
+                )}
+              >
                 Total: {weightTotal.toFixed(0)}%
               </p>
             ) : null}
@@ -506,7 +512,12 @@ export function InstructorProjectSettingsHub() {
                 </Select>
               </div>
             </div>
-            <p className={cn("rounded-lg border border-[var(--border)] bg-muted/30 px-4 py-3 text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>
+            <p
+              className={cn(
+                "rounded-lg border border-[var(--border)] bg-muted/30 px-4 py-3 text-xs leading-relaxed",
+                PORTAL_TEXT_MUTED,
+              )}
+            >
               Cora must never invent lab results, measurements, citations, or prototype completion. If evidence is
               missing, it should say so.
             </p>
@@ -563,7 +574,7 @@ export function InstructorProjectSettingsHub() {
           </InstructorPolicyDividedList>
         </InstructorPolicySurfaceCard>
 
-        <div className="flex w-full flex-wrap items-center justify-end gap-2">
+        <div className="flex w-full flex-wrap items-center justify-end gap-2 sticky bottom-0 border-t border-[var(--border)] bg-[var(--card)] py-3">
           <Button
             type="button"
             size="sm"

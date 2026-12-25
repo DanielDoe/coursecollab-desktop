@@ -1,4 +1,5 @@
 "use client"
+import {resolveStudentDatabaseId} from "@/lib/auth"
 
 import { useState, useEffect } from "react"
 import Link from "next/link"
@@ -76,7 +77,7 @@ export function ProfileTab({ code, studentId, embedInDashboard, refreshKey = 0 }
             }
           } catch (e) {
             // Fallback to localStorage
-            streakDays = parseInt(localStorage.getItem("codebench_streak_days") || "0", 10)
+            streakDays = parseInt(localStorage.getItem(`codebench_streak_days:${resolveStudentDatabaseId()}`) || "0", 10)
           }
 
           const newProfile: CodingProfile = {
@@ -87,7 +88,7 @@ export function ProfileTab({ code, studentId, embedInDashboard, refreshKey = 0 }
             proficiencyScore: data.proficiencyScore || 50,
             xp: parseInt(localStorage.getItem("codebench_xp") || "0", 10),
             streak: streakDays,
-            badges: JSON.parse(localStorage.getItem("codebench_badges") || "[]").length,
+            badges: JSON.parse(localStorage.getItem(`codebench_badges:${resolveStudentDatabaseId()}`) || "[]").length,
           }
           setProfile(newProfile)
 
@@ -109,8 +110,8 @@ export function ProfileTab({ code, studentId, embedInDashboard, refreshKey = 0 }
             recommendedPractice: "Arrays & Strings",
             proficiencyScore: 50,
             xp: parseInt(localStorage.getItem("codebench_xp") || "0", 10),
-            streak: parseInt(localStorage.getItem("codebench_streak_days") || "0", 10),
-            badges: JSON.parse(localStorage.getItem("codebench_badges") || "[]").length,
+            streak: parseInt(localStorage.getItem(`codebench_streak_days:${resolveStudentDatabaseId()}`) || "0", 10),
+            badges: JSON.parse(localStorage.getItem(`codebench_badges:${resolveStudentDatabaseId()}`) || "[]").length,
           })
         }
       }

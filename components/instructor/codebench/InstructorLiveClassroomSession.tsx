@@ -1,6 +1,7 @@
 "use client"
+import { useCodebenchStream } from "@/hooks/use-codebench-stream"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,13 +12,11 @@ import {
   Minimize2,
   Radio,
   RefreshCw,
-  Square,
   Search,
   Users,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Input } from "@/components/ui/input"
 import {
   Breadcrumb,
@@ -28,15 +27,8 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { LiveTypingReplayPanel } from "@/components/codebench/LiveTypingReplayPanel"
-import {
-  LiveInstructorRunPanel,
-  type LiveInstructorRunPanelHandle,
-} from "@/components/instructor/codebench/LiveInstructorRunPanel"
-import {
-  InstructorClassroomQuestionButton,
-  InstructorClassroomQuestionDrawer,
-} from "@/components/instructor/codebench/InstructorClassroomQuestionDrawer"
-import { invalidateInstructorClassroomAssignmentsCache } from "@/hooks/use-instructor-classroom-assignments"
+import { InstructorShareStudio } from "@/components/instructor/codebench/InstructorShareStudio"
+import { useInvalidateAssignments } from "@/hooks/use-instructor-classroom-assignments"
 import { notifyInstructorClassroomAssignmentsChanged } from "@/lib/instructor-classroom-assignments-changed"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import type { InstructorClassroomHandoff } from "@/lib/codebench-instructor-classroom"
@@ -46,10 +38,14 @@ import type {
   LiveStudentStatus,
 } from "@/lib/codebench-live-classroom-types"
 import { instructorApiFetch, readInstructorApiJson } from "@/lib/instructor-api-headers"
+import {
+  getCodebenchLanguage,
+  isAnyCodebenchBoilerplate,
+  normalizeCodebenchLanguageId,
+} from "@/lib/codebench-languages"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 import { useInstructorScopeKey } from "@/hooks/use-instructor-scope-key"
-import { useInstructorCloudEditorFile } from "@/hooks/use-instructor-cloud-editor-file"
 import { stripCodebenchProbeComments } from "@/lib/codebench-strip-probe-comments"
 import { useAppConfirm } from "@/components/providers/app-confirm-provider"
 import { useToast } from "@/hooks/use-toast"
@@ -64,9 +60,9 @@ import {
 type Props = {
   handoff: InstructorClassroomHandoff
   onBack: () => void
+  onEnded?: () => void
   onOpenInIde: (handoff: InstructorClassroomHandoff) => void
 }
-
 
 type RosterFilter = "all" | "attention" | "coding" | "joined" | "submitted" | "approved"
 
@@ -146,51 +142,6 @@ function rosterBucket(status: LiveStudentStatus): "attention" | "present" | "fin
   }
 }
 
-const FLAG_LABEL: Record<LiveStudentStatus, string> = {
-  not_started: "Not started",
-  joined: "Joined",
-  coding: "Coding now",
-  error: "Compile error",
-  needs_help: "Needs help",
-  submitted: "Submitted",
-  approved: "Approved",
-  review: "Awaiting review",
-}
-
-function rosterFlags(row: LiveClassroomStudentRow): LiveStudentStatus[] {
-  const flags: LiveStudentStatus[] = []
-  const inRoom =
-    row.status === "joined" ||
-    row.status === "coding" ||
-    row.status === "error" ||
-    row.status === "needs_help"
-  if (inRoom) flags.push("joined")
-  if (row.status === "coding" || row.status === "error" || row.status === "needs_help") flags.push("coding")
-  if (row.status === "error") flags.push("error")
-  if (row.status === "needs_help") flags.push("needs_help")
-  const submission = String(row.submissionStatus ?? "").toLowerCase()
-  if (submission === "approved") flags.push("approved")
-  else if (submission === "rejected" || submission === "needs_review") flags.push("review")
-  else if (submission === "pending" || submission === "submitted") flags.push("submitted")
-  else if (!inRoom && (row.status === "submitted" || row.status === "approved" || row.status === "review")) {
-    flags.push(row.status)
-  }
-  if (flags.length === 0 && row.status !== "not_started") flags.push(row.status)
-  return flags
-}
-
-function StatusFlags({ row }: { row: LiveClassroomStudentRow }) {
-  return (
-    <>
-      {rosterFlags(row).map((flag) => (
-        <Badge key={flag} variant="outline" className={cn("text-[10px]", statusTone(flag))}>
-          {FLAG_LABEL[flag]}
-        </Badge>
-      ))}
-    </>
-  )
-}
-
 function rosterRank(bucket: ReturnType<typeof rosterBucket>): number {
   switch (bucket) {
     case "attention":
@@ -206,47 +157,12 @@ function rosterRank(bucket: ReturnType<typeof rosterBucket>): number {
   }
 }
 
-function uniqueCompilerLines(lines: Array<string | null | undefined>, limit = 3): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const line of lines) {
-    const text = line?.replace(/\s+/g, " ").trim()
-    if (!text || seen.has(text)) continue
-    seen.add(text)
-    out.push(text)
-    if (out.length >= limit) break
-  }
-  return out
-}
-
-function compilerErrorLines(
-  row: LiveClassroomStudentRow,
-  recentEvents: LiveClassroomSessionPayload["recentEvents"],
-): string[] {
-  if ((row.compileErrors ?? 0) <= 0) return []
-  const stored = uniqueCompilerLines(row.compileErrorMessages ?? [])
-  if (stored.length) return stored
-  const fromRecent = uniqueCompilerLines(
-    recentEvents
-      .filter((event) => event.studentDbId === row.studentDbId && event.tone === "error")
-      .map((event) => event.detail),
-  )
-  if (fromRecent.length) return fromRecent
-  const detail = row.latestEventDetail?.trim()
-  const title = row.latestEventTitle ?? ""
-  const latestIsError =
-    row.compileErrors > 0 &&
-    Boolean(detail) &&
-    !/clean compile|ran program|saved workspace|submitted/i.test(title)
-  return latestIsError && detail ? [detail] : []
-}
-
 function matchesFilter(row: LiveClassroomStudentRow, filter: RosterFilter): boolean {
   switch (filter) {
     case "attention":
       return row.status === "needs_help" || row.status === "error"
     case "joined":
-      return row.status === "joined"
+      return row.connectedThisSession ?? row.status === "joined"
     case "coding":
       return row.status === "coding"
     case "submitted":
@@ -263,7 +179,7 @@ function StudentRowButton({
   selected,
   shownAt,
   faceStatus,
-  errorLines,
+  faceLabel,
   onSelect,
 }: {
   row: LiveClassroomStudentRow
@@ -271,7 +187,6 @@ function StudentRowButton({
   shownAt: string | null
   faceStatus: LiveStudentStatus
   faceLabel: string
-  errorLines: string[]
   onSelect: () => void
 }) {
   const Icon = statusIcon(faceStatus)
@@ -286,7 +201,12 @@ function StudentRowButton({
           : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--muted)]/40",
       )}
     >
-      <div className={cn("mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md", statusTone(faceStatus))}>
+      <div
+        className={cn(
+          "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
+          statusTone(faceStatus),
+        )}
+      >
         <Icon className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
@@ -298,21 +218,14 @@ function StudentRowButton({
         </div>
         <p className="text-xs text-[var(--cc-text-muted)]">{row.studentId}</p>
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <StatusFlags row={row} />
+          <Badge variant="outline" className={cn("text-[10px]", statusTone(faceStatus))}>
+            {faceLabel}
+          </Badge>
           {row.compileErrors > 0 ? (
             <Badge variant="outline" className="text-[10px] text-red-600 dark:text-red-300">
               {row.compileErrors} error{row.compileErrors === 1 ? "" : "s"}
             </Badge>
           ) : null}
-          {errorLines.map((line) => (
-            <span
-              key={line}
-              title={line}
-              className="basis-full text-[10px] leading-snug text-red-600 dark:text-red-300"
-            >
-              {line}
-            </span>
-          ))}
           {row.points != null ? (
             <Badge variant="outline" className="text-[10px]">
               {row.points} pts
@@ -322,6 +235,16 @@ function StudentRowButton({
       </div>
     </button>
   )
+}
+
+const INSTRUCTOR_ROSTER_ID = -1
+
+function instructorDraftKey(submissionId: string | number) {
+  return `cc-live-instructor-draft:${submissionId}`
+}
+
+function fileNameForLanguage(language: string) {
+  return getCodebenchLanguage(normalizeCodebenchLanguageId(language)).fileName
 }
 
 type FocusedLiveCode = {
@@ -338,10 +261,6 @@ function snapshotMs(value: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
-function studentIsInLiveEditor(status: LiveStudentStatus): boolean {
-  return status === "coding" || status === "error" || status === "needs_help" || status === "joined"
-}
-
 /** A slow roster response must not paint over code that already arrived on the fast path. */
 function keepFresherLiveCode(
   incoming: LiveClassroomSessionPayload,
@@ -352,7 +271,6 @@ function keepFresherLiveCode(
   return {
     ...incoming,
     students: incoming.students.map((student) => {
-      if (!studentIsInLiveEditor(student.status)) return student
       const older = prior.get(student.studentDbId)
       const olderMs = snapshotMs(older?.snapshotUpdatedAt)
       const incomingMs = snapshotMs(student.snapshotUpdatedAt)
@@ -395,12 +313,8 @@ function withFocusedLiveCode(
   const index = payload.students.findIndex((student) => student.studentDbId === studentDbId)
   if (index < 0) return null
   const current = payload.students[index]
+  if ((snapshotMs(next.updatedAt) ?? 0) < (snapshotMs(current.snapshotUpdatedAt) ?? 0)) return null
   if (!next.code.trim() && (current.code?.trim().length ?? 0) > 0) return null
-  if (!studentIsInLiveEditor(current.status)) {
-    const incomingMs = snapshotMs(next.updatedAt)
-    const currentMs = snapshotMs(current.snapshotUpdatedAt)
-    if (incomingMs != null && currentMs != null && incomingMs < currentMs) return null
-  }
   const sameCode = (current.code ?? "") === next.code
   const sameAt = (current.snapshotUpdatedAt ?? null) === (next.updatedAt ?? null)
   const sameCursor =
@@ -420,29 +334,8 @@ function withFocusedLiveCode(
   return { ...payload, students }
 }
 
-function CompactActionTip({
-  label,
-  enabled,
-  children,
-}: {
-  label: string
-  enabled: boolean
-  children: ReactElement
-}) {
-  if (!enabled) return children
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="inline-flex">{children}</span>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
-export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }: Props) {
+export function InstructorLiveClassroomSession({ handoff, onBack, onEnded, onOpenInIde }: Props) {
+  const invalidateInstructorClassroomAssignmentsCache = useInvalidateAssignments()
   const scopeKey = useInstructorScopeKey()
   const chrome = facultyEmbedChrome("codebench")
   const [loading, setLoading] = useState(true)
@@ -459,37 +352,33 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
   const [refreshing, setRefreshing] = useState(false)
   const [ending, setEnding] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const [questionOpen, setQuestionOpen] = useState(false)
   const [filter, setFilter] = useState<RosterFilter>("all")
   const [studentQuery, setStudentQuery] = useState("")
   const [pushing, setPushing] = useState(false)
-  const [syncingStudent, setSyncingStudent] = useState(false)
-  const [runPanelOpen, setRunPanelOpen] = useState(false)
-  const [runLoading, setRunLoading] = useState(false)
-  const [displayCodeForRun, setDisplayCodeForRun] = useState("")
-  const runPanelRef = useRef<LiveInstructorRunPanelHandle | null>(null)
-  const runStudentIdRef = useRef(selectedStudentId)
-  const pendingRunCodeRef = useRef<string | null>(null)
+  const [sharing, setSharing] = useState(false)
+  const [instructorCode, setInstructorCode] = useState(() => getCodebenchLanguage("cpp").defaultCode)
+  const [instructorLanguage, setInstructorLanguage] = useState("cpp")
   const { toast } = useToast()
   const { confirm } = useAppConfirm()
   const payloadRef = useRef<LiveClassroomSessionPayload | null>(null)
-  const [submittedCodeByStudent, setSubmittedCodeByStudent] = useState<Map<number, string>>(
-    () => new Map(),
-  )
+  const [submittedCodeByStudent, setSubmittedCodeByStudent] = useState<Map<number, string>>(() => new Map())
 
   useEffect(() => {
     payloadRef.current = payload
   }, [payload])
 
   useEffect(() => {
-    pendingRunCodeRef.current = null
-  }, [selectedStudentId])
+    try {
+      sessionStorage.setItem("cc-faculty-live-handoff", JSON.stringify(handoff))
+    } catch {
+      /* private mode */
+    }
+  }, [handoff])
 
   useEffect(() => {
     if (!expanded) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || questionOpen) return
-      setExpanded(false)
+      if (event.key === "Escape") setExpanded(false)
     }
     window.addEventListener("keydown", onKey)
     const prevOverflow = document.body.style.overflow
@@ -498,18 +387,14 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
       window.removeEventListener("keydown", onKey)
       document.body.style.overflow = prevOverflow
     }
-  }, [expanded, questionOpen])
+  }, [expanded])
 
   useEffect(() => {
     let cancelled = false
     async function loadSubmittedSolutions() {
       try {
-        const sessionQs = handoff.session?.trim()
-          ? `?session=${encodeURIComponent(handoff.session.trim())}`
-          : ""
-        const res = await instructorApiFetch(
-          `/api/instructor/classroom-points/export-data${sessionQs}`,
-        )
+        const sessionQs = handoff.session?.trim() ? `?session=${encodeURIComponent(handoff.session.trim())}` : ""
+        const res = await instructorApiFetch(`/api/instructor/classroom-points/export-data${sessionQs}`)
         const parsed = await readInstructorApiJson<{ points?: Array<Record<string, unknown>> }>(
           res,
           "Classroom points solutions",
@@ -560,76 +445,149 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
    * pending or the window is hidden. Selection changes and manual refreshes pass force.
    * Responses that arrive after a newer request started are dropped.
    */
-  const load = useCallback(async (silent = false, showRefresh = false, force = false) => {
-    const background = silent && !force && !showRefresh
-    if (background) {
-      if (rosterInFlightRef.current) return
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
-    }
-    const seq = ++rosterSeqRef.current
-    rosterInFlightRef.current = true
-    if (!silent) setLoading(true)
-    else if (showRefresh) setRefreshing(true)
-    if (!silent) setError(null)
-    try {
-      const focus = selectedStudentIdRef.current
-      const focusQs = focus != null ? `&studentId=${encodeURIComponent(String(focus))}` : ""
-      const lastReplay = replayFetchRef.current
-      const wantReplay =
-        focus != null &&
-        (!background ||
-          lastReplay.studentId !== focus ||
-          Date.now() - lastReplay.at >= LIVE_INSTRUCTOR_REPLAY_REFRESH_MS)
-      const res = await instructorApiFetch(
-        `/api/instructor/codebench/live-session?assignmentId=${encodeURIComponent(String(handoff.submissionId))}${focusQs}&replay=${wantReplay ? "1" : "0"}`,
-      )
-      const parsed = await readInstructorApiJson<LiveClassroomSessionPayload>(res, "Live classroom session")
-      if (seq !== rosterSeqRef.current) return
-      if (!parsed.ok) throw new Error(parsed.error)
-      if (wantReplay) replayFetchRef.current = { studentId: focus, at: Date.now() }
-      setPayload((prev) => {
-        const merged = keepFresherLiveCode(parsed.data, prev)
-        return wantReplay ? merged : carryTypingReplay(merged, prev)
-      })
-      setError(null)
-      setSelectedStudentId((prev) => {
-        if (prev != null && parsed.data.students.some((s) => s.studentDbId === prev)) return prev
-        const priority = parsed.data.students.find((s) =>
-          ["needs_help", "error", "coding"].includes(s.status),
-        )
-        return priority?.studentDbId ?? parsed.data.students[0]?.studentDbId ?? null
-      })
-    } catch (err) {
-      if (seq !== rosterSeqRef.current) return
-      const message = err instanceof Error ? err.message : "Failed to load live session"
-      if (!silent || !payloadRef.current) setError(message)
-    } finally {
-      if (seq === rosterSeqRef.current) {
-        rosterInFlightRef.current = false
-        setLoading(false)
-        setRefreshing(false)
+  const load = useCallback(
+    async (silent = false, showRefresh = false, force = false) => {
+      const background = silent && !force && !showRefresh
+      if (background) {
+        if (rosterInFlightRef.current) return
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       }
-    }
-  }, [handoff.submissionId, scopeKey])
+      const seq = ++rosterSeqRef.current
+      rosterInFlightRef.current = true
+      if (!silent) setLoading(true)
+      else if (showRefresh) setRefreshing(true)
+      if (!silent) setError(null)
+      try {
+        const focus = selectedStudentIdRef.current
+        const focusQs =
+          focus != null && focus !== INSTRUCTOR_ROSTER_ID ? `&studentId=${encodeURIComponent(String(focus))}` : ""
+        const lastReplay = replayFetchRef.current
+        const wantReplay =
+          focus != null &&
+          (!background ||
+            lastReplay.studentId !== focus ||
+            Date.now() - lastReplay.at >= LIVE_INSTRUCTOR_REPLAY_REFRESH_MS)
+        const res = await instructorApiFetch(
+          `/api/instructor/codebench/live-session?assignmentId=${encodeURIComponent(String(handoff.submissionId))}${focusQs}&replay=${wantReplay ? "1" : "0"}`,
+          { signal: AbortSignal.timeout(10000), cache: "no-store" },
+        )
+        const parsed = await readInstructorApiJson<LiveClassroomSessionPayload>(res, "Live classroom session")
+        if (seq !== rosterSeqRef.current) return
+        if (!parsed.ok) throw new Error(parsed.error)
+        if (wantReplay) replayFetchRef.current = { studentId: focus, at: Date.now() }
+        setPayload((prev) => {
+          const merged = keepFresherLiveCode(parsed.data, prev)
+          return wantReplay ? merged : carryTypingReplay(merged, prev)
+        })
+        setError(null)
+        setSelectedStudentId((prev) => {
+          if (prev === INSTRUCTOR_ROSTER_ID) return prev
+          if (prev != null && parsed.data.students.some((s) => s.studentDbId === prev)) return prev
+          const priority = parsed.data.students.find((s) => ["needs_help", "error", "coding"].includes(s.status))
+          return (
+            priority?.studentDbId ??
+            parsed.data.students.find((s) => s.connectedThisSession)?.studentDbId ??
+            parsed.data.students[0]?.studentDbId ??
+            null
+          )
+        })
+      } catch (err) {
+        if (seq !== rosterSeqRef.current) return
+        const message = err instanceof Error ? err.message : "Failed to load live session"
+        if (!silent || !payloadRef.current) setError(message)
+      } finally {
+        if (seq === rosterSeqRef.current) {
+          rosterInFlightRef.current = false
+          setLoading(false)
+          setRefreshing(false)
+        }
+      }
+    },
+    [handoff.submissionId],
+  )
 
+  const cancelRoster = useCallback(() => {
+    rosterSeqRef.current++
+  }, [])
   useEffect(() => {
-    void load()
-  }, [load])
+    // React development remounts must not start two full roster reads.
+    let current = true
+    queueMicrotask(() => {
+      if (current) void load()
+    })
+    return () => {
+      current = false
+      cancelRoster()
+    }
+  }, [load, scopeKey, cancelRoster])
 
-  useImmediateLivePoll(() => void load(true, false), LIVE_INSTRUCTOR_SESSION_POLL_MS)
+  // Coalesce a class arriving together. Retain periodic reconciliation for
+  // reconnects, multiple server instances and idle presence timeouts.
+  const rosterTimer = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (rosterTimer.current !== null) window.clearTimeout(rosterTimer.current)
+      rosterTimer.current = null
+    },
+    [load],
+  )
+  useCodebenchStream(
+    "/api/instructor/codebench/live-session?stream=1&assignmentId=" + Number(handoff.submissionId),
+    instructorApiFetch,
+    () => {
+      if (rosterTimer.current !== null) return
+      rosterTimer.current = window.setTimeout(() => {
+        rosterTimer.current = null
+        void load(true, false)
+      }, 100)
+    },
+  )
+  useImmediateLivePoll(() => load(true, false), LIVE_INSTRUCTOR_SESSION_POLL_MS)
 
   const liveCodeMissingRef = useRef(false)
   const liveCodeBusyRef = useRef(false)
 
+  const lastStreamFrame = useRef({ student: 0, assignment: "", at: 0 })
+  const focusedAssignment = useRef(handoff.submissionId)
+  focusedAssignment.current = handoff.submissionId
+  useCodebenchStream<FocusedLiveCode>(
+    selectedStudentId && selectedStudentId !== INSTRUCTOR_ROSTER_ID
+      ? "/api/instructor/codebench/live-code?stream=1&assignmentId=" +
+          Number(handoff.submissionId) +
+          "&studentId=" +
+          selectedStudentId
+      : null,
+    instructorApiFetch,
+    (data) => {
+      if (selectedStudentId && selectedStudentIdRef.current === selectedStudentId) {
+        lastStreamFrame.current = {
+          student: selectedStudentId,
+          assignment: String(handoff.submissionId),
+          at: Date.now(),
+        }
+        setPayload((prev) => (prev ? (withFocusedLiveCode(prev, selectedStudentId, data) ?? prev) : prev))
+      }
+    },
+  )
   const pollFocusedCode = useCallback(async () => {
     if (liveCodeMissingRef.current || liveCodeBusyRef.current) return
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return
     const studentId = selectedStudentIdRef.current
+    if (studentId == null || studentId === INSTRUCTOR_ROSTER_ID) return
     if (studentId == null || !payloadRef.current) return
+    // The full roster still reconciles across replicas while frames arrive.
+    const frame = lastStreamFrame.current
+    if (
+      frame.student === studentId &&
+      frame.assignment === String(handoff.submissionId) &&
+      Date.now() - frame.at < LIVE_INSTRUCTOR_CODE_POLL_MS
+    )
+      return
     liveCodeBusyRef.current = true
     try {
       const res = await instructorApiFetch(
         `/api/instructor/codebench/live-code?assignmentId=${encodeURIComponent(String(handoff.submissionId))}&studentId=${encodeURIComponent(String(studentId))}`,
+        { signal: AbortSignal.timeout(10000), cache: "no-store" },
       )
       if (res.status === 404) {
         liveCodeMissingRef.current = true
@@ -639,8 +597,13 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
         return
       }
       const parsed = await readInstructorApiJson<FocusedLiveCode>(res, "Live code")
-      if (!parsed.ok || selectedStudentIdRef.current !== studentId) return
-      setPayload((prev) => (prev ? withFocusedLiveCode(prev, studentId, parsed.data) ?? prev : prev))
+      if (
+        focusedAssignment.current !== handoff.submissionId ||
+        !parsed.ok ||
+        selectedStudentIdRef.current !== studentId
+      )
+        return
+      setPayload((prev) => (prev ? (withFocusedLiveCode(prev, studentId, parsed.data) ?? prev) : prev))
     } catch {
       /* The roster poll still refreshes code if this read fails. */
     } finally {
@@ -650,12 +613,13 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
 
   useEffect(() => {
     liveCodeMissingRef.current = false
-  }, [handoff.submissionId])
+    void pollFocusedCode()
+  }, [handoff.submissionId, selectedStudentId, pollFocusedCode])
 
   useImmediateLivePoll(
-    () => void pollFocusedCode(),
+    () => pollFocusedCode(),
     LIVE_INSTRUCTOR_CODE_POLL_MS,
-    selectedStudentId != null,
+    selectedStudentId != null && selectedStudentId !== INSTRUCTOR_ROSTER_ID,
   )
 
   useEffect(() => {
@@ -671,8 +635,7 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
   const handleEndSession = useCallback(async () => {
     const confirmed = await confirm({
       title: "End this live session?",
-      description:
-        "Students will no longer see it in CodeBench, and keystroke listening will stop.",
+      description: "Students will no longer see it in CodeBench, and keystroke listening will stop.",
       confirmLabel: "End session",
       cancelLabel: "Keep session",
       variant: "destructive",
@@ -688,13 +651,14 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
       if (!parsed.ok) throw new Error(parsed.error)
       invalidateInstructorClassroomAssignmentsCache()
       notifyInstructorClassroomAssignmentsChanged()
-      onBack()
+      if (onEnded) onEnded()
+      else onBack()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to end live session")
     } finally {
       setEnding(false)
     }
-  }, [confirm, handoff.submissionId, onBack])
+  }, [confirm, handoff.submissionId, onBack, onEnded, invalidateInstructorClassroomAssignmentsCache])
 
   const rosterClockRef = useRef(new Map<number, { bucket: string; at: string | null }>())
 
@@ -737,10 +701,46 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
       }))
   }, [filter, payload?.students, studentQuery])
 
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(instructorDraftKey(handoff.submissionId))
+      if (!raw) return
+      const parsed = JSON.parse(raw) as { code?: string; language?: string }
+      const language = normalizeCodebenchLanguageId(parsed.language)
+      setInstructorLanguage(language)
+      if (typeof parsed.code === "string" && parsed.code.trim() && !isAnyCodebenchBoilerplate(parsed.code)) {
+        setInstructorCode(parsed.code)
+      } else {
+        setInstructorCode(getCodebenchLanguage(language).defaultCode)
+      }
+    } catch {
+      /* ignore draft */
+    }
+  }, [handoff.submissionId])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        instructorDraftKey(handoff.submissionId),
+        JSON.stringify({ code: instructorCode, language: instructorLanguage }),
+      )
+    } catch {
+      /* ignore quota */
+    }
+  }, [handoff.submissionId, instructorCode, instructorLanguage])
+
   const selectedStudent = useMemo(
     () => payload?.students.find((s) => s.studentDbId === selectedStudentId) ?? null,
     [payload?.students, selectedStudentId],
   )
+
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development" || !payload?.isOpen) return
+    const timer = window.setTimeout(() => {
+      void fetch("/api/instructor/codebench/live-push", { method: "HEAD", cache: "no-store" }).catch(() => {})
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [payload?.isOpen, handoff.submissionId])
 
   const handleSendToStudent = useCallback(
     async (code: string) => {
@@ -777,99 +777,60 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
     [handoff.submissionId, selectedStudent?.fileName, selectedStudent?.language, selectedStudentId, toast],
   )
 
+  const handleShareWithClass = useCallback(async () => {
+    if (!instructorCode.trim() || payload?.isOpen === false) return
+    setSharing(true)
+    try {
+      const res = await instructorApiFetch("/api/instructor/codebench/live-push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assignmentId: Number(handoff.submissionId),
+          shareWithClass: true,
+          code: instructorCode,
+          language: instructorLanguage,
+          fileName: fileNameForLanguage(instructorLanguage),
+        }),
+      })
+      const parsed = await readInstructorApiJson<{ ok?: boolean; recipients?: number }>(
+        res,
+        "Share code with class",
+      )
+      if (!parsed.ok) throw new Error(parsed.error)
+      const recipients = Number(parsed.data?.recipients) || 0
+      toast({
+        title: recipients > 0 ? "Code shared" : "No students have joined",
+        description:
+          recipients > 0
+            ? `${recipients} student${recipients === 1 ? "" : "s"} can accept or decline this code.`
+            : "Students see the share after they join this live classroom.",
+      })
+    } catch (err) {
+      toast({
+        title: "Could not share code",
+        description: err instanceof Error ? err.message : "Try again in a moment.",
+        variant: "destructive",
+      })
+    } finally {
+      setSharing(false)
+    }
+  }, [handoff.submissionId, instructorCode, instructorLanguage, payload?.isOpen, toast])
+
   const selectedStudentCode = selectedStudent
     ? stripCodebenchProbeComments(
         selectedStudent.code?.trim() || submittedCodeByStudent.get(selectedStudent.studentDbId) || "",
       ) || null
     : null
-  const cloudEditorFile = useInstructorCloudEditorFile(selectedStudent && !selectedStudentCode ? selectedStudent.studentDbId : null)
-
-  const resolveRunnableCode = useCallback(() => {
-    return stripCodebenchProbeComments((displayCodeForRun || selectedStudentCode || "").trim())
-  }, [displayCodeForRun, selectedStudentCode])
-
-  const handleTerminalReady = useCallback(() => {
-    const code = pendingRunCodeRef.current
-    if (!code) return
-    pendingRunCodeRef.current = null
-    void runPanelRef.current?.run(code)
-  }, [])
-
-  const handleSyncStudentCode = useCallback(async () => {
-    if (!selectedStudentId || syncingStudent) return
-    setSyncingStudent(true)
-    try {
-      const res = await instructorApiFetch("/api/instructor/codebench/live-sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          assignmentId: Number(handoff.submissionId),
-          studentDbId: selectedStudentId,
-        }),
-      })
-      const parsed = await readInstructorApiJson<{ ok?: boolean }>(res, "Sync from student")
-      if (!parsed.ok) throw new Error(parsed.error)
-      toast({
-        title: "Sync requested",
-        description: "The student editor will save its current file into the live snapshot.",
-      })
-    } catch (err) {
-      toast({
-        title: "Could not request a sync",
-        description: err instanceof Error ? err.message : "Try again in a moment.",
-        variant: "destructive",
-      })
-    } finally {
-      setSyncingStudent(false)
-    }
-  }, [handoff.submissionId, selectedStudentId, syncingStudent, toast])
-
-  useEffect(() => {
-    if (runStudentIdRef.current === selectedStudentId) return
-    const nextId = selectedStudentId
-    runStudentIdRef.current = nextId
-    pendingRunCodeRef.current = null
-    setRunLoading(false)
-    const panel = runPanelRef.current
-    if (!panel) return
-    void panel.stop().finally(() => {
-      if (runStudentIdRef.current !== nextId) return
-      panel.clear()
-    })
-  }, [selectedStudentId])
-
-  const handleOpenRunPanel = useCallback(() => {
-    const code = resolveRunnableCode()
-    if (!code) {
-      toast({
-        title: "No code to run",
-        description: "Wait for the student to type or pick a snapshot with code in the editor.",
-        variant: "destructive",
-      })
-      return
-    }
-    if (runPanelOpen) {
-      void runPanelRef.current?.run(code)
-      return
-    }
-    pendingRunCodeRef.current = code
-    setRunPanelOpen(true)
-  }, [resolveRunnableCode, runPanelOpen, toast])
-
   const selectedCodeSource =
     selectedStudent?.codeSource ??
-    (selectedStudent?.snapshotUpdatedAt
-      ? "live"
-      : selectedStudentCode
-        ? "submitted"
-        : null)
+    (selectedStudent?.snapshotUpdatedAt ? "live" : selectedStudentCode ? "submitted" : null)
 
-  // Live follows the roster status. A leave clears that status on the next poll.
   const isStudentLive =
-    selectedStudent?.status === "coding" ||
-    selectedStudent?.status === "error" ||
-    selectedStudent?.status === "needs_help" ||
-    selectedStudent?.status === "joined"
+    selectedStudent?.connectedThisSession ??
+    (selectedStudent?.status === "coding" ||
+      selectedStudent?.status === "error" ||
+      selectedStudent?.status === "needs_help" ||
+      selectedStudent?.status === "joined")
 
   const filterButtons: Array<{ id: RosterFilter; label: string; count?: number }> = [
     { id: "all", label: "All", count: payload?.summary.totalStudents },
@@ -880,7 +841,11 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
     },
     { id: "coding", label: "Coding", count: payload?.summary.coding },
     { id: "joined", label: "Joined", count: payload?.summary.joined },
-    { id: "submitted", label: "Submitted", count: (payload?.summary.submitted ?? 0) + (payload?.summary.review ?? 0) },
+    {
+      id: "submitted",
+      label: "Submitted",
+      count: (payload?.summary.submitted ?? 0) + (payload?.summary.review ?? 0),
+    },
     { id: "approved", label: "Done", count: payload?.summary.approved },
   ]
 
@@ -926,7 +891,9 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
               variant="secondary"
               className={cn(
                 "shrink-0 text-[10px]",
-                sessionClosed ? "" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                sessionClosed
+                  ? ""
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
               )}
             >
               {sessionClosed ? "Closed" : "Live"}
@@ -936,80 +903,61 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
             ) : null}
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            <CompactActionTip label="Refresh roster" enabled={!expanded}>
-              <Button
-                type="button"
-                size={expanded ? "sm" : "icon"}
-                variant="outline"
-                className={expanded ? "h-8" : "h-8 w-8"}
-                onClick={() => void load(true, true)}
-                disabled={loading}
-                aria-label="Refresh roster"
-              >
-                {loading ? (
-                  <Loader2 className={cn("h-3.5 w-3.5 animate-spin", expanded && "mr-1")} />
-                ) : (
-                  <RefreshCw className={cn("h-3.5 w-3.5", expanded && "mr-1")} />
-                )}
-                {expanded ? "Refresh" : null}
-              </Button>
-            </CompactActionTip>
-            <CompactActionTip label={expanded ? "Exit full screen" : "Expand live classroom"} enabled={!expanded}>
-              <Button
-                type="button"
-                size={expanded ? "sm" : "icon"}
-                variant={expanded ? "default" : "outline"}
-                className={expanded ? "h-8" : "h-8 w-8"}
-                onClick={() => setExpanded((value) => !value)}
-                aria-label={expanded ? "Exit expanded live classroom" : "Expand live classroom"}
-                aria-pressed={expanded}
-              >
-                {expanded ? <Minimize2 className="mr-1 h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                {expanded ? "Exit full screen" : null}
-              </Button>
-            </CompactActionTip>
-            <CompactActionTip label="Question" enabled={!expanded}>
-              <InstructorClassroomQuestionButton
-                open={questionOpen}
-                showLabel={expanded}
-                onClick={() => setQuestionOpen((value) => !value)}
-              />
-            </CompactActionTip>
-            <CompactActionTip label="Open in IDE" enabled={!expanded}>
-              <Button
-                type="button"
-                size={expanded ? "sm" : "icon"}
-                className={expanded ? "h-8" : "h-8 w-8"}
-                onClick={() => onOpenInIde(handoff)}
-                aria-label="Open in IDE"
-              >
-                <Code2 className={cn("h-3.5 w-3.5", expanded && "mr-1")} />
-                {expanded ? "Open in IDE" : null}
-              </Button>
-            </CompactActionTip>
-            <CompactActionTip label="End session" enabled={!expanded}>
-              <Button
-                type="button"
-                size={expanded ? "sm" : "icon"}
-                variant="destructive"
-                className={expanded ? "h-8" : "h-8 w-8"}
-                onClick={() => void handleEndSession()}
-                disabled={ending}
-                aria-label="End session"
-              >
-                {ending ? (
-                  <Loader2 className={cn("h-3.5 w-3.5 animate-spin", expanded && "mr-1")} />
-                ) : (
-                  <Square className={cn("h-3.5 w-3.5", expanded && "mr-1")} />
-                )}
-                {expanded ? "End session" : null}
-              </Button>
-            </CompactActionTip>
+            <Button
+              type="button"
+              size="icon"
+              variant="outline"
+              className="h-8 w-8"
+              onClick={() => void load(true, true)}
+              disabled={loading}
+              aria-label="Refresh roster"
+              title="Refresh roster"
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            </Button>
+            <Button
+              type="button"
+              size="icon"
+              variant={expanded ? "default" : "outline"}
+              className="h-8 w-8"
+              onClick={() => setExpanded((value) => !value)}
+              aria-label={expanded ? "Exit expanded live classroom" : "Expand live classroom"}
+              aria-pressed={expanded}
+              title={expanded ? "Exit expanded view (Esc)" : "Expand students + code view"}
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8"
+              onClick={() => onOpenInIde(handoff)}
+              title="Open this assignment in the instructor IDE"
+            >
+              <Code2 className="mr-1 h-3.5 w-3.5" />
+              Open in IDE
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              className="h-8"
+              onClick={() => void handleEndSession()}
+              disabled={ending}
+            >
+              {ending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+              End session
+            </Button>
           </div>
         </div>
 
         {summary ? (
-          <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums", PORTAL_TEXT_MUTED)}>
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums",
+              PORTAL_TEXT_MUTED,
+            )}
+          >
             <span>{summary.totalStudents} students</span>
             <span className="text-sky-700 dark:text-sky-300">{summary.joined} joined</span>
             <span className="text-[var(--cc-accent)]">{summary.coding} coding</span>
@@ -1024,7 +972,13 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
       {error && !payload ? (
         <div className={cn(chrome.card, "p-4 text-sm text-red-600 dark:text-red-400")}>{error}</div>
       ) : loading && !payload ? (
-        <div className={cn(chrome.card, "flex flex-1 items-center justify-center gap-2 p-8 text-sm", PORTAL_TEXT_MUTED)}>
+        <div
+          className={cn(
+            chrome.card,
+            "flex flex-1 items-center justify-center gap-2 p-8 text-sm",
+            PORTAL_TEXT_MUTED,
+          )}
+        >
           <Loader2 className="h-4 w-4 animate-spin" />
           Loading live classroom…
         </div>
@@ -1035,12 +989,7 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
               Refresh issue: {error}
             </div>
           ) : null}
-          <div
-            className={cn(
-              "instructor-live-session__grid min-h-0 flex-1",
-              runPanelOpen && "instructor-live-session__grid--run-open",
-            )}
-          >
+          <div className="instructor-live-session__grid min-h-0 flex-1">
             <section className={cn(chrome.card, "flex min-h-0 min-w-0 flex-col overflow-hidden p-3")}>
               <div className="mb-2 shrink-0 space-y-2 px-1">
                 <div className="flex items-center justify-between gap-2">
@@ -1094,15 +1043,34 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
                 </div>
               ) : null}
               <div className="instructor-live-session__roster-list scrollbar-themed min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedStudentId(INSTRUCTOR_ROSTER_ID)}
+                  className={cn(
+                    "flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left",
+                    selectedStudentId === INSTRUCTOR_ROSTER_ID
+                      ? "border-[var(--cc-accent)] bg-[color-mix(in_srgb,var(--cc-accent)_8%,var(--card))]"
+                      : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--muted)]/40",
+                  )}
+                >
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--cc-accent-soft)] text-[var(--cc-accent)]">
+                    <Code2 className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[var(--cc-text)]">Instructor</p>
+                    <p className="text-xs text-[var(--cc-text-muted)]">
+                      Your code · share with students who joined
+                    </p>
+                  </div>
+                </button>
                 {filteredStudents.length ? (
-                  filteredStudents.map((entry) => ( /* roster row */
+                  filteredStudents.map((entry) => (
                     <StudentRowButton
                       key={entry.row.studentDbId}
                       row={entry.row}
                       shownAt={entry.shownAt}
                       faceStatus={entry.faceStatus}
                       faceLabel={entry.faceLabel}
-                      errorLines={compilerErrorLines(entry.row, payload?.recentEvents ?? [])}
                       selected={entry.row.studentDbId === selectedStudentId}
                       onSelect={() => setSelectedStudentId(entry.row.studentDbId)}
                     />
@@ -1141,8 +1109,22 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
               ) : null}
             </section>
 
-            <section className={cn(chrome.card, "flex min-h-0 min-w-0 flex-col overflow-hidden p-4")}>
-              {selectedStudent ? (
+            <section className={cn(chrome.card, "flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-4")}>
+              {selectedStudentId === INSTRUCTOR_ROSTER_ID ? (
+                <InstructorShareStudio
+                  code={instructorCode}
+                  language={instructorLanguage}
+                  onCodeChange={setInstructorCode}
+                  onLanguageChange={(next) => {
+                    const language = normalizeCodebenchLanguageId(next)
+                    setInstructorLanguage(language)
+                    setInstructorCode(getCodebenchLanguage(language).defaultCode)
+                  }}
+                  sharing={sharing}
+                  sessionClosed={sessionClosed}
+                  onShare={() => void handleShareWithClass()}
+                />
+              ) : selectedStudent ? (
                 <>
                   <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                     <div>
@@ -1155,21 +1137,16 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
                           : ""}
                         {!sessionClosed ? " · Use Help edit only when intervening" : ""}
                       </p>
-                      {compilerErrorLines(selectedStudent, payload?.recentEvents ?? []).map((line) => (
-                        <p key={line} className="mt-1 text-[11px] leading-snug text-red-600 dark:text-red-300">
-                          {line}
-                        </p>
-                      ))}
                     </div>
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      <StatusFlags row={selectedStudent} />
-                    </div>
+                    <Badge variant="outline" className={cn("text-[10px]", statusTone(selectedStudent.status))}>
+                      {selectedStudent.statusLabel}
+                    </Badge>
                   </div>
                   <LiveTypingReplayPanel
                     key={selectedStudent.studentDbId}
                     replay={selectedStudent.typingReplay}
-                    liveCode={selectedStudentCode || cloudEditorFile?.code || ""}
-                    fileName={selectedStudent.fileName || cloudEditorFile?.fileName || null}
+                    liveCode={selectedStudentCode}
+                    fileName={selectedStudent.fileName}
                     language={selectedStudent.language}
                     isLive={isStudentLive}
                     codeSource={isStudentLive ? "live" : selectedCodeSource}
@@ -1183,11 +1160,6 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
                     editable={!sessionClosed}
                     sending={pushing}
                     onSendToStudent={handleSendToStudent}
-                    onDisplayCodeChange={setDisplayCodeForRun}
-                    onRunStudentCode={handleOpenRunPanel}
-                    onSyncStudentCode={() => void handleSyncStudentCode()}
-                    syncStudentLoading={syncingStudent}
-                    runStudentLoading={runLoading}
                     studentCursor={selectedStudent.studentCursor}
                   />
                 </>
@@ -1201,30 +1173,9 @@ export function InstructorLiveClassroomSession({ handoff, onBack, onOpenInIde }:
                 </div>
               )}
             </section>
-
-            {runPanelOpen && selectedStudent ? (
-              <LiveInstructorRunPanel
-                ref={runPanelRef}
-                className="instructor-live-session__run-panel"
-                studentName={selectedStudent.fullName}
-                onBusyChange={setRunLoading}
-                onClose={() => {
-                  pendingRunCodeRef.current = null
-                  setRunLoading(false)
-                  setRunPanelOpen(false)
-                }}
-                onTerminalReady={handleTerminalReady}
-              />
-            ) : null}
           </div>
         </>
       )}
-
-      <InstructorClassroomQuestionDrawer
-        open={questionOpen}
-        onClose={() => setQuestionOpen(false)}
-        assignment={handoff}
-      />
     </div>
   )
 }

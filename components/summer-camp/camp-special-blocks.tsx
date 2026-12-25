@@ -1008,10 +1008,10 @@ export function CampComparisonTableBlock({ content }: { content: Record<string, 
         const right = row.ai ?? row.right ?? ""
         return (
           <div key={`${index}-${left}-${right}`} className="grid grid-cols-2 border-t border-slate-200/60 text-sm">
-            <div className="px-3 py-2.5 text-slate-800 border-r border-slate-200/60 font-medium">
+            <div className="px-3 py-2.5 text-[var(--cc-text)] border-r border-[var(--border)] font-medium">
               {left}
             </div>
-            <div className="px-3 py-2.5 text-slate-700">{right}</div>
+            <div className="px-3 py-2.5 text-[var(--cc-text-secondary)]">{right}</div>
           </div>
         )
       })}

@@ -12,6 +12,7 @@ import { applyDesktopRefreshHeader } from "@/lib/desktop-refresh-token"
 import { readFacultySession } from "@/lib/faculty-auth-flow"
 
 interface SessionData {
+  email?: string
   id: string
   name: string
   section: string
@@ -93,7 +94,10 @@ function refreshSession(type: "student" | "admin") {
     const session = JSON.parse(sessionStr)
     const duration =
       type === "student" ? sessionDurationFor({ rememberMe: session.rememberMe }) : SESSION_DURATION
-    session.expiresAt = Date.now() + duration
+    // Coalesce repeated sliding-expiry writes from components rendering the same page.
+    const expiresAt = Date.now() + duration
+    if (session.expiresAt <= expiresAt && expiresAt - session.expiresAt < 30_000) return
+    session.expiresAt = expiresAt
     localStorage.setItem(key, JSON.stringify(session))
   } catch (error) {
     console.error(`[v0] Error refreshing ${type} session:`, error)
@@ -264,7 +268,7 @@ export async function logoutStudent(sessionExpired?: boolean) {
       await fetch("/api/auth/logout", {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "x-cc-portal": "student", "Content-Type": "application/json" },
         body: JSON.stringify({ explicit: true }),
       })
     } catch {
@@ -343,13 +347,15 @@ export function getStudentData() {
     hydrateStudentSessionStorage(session)
     refreshSession("student")
 
-    const section = syncStoredStudentSection(session.section, session.courseCode)
+    const normalized = normalizeStudentSectionForStorage(session.section)
+    const section = normalized === session.section ? normalized : syncStoredStudentSection(session.section, session.courseCode)
 
     return {
       id: session.id,
       name: session.name,
       section,
       databaseId: session.databaseId,
+      email: session.email,
       rememberMe: session.rememberMe,
       universityId: session.universityId,
       universityName: session.universityName,
@@ -450,6 +456,7 @@ export function getInstructorData() {
       selectedCourseCode: session.selectedCourseCode as string | undefined,
       selectedCatalogCourseCode: session.selectedCatalogCourseCode as string | undefined,
       selectedCourseTitle: session.selectedCourseTitle as string | undefined,
+      selectedAcademicTermId: session.selectedAcademicTermId as number | undefined,
       selectedSessionId: session.selectedSessionId as number | undefined,
       selectedSessionCode: session.selectedSessionCode as string | undefined,
     }

@@ -28,6 +28,10 @@ export type CourseEvaluationExportRow = {
   nps_score?: number | null
   missing_features?: string | null
   self_assessed_letter_grade?: string | null
+  gender?: string | null
+  gender_detail?: string | null
+  ethnicity?: string | null
+  ethnicity_detail?: string | null
   actual_letter_grade?: string | null
   actual_total_score?: number | null
 }
@@ -74,6 +78,16 @@ function improveLabel(row: CourseEvaluationExportRow): string {
 
 function buildSurveyLines(row: CourseEvaluationExportRow): Array<[string, string]> {
   const lines: Array<[string, string]> = [
+    [
+      "Gender",
+      row.gender === "Another gender" && row.gender_detail?.trim() ? row.gender_detail.trim() : row.gender || "-",
+    ],
+    [
+      "Ethnicity",
+      row.ethnicity === "Another ethnicity" && row.ethnicity_detail?.trim()
+        ? row.ethnicity_detail.trim()
+        : row.ethnicity || "-",
+    ],
     ["Overall course experience", likertLabel(LIKERT_5, row.course_rating)],
     ["CourseCollab improved learning", likertLabel(PLATFORM_HELPFULNESS_LIKERT, row.platform_helpfulness)],
     ["Favorite features", favoriteFeaturesLabel(row)],
@@ -98,9 +112,7 @@ function buildSurveyLines(row: CourseEvaluationExportRow): Array<[string, string
   return lines
 }
 
-async function loadImageForPdf(
-  url: string,
-): Promise<{ dataUrl: string; format: "PNG" | "JPEG" } | null> {
+async function loadImageForPdf(url: string): Promise<{ dataUrl: string; format: "PNG" | "JPEG" } | null> {
   try {
     const res = await fetch(url, { mode: "cors" })
     if (!res.ok) return null
@@ -236,7 +248,10 @@ export async function downloadCourseEvaluationsZip(
   const zip = new JSZip()
   for (const { row, proofs } of items) {
     const blob = await buildCourseEvaluationPdfBlob(row, proofs)
-    zip.file(buildCourseEvaluationPdfFilename(row), blob)
+    const name = buildCourseEvaluationPdfFilename(row)
+    let filename = name
+    for (let n = 2; zip.file(filename); n++) filename = name.slice(0, -4) + "-" + n + ".pdf"
+    zip.file(filename, await blob.arrayBuffer())
   }
   const zipBlob = await zip.generateAsync({ type: "blob" })
   const url = URL.createObjectURL(zipBlob)

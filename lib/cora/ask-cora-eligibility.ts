@@ -28,7 +28,7 @@ const OBJECTIVE_QUESTION_TYPES = new Set([
   "scenario_match",
 ])
 
-const WRITTEN_QUESTION_TYPES = new Set([
+export const WRITTEN_QUESTION_TYPES = new Set([
   "code_write",
   "code_write_plot",
   "circuit_submission",

@@ -86,7 +86,7 @@ export function ReactionBar({
 
       // Refresh counts from server for accuracy
       try {
-        const refreshRes = await studentApiFetch(`/api/announcements/${announcementId}/react`)
+        const refreshRes = await studentApiFetch(`/api/announcements/${announcementId}/react`, {cache:"no-store",signal:AbortSignal.timeout(6000)})
         const refreshData = await refreshRes.json()
         if (refreshRes.ok && refreshData.reactions) {
           const serverBreakdown = Object.entries(refreshData.reactions).reduce(
@@ -130,10 +130,12 @@ export function ReactionBar({
             variant="outline"
             size="sm"
             onClick={() => handleReaction(type)}
+            aria-label={label}
+            aria-pressed={isActive}
             disabled={loading}
             className={cn(
-              "h-9 px-2 sm:px-3 transition-all justify-center",
-              isAnimating && "scale-110 animate-bounce",
+              "min-h-11 min-w-11 rounded-xl px-2 sm:px-3 transition-colors justify-center",
+              isAnimating && "motion-safe:scale-105",
               isActive &&
                 "bg-sky-600 hover:bg-sky-700 text-white border-sky-600 dark:bg-sky-600 dark:hover:bg-sky-500 dark:border-sky-600",
             )}

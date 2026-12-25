@@ -48,7 +48,7 @@ function statusBadge(status: StudentCheckInStatus, recordStatus?: string | null)
     }
     return {
       label: "Present",
-      className: "border-[var(--cc-accent)]/30 bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]",
+      className: "border-[var(--border)] bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]",
     }
   }
   switch (status) {
@@ -218,7 +218,7 @@ export function StudentAttendanceSessionList({
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="h-9 rounded-xl border-[var(--cc-accent)]/30 bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]"
+                            className="h-9 rounded-xl border-[var(--border)] bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]"
                             disabled
                           >
                             <CalendarCheck className="mr-1.5 h-3.5 w-3.5" />

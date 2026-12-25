@@ -1,10 +1,9 @@
 "use client"
 
 import { Award, History, Layers, Lightbulb, Trophy } from "lucide-react"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import Link from "next/link"
 import { cn } from "@/lib/utils"
 
-const MODULE_ID = "practice"
 export const PRACTICE_HUB_BASE = "/student/dashboard-v2/practice"
 
 export type PracticeBrowseId = "topics" | "history" | "leaderboard" | "badges" | "flashcards"
@@ -35,50 +34,71 @@ export function PracticeBrowseNav({
   counts?: PracticeBrowseCounts
   className?: string
 }) {
+  const items = [
+    {
+      id: "topics",
+      label: "Topics",
+      icon: Lightbulb,
+      href: PRACTICE_HUB_BASE,
+      badge: counts?.topics && counts.topics > 0 ? counts.topics : undefined,
+    },
+    {
+      id: "history",
+      label: "History",
+      icon: History,
+      href: `${PRACTICE_HUB_BASE}/history`,
+      badge: counts?.sessions && counts.sessions > 0 ? counts.sessions : undefined,
+    },
+    {
+      id: "leaderboard",
+      label: "Leaderboard",
+      icon: Trophy,
+      href: `${PRACTICE_HUB_BASE}/leaderboard`,
+    },
+    {
+      id: "badges",
+      label: "Badges",
+      icon: Award,
+      href: `${PRACTICE_HUB_BASE}/badges`,
+      badge: counts?.badges && counts.badges > 0 ? counts.badges : undefined,
+    },
+    {
+      id: "flashcards",
+      label: "Flashcards",
+      icon: Layers,
+      href: `${PRACTICE_HUB_BASE}/flashcards`,
+      badge: counts?.flashcards && counts.flashcards > 0 ? counts.flashcards : undefined,
+    },
+  ]
   return (
-    <FacultyModuleSideMenu
-      embedded
-      className={cn("lg:border-r lg:border-[var(--border)] lg:pr-4", className)}
-      moduleId={MODULE_ID}
-      accent={{ soft: "var(--cc-accent-soft)", ink: "var(--cc-text)" }}
-      title="Browse"
-      activeId={activeId}
-      items={[
-        {
-          id: "topics",
-          label: "Topics",
-          icon: Lightbulb,
-          href: PRACTICE_HUB_BASE,
-          badge: counts?.topics && counts.topics > 0 ? counts.topics : undefined,
-        },
-        {
-          id: "history",
-          label: "History",
-          icon: History,
-          href: `${PRACTICE_HUB_BASE}/history`,
-          badge: counts?.sessions && counts.sessions > 0 ? counts.sessions : undefined,
-        },
-        {
-          id: "leaderboard",
-          label: "Leaderboard",
-          icon: Trophy,
-          href: `${PRACTICE_HUB_BASE}/leaderboard`,
-        },
-        {
-          id: "badges",
-          label: "Badges",
-          icon: Award,
-          href: `${PRACTICE_HUB_BASE}/badges`,
-          badge: counts?.badges && counts.badges > 0 ? counts.badges : undefined,
-        },
-        {
-          id: "flashcards",
-          label: "Flashcards",
-          icon: Layers,
-          href: `${PRACTICE_HUB_BASE}/flashcards`,
-          badge: counts?.flashcards && counts.flashcards > 0 ? counts.flashcards : undefined,
-        },
-      ]}
-    />
+    <nav
+      aria-label="Practice Hub"
+      className={cn(
+        "grid grid-cols-5 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-sm sm:flex sm:flex-wrap sm:p-1.5",
+        className,
+      )}
+    >
+      {items.map(({ id, label, href, icon: Icon, badge }) => (
+        <Link
+          key={id}
+          href={href}
+          prefetch={false}
+          aria-current={id === activeId ? "page" : undefined}
+          className={cn(
+            "flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[10px] font-semibold sm:flex-row sm:gap-2 sm:px-4 sm:text-sm",
+            id === activeId ? "bg-[var(--cc-accent)] text-white" : "text-[var(--cc-text)] hover:bg-[var(--muted)]",
+          )}
+        >
+          <Icon size={17} />
+          <span className="sm:hidden">
+            {id === "leaderboard" ? "Ranks" : id === "flashcards" ? "Cards" : label}
+          </span>
+          <span className="hidden sm:inline">{label}</span>
+          {badge != null && (
+            <span className="hidden rounded-md bg-black/10 px-1.5 text-xs sm:block">{badge}</span>
+          )}
+        </Link>
+      ))}
+    </nav>
   )
 }

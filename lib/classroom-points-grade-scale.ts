@@ -1,5 +1,5 @@
 /** Fallback when no course policy is loaded (legacy default). */
-export const CLASSROOM_POINTS_FOR_FULL_GRADE = 200
+export const CLASSROOM_POINTS_FOR_FULL_GRADE = 300
 
 /** Raw points per 0.1 of the classroom grade display (10 tenths), for a given full-grade cap. */
 export function classroomRawPointsPerGradeTenth(

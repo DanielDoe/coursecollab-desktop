@@ -1,6 +1,9 @@
 "use client"
 
 
+import { useQueryClient } from "@tanstack/react-query"
+import { queryKeys } from "@/lib/data/query-keys"
+import { readClientScope } from "@/lib/data/scope"
 import { studentApiFetch } from "@/lib/auth"
 import {
   forwardRef,
@@ -16,7 +19,6 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
-  Loader2,
   Maximize2,
   Minimize2,
   AlertCircle,
@@ -31,6 +33,7 @@ import { lecturePdfDownloadName, buildLecturePdfProxyUrl } from "@/lib/resolve-l
 import { cn } from "@/lib/utils"
 
 export type LecturePdfViewerHandle = {
+  getPageCount: () => number
   getActivePage: () => number
   scrollToPage: (page: number) => void
 }
@@ -59,34 +62,24 @@ function PdfPageCanvas({
   pdf,
   pageNumber,
   width,
-  scrollRoot,
+  shouldRender,
+  aspect,
 }: {
+  aspect: number
   pdf: LecturePdfDocument
   pageNumber: number
   width: number
-  scrollRoot: React.RefObject<HTMLDivElement | null>
+  shouldRender: boolean
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [shouldRender, setShouldRender] = useState(false)
-  const [height, setHeight] = useState(480)
+  const [ratio, setRatio] = useState(aspect)
 
   useEffect(() => {
-    const el = wrapRef.current
-    if (!el) return
-    const root = scrollRoot.current
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setShouldRender(true)
-      },
-      { root: root ?? null, rootMargin: "320px 0px" },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [scrollRoot])
-
-  useEffect(() => {
-    if (!shouldRender || width < 40) return
+    if (!shouldRender || width < 40) {
+      if (canvasRef.current) canvasRef.current.width = canvasRef.current.height = 0
+      return
+    }
     let cancelled = false
     let renderTask: { cancel?: () => void; promise: Promise<void> } | null = null
 
@@ -101,14 +94,15 @@ function PdfPageCanvas({
         if (!canvas) return
         const pixelWidth = Math.floor(viewport.width)
         const pixelHeight = Math.floor(viewport.height)
-        canvas.width = pixelWidth
-        canvas.height = pixelHeight
+        const density = Math.min(window.devicePixelRatio || 1, 2)
+        canvas.width = Math.floor(pixelWidth * density)
+        canvas.height = Math.floor(pixelHeight * density)
         canvas.style.width = `${pixelWidth}px`
         canvas.style.height = `${pixelHeight}px`
-        setHeight(pixelHeight)
+        setRatio(base.width / base.height)
         const ctx = canvas.getContext("2d")
         if (!ctx) return
-        renderTask = page.render({ canvas, canvasContext: ctx, viewport })
+        renderTask = page.render({ canvas, canvasContext: ctx, viewport: page.getViewport({ scale: scale * density }) })
         await renderTask.promise
       } catch (err) {
         if (cancelled) return
@@ -127,9 +121,9 @@ function PdfPageCanvas({
       ref={wrapRef}
       data-page={pageNumber}
       className="mx-auto w-full max-w-full bg-white shadow-sm ring-1 ring-slate-200/80 dark:bg-white dark:ring-white/10"
-      style={{ minHeight: height }}
+      style={{ aspectRatio: ratio, overflow: "hidden" }}
     >
-      <canvas ref={canvasRef} className="mx-auto block max-w-full" />
+      <canvas ref={canvasRef} className="mx-auto block !h-auto !w-full" />
     </div>
   )
 }
@@ -180,22 +174,32 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
       [fileUrl, lectureId, studentIdString, useInstructorPdfProxy],
     )
 
-    const containerRef = useRef<HTMLDivElement>(null)
     const scrollRef = useRef<HTMLDivElement>(null)
     const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
     const activePageRef = useRef(1)
     const pdfRef = useRef<LecturePdfDocument | null>(null)
     const viewedPagesRef = useRef<Set<number>>(new Set([1]))
     const pendingScrollPageRef = useRef<number | null>(null)
+    const [reloadToken, setReloadToken] = useState(0)
     const [progressHydrated, setProgressHydrated] = useState(false)
 
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<string | null>(null)
-    const [isFs, setIsFs] = useState(false)
+    const lastGesture = useRef(0)
+
+    const [expanded, setExpanded] = useState(false)
+    useEffect(() => {
+      if (!expanded) return
+      const close = (e: KeyboardEvent) => { if (e.key === "Escape") setExpanded(false) }
+      window.addEventListener("keydown", close)
+      return () => window.removeEventListener("keydown", close)
+    }, [expanded])
     const [pdf, setPdf] = useState<LecturePdfDocument | null>(null)
     const [numPages, setNumPages] = useState(0)
     const [currentPage, setCurrentPage] = useState(1)
     const [pageInput, setPageInput] = useState("1")
+    const queryClient = useQueryClient()
+    const [aspect, setAspect] = useState(16 / 9)
     const [viewerWidth, setViewerWidth] = useState(960)
 
     const publishActivePage = useCallback(
@@ -213,10 +217,12 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
 
     const scrollToPage = useCallback(
       (page: number) => {
+        lastGesture.current = 0
         const target = Math.max(1, Math.min(numPages || 1, page))
         const el = pageRefs.current.get(target)
         if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" })
+          const root = scrollRef.current
+          if (root) root.scrollTop += el.getBoundingClientRect().top - root.getBoundingClientRect().top
         }
         publishActivePage(target, true)
       },
@@ -226,10 +232,11 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
     useImperativeHandle(
       ref,
       () => ({
+        getPageCount: () => numPages,
         getActivePage: () => activePageRef.current,
         scrollToPage,
       }),
-      [scrollToPage],
+      [scrollToPage, numPages],
     )
 
     useEffect(() => {
@@ -244,18 +251,24 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
     }, [fileUrl])
 
     useEffect(() => {
+      const controller = new AbortController()
       let cancelled = false
       ;(async () => {
         try {
+          // Strict Mode may clean up the first mount before the request starts.
+          await Promise.resolve()
+          if (cancelled) return
           const doc = await fetchLecturePdfDocument(
             fileUrl,
-            useInstructorPdfProxy ? withInstructorApiInit({ cache: "no-store" }) : undefined,
+            useInstructorPdfProxy ? withInstructorApiInit({ cache: "no-store", signal: controller.signal }) : { signal: controller.signal },
           )
-          if (cancelled) return
+          if (cancelled) { void doc.destroy?.(); return }
           pdfRef.current = doc
+          const base = (await doc.getPage(1)).getViewport({ scale: 1 })
+          if (cancelled) return
+          setAspect(base.width / base.height)
           setPdf(doc)
           setNumPages(doc.numPages)
-          publishActivePage(1)
         } catch (err) {
           if (!cancelled) {
             setLoadError(err instanceof Error ? err.message : "Could not load PDF")
@@ -266,30 +279,42 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
       })()
       return () => {
         cancelled = true
+        controller.abort()
+        void pdfRef.current?.destroy?.()
+        pdfRef.current = null
       }
-    }, [fileUrl, publishActivePage, useInstructorPdfProxy])
-
-    useEffect(() => {
-      const onFs = () => setIsFs(Boolean(document.fullscreenElement))
-      document.addEventListener("fullscreenchange", onFs)
-      return () => document.removeEventListener("fullscreenchange", onFs)
-    }, [])
+    }, [fileUrl, useInstructorPdfProxy, reloadToken])
 
     useEffect(() => {
       const el = scrollRef.current
       if (!el) return
-      const measure = () => setViewerWidth(Math.max(320, el.clientWidth - 24))
-      measure()
+      let frame = 0
+      const measure = () => {
+        lastGesture.current = 0
+        const next = Math.max(160, el.clientWidth - (window.innerWidth >= 640 ? 32 : 16))
+        setViewerWidth(next)
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => {
+          if (!numPages || lastGesture.current) return
+          const target = pageRefs.current.get(activePageRef.current)
+          if (target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top
+        })
+      }
       const ro = new ResizeObserver(measure)
       ro.observe(el)
-      return () => ro.disconnect()
+      return () => { ro.disconnect(); cancelAnimationFrame(frame) }
     }, [loading, numPages])
 
     const updateActivePageFromScroll = useCallback(() => {
       const root = scrollRef.current
-      if (!root || numPages < 1) return
+      if (!root || numPages < 1 || pendingScrollPageRef.current ||  (studentIdString && !progressHydrated)) return
+      if (Date.now() - lastGesture.current > 1500 || document.querySelector('[role="dialog"]')) return
       const rootRect = root.getBoundingClientRect()
-      const centerY = rootRect.top + rootRect.height * 0.35
+      if (root.scrollTop + root.clientHeight >= root.scrollHeight - 2 && root.scrollTop > 0) {
+        publishActivePage(numPages)
+        return
+      }
+      const centerY = rootRect.top + Math.min(100, rootRect.height * 0.25)
 
       let bestPage = 1
       let bestDistance = Number.POSITIVE_INFINITY
@@ -298,8 +323,7 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
         const el = pageRefs.current.get(page)
         if (!el) continue
         const rect = el.getBoundingClientRect()
-        const pageCenter = rect.top + rect.height / 2
-        const distance = Math.abs(pageCenter - centerY)
+        const distance = Math.max(rect.top - centerY, centerY - rect.bottom, 0)
         if (distance < bestDistance) {
           bestDistance = distance
           bestPage = page
@@ -307,14 +331,16 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
       }
 
       publishActivePage(bestPage)
-      viewedPagesRef.current.add(bestPage)
-    }, [numPages, publishActivePage])
+
+    }, [numPages, publishActivePage, progressHydrated, studentIdString])
 
     useEffect(() => {
       const root = scrollRef.current
       if (!root || numPages < 1) return
 
-      updateActivePageFromScroll()
+      const markGesture = () => { lastGesture.current = Date.now() }
+      const events = ["wheel", "touchmove", "pointerdown", "keydown"]
+      events.forEach(type => root.addEventListener(type, markGesture, { passive: true }))
       let raf = 0
       const onScroll = () => {
         cancelAnimationFrame(raf)
@@ -322,6 +348,7 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
       }
       root.addEventListener("scroll", onScroll, { passive: true })
       return () => {
+        events.forEach(type => root.removeEventListener(type, markGesture))
         root.removeEventListener("scroll", onScroll)
         cancelAnimationFrame(raf)
       }
@@ -330,13 +357,17 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
     useEffect(() => {
       if (!studentIdString || !lectureId) return
 
+      let cancelled = false
       const loadProgress = async () => {
+        await Promise.resolve()
+        if (cancelled) return
         try {
           const res = await fetch(
             `/api/student/lectures/${lectureId}/progress?studentId=${encodeURIComponent(studentIdString)}`,
           )
           if (!res.ok) return
           const data = await res.json()
+          if (cancelled) return
           const completed = Array.isArray(data.progress?.completed_slides)
             ? data.progress.completed_slides.map((v: unknown) => Number(v)).filter((n: number) => n > 0)
             : []
@@ -354,17 +385,26 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
         } catch {
           /* ignore */
         } finally {
-          setProgressHydrated(true)
+          if (!cancelled) setProgressHydrated(true)
         }
       }
 
       void loadProgress()
+      return () => { cancelled = true }
     }, [lectureId, studentIdString])
 
     useEffect(() => {
       if (!studentIdString || !lectureId || numPages < 1 || !progressHydrated) return
 
+      const scope = readClientScope()
+      const key = queryKeys.student.lectures(scope, scope.userId ?? studentIdString)
+      let lastSaved = Date.now()
+      let savedPage = 0
       const saveProgress = () => {
+        if (document.hidden || !document.hasFocus()) return
+        const elapsed = Math.min(45, Math.floor((Date.now() - lastSaved) / 1000))
+        lastSaved += elapsed * 1000
+        const page = activePageRef.current
         const completedSlides = [...viewedPagesRef.current].sort((a, b) => a - b)
         studentApiFetch(`/api/student/lectures/${lectureId}/progress`, {
           method: "POST",
@@ -376,30 +416,49 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
             completed_slides: completedSlides,
             bookmarked: false,
             confused: false,
-            time_spent_seconds: 30,
+            time_spent_seconds: elapsed,
             notes: "",
           }),
+        }).then(res => {
+          if (res.ok && savedPage !== page) {
+            savedPage = page
+            void queryClient.invalidateQueries({ queryKey: key, exact: true })
+          }
         }).catch(() => {})
       }
 
-      saveProgress()
       const interval = window.setInterval(saveProgress, 45_000)
-      return () => window.clearInterval(interval)
-    }, [lectureId, studentIdString, numPages, currentPage, progressHydrated])
+      let timer = 0
+      const root = scrollRef.current
+      const schedule = () => {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(saveProgress, 750)
+      }
+      schedule()
+      root?.addEventListener("scroll", schedule, { passive: true })
+      return () => {
+        root?.removeEventListener("scroll", schedule)
+        window.clearTimeout(timer)
+        window.clearInterval(interval)
+        if (Date.now() - lastSaved > 1000) saveProgress()
+      }
+    }, [lectureId, studentIdString, numPages, progressHydrated, queryClient])
 
     useEffect(() => {
       if (!progressHydrated || numPages < 1) return
       const page = pendingScrollPageRef.current
-      if (!page || page <= 1) return
+      if (!page || page <= 1) {
+        pendingScrollPageRef.current = null
+        viewedPagesRef.current.add(1)
+        return
+      }
       pendingScrollPageRef.current = null
-      const raf = requestAnimationFrame(() => {
-        requestAnimationFrame(() => scrollToPage(page))
-      })
-      return () => cancelAnimationFrame(raf)
+      scrollToPage(page)
     }, [progressHydrated, numPages, scrollToPage])
 
     useEffect(() => {
       const onKeyDown = (e: KeyboardEvent) => {
+        if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return
         const tag = (e.target as HTMLElement | null)?.tagName
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
         if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
@@ -414,16 +473,8 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
       return () => window.removeEventListener("keydown", onKeyDown)
     }, [scrollToPage])
 
-    const toggleFullscreen = async () => {
-      const el = containerRef.current
-      if (!el) return
-      try {
-        if (!document.fullscreenElement) await el.requestFullscreen()
-        else await document.exitFullscreen()
-      } catch {
-        /* ignore */
-      }
-    }
+    // Use the viewport so portalled Workspace and Cora dialogs stay reachable on mobile.
+    const toggleFullscreen = () => setExpanded(value => !value)
 
     const goPrev = () => scrollToPage(activePageRef.current - 1)
     const goNext = () => scrollToPage(activePageRef.current + 1)
@@ -447,24 +498,38 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
             <p className="font-medium text-red-800 dark:text-red-200">Could not load PDF</p>
             <p className="mt-1 text-sm text-red-600/90 dark:text-red-300/80">{loadError}</p>
           </div>
-          <Button variant="outline" size="sm" className="mt-2" asChild>
-            <a href={fileUrl} target="_blank" rel="noopener noreferrer">
-              Open PDF in new tab
-            </a>
-          </Button>
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setLoadError(null)
+                setLoading(true)
+                setReloadToken((token) => token + 1)
+              }}
+            >
+              Try again
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <a href={fileUrl} target="_blank" rel="noopener noreferrer">
+                Open PDF in new tab
+              </a>
+            </Button>
+          </div>
         </div>
       )
     }
 
     return (
       <div
-        ref={containerRef}
+        data-lecture-expanded={expanded || undefined}
         className={cn(
           "flex w-full min-w-0 flex-col overflow-hidden rounded-xl shadow-sm sm:rounded-2xl",
           facultyChrome
             ? "border border-[var(--border)] bg-[var(--card)]"
             : "border border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-slate-900/80",
           fillHeight && "h-full min-h-0 flex-1",
+          expanded && "!fixed !inset-0 z-[85] !h-dvh !w-screen !rounded-none !bg-[var(--card)]",
           className,
         )}
       >
@@ -563,9 +628,9 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
               size="icon"
               className="h-8 w-8 shrink-0"
               onClick={toggleFullscreen}
-              aria-label={isFs ? "Exit fullscreen" : "Fullscreen"}
+              aria-label={expanded ? "Exit fullscreen" : "Fullscreen"}
             >
-              {isFs ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </Button>
             {allowDownload ? (
               <>
@@ -624,7 +689,7 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
             }
           }}
           className={cn(
-            "relative overflow-y-auto overscroll-contain touch-pan-y",
+            "relative overflow-y-auto overscroll-contain touch-pan-y [overflow-anchor:none]",
             facultyChrome ? "bg-[var(--muted)]" : "bg-slate-100 dark:bg-slate-950",
             fillHeight ? "h-0 min-h-0 flex-1" : "max-h-[min(70vh,720px)] min-h-[min(60vh,640px)]",
           )}
@@ -632,31 +697,16 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
           aria-label="PDF slide scroll area"
         >
           {loading ? (
-            <div
-              className={cn(
-                "absolute inset-0 z-10 flex flex-col items-center justify-center gap-3",
-                facultyChrome ? "bg-[var(--card)]/80" : "bg-white/80 dark:bg-slate-950/70",
-              )}
-            >
-              <Loader2
-                className={cn(
-                  "h-9 w-9 animate-spin",
-                  facultyChrome ? "text-[var(--cc-accent)]" : "text-primary",
-                )}
-              />
-              <p
-                className={cn(
-                  "text-sm",
-                  facultyChrome ? "text-[var(--cc-text-muted)]" : "text-slate-500 dark:text-slate-400",
-                )}
-              >
-                Loading slides…
-              </p>
+            <div role="status" aria-label="Loading slides" aria-busy="true" className="absolute inset-0 overflow-hidden p-3 sm:p-4">
+              <div className="aspect-video space-y-5 rounded-lg border border-[var(--border)] bg-[var(--card)] p-[6%] motion-safe:animate-pulse">
+                <div className="mx-auto h-6 w-1/2 rounded bg-[var(--border)]" />
+                {[75, 55, 62, 48].map(w => <div key={w} className="h-3 rounded bg-[var(--border)]" style={{ width: w + "%" }} />)}
+              </div>
             </div>
           ) : null}
 
           {pdf && numPages > 0 ? (
-            <div className="flex flex-col gap-3 p-2 sm:gap-4 sm:p-4">
+            <div className="grid grid-cols-1 gap-3 p-2 sm:gap-4 sm:p-4">
               {Array.from({ length: numPages }, (_, i) => i + 1).map((pageNumber) => (
                 <div
                   key={pageNumber}
@@ -668,8 +718,9 @@ export const LecturePdfViewer = forwardRef<LecturePdfViewerHandle, LecturePdfVie
                   <PdfPageCanvas
                     pdf={pdf}
                     pageNumber={pageNumber}
+                    aspect={aspect}
                     width={viewerWidth}
-                    scrollRoot={scrollRef}
+                    shouldRender={pageNumber >= currentPage - 2 && pageNumber <= currentPage + Math.max(3, Math.ceil(1100 * aspect / viewerWidth))}
                   />
                 </div>
               ))}

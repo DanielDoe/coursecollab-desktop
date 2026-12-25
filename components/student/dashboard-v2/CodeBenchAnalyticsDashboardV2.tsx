@@ -28,12 +28,7 @@ import {
   invalidateCodebenchProgressCache,
   type CodebenchProgressSummary,
 } from "@/lib/codebench-progress"
-import {
-  PORTAL_NAV_ICON_ACTIVE,
-  PORTAL_NAV_ICON_IDLE,
-  PORTAL_NAV_LINK_ACTIVE,
-  PORTAL_NAV_LINK_IDLE,
-} from "@/lib/appearance/portal-nav-classes"
+import { StudentModuleMenu } from "@/components/student/dashboard-v2/StudentModuleMenu"
 import { cn } from "@/lib/utils"
 
 const TAB_ITEMS = [
@@ -171,42 +166,7 @@ export function CodeBenchAnalyticsDashboardV2() {
         </Button>
       </div>
 
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
-      {/* Side nav — appearance-themed */}
-      <nav
-        className="flex shrink-0 gap-1 overflow-x-auto pb-1 lg:sticky lg:top-4 lg:w-52 lg:flex-col lg:overflow-visible lg:border-l-2 lg:border-[var(--cc-drawer-soft-border)] lg:pb-0 lg:pl-3 xl:w-56"
-        aria-label="CodeBench sections"
-      >
-        {TAB_ITEMS.map((item) => {
-          const Icon = item.icon
-          const isActive = activeTab === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={cn(
-                "flex w-auto shrink-0 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-medium transition-all duration-300 min-h-[44px] lg:w-full lg:min-h-0",
-                isActive ? PORTAL_NAV_LINK_ACTIVE : PORTAL_NAV_LINK_IDLE,
-              )}
-            >
-              <div
-                className={cn(
-                  "flex size-9 items-center justify-center rounded-xl shrink-0 transition-all duration-300",
-                  isActive ? PORTAL_NAV_ICON_ACTIVE : PORTAL_NAV_ICON_IDLE,
-                  !isActive && "opacity-90",
-                )}
-              >
-                <Icon className="h-4 w-4" aria-hidden />
-              </div>
-              <span className="truncate">{item.label}</span>
-            </button>
-          )
-        })}
-      </nav>
-
-      {/* Main content */}
-      <div className="min-w-0 flex-1">
+      <StudentModuleMenu moduleId="codebench-analytics" title="CodeBench sections" items={TAB_ITEMS} activeId={activeTab} onSelect={setTab}>
         <AnimatePresence mode="wait">
           <motion.div
             key={`${activeTab}-${refreshKey}`}
@@ -259,8 +219,7 @@ export function CodeBenchAnalyticsDashboardV2() {
             </CardWrapper>
           </motion.div>
         </AnimatePresence>
-      </div>
-      </div>
+      </StudentModuleMenu>
     </div>
   )
 }

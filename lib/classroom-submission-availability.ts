@@ -129,7 +129,7 @@ function timestampMs(value: string | Date | null | undefined): number | null {
   return Number.isNaN(t) ? null : t
 }
 
-/** Live for students when the due date is still ahead, the duration window is open, or there is no deadline. */
+/** Live for students only when a due date or duration window is still open. */
 export function classroomAssignmentOpenState(
   row: ClassroomAssignmentOpenInput,
 ): ClassroomAssignmentOpenState {
@@ -149,7 +149,7 @@ export function classroomAssignmentOpenState(
     return "expired"
   }
 
-  return "active"
+  return "unscheduled"
 }
 
 /** CodeBench / manage lists — hide only assignments that passed their due or duration window. */

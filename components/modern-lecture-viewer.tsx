@@ -39,7 +39,7 @@ interface Slide {
   slide_order: number
   title: string
   subtitle: string | null
-  content_type: 'text' | 'code' | 'image' | 'video' | 'interactive' | 'quiz'
+  content_type: 'text' | 'table' | 'code' | 'image' | 'video' | 'interactive' | 'quiz'
   content: any
   background_gradient: string
   ai_summary: string
@@ -435,7 +435,7 @@ export function ModernLectureViewer({ lecture, studentId, isInstructor = false, 
                     initial={{ opacity: 0, x: -20 }}
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: idx * 0.1 }}
-                    className="flex items-start gap-4 text-xl text-gray-100 bg-slate-800/40 backdrop-blur-sm border border-slate-700/30 rounded-xl p-6 hover:bg-slate-800/60 hover:border-indigo-500/30 transition-all duration-300 shadow-lg"
+                    className="flex items-start gap-4 text-xl text-gray-100 bg-slate-800 border border-slate-700/30 rounded-xl p-6 hover:bg-slate-800/60 hover:border-indigo-500/30 transition-all duration-300 shadow-lg"
                   >
                     <span className="text-3xl flex-shrink-0">{item.icon}</span>
                     <span className="font-medium">{item.text}</span>
@@ -472,7 +472,7 @@ export function ModernLectureViewer({ lecture, studentId, isInstructor = false, 
                     initial={{ opacity: 0, x: -20 }}
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: idx * 0.1 }}
-                    className="flex items-center gap-4 text-xl text-gray-100 bg-slate-800/40 backdrop-blur-sm border border-slate-700/30 rounded-xl p-6 shadow-lg"
+                    className="flex items-center gap-4 text-xl text-gray-100 bg-slate-800 border border-slate-700/30 rounded-xl p-6 shadow-lg"
                   >
                     <span className="text-3xl">{item.icon}</span>
                     <span className="font-medium">{item.text}</span>
@@ -927,7 +927,7 @@ export function ModernLectureViewer({ lecture, studentId, isInstructor = false, 
           </p>
           <Button
             variant="outline"
-            className="border-slate-600 text-slate-200"
+            className="border-[var(--border)] bg-[var(--card)] text-[var(--cc-text)]"
             onClick={() => {
               window.location.href =
                 lecturesBasePath ||
@@ -1048,7 +1048,7 @@ export function ModernLectureViewer({ lecture, studentId, isInstructor = false, 
                     {currentSlide.title}
                   </h2>
                   {currentSlide.subtitle && (
-                    <p className="text-base sm:text-lg md:text-xl lg:text-2xl text-gray-200 dark:text-gray-300 font-light max-w-4xl mx-auto leading-relaxed break-words px-2">
+                    <p className="text-base sm:text-lg md:text-xl lg:text-2xl text-white font-normal max-w-4xl mx-auto leading-relaxed break-words rounded-xl bg-slate-950/75 px-3 py-1.5">
                       {currentSlide.subtitle}
                     </p>
                   )}
@@ -1298,23 +1298,24 @@ export function ModernLectureViewer({ lecture, studentId, isInstructor = false, 
                         <button
                           key={slide.id}
                           onClick={() => goToSlide(idx)}
+                          aria-current={idx === currentSlideIndex ? 'step' : undefined}
                           className={`w-full text-left p-2.5 sm:p-3 rounded-lg transition-colors break-words ${
                             idx === currentSlideIndex
-                              ? 'bg-indigo-600 dark:bg-indigo-700'
-                              : 'bg-slate-800 dark:bg-slate-700 hover:bg-slate-700 dark:hover:bg-slate-600'
+                              ? 'bg-[var(--cc-accent)] text-white'
+                              : 'bg-[var(--card)] text-[var(--cc-text)] hover:bg-[var(--muted)]'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 sm:gap-2 mb-0.5 sm:mb-1">
-                            <span className="text-[10px] sm:text-xs font-semibold text-gray-400 dark:text-gray-500 shrink-0">
+                            <span className="text-[10px] sm:text-xs font-semibold text-inherit shrink-0">
                               {slide.slide_order}
                             </span>
                             {completedSlides.includes(slide.id) && (
-                              <CheckCircle className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-green-500 dark:text-green-400 shrink-0" />
+                              <CheckCircle className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-inherit shrink-0" />
                             )}
                           </div>
-                          <p className="text-xs sm:text-sm font-medium text-gray-200 dark:text-gray-300 break-words">{slide.title}</p>
+                          <p className="text-xs sm:text-sm font-medium text-inherit break-words">{slide.title}</p>
                           {slide.ai_summary && (
-                            <p className="text-[10px] sm:text-xs text-gray-400 dark:text-gray-500 mt-1 line-clamp-2 break-words">
+                            <p className="text-[10px] sm:text-xs text-inherit mt-1 line-clamp-2 break-words">
                               {slide.ai_summary}
                             </p>
                           )}

@@ -1,4 +1,5 @@
 "use client";
+import { ensureUtcDate } from "@/lib/timezone"
 
 import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
@@ -81,7 +82,7 @@ function HomeworkDetailContent({ homeworkId }: { homeworkId: string }) {
 
       const h = data.homework as Homework;
       // API sets is_active true when rollover/override extends the deadline (including after first submit).
-      const pastDue = h.available_until ? new Date(h.available_until) <= new Date() : false;
+      const pastDue = h.available_until ? ensureUtcDate(h.available_until) <= new Date() : false;
       const isOverdueBlocked = pastDue && !h.is_active;
       // can_continue = resuming saved attempt (not a retake) — allow access even when no retakes left
       const noAttemptsLeft = !h.can_continue && !h.can_retake && h.attempts_used > 0;

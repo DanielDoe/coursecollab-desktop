@@ -11,6 +11,15 @@ export type FacultyAnnouncement = {
   reactions_count: number
   created_at: string
   updated_at: string
+  author_name?: string
+  course_id?: number
+  target_session?: string | null
+  has_files?: boolean
+  comments_count?: number
+  allow_reactions?: boolean
+  allow_comments?: boolean
+  ai_summary?: string | null
+  attachments?: Array<{name:string;url:string;type:string}>
   category?: string
   student_content_locked?: boolean
   [key: string]: unknown
@@ -19,12 +28,13 @@ export type FacultyAnnouncement = {
 export async function fetchFacultyAnnouncements(
   instructorId: string,
   courseId?: number | string | null,
+  signal?: AbortSignal,
 ): Promise<FacultyAnnouncement[]> {
   const courseQuery =
     courseId != null && String(courseId).trim() !== ""
       ? `&courseId=${encodeURIComponent(String(courseId))}`
       : ""
-  const res = await instructorApiFetch(`/api/announcements?instructorId=${encodeURIComponent(instructorId)}${courseQuery}`)
+  const res = await instructorApiFetch(`/api/announcements?view=feed&instructorId=${encodeURIComponent(instructorId)}${courseQuery}`, {signal, cache:"no-store"})
   const data = await readJson<{ announcements?: FacultyAnnouncement[] }>(res)
   return (data.announcements ?? []).map((ann) => ({
     ...ann,

@@ -84,10 +84,6 @@ export function buildStudentCoraContext(
   }
 }
 
-async function delay(ms: number) {
-  await new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 /** Runs the mobile-parity setup sequence against `/api/ai-tutor/student-context`. */
 export async function runStudentCoraContextSetup(
   studentId: string,
@@ -97,13 +93,12 @@ export async function runStudentCoraContextSetup(
   },
 ): Promise<StudentCoraContext> {
   options?.onStep?.("preparing")
-  await delay(280)
   options?.onStep?.("exploring")
-  await delay(320)
   options?.onStep?.("reading")
 
   const response = await fetch("/api/ai-tutor/student-context", {
     headers: { "x-student-id": studentId },
+    signal: AbortSignal.timeout(20000),
   })
   if (!response.ok) {
     throw new Error("Could not load your course context for Cora.")
@@ -111,10 +106,8 @@ export async function runStudentCoraContextSetup(
   const payload = (await response.json()) as CoraStudentContextPayload
 
   options?.onStep?.("generating")
-  await delay(360)
   const context = buildStudentCoraContext(studentId, payload, options?.studentName)
   options?.onStep?.("finalizing")
-  await delay(220)
   return context
 }
 

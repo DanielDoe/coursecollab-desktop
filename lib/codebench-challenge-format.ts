@@ -37,12 +37,10 @@ export function parseChallengePresentation(description: string): ChallengePresen
     const goalSection =
       mdSections.find((s) => /problem|goal|overview|task/i.test(s.title)) ?? mdSections[0]
     const reqSection = mdSections.find((s) => /requirement|constraint|checklist|rules/i.test(s.title))
-    const exampleSection = mdSections.find((s) => /example|sample|input|output/i.test(s.title))
     const requirements = (reqSection?.body || "")
       .split("\n")
       .map(cleanLine)
-      .filter((line) => line.length > 2)
-      .slice(0, 6)
+      .filter(Boolean)
 
     const goal =
       goalSection.body
@@ -51,18 +49,11 @@ export function parseChallengePresentation(description: string): ChallengePresen
         .filter(Boolean)
         .join(" ")
         .replace(/\s+/g, " ")
-        .slice(0, 280) || goalSection.title
+        || goalSection.title
 
-    const extras: Array<{ title: string; body: string }> = []
-    if (exampleSection?.body) {
-      extras.push({ title: exampleSection.title, body: exampleSection.body.trim().slice(0, 500) })
-    }
-    for (const section of mdSections) {
-      if (section === goalSection || section === reqSection || section === exampleSection) continue
-      if (/time|minute/i.test(section.body)) continue
-      extras.push({ title: section.title, body: section.body.trim().slice(0, 320) })
-      if (extras.length >= 2) break
-    }
+    const extras = mdSections.filter(section =>
+      section !== goalSection && section !== reqSection && section.body.trim()
+    )
 
     const timeMatch = raw.match(/(\d+\s*[-–]\s*\d+\s*minutes?|\d+\s*minutes?)/i)
     return {

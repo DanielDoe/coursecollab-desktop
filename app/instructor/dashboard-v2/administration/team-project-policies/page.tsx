@@ -1,19 +1,16 @@
 "use client"
 
-import { Users } from "lucide-react"
-import { InstructorAdministrationModulePage } from "@/components/instructor/InstructorAdministrationModulePage"
+import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
+import { dashboardV2ModuleShellClass } from "@/lib/dashboard-v2-layout"
 import { InstructorTeamProjectPoliciesHub } from "@/components/instructor/InstructorTeamProjectPoliciesHub"
 
 export default function TeamProjectPoliciesPage() {
   return (
-    <InstructorAdministrationModulePage
-      title="Team & Project Policies"
-      description=""
-      icon={Users}
-      moduleId="team-project-policies"
-      showHeader={false}
-    >
-      <InstructorTeamProjectPoliciesHub />
-    </InstructorAdministrationModulePage>
+    <PageEnter data-scroll-mode="panel" className={dashboardV2ModuleShellClass("panel")}>
+      <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <InstructorTeamProjectPoliciesHub />
+      </EmbedModuleCard>
+    </PageEnter>
   )
 }

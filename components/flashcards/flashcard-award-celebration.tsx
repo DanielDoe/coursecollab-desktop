@@ -83,7 +83,7 @@ export function FlashcardAwardCelebration({ award, onDismiss, focus = false }: P
   if (!mounted) return null
 
   return createPortal(
-    <AnimatePresence>
+    <AnimatePresence mode="wait">
       {award ? (
         <motion.div
           key={award.id}
@@ -112,7 +112,7 @@ export function FlashcardAwardCelebration({ award, onDismiss, focus = false }: P
           >
             <div
               className={cn(
-                "pointer-events-none absolute -inset-16 opacity-40 blur-3xl",
+                "pointer-events-none absolute -inset-16 opacity-10 blur-3xl",
                 `bg-gradient-to-br ${TIER_RING[award.tier]}`,
               )}
               aria-hidden
@@ -143,7 +143,7 @@ export function FlashcardAwardCelebration({ award, onDismiss, focus = false }: P
             <p
               className={cn(
                 "relative mt-2 text-sm",
-                focus ? "text-white/65" : "text-[var(--cc-text-muted)]",
+                focus ? "text-white/90" : "text-[var(--cc-text)]",
               )}
             >
               {award.subtitle}
@@ -178,35 +178,20 @@ export function FlashcardAwardCelebration({ award, onDismiss, focus = false }: P
 
 /** Queue awards one at a time during a study session. */
 export function useFlashcardAwardQueue() {
-  const [active, setActive] = useState<FlashcardAward | null>(null)
-  const queueRef = useRef<FlashcardAward[]>([])
+  const [queue, setQueue] = useState<FlashcardAward[]>([])
   const shownRef = useRef<Set<string>>(new Set())
 
-  const dismiss = useCallback(() => {
-    setActive(null)
-    window.setTimeout(() => {
-      const next = queueRef.current.shift()
-      if (next) setActive(next)
-    }, 180)
-  }, [])
-
+  const dismiss = useCallback(() => setQueue(items => items.slice(1)), [])
   const pushAward = useCallback((award: FlashcardAward, options?: { oncePerSession?: boolean }) => {
-    const key = options?.oncePerSession ? award.id : `${award.id}-${Date.now()}`
     if (options?.oncePerSession && shownRef.current.has(award.id)) return
     if (options?.oncePerSession) shownRef.current.add(award.id)
-
-    if (!active) {
-      setActive(award)
-    } else {
-      queueRef.current.push(award)
-    }
-  }, [active])
-
-  const resetAwards = useCallback(() => {
-    queueRef.current = []
-    shownRef.current.clear()
-    setActive(null)
+    setQueue(items => [...items, award])
   }, [])
 
-  return { activeAward: active, pushAward, dismissAward: dismiss, resetAwards }
+  const resetAwards = useCallback(() => {
+    shownRef.current.clear()
+    setQueue([])
+  }, [])
+
+  return { activeAward: queue[0] ?? null, pushAward, dismissAward: dismiss, resetAwards }
 }

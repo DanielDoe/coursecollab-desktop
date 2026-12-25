@@ -1,12 +1,13 @@
 "use client"
 
+import { getInstructorData } from "@/lib/auth"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   FACULTY_CORA_CAPABILITIES,
   applyFacultyCoraPlaybook,
   type FacultyCoraCapability,
 } from "@/lib/cora/faculty-capabilities"
-import { fetchFacultyCoraContext, fetchFacultyCoraInsights, type FacultyCoraInsight } from "@/lib/cora/faculty-cora-client"
+import { fetchFacultyCoraContext, type FacultyCoraInsight } from "@/lib/cora/faculty-cora-client"
 
 export type FacultyCoraSetupStepId = "preparing" | "course" | "chats" | "playbook" | "ready"
 
@@ -52,16 +53,7 @@ export function useFacultyCoraContext(enabled: boolean) {
       setSetupStep("playbook")
       const nextPlaybook = ctx.context?.playbook ?? null
       setPlaybook(nextPlaybook)
-      if (nextPlaybook?.insights?.length) {
-        setInsights(nextPlaybook.insights)
-      } else {
-        try {
-          const insightRes = await fetchFacultyCoraInsights()
-          setInsights(insightRes.insights ?? [])
-        } catch {
-          setInsights([])
-        }
-      }
+      setInsights(nextPlaybook?.insights ?? [])
       setSetupStep("ready")
       setStatus("ready")
     } catch (err) {
@@ -74,15 +66,6 @@ export function useFacultyCoraContext(enabled: boolean) {
     void load()
   }, [load])
 
-  useEffect(() => {
-    if (status !== "loading") return
-    const timer = window.setTimeout(() => {
-      setStatus("error")
-      setError("Setup is taking longer than expected. You can continue without full context or retry.")
-    }, 45_000)
-    return () => window.clearTimeout(timer)
-  }, [status])
-
   const capabilities = useMemo<FacultyCoraCapability[]>(
     () => applyFacultyCoraPlaybook(FACULTY_CORA_CAPABILITIES, playbook),
     [playbook],
@@ -93,7 +76,7 @@ export function useFacultyCoraContext(enabled: boolean) {
     setupStep,
     error,
     courseTitle,
-    courseCode,
+    courseCode: courseCode ?? getInstructorData()?.selectedSessionCode ?? getInstructorData()?.selectedCourseCode,
     insights,
     capabilities,
     retrySetup: load,

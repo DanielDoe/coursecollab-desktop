@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation"
+import { Navigate } from "react-router-dom"
 
 export default function DashboardV2MyQuizzesPage() {
-  redirect("/student/dashboard-v2/quizzes")
+  return <Navigate replace to={"/student/dashboard-v2/quizzes"} />
 }

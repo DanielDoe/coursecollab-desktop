@@ -51,11 +51,16 @@ export function runThemeReveal(options: ThemeRevealOptions): void {
     duration = 420,
     fromCenter = false,
     origin = null,
-    nextTheme,
     applyTheme,
   } = options
 
   if (typeof document === "undefined") {
+    applyTheme()
+    return
+  }
+
+  // Let dashboard users compare palettes without covering the preview or dropping rapid toggles.
+  if (document.documentElement.hasAttribute("data-dashboard-theme")) {
     applyTheme()
     return
   }

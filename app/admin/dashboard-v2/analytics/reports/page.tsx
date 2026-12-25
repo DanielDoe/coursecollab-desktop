@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion"
 import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { InstructorReportsContent } from "@/app/instructor/reports/page"
+import { InstructorReportsContent } from "@/app/instructor/reports/route-content"
 
 export default function AnalyticsReportsPage() {
   return (

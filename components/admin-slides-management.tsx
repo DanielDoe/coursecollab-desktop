@@ -1,17 +1,17 @@
 "use client"
 
 import { sanitizeUserHtml } from "@/lib/security/sanitize-html"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { lectureOptions } from "@/lib/data/faculty-lectures"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/components/ui/use-toast"
-import { Separator } from "@/components/ui/separator"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Dialog,
   DialogContent,
@@ -35,20 +35,16 @@ import {
   Edit,
   Trash2,
   Eye,
-  Upload,
   FileText,
-  Image,
+  Image as ImageIcon,
   Presentation,
   Code,
   ArrowUp,
   ArrowDown,
   ChevronDown,
-  Copy,
   Save,
   Loader2,
   AlertTriangle,
-  CheckCircle,
-  X,
 } from "lucide-react"
 import {
   Pagination,
@@ -111,14 +107,6 @@ interface Slide {
   updated_at: string
 }
 
-interface Lecture {
-  id: number
-  week: number
-  title: string
-  session: string
-  description: string
-}
-
 interface AdminSlidesManagementProps {
   lectureId: number
   lectureTitle: string
@@ -133,8 +121,21 @@ export function AdminSlidesManagement({
   onClose,
 }: AdminSlidesManagementProps) {
   const { toast } = useToast()
-  const [slides, setSlides] = useState<Slide[]>([])
-  const [loading, setLoading] = useState(true)
+  const client = useQueryClient()
+  const scope = lectureOptions().queryKey.slice(0,-1)
+  const queryKey = [...scope,"slides",lectureId]
+  const {data: slides = [], isPending: loading, error, refetch} = useQuery<Slide[]>({
+    queryKey, staleTime: 60000, gcTime: 300000, retry: false,
+    queryFn: async () => {
+      const response = await fetch(`/api/lecture-slides?lectureId=${lectureId}`, {
+        headers: getLectureSlidesHeaders(), cache: "no-store",
+      })
+      const data = await response.json()
+      if (!response.ok || !Array.isArray(data.slides)) throw Error(data.error || "Failed to load slides")
+      return data.slides
+    },
+  })
+  const fetchSlides = () => client.invalidateQueries({queryKey:scope})
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -154,42 +155,13 @@ export function AdminSlidesManagement({
   })
 
   useEffect(() => {
-    fetchSlides()
     setSlidesPage(1)
   }, [lectureId])
 
   const totalSlidesPages = Math.max(1, Math.ceil(slides.length / SLIDES_PER_PAGE))
-  const paginatedSlides = slides
+  const paginatedSlides = [...slides]
     .sort((a, b) => a.slide_order - b.slide_order)
     .slice((slidesPage - 1) * SLIDES_PER_PAGE, slidesPage * SLIDES_PER_PAGE)
-
-  const fetchSlides = async () => {
-    try {
-      const response = await fetch(`/api/lecture-slides?lectureId=${lectureId}`, {
-        headers: getLectureSlidesHeaders(),
-      })
-      const data = await response.json()
-      
-      if (response.ok) {
-        setSlides(data.slides || [])
-      } else {
-        toast({
-          title: "Error",
-          description: "Failed to load slides",
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      console.error("Failed to fetch slides:", error)
-      toast({
-        title: "Error",
-        description: "Failed to load slides",
-        variant: "destructive",
-      })
-    } finally {
-      setLoading(false)
-    }
-  }
 
   const handleCreateSlide = async () => {
     if (!formData.title.trim()) {
@@ -400,11 +372,11 @@ export function AdminSlidesManagement({
       slide_order: index + 1,
     }))
 
-    setSlides(updatedSlides)
+    client.setQueryData(queryKey,updatedSlides)
 
     // Update in database
     try {
-      await Promise.all(
+      const results=await Promise.all(
         updatedSlides.map(slide =>
           fetch("/api/lecture-slides", {
             method: "PATCH",
@@ -416,11 +388,14 @@ export function AdminSlidesManagement({
           })
         )
       )
+      if(results.some(r=>!r.ok)) throw Error("Reorder failed")
+      void fetchSlides()
       toast({
         title: "Success",
         description: "Slide order updated",
       })
     } catch (error) {
+      void fetchSlides()
       console.error("Failed to update slide order:", error)
       toast({
         title: "Error",
@@ -439,7 +414,7 @@ export function AdminSlidesManagement({
       case "pptx":
         return <Presentation className="h-5 w-5" />
       case "image":
-        return <Image className="h-5 w-5" />
+        return <ImageIcon className="h-5 w-5" />
       default:
         return <FileText className="h-5 w-5" />
     }
@@ -596,6 +571,12 @@ export function AdminSlidesManagement({
       </DialogContent>
     </Dialog>
   )
+
+  if(error) return <Dialog open onOpenChange={open=>!open && onClose()}>
+    <DialogContent><DialogHeader><DialogTitle>Could not load slides</DialogTitle>
+    <DialogDescription>{error.message}</DialogDescription></DialogHeader>
+    <Button onClick={()=>void refetch()}>Retry</Button></DialogContent>
+  </Dialog>
 
   if (loading) {
     return (

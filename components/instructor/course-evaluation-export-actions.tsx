@@ -1,13 +1,11 @@
 "use client"
 
-import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { Loader2, Download, FileArchive } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/hooks/use-toast"
-import {
-  downloadCourseEvaluationPdf,
-  downloadCourseEvaluationsZip,
-} from "@/lib/course-evaluation-export-pdf"
+import { useQueryClient } from "@tanstack/react-query"
+import { evaluationReport } from "@/lib/data/faculty-evaluations"
+import { normalizeEvaluationRow } from "./course-evaluation-shared"
 import type { EvaluationRow, Proof } from "@/components/instructor/course-evaluation-shared"
 import { useState } from "react"
 
@@ -36,7 +34,8 @@ export function CourseEvaluationExportPdfButton({
       className={className}
       onClick={() => {
         setExporting(true)
-        void downloadCourseEvaluationPdf(row, proofs)
+        void import("@/lib/course-evaluation-export-pdf")
+          .then((m) => m.downloadCourseEvaluationPdf(row, proofs))
           .then(() => {
             toast({ title: "Exported", description: "Evaluation PDF downloaded." })
           })
@@ -61,6 +60,7 @@ export function CourseEvaluationExportAllButton({
   label?: string
   className?: string
 }) {
+  const client = useQueryClient()
   const { toast } = useToast()
   const [exporting, setExporting] = useState(false)
 
@@ -76,16 +76,19 @@ export function CourseEvaluationExportAllButton({
       onClick={() => {
         setExporting(true)
         void (async () => {
-          const packed: Array<{ row: EvaluationRow; proofs: Proof[] }> = []
-          for (const row of items) {
-            const res = await instructorApiFetch(`/api/instructor/course-evaluations?id=${row.id}`)
-            const data = await res.json()
-            const proofs = (data.evaluation?.proofs ?? []) as Proof[]
-            packed.push({
-              row: data.evaluation ? { ...row, ...data.evaluation } : row,
-              proofs,
-            })
+          const options = items.map((row) => evaluationReport(row.id))
+          const packed = []
+          for (let i = 0; i < options.length; i += 3) {
+            const batch = await Promise.all(
+              options.slice(i, i + 3).map(async (opt) => {
+                const { evaluation } = await client.fetchQuery(opt)
+                if (!evaluation) throw Error("Evaluation unavailable")
+                return { row: normalizeEvaluationRow(evaluation), proofs: evaluation.proofs ?? [] }
+              }),
+            )
+            packed.push(...batch)
           }
+          const { downloadCourseEvaluationsZip } = await import("@/lib/course-evaluation-export-pdf")
           await downloadCourseEvaluationsZip(packed)
         })()
           .then(() => {
@@ -100,11 +103,7 @@ export function CourseEvaluationExportAllButton({
           .finally(() => setExporting(false))
       }}
     >
-      {exporting ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <FileArchive className="h-3.5 w-3.5" />
-      )}
+      {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileArchive className="h-3.5 w-3.5" />}
       {label ?? `Export all (${items.length})`}
     </Button>
   )

@@ -48,6 +48,7 @@ interface QuizHistoryItem {
 }
 
 interface QuizHistoryData {
+  error?: string
   quizHistory: QuizHistoryItem[]
 }
 

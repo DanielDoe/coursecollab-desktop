@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react"
 import ReactMarkdown from "react-markdown"
+import remarkMath from "remark-math"
+import rehypeKatex from "rehype-katex"
+import "katex/dist/katex.min.css"
 import remarkGfm from "remark-gfm"
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
 import { oneLight, vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism"
@@ -39,12 +42,14 @@ export function LectureAiMarkdown({ content, className }: LectureAiMarkdownProps
   return (
     <div
       className={cn(
-        "lecture-ai-markdown min-w-0 max-w-full text-sm leading-relaxed [overflow-wrap:anywhere] [word-break:break-word]",
+        "lecture-ai-markdown [&_.katex-display]:overflow-x-auto min-w-0 max-w-full text-sm leading-relaxed [overflow-wrap:anywhere] [word-break:break-word]",
         className,
       )}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
+        disallowedElements={["img"]}
         components={{
           p({ children }) {
             return (
@@ -140,7 +145,7 @@ export function LectureAiMarkdown({ content, className }: LectureAiMarkdownProps
           },
           blockquote({ children }) {
             return (
-              <blockquote className="my-2.5 border-l-4 border-[var(--cc-accent)]/50 bg-[var(--cc-accent)]/5 py-1.5 pl-3 text-[var(--cc-text)]">
+              <blockquote className="my-2.5 rounded-xl bg-[var(--cc-accent-soft)] py-2 px-3 text-[var(--cc-text)]">
                 {children}
               </blockquote>
             )

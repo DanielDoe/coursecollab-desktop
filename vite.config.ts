@@ -8,6 +8,8 @@ function desktopApiProxy(target: string): ProxyOptions {
   return {
     target,
     changeOrigin: true,
+    timeout: 180_000,
+    proxyTimeout: 180_000,
     // Production middleware blocks unknown Origin headers on POST. The browser
     // sends Origin :5173 while the Vite shell proxies the API.
     cookieDomainRewrite: '',
@@ -32,7 +34,11 @@ function desktopApiProxy(target: string): ProxyOptions {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const apiTarget = (env.VITE_API_URL || 'https://course-collab.com').replace(/\/+$/, '')
+  const productionApi = (env.VITE_API_URL || 'https://course-collab.com').replace(/\/+$/, '')
+  // Keep development traffic local unless explicitly configured otherwise.
+  const apiTarget = mode === 'development'
+    ? (env.VITE_DEV_API_URL || 'http://127.0.0.1:3107').replace(/\/+$/, '')
+    : productionApi
   // The desktop renderer is shipped to students. Only public build flags belong in the bundle.
   const processEnv: Record<string, string> = { NODE_ENV: mode }
   for (const [key, value] of Object.entries(env)) {
@@ -78,11 +84,6 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: true,
       proxy: {
-        // These routes exist in the local Next server. Production does not have them yet,
-        // so the desktop shell would otherwise hide an open lobby.
-        '/api/playground/open-lobbies': desktopApiProxy('http://127.0.0.1:3000'),
-        '/api/playground/join': desktopApiProxy('http://127.0.0.1:3000'),
-        '/api/playground/lobby': desktopApiProxy('http://127.0.0.1:3000'),
         '/api': desktopApiProxy(apiTarget),
       },
     },

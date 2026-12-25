@@ -1,0 +1,31 @@
+.layer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(145deg, #f3e8f6 0%, #f7f3ef 42%, #f8f1e4 68%, #f6f4f8 100%);
+  background-size: 200% 200%;
+  animation: bg-breathe 32s ease-in-out infinite alternate;
+}
+.layer span { position: absolute; }
+.violet, .gold, .center { filter: blur(64px); opacity: 0.85; }
+.violet { top: -12%; left: -8%; width: min(52vw, 28rem); height: min(52vw, 28rem); background: radial-gradient(circle at 30% 30%, rgba(168, 112, 196, 0.72), rgba(94, 42, 132, 0.34) 55%, transparent 72%); animation: float-a 22s ease-in-out infinite alternate; }
+.gold { right: -10%; bottom: -18%; width: min(58vw, 32rem); height: min(58vw, 32rem); background: radial-gradient(circle at 60% 40%, rgba(234, 170, 0, 0.55), rgba(94, 42, 132, 0.22) 50%, transparent 70%); animation: float-b 26s ease-in-out infinite alternate; }
+.center { top: 38%; left: 42%; width: min(36vw, 20rem); height: min(36vw, 20rem); background: radial-gradient(circle, rgba(255, 255, 255, 0.92), rgba(243, 232, 248, 0.4) 45%, transparent 68%); }
+.shine { position: absolute; inset: 0; background: radial-gradient(ellipse 80% 50% at 50% -20%, rgba(255, 255, 255, 0.75), transparent 55%); }
+@keyframes bg-breathe { from { background-position: 0% 40%; } to { background-position: 100% 60%; } }
+@keyframes float-a { from { transform: translate(0, 0); } to { transform: translate(6%, 8%); } }
+@keyframes float-b { from { transform: translate(0, 0); } to { transform: translate(-8%, -6%); } }
+.glow {
+  top: 0;
+  left: 0;
+  width: min(80rem, 180vw);
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, rgba(94, 42, 132, 0.22), transparent 68%);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .layer, .violet, .gold { animation: none; }
+  .glow { display: none; }
+}

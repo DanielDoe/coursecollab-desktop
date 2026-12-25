@@ -16,14 +16,7 @@ export type CoraLearnPrimitive =
   | "transfer"
 
 export type CoraLearnActionId =
-  | "explain"
-  | "visualize"
-  | "example"
-  | "quiz"
-  | "teach_back"
-  | "practice"
-  | "flashcards"
-  | "summarize"
+  "explain" | "visualize" | "example" | "quiz" | "teach_back" | "practice" | "flashcards" | "summarize"
 
 export type CoraLearnContinue = {
   title: string
@@ -170,7 +163,11 @@ export function deriveLearnContinue(
 ): CoraLearnContinue {
   const lectures = asLectureRows(payload)
   const inProgress =
-    lectures.find((r) => String(r.status ?? "").toLowerCase().includes("progress")) ??
+    lectures.find((r) =>
+      String(r.status ?? "")
+        .toLowerCase()
+        .includes("progress"),
+    ) ??
     lectures.find((r) => r.lastAccessed) ??
     lectures[0]
 
@@ -189,14 +186,14 @@ export function deriveLearnContinue(
   const avg =
     topicMastery.length > 0
       ? Math.round(topicMastery.reduce((s, t) => s + (t.mastery ?? 0), 0) / topicMastery.length)
-      : 58
+      : 0
   const week = lectureWeek(inProgress)
   const title = lectureTitle(inProgress)
 
   return {
     title: "Continue where you left off",
     subtitle: week ? `${week} · ${title}` : title,
-    masteryPct: Math.max(8, Math.min(96, avg)),
+    masteryPct: Math.max(0, Math.min(100, avg)),
     minutesRemaining: Math.max(8, 30 - Math.floor(avg / 5)),
     href: "/student/dashboard-v2/lectures",
     hasActivity: true,
@@ -226,54 +223,7 @@ export function deriveKnowledgeBars(
     })
   }
 
-  const struggling = (payload?.strugglingTopics as string[] | undefined) ?? []
-  const strengths = (payload?.strengths as string[] | undefined) ?? []
-  const bars: CoraKnowledgeBar[] = []
-  strengths.slice(0, 2).forEach((label, i) => {
-    bars.push({
-      id: `s-${i}`,
-      label,
-      mastery: 82 + i * 4,
-      status: "strong",
-      conceptsNeedingReview: 0,
-    })
-  })
-  struggling.slice(0, 3).forEach((label, i) => {
-    const mastery = 18 + i * 8
-    bars.push({
-      id: `w-${i}`,
-      label,
-      mastery,
-      status: "weak",
-      conceptsNeedingReview: Math.max(2, Math.round((100 - mastery) / 25)),
-    })
-  })
-  if (bars.length === 0) {
-    return [
-      {
-        id: "units",
-        label: "Engineering Units & SI Prefixes",
-        mastery: 82,
-        status: "strong",
-        conceptsNeedingReview: 0,
-      },
-      {
-        id: "programming",
-        label: "Introduction to Programming",
-        mastery: 18,
-        status: "weak",
-        conceptsNeedingReview: 3,
-      },
-      {
-        id: "circuit",
-        label: "Circuit Analysis",
-        mastery: 26,
-        status: "weak",
-        conceptsNeedingReview: 3,
-      },
-    ]
-  }
-  return bars
+  return []
 }
 
 export function deriveLearnRecommendation(
@@ -290,16 +240,14 @@ export function deriveLearnRecommendation(
   ]
   return {
     topic: weak,
-    reason: `You struggled with ${weak} recently.`,
+    reason: `Build confidence with a focused review of ${weak}.`,
     blocks,
     totalMinutes: blocks.reduce((s, b) => s + b.mins, 0),
     prompt: `Teach me ${weak}. Start with an 8-minute review, then 5 active-recall flashcards, then 3 practice questions with hints. Adapt if I struggle.`,
   }
 }
 
-export function deriveSuggestedTopics(
-  payload: CoraStudentContextPayload | null | undefined,
-): string[] {
+export function deriveSuggestedTopics(payload: CoraStudentContextPayload | null | undefined): string[] {
   const fromMastery = (payload?.topicMastery ?? [])
     .filter((t) => t.mastery < 70)
     .map((t) => t.topic)
@@ -361,9 +309,7 @@ export const CONCEPT_EXPLORER_EDGES = [
   ["m", "p"],
 ] as const
 
-export function assembleLearnSequence(
-  masteryPct: number | null | undefined,
-): CoraLearnPrimitive[] {
+export function assembleLearnSequence(masteryPct: number | null | undefined): CoraLearnPrimitive[] {
   if (masteryPct == null) return CORA_LEARN_ENGINE_SEQUENCES.default
   if (masteryPct < 35) return CORA_LEARN_ENGINE_SEQUENCES.struggling
   if (masteryPct >= 80) return CORA_LEARN_ENGINE_SEQUENCES.mastered

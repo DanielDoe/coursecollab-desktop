@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useMemo } from "react"
 import { useRouter, usePathname } from "next/navigation"
 import { Crown, Star, Award, ArrowRight } from "lucide-react"
-import { getStudentData, logoutStudent, studentApiFetch } from "@/lib/auth"
+import { getStudentData, logoutStudent } from "@/lib/auth"
 import { MEMBERSHIP_PLANS, type MembershipTier } from "@/lib/membership-constants"
 import { useAppearance } from "@/components/appearance/AppearanceProvider"
 import { AnimatedThemeToggler, runThemeReveal } from "@/components/ui/animated-theme-toggler"
@@ -28,7 +28,7 @@ import {
 import { DASHBOARD_V2_MODULES } from "@/lib/dashboard-v2-nav"
 import { SUMMER_CAMP_DASHBOARD_BASE } from "@/lib/summer-camp/camper-nav"
 import { isSummerProgramRole } from "@/lib/summer-camp/program-roles"
-import { cachedFetchJson } from "@/lib/student-client-cache"
+import { loadStudentTier } from "@/lib/student-tier-client"
 import { cn } from "@/lib/utils"
 import { COURSE_SWITCH_EVENT } from "@/lib/data/types"
 import { useTheme } from "@/hooks/use-theme"
@@ -140,17 +140,11 @@ export function StudentTopbarV2({ merged = false }: { merged?: boolean }) {
     const dbId = sessionStorage.getItem("studentDatabaseId") ?? data?.databaseId ?? null
     if (!dbId) return
 
-    void cachedFetchJson(
-      `membership:${dbId}`,
-      async () => {
-        const res = await studentApiFetch(`/api/student/membership?studentId=${dbId}`)
-        if (!res.ok) throw new Error("membership")
-        return res.json()
-      },
-      300_000,
-    )
-      .then((j) => setMembershipTier((j?.membership?.tier ?? "Scholar") as MembershipTier))
-      .catch(() => {})
+    let active = true
+    void loadStudentTier(dbId)
+      .then((tier) => { if (active) setMembershipTier(tier) })
+      .catch(() => { /* Keep the previous badge until refresh. */ })
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
@@ -454,7 +448,7 @@ export function StudentTopbarV2({ merged = false }: { merged?: boolean }) {
 
           {showBreadcrumbs ? (
             <div className={magnificMergedBreadcrumbsClass} data-dashboard-breadcrumbs>
-              <DashboardBreadcrumbs variant="embedded" />
+              <DashboardBreadcrumbs compact />
             </div>
           ) : null}
         </div>

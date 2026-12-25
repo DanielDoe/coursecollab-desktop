@@ -79,67 +79,33 @@ export function resolveDesktopPathname(pathname: string): string {
   return applyDesktopRewrites(applyDesktopRedirects(normalized))
 }
 
-function matchRoutePattern(routePath: string, pathname: string): boolean {
-  const routeSegments = routePath.split('/').filter(Boolean)
-  const pathSegments = pathname.split('/').filter(Boolean)
-  if (routeSegments.length !== pathSegments.length) return false
+// Index the static module graph once. Never retain student IDs, searches or URLs.
+const patterns = Object.keys(pageModules)
+  .filter(key => key.includes('['))
+  .map(key => {
+    const parts = modulePathToRoute(key).split('/').filter(Boolean)
+    return { key, parts, score: parts.filter(p => !p.startsWith('[')).length }
+  })
+  .sort((a, b) => b.score - a.score)
 
-  for (let i = 0; i < routeSegments.length; i++) {
-    const routeSegment = routeSegments[i]
-    const pathSegment = pathSegments[i]
-    if (routeSegment.startsWith('[') && routeSegment.endsWith(']')) continue
-    if (routeSegment !== pathSegment) return false
-  }
-
-  return true
-}
-
-/** Prefer literal segments over dynamic ones so e.g. /student/results/[id] wins over /student/[assessmentType]/[id]. */
-function routeSpecificity(routePath: string): number {
-  return routePath
-    .split('/')
-    .filter(Boolean)
-    .filter((segment) => !(segment.startsWith('[') && segment.endsWith(']')))
-    .length
-}
+const layoutIndex = Object.keys(layoutModules)
+  .map(key => ({key, prefix: modulePathToRoute(key)}))
+  .filter(item => item.prefix)
+  .sort((a,b) => a.prefix.length - b.prefix.length)
 
 export function resolvePageModule(pathname: string): string | null {
   const path = resolveDesktopPathname(pathname)
   if (path === '/') return null
-
   const direct = `../../app${path}/page.tsx`
   if (pageModules[direct]) return direct
-
-  let bestMatch: string | null = null
-  let bestScore = -1
-
-  for (const key of Object.keys(pageModules)) {
-    const routePath = modulePathToRoute(key)
-    if (!matchRoutePattern(routePath, path)) continue
-    const score = routeSpecificity(routePath)
-    if (score > bestScore) {
-      bestScore = score
-      bestMatch = key
-    }
-  }
-
-  return bestMatch
+  const segments = path.split('/').filter(Boolean)
+  return patterns.find(({parts}) => parts.length === segments.length &&
+    parts.every((part, i) => part === segments[i] || (part.startsWith('[') && part.endsWith(']'))))?.key ?? null
 }
 
 export function resolveLayoutChain(pathname: string): string[] {
   const path = resolveDesktopPathname(pathname)
-  const matches: { prefix: string; key: string }[] = []
-
-  for (const key of Object.keys(layoutModules)) {
-    const layoutPath = modulePathToRoute(key)
-    if (!layoutPath) continue
-    if (path === layoutPath || path.startsWith(`${layoutPath}/`)) {
-      matches.push({ prefix: layoutPath, key })
-    }
-  }
-
-  matches.sort((a, b) => a.prefix.length - b.prefix.length)
-  return matches.map((match) => match.key)
+  return layoutIndex.filter(({prefix}) => path === prefix || path.startsWith(prefix + '/')).map(({key}) => key)
 }
 
 export function extractRouteParams(modulePath: string, pathname: string): Record<string, string> {
@@ -159,23 +125,65 @@ export function extractRouteParams(modulePath: string, pathname: string): Record
   return params
 }
 
+// Only UI code is retained. Failed imports are evicted for the next intent.
+const entryPanels: Record<string, () => Promise<unknown>> = {
+  '/student/dashboard-v2/practice': () => import('@/components/student/dashboard-v2/PracticeHubDashboardV2'),
+  '/student/dashboard-v2/ai-tutor': () => import('@/components/student/dashboard-v2/AITutorDashboardV2'),
+  '/student/dashboard-v2/codebench': () => import('@/components/student/dashboard-v2/CodeBenchHubDashboardV2'),
+  '/student/dashboard-v2/playground': () => import('@/components/student/dashboard-v2/PlaygroundLobbyDashboardV2'),
+}
+const loaded = new Set<string>()
+const pending = new Map<string, Promise<unknown>>()
+function sharedLoader(key: string, load?: () => Promise<unknown>) {
+  if (!load) return undefined
+  return () => {
+    const active = pending.get(key)
+    if (active) return active
+    // A stalled loader must not pin the pending entry across recovery attempts.
+    let timer: ReturnType<typeof setTimeout>
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Module load timed out')), 30000)
+    })
+    const request = Promise.race([load(), timeout]).then(module => {
+      loaded.add(key)
+      return module
+    }).finally(() => {
+      clearTimeout(timer)
+      if (pending.get(key) === request) pending.delete(key)
+    })
+    pending.set(key, request)
+    return request
+  }
+}
+
+export function resetPageLoad(key: string) {
+  pending.delete(key)
+  loaded.delete(key)
+}
+
 export function getPageLoader(modulePath: string) {
-  return pageModules[modulePath]
+  return sharedLoader(modulePath, pageModules[modulePath])
 }
 
 export function getLayoutLoader(modulePath: string) {
-  return layoutModules[modulePath]
+  return sharedLoader(modulePath, layoutModules[modulePath])
 }
 
 export function defaultDesktopPath(): string {
   return '/auth/welcome'
 }
 
-/** Warm the Vite chunk for a desktop route before navigation (sidebar hover / focus). */
-export function prefetchPageModule(pathname: string): void {
-  const modulePath = resolvePageModule(pathname)
-  if (!modulePath) return
-  const loader = getPageLoader(modulePath)
-  if (!loader) return
-  void loader()
+export function prefetchPageModule(href: string): void {
+  if (!href.startsWith('/') || href.startsWith('//') || pending.size >= 6) return
+  if (typeof navigator !== 'undefined' &&
+      (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+  const path = href.split(/[?#]/)[0]
+  const page = resolvePageModule(path)
+  if (!page) return
+  for (const key of [page, path, ...resolveLayoutChain(path)]) {
+    if (pending.size >= 6) break
+    if (loaded.has(key) || pending.has(key)) continue
+    const loader = key === page ? getPageLoader(key) : key === path ? sharedLoader(key, entryPanels[key]) : getLayoutLoader(key)
+    void loader?.().catch(() => undefined)
+  }
 }

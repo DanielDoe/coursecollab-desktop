@@ -14,6 +14,8 @@ import {
   buildStudentGradeCategories,
   formatStudentCategoryScore,
   isCategoryPending,
+  coursePointScale,
+  formatCoursePoints,
   resolveStudentGradeDisplay,
   studentGradeCategoryColor,
 } from "@/lib/student-grade-display"
@@ -128,7 +130,7 @@ export function GradeBreakdown({ studentId, session, reloadToken = 0 }: GradeBre
   const totalScore = gradeDisplay?.totalScore ?? 0
   const letterGrade = gradeDisplay?.letterLabel ?? "—"
   const categoryStatus = gradeDisplay?.categoryStatus
-  const includedWeight = Number((provisional as { includedWeight?: number } | null)?.includedWeight ?? 0)
+  const courseScale = coursePointScale(weights)
 
   let nextThreshold = 0
   let nextGrade = ""
@@ -156,7 +158,7 @@ export function GradeBreakdown({ studentId, session, reloadToken = 0 }: GradeBre
             </p>
             <p className="mt-1 text-sm text-[var(--cc-text-muted)]">
               {gradeDisplay?.gradeIsProvisional
-                ? `Based on ${includedWeight > 0 ? `${includedWeight.toFixed(0)}%` : "completed"} of course weight${
+                ? `Course points out of ${courseScale > 0 ? courseScale.toFixed(0) : "the allocation"}${
                     gradeDisplay.pendingCategories.length > 0
                       ? ` · pending ${gradeDisplay.pendingCategories.join(", ")}`
                       : ""
@@ -165,7 +167,7 @@ export function GradeBreakdown({ studentId, session, reloadToken = 0 }: GradeBre
             </p>
           </div>
           <p className="text-2xl font-semibold tabular-nums text-[var(--cc-text)]">
-            {totalScore.toFixed(1)}%
+            {formatCoursePoints(totalScore, courseScale)}
             <span className="ml-2 text-base text-[var(--cc-accent)]">{letterGrade}</span>
           </p>
         </div>
@@ -196,7 +198,7 @@ export function GradeBreakdown({ studentId, session, reloadToken = 0 }: GradeBre
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-[var(--cc-text)]">{cat.name}</p>
-                        <p className="text-xs text-[var(--cc-text-muted)]">{cat.weight.toFixed(0)}% of course</p>
+                        <p className="text-xs text-[var(--cc-text-muted)]">{cat.weight.toFixed(0)} course points</p>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -222,9 +224,9 @@ export function GradeBreakdown({ studentId, session, reloadToken = 0 }: GradeBre
                         />
                       </div>
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-[var(--cc-text-muted)]">Contribution to grade so far</span>
+                        <span className="text-[var(--cc-text-muted)]">Scaled into the category</span>
                         <span className="font-semibold tabular-nums" style={{ color }}>
-                          +{cat.contribution.toFixed(1)}%
+                          {cat.contribution.toFixed(1)} / {cat.weight.toFixed(0)}
                         </span>
                       </div>
                     </>

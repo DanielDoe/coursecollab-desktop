@@ -1,11 +1,53 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "./cc-book-loader.css";
+@source "../src";
+.cc-skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: 0.75rem;
+  z-index: 2147483646;
+  padding: 0.5rem 0.85rem;
+  border-radius: 0.5rem;
+  background: var(--cc-background, #fff);
+  color: var(--cc-text, #111);
+  border: 2px solid var(--cc-accent, #582c83);
+  font-weight: 600;
+  transform: translateY(-160%);
+  transition: transform 0.15s ease;
+}
+.cc-skip-link:focus,
+.cc-skip-link:focus-visible {
+  transform: none;
+  outline: 3px solid var(--cc-accent, #582c83);
+  outline-offset: 2px;
+}
 
-/* Cora brand — drop licensed webfont files into public/fonts/atyp-display/ */
+@media (forced-colors: active) {
+  .cc-skip-link,
+  button,
+  a,
+  [role="button"],
+  [role="tab"] {
+    forced-color-adjust: auto;
+  }
+}
+
+
+
+/* Scan UI sources, excluding generated reports, uploads and archived projects. */
+@source "./**/*.{js,jsx,ts,tsx,mdx}";
+@source "../components";
+@source "../context";
+@source "../hooks";
+@source "../lib";
+@source "../src";
+@source "../styles";
+
+/* Desktop uses installed faces or the bundled theme fallback. */
 @font-face {
   font-family: "Atyp Display";
-  src: url("/fonts/atyp-display/AtypDisplay-Light.woff2") format("woff2");
+  src: local("Atyp Display Light"), local("AtypDisplay-Light");
   font-weight: 300;
   font-style: normal;
   font-display: swap;
@@ -13,7 +55,7 @@
 
 @font-face {
   font-family: "Atyp Display";
-  src: url("/fonts/atyp-display/AtypDisplay-Regular.woff2") format("woff2");
+  src: local("Atyp Display Regular"), local("AtypDisplay-Regular");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -143,18 +185,12 @@
   --chart-4: #fbbf24;
   --chart-5: #fb923c;
   --radius: 0.625rem;
-  --cc-auth-alert-error-bg: #fff7f8;
-  --cc-auth-alert-error-border: #f3d0d6;
-  --cc-auth-alert-error-text: #9f1239;
+  --cc-auth-alert-error-bg: #fff1f2;
+  --cc-auth-alert-error-border: #fecdd3;
+  --cc-auth-alert-error-text: #be123c;
   --cc-auth-alert-warning-bg: #fffbeb;
-  --cc-auth-alert-warning-border: #f0e0a4;
-  --cc-auth-alert-warning-text: #92400e;
-  --cc-auth-alert-info-bg: #f6f2fb;
-  --cc-auth-alert-info-border: #e4d7f4;
-  --cc-auth-alert-info-text: #4f2d7f;
-  --cc-auth-alert-success-bg: #f3faf5;
-  --cc-auth-alert-success-border: #c6ead4;
-  --cc-auth-alert-success-text: #166534;
+  --cc-auth-alert-warning-border: #fde68a;
+  --cc-auth-alert-warning-text: #b45309;
   --cc-auth-field-selection-bg: var(--cc-accent-soft);
   --cc-auth-field-selection-text: var(--cc-text);
   --sidebar: #f2e8fc;
@@ -239,19 +275,6 @@
   --cc-ui-scrollbar-thumb: rgb(122 78 186 / 0.42);
   --cc-ui-scrollbar-thumb-hover: rgb(122 78 186 / 0.58);
 
-  --cc-auth-alert-error-bg: rgba(225, 29, 72, 0.12);
-  --cc-auth-alert-error-border: rgba(251, 113, 133, 0.28);
-  --cc-auth-alert-error-text: #fb7185;
-  --cc-auth-alert-warning-bg: rgba(245, 158, 11, 0.12);
-  --cc-auth-alert-warning-border: rgba(251, 191, 36, 0.28);
-  --cc-auth-alert-warning-text: #fbbf24;
-  --cc-auth-alert-info-bg: rgba(79, 45, 127, 0.22);
-  --cc-auth-alert-info-border: rgba(155, 111, 212, 0.32);
-  --cc-auth-alert-info-text: #d8c4f0;
-  --cc-auth-alert-success-bg: rgba(22, 101, 52, 0.18);
-  --cc-auth-alert-success-border: rgba(74, 222, 128, 0.28);
-  --cc-auth-alert-success-text: #86efac;
-
   /* Tailwind @theme inline tokens — keep utilities (text-foreground, text-muted-foreground, etc.) readable in dark mode */
   --color-background: #050505;
   --color-foreground: #f5f5f5;
@@ -280,41 +303,41 @@
   --color-sidebar-ring: #7a4eba;
 }
 
-/* Replaced all var() references with explicit HEX values to prevent oklch conversion */
+/* Tailwind inlines these values. Preserve portal defaults outside the student theme. */
 @theme inline {
   --font-atyp-display: "Atyp Display", Inter, ui-sans-serif, system-ui, sans-serif;
 
   /* PVAMU Purple & Gold Theme */
-  --color-primary: #582c83;
-  --color-primary-foreground: #ffffff;
+  --color-primary: var(--student-primary, #582c83);
+  --color-primary-foreground: var(--student-primary-foreground, #ffffff);
 
-  --color-secondary: #f0f4f8;
-  --color-secondary-foreground: #582c83;
+  --color-secondary: var(--student-secondary, #f0f4f8);
+  --color-secondary-foreground: var(--student-secondary-foreground, #582c83);
 
-  --color-accent: #eaaa00;
-  --color-accent-foreground: #432264;
+  --color-accent: var(--student-accent, #eaaa00);
+  --color-accent-foreground: var(--student-accent-foreground, #432264);
 
   --color-success: #10b981;
   --color-success-foreground: #ffffff;
 
-  --color-destructive: #ef4444;
+  --color-destructive: var(--student-destructive, #ef4444);
   --color-destructive-foreground: #ffffff;
 
-  --color-background: #ffffff; /* ✅ back to pure white */
-  --color-foreground: #252525;
+  --color-background: var(--student-background, #ffffff); /* ✅ back to pure white */
+  --color-foreground: var(--student-foreground, #252525);
 
-  --color-card: #ffffff;
-  --color-card-foreground: #252525;
+  --color-card: var(--student-card, #ffffff);
+  --color-card-foreground: var(--student-card-foreground, #252525);
 
-  --color-popover: #ffffff;
-  --color-popover-foreground: #252525;
+  --color-popover: var(--student-popover, #ffffff);
+  --color-popover-foreground: var(--student-popover-foreground, #252525);
 
-  --color-muted: #f7f7f7;
-  --color-muted-foreground: #8e8e8e;
+  --color-muted: var(--student-muted, #f7f7f7);
+  --color-muted-foreground: var(--student-muted-foreground, #8e8e8e);
 
-  --color-border: #ebebeb;
-  --color-input: #ebebeb;
-  --color-ring: #582c83;
+  --color-border: var(--student-border, #ebebeb);
+  --color-input: var(--student-input, #ebebeb);
+  --color-ring: var(--student-ring, #582c83);
 
   --color-chart-1: #582c83;
   --color-chart-2: #eaaa00;
@@ -391,68 +414,6 @@
   margin: 0.5rem 0;
   overflow-x: auto;
   text-align: left;
-}
-
-/* Cora chat — KaTeX stays in the reply color, left-aligned, and out of code-chip styles */
-.cora-ai-reply .katex,
-.question-text-content .katex {
-  color: inherit;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  font-size: 1.05em;
-  line-height: 1.2;
-}
-
-.cora-ai-reply .katex *,
-.question-text-content .katex * {
-  color: inherit;
-  background: transparent;
-  border-color: currentColor;
-}
-
-.cora-ai-reply .katex code,
-.question-text-content .katex code,
-.prose .katex code {
-  background: transparent !important;
-  padding: 0 !important;
-  border: 0 !important;
-  font-size: inherit;
-  font-family: inherit;
-  color: inherit;
-}
-
-.cora-ai-reply .katex code::before,
-.cora-ai-reply .katex code::after,
-.question-text-content .katex code::before,
-.question-text-content .katex code::after,
-.prose .katex code::before,
-.prose .katex code::after {
-  content: none !important;
-}
-
-.cora-ai-reply .katex:not(.katex-display) {
-  display: inline-block;
-  margin: 0 0.42em;
-  vertical-align: -0.08em;
-}
-
-.cora-ai-reply .katex-display {
-  display: block;
-  margin: 0.75rem 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  text-align: left;
-}
-
-.cora-ai-reply .katex-display > .katex {
-  text-align: left;
-  white-space: nowrap;
-}
-
-.cora-ai-reply.cora-math-center .katex-display,
-.cora-ai-reply.cora-math-center .katex-display > .katex {
-  text-align: center;
 }
 
 .prose pre {
@@ -609,117 +570,49 @@ html *::-webkit-scrollbar-corner {
   }
 }
 
-/* ===== System alerts (Radix + Sonner unified) ===== */
-@keyframes cc-system-alert-shrink {
-  from {
-    transform: scaleX(1);
-  }
-  to {
-    transform: scaleX(0);
-  }
+/* One shared, safe-area-aware notification viewport. */
+.cc-toast-viewport {
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  width: min(386px, calc(100vw - 28px - env(safe-area-inset-right) - env(safe-area-inset-left)));
+  pointer-events: none;
 }
-
-@keyframes cc-system-alert-enter {
-  from {
-    transform: translate3d(12px, -6px, 0) scale(0.96);
-    opacity: 0;
-    filter: blur(4px);
-  }
-  to {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 1;
-    filter: blur(0);
-  }
+[data-cc-notice] { --notice: #6454df; }
+[data-cc-notice="success"] { --notice: #08805e; }
+[data-cc-notice="warning"] { --notice: #ae5a05; }
+[data-cc-notice="error"] { --notice: #d23451; }
+[data-cc-notice="info"] { --notice: #2668d9; }
+.cc-notice {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 14px 10px 14px 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--notice) 3%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--notice) 19%, var(--card));
+  box-shadow: 0 14px 38px -12px #10183040, 0 3px 9px -4px #10183025, inset 0 1px #ffffff24;
+  color: var(--foreground);
 }
-
-@media (prefers-reduced-motion: reduce) {
-  @keyframes cc-system-alert-enter {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
+.dark [data-cc-notice] { --notice: #ab9dff; }
+.dark [data-cc-notice="success"] { --notice: #52d5aa; }
+.dark [data-cc-notice="warning"] { --notice: #ffc573; }
+.dark [data-cc-notice="error"] { --notice: #ff8399; }
+.dark [data-cc-notice="info"] { --notice: #8ebaff; }
+.cc-notice-icon {
+  position: relative; display:grid; place-items:center;
+  width: 40px; height: 40px; flex: none; border-radius: 50%;
+  background: color-mix(in srgb, var(--notice) 11%, var(--card));
+  color: color-mix(in srgb, var(--notice) 78%, var(--foreground));
 }
-
-.cc-system-alert-progress {
-  animation-name: cc-system-alert-shrink;
-  animation-timing-function: linear;
-  animation-fill-mode: forwards;
+.cc-notice-body {
+  flex: 1; min-width: 0; align-self:center; overflow-wrap:anywhere;
+  max-height: min(38dvh, 260px); overflow-y:auto; overscroll-behavior:contain;
 }
-
-.cc-toast-warn-shape {
-  width: 1.35rem;
-  height: 1.2rem;
-  clip-path: polygon(50% 6%, 100% 94%, 0 94%);
-}
-
-[data-sonner-toaster][data-x-position="right"] {
-  --offset-right: 1rem;
-}
-
-[data-sonner-toast].cc-system-alert-sonner-wrap {
-  width: 100% !important;
-  max-width: min(calc(100vw - 2rem), 380px) !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  border: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  overflow: visible !important;
-  animation: cc-system-alert-enter 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-
-[data-sonner-toast].cc-system-alert-sonner-wrap::before,
-[data-sonner-toast].cc-system-alert-sonner-wrap::after {
-  display: none !important;
-}
-
-[data-sonner-toast].cc-system-alert-sonner-wrap [data-close-button] {
-  display: none !important;
-}
-
-[data-sonner-toast].cc-system-alert-sonner-wrap [data-button],
-[data-sonner-toast].cc-system-alert-sonner-wrap [data-cancel] {
-  display: none !important;
-}
-
-[data-sonner-toast].cc-system-alert-sonner-wrap [data-content] {
-  display: block !important;
-  width: 100% !important;
-  min-width: 0 !important;
-}
-
-[data-sonner-toast].cc-system-alert-sonner-wrap [data-title],
-[data-sonner-toast].cc-system-alert-sonner-wrap [data-description] {
-  display: block !important;
-  width: 100% !important;
-  margin: 0 !important;
-  padding: 0 !important;
-}
-
-/* Legacy Sonner class hooks (fallback if any direct sonner calls remain) */
-[data-sonner-toast].cc-system-alert-host {
-  position: relative;
-  display: flex !important;
-  align-items: flex-start !important;
-  gap: 0.75rem !important;
-  width: min(100vw - 2rem, 420px) !important;
-  min-height: unset !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  overflow: visible !important;
-  border: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  animation: cc-system-alert-enter 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-[data-sonner-toast].cc-system-alert-host::before,
-[data-sonner-toast].cc-system-alert-host::after {
-  display: none !important;
+.cc-notice-body > :first-child { color:var(--foreground); font-weight:650; line-height:1.4; }
+.cc-notice-body > :nth-child(2) { margin-top: 3px; color:color-mix(in srgb,var(--foreground) 74%,var(--card)); line-height:1.5; }
+.cc-notice [toast-close] { color: color-mix(in srgb,var(--foreground) 68%,var(--card)); }
+@keyframes cc-notice-clock { to { stroke-dashoffset: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .cc-notice-icon circle { animation: cc-notice-clock linear forwards; }
+  .cc-toast-viewport:is(:hover,:focus-within) circle { animation-play-state:paused; }
 }
 
 /* Shimmer animation for progress bars */
@@ -1251,18 +1144,12 @@ html *::-webkit-scrollbar-corner {
   --card: var(--cc-surface);
   --muted: color-mix(in srgb, var(--cc-surface) 88%, var(--cc-text) 12%);
   /* Auth alerts — never inherit dashboard semantic danger (accent-aliased purple on dark prefs). */
-  --cc-auth-alert-error-bg: #fff7f8;
-  --cc-auth-alert-error-border: #f3d0d6;
-  --cc-auth-alert-error-text: #9f1239;
+  --cc-auth-alert-error-bg: #fff1f2;
+  --cc-auth-alert-error-border: #fecdd3;
+  --cc-auth-alert-error-text: #be123c;
   --cc-auth-alert-warning-bg: #fffbeb;
-  --cc-auth-alert-warning-border: #f0e0a4;
-  --cc-auth-alert-warning-text: #92400e;
-  --cc-auth-alert-info-bg: #f6f2fb;
-  --cc-auth-alert-info-border: #e4d7f4;
-  --cc-auth-alert-info-text: #4f2d7f;
-  --cc-auth-alert-success-bg: #f3faf5;
-  --cc-auth-alert-success-border: #c6ead4;
-  --cc-auth-alert-success-text: #166534;
+  --cc-auth-alert-warning-border: #fde68a;
+  --cc-auth-alert-warning-text: #b45309;
   --cc-auth-field-selection-bg: var(--cc-accent-soft);
   --cc-auth-field-selection-text: var(--cc-text);
 }
@@ -1988,8 +1875,8 @@ html[data-cc-theme-id] .dashboard-v2-premium {
   background: var(--cc-background) !important;
   color: var(--cc-text);
 }
-html.dark .dashboard-v2-premium,
-html.dark .instructor-dashboard-v2 {
+html.dark:not([data-dashboard-theme]) .dashboard-v2-premium,
+html.dark:not([data-dashboard-theme]) .instructor-dashboard-v2 {
   --background: #050505;
   --cc-background: #050505;
   --cc-surface: #0a0a0a;
@@ -2012,8 +1899,8 @@ html.dark .instructor-dashboard-v2 {
   --cc-text-secondary: #d4d4d4;
   background: #050505 !important;
 }
-html.dark[data-cc-theme-id] .dashboard-v2-premium,
-html.dark[data-cc-theme-id] .instructor-dashboard-v2 {
+html.dark:not([data-dashboard-theme])[data-cc-theme-id] .dashboard-v2-premium,
+html.dark:not([data-dashboard-theme])[data-cc-theme-id] .instructor-dashboard-v2 {
   --background: #050505;
   --cc-background: #050505;
   --card: #0f0f0f;
@@ -2024,20 +1911,20 @@ html.dark[data-cc-theme-id] .instructor-dashboard-v2 {
   --cc-drawer-panel-bg: #0a0a0a;
   background: #050505 !important;
 }
-html.dark .dashboard-v2-premium > .fixed.inset-0.pointer-events-none {
+html.dark:not([data-dashboard-theme]) .dashboard-v2-premium > .fixed.inset-0.pointer-events-none {
   opacity: 0.35;
 }
-html.dark[data-cc-theme-id] .dashboard-v2-premium [data-dashboard-topbar],
-html.dark .dashboard-v2-premium [data-dashboard-topbar],
-html.dark[data-cc-theme-id] .instructor-dashboard-v2 [data-dashboard-topbar],
-html.dark .instructor-dashboard-v2 [data-dashboard-topbar] {
+html.dark:not([data-dashboard-theme])[data-cc-theme-id] .dashboard-v2-premium [data-dashboard-topbar],
+html.dark:not([data-dashboard-theme]) .dashboard-v2-premium [data-dashboard-topbar],
+html.dark:not([data-dashboard-theme])[data-cc-theme-id] .instructor-dashboard-v2 [data-dashboard-topbar],
+html.dark:not([data-dashboard-theme]) .instructor-dashboard-v2 [data-dashboard-topbar] {
   background: #0a0a0a !important;
   border-color: rgba(255, 255, 255, 0.06) !important;
 }
-html.dark[data-cc-theme-id] .dashboard-v2-premium aside[data-tour="sidebar"],
-html.dark .dashboard-v2-premium aside[data-tour="sidebar"],
-html.dark[data-cc-theme-id] .instructor-dashboard-v2 aside[data-tour="sidebar"],
-html.dark .instructor-dashboard-v2 aside[data-tour="sidebar"] {
+html.dark:not([data-dashboard-theme])[data-cc-theme-id] .dashboard-v2-premium aside[data-tour="sidebar"],
+html.dark:not([data-dashboard-theme]) .dashboard-v2-premium aside[data-tour="sidebar"],
+html.dark:not([data-dashboard-theme])[data-cc-theme-id] .instructor-dashboard-v2 aside[data-tour="sidebar"],
+html.dark:not([data-dashboard-theme]) .instructor-dashboard-v2 aside[data-tour="sidebar"] {
   background: #080808 !important;
   border-color: rgba(255, 255, 255, 0.06) !important;
 }
@@ -2109,7 +1996,7 @@ html.dark[data-cc-theme-id="heritage-wine"] [data-awaiting-review-banner] {
   --cc-awaiting-body: #a8a29e;
   --cc-awaiting-row-hover: rgba(255, 255, 255, 0.06);
 }
-html:not(.dark) .dashboard-v2-premium {
+html:not(.dark):not([data-dashboard-theme]) .dashboard-v2-premium {
   --cc-background: #f5f6f8;
   --background: #f5f6f8;
   --cc-surface: #ffffff;
@@ -2127,17 +2014,17 @@ html:not(.dark) .dashboard-v2-premium {
   --cc-drawer-icon-well-bg: #f0f0f4;
   background: var(--cc-background) !important;
 }
-html:not(.dark)[data-cc-theme-id] .dashboard-v2-premium {
+html:not(.dark):not([data-dashboard-theme])[data-cc-theme-id] .dashboard-v2-premium {
   --cc-drawer-panel-bg: #ffffff;
   --card: #ffffff;
   --border: #ebebeb;
   --muted: #fafafa;
   --secondary: #fafafa;
 }
-html:not(.dark) .dashboard-v2-premium aside[data-tour="sidebar"],
-html:not(.dark) .dashboard-v2-premium [data-dashboard-topbar],
-html:not(.dark)[data-cc-theme-glass="true"] .dashboard-v2-premium aside[data-tour="sidebar"],
-html:not(.dark)[data-cc-theme-glass="true"] .dashboard-v2-premium [data-dashboard-topbar] {
+html:not(.dark):not([data-dashboard-theme]) .dashboard-v2-premium aside[data-tour="sidebar"],
+html:not(.dark):not([data-dashboard-theme]) .dashboard-v2-premium [data-dashboard-topbar],
+html:not(.dark):not([data-dashboard-theme])[data-cc-theme-glass="true"] .dashboard-v2-premium aside[data-tour="sidebar"],
+html:not(.dark):not([data-dashboard-theme])[data-cc-theme-glass="true"] .dashboard-v2-premium [data-dashboard-topbar] {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: #ffffff !important;
@@ -2220,8 +2107,8 @@ html[data-cc-theme-glass="true"] [data-tour="sidebar"] {
 }
 
 /* Student dashboard light — solid white chrome */
-html:not(.dark) .dashboard-v2-premium aside[data-tour="sidebar"],
-html:not(.dark) .dashboard-v2-premium [data-dashboard-topbar] {
+html:not(.dark):not([data-dashboard-theme]) .dashboard-v2-premium aside[data-tour="sidebar"],
+html:not(.dark):not([data-dashboard-theme]) .dashboard-v2-premium [data-dashboard-topbar] {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: #ffffff !important;
@@ -2278,14 +2165,14 @@ html[data-cc-theme-id] .instructor-dashboard-v2 {
 html[data-cc-theme-id] .instructor-dashboard-v2 > .fixed.pointer-events-none {
   opacity: 0 !important;
 }
-html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-900 {
+html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-900,
+html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-800,
+html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-700 {
   color: var(--cc-text) !important;
 }
 html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-600,
 html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-500,
-html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-400,
-html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-700,
-html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-800 {
+html[data-cc-theme-id] .instructor-dashboard-v2 .text-slate-400 {
   color: var(--cc-text-muted) !important;
 }
 html[data-cc-theme-id] .instructor-dashboard-v2 .dark\:text-white {
@@ -2939,4 +2826,204 @@ html.dark[data-cc-theme-id] .instructor-dashboard-v2 .dashboard-v2-magnific-shel
 [data-guest-portal] nav[aria-label="Breadcrumb"] > div {
   border: none !important;
   box-shadow: none !important;
+}
+html.dark[data-cc-theme-id] [data-slot="select-item"]:is([data-highlighted], [data-state="checked"]) {
+  color: var(--cc-text) !important;
+}
+
+/* Native pickers keep platform keyboard and touch behavior. Leave listboxes,
+   hidden Radix form controls and calendar overlays alone. */
+select:not([multiple], [size]:not([size="1"]), [aria-hidden="true"], .rdp-dropdown, [data-native-arrow]) {
+  --cc-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23525b70' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: 2.125rem;
+  background-image: var(--cc-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right .625rem center;
+  background-size: 1rem 1rem;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  &:dir(rtl) { background-position: left .625rem center; }
+  &:disabled { cursor: not-allowed; }
+  &:focus-visible {
+    outline: 2px solid var(--cc-accent);
+    outline-offset: 2px;
+  }
+  .dark & {
+    --cc-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    color-scheme: dark;
+  }
+  @media (forced-colors: active) {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: .5rem;
+  }
+}
+
+/* The dashboard skin can supply light surface tokens alongside dark text. */
+.dark .cora-surface:is([role="dialog"], .bg-background),
+.dark .cora-surface :is(.bg-card, .bg-background, .bg-popover) {
+  background-color: #16171d !important;
+  color: #f4f5fa !important;
+}
+.dark .cora-surface :is(.bg-muted, [class~="bg-muted/60"], article[aria-label="You"] > div > div:first-of-type) {
+  background-color: #252732 !important;
+  color: #f4f5fa !important;
+}
+.dark .cora-surface .text-muted-foreground { color: #b3b8c9 !important; }
+.dark .cora-surface .text-foreground { color: #f4f5fa !important; }
+
+.dark .cora-surface .text-neutral-500,
+.dark .cora-surface textarea::placeholder { color: #adb4c6 !important; }
+.dark .cora-surface .border { border-color: #3b3e4b; }
+
+.cora-answer { font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+.cora-answer :is(h1,h2,h3,h4) { margin: 1.25rem 0 .45rem; font-weight: 650; font-size: 1.08rem; line-height: 1.45; letter-spacing: -.02em; }
+.cora-answer :is(ul,ol) { padding-inline-start: 1.5rem; margin-block: .85rem; list-style: disc; }
+.cora-answer ol { list-style: decimal; }
+.cora-answer li { padding-inline-start: .25rem; margin-block: .4rem; }
+.cora-answer li::marker { color: #8172ec; font-weight: 650; }
+.cora-answer .cora-inline { font-size: .92em; color: #4835ac; background: #7665ef12; border-radius: .3rem; padding: .08rem .26rem; }
+.dark .cora-answer .cora-inline { color: #c6c0ff; background: #958cff1a; }
+.cora-answer :is(th,td) { min-width: 7rem; padding: .65rem .95rem; vertical-align: top; border-top: 1px solid #8791b532; text-align: left; overflow-wrap: normal; }
+.cora-answer th { white-space: nowrap; font-size: .81rem; background: #818cf80d; }
+.cora-answer tbody tr:nth-child(even) { background: #8894bd0b; }
+.cora-answer tbody tr:hover { background: #818cf814; }
+.cora-answer table .cora-inline { white-space: nowrap; background: transparent; padding: 0; }
+.cora-answer blockquote { padding: .85rem 1rem; border-left: 3px solid #8374f7; background: #818cf810; border-radius: 0 .8rem .8rem 0; margin: .85rem 0; }
+.cora-answer .katex-display { overflow-x: auto; padding-block: .5rem; }
+.cora-answer hr { margin-block: 1.3rem; }
+
+.cora-surface { --cc-text-muted: #59657b; --cc-text-secondary: #49556c; }
+.dark .cora-surface { --cc-text-muted: #adb6cb; --cc-text-secondary: #c3cbdb; --cc-text: #f6f7fc; }
+@media(max-width:640px){.cora-surface :is(h2,h3,p,button){overflow-wrap:anywhere}.cora-surface section {min-width:0}}
+
+.cora-answer { container-type: inline-size; text-align: left; }
+.dark .cora-surface article[aria-label="You"] > div > div:first-of-type {
+  color: #f3f4f6 !important;
+  background: #29293d !important;
+}
+.dark .cora-answer, .dark .cora-answer :is(p,li,strong,h1,h2,h3,h4,blockquote,table,th,td) { color:#e6e9f4 !important; }
+.cora-answer table :is(th,td) { text-align:left !important; }
+@container (max-width: 520px) {
+  .cora-answer :is(table,tbody,tr) { display:block; }
+  .cora-answer thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .cora-answer tbody tr { padding:.65rem .85rem; border-top:1px solid #8791b532; }
+  .cora-answer tbody td { display:block; padding:.22rem 0; border:0; min-width:0; overflow-wrap:anywhere; }
+  .cora-answer td::before { content:attr(data-label); display:inline-block; min-width:32%; padding-right:.7rem; font-size:.76rem; font-weight:600; opacity:.76; }
+  .cora-answer table .cora-inline { white-space:pre-wrap; overflow-wrap:anywhere; }
+}
+
+/* Shared dashboard theme variables live on html so portalled controls inherit them too. */
+html[data-dashboard-theme] :is(.dashboard-v2-premium,.instructor-dashboard-v2) :is([data-dashboard-topbar],aside[data-tour="sidebar"]) {
+  background: var(--cc-surface) !important;
+  border-color: var(--border) !important;
+}
+html[data-dashboard-theme] :is([data-slot="select-content"], [data-slot="dropdown-menu-content"],
+  [data-slot="popover-content"], [data-slot="command-dialog"], [data-slot="dialog-content"],
+  [data-slot="alert-dialog-content"], [data-slot="sheet-content"], .cc-modal-surface) {
+  background-color: var(--cc-modal-surface);
+  border-color: var(--border);
+  color: var(--cc-text);
+}
+html[data-dashboard-theme] :is(.text-primary, [class~="text-[var(--cc-accent)]"], [class~="text-[var(--cc-sem-primary)]"]) {
+  color: var(--cc-accent-dark);
+}
+html[data-dashboard-theme] :where(.dashboard-v2-premium,.instructor-dashboard-v2,[role="dialog"],[role="alertdialog"]) :focus-visible {
+  outline: 2px solid var(--cc-accent-dark);
+  outline-offset: 2px;
+}
+/* Keep a single keyboard indicator when a field also supplies a utility ring. */
+html[data-dashboard-theme] :is(input:not([type="range"],[type="checkbox"],[type="radio"]), textarea, select, [data-slot="select-trigger"]):focus-visible:not([aria-invalid="true"]) {
+  outline: 2px solid var(--cc-accent-dark);
+  outline-offset: -1px;
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-dashboard-theme] :is(input,textarea)::placeholder {
+  color: var(--cc-text-muted);
+  opacity: 1;
+}
+html[data-dashboard-theme] [class~="text-[var(--cc-sem-success)]"] { color: var(--cc-sem-success-text); }
+html[data-dashboard-theme] [class~="text-[var(--cc-sem-warning)]"] { color: var(--cc-sem-warning-text); }
+html[data-dashboard-theme] [class~="text-[var(--cc-sem-danger)]"] { color: var(--cc-sem-danger-text); }
+html[data-dashboard-theme] [class~="text-[var(--cc-sem-info)]"] { color: var(--cc-sem-info-text); }
+
+html[data-dashboard-theme] {
+  --student-destructive: var(--destructive);
+  --student-border: var(--border);
+  --student-input: var(--input);
+  --student-card: var(--card);
+  --student-card-foreground: var(--card-foreground);
+  --student-popover: var(--popover);
+  --student-popover-foreground: var(--popover-foreground);
+  --student-background: var(--background);
+  --student-foreground: var(--foreground);
+  --student-muted: var(--muted);
+  --student-muted-foreground: var(--muted-foreground);
+  --student-primary: var(--primary);
+  --student-primary-foreground: var(--primary-foreground);
+  --student-secondary: var(--secondary);
+  --student-secondary-foreground: var(--secondary-foreground);
+  --student-accent: var(--accent);
+  --student-accent-foreground: var(--accent-foreground);
+  --student-ring: var(--ring);
+}
+
+html[data-dashboard-theme] :is(.text-destructive, .hover\:text-destructive:hover, [class~="text-[var(--cc-danger)]"]) {
+  color: var(--student-danger-ink);
+}
+html[data-dashboard-theme] [class~="text-[var(--cc-success)]"] { color: var(--student-success-ink); }
+html[data-dashboard-theme] [class~="text-[var(--cc-warning)]"] { color: var(--student-warning-ink); }
+
+/* Legacy history and results panels used the dark button fill as their label color. */
+html.dark[data-dashboard-theme] [class~="dark:text-[var(--cc-accent)]"] {
+  color: var(--cc-accent-dark);
+}
+html[data-dashboard-theme] [class~="bg-[var(--cc-accent-soft)]"]:is(
+  [class~="border-[var(--cc-accent)]/40"], [class~="border-[var(--cc-accent)]/50"]
+) {
+  border-color: var(--border);
+}
+
+@media (max-width: 639px) {
+  html[data-dashboard-theme] :is([data-slot="dialog-content"], [role="alertdialog"][data-state]) {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  html[data-dashboard-theme] [role="alertdialog"][data-state] {
+    max-width: calc(100vw - 2rem);
+    border-radius: 1rem;
+  }
+}
+
+/* Portals are siblings of the dashboard. Keep paired light/dark utilities legible there too. */
+html[data-dashboard-theme] :where(.dashboard-v2-premium,.instructor-dashboard-v2, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]) {
+  :is(.text-slate-500, .text-gray-500, .text-neutral-500, .text-zinc-500,
+      .text-slate-400, .text-gray-400, .text-neutral-400, .text-zinc-400,
+      .text-slate-300, .text-gray-300):is(
+      .dark\:text-slate-300, .dark\:text-slate-400, .dark\:text-slate-500, .dark\:text-slate-600,
+      .dark\:text-gray-400, .dark\:text-gray-500, .dark\:text-neutral-500, .dark\:text-zinc-400) {
+    color: var(--cc-text-secondary);
+  }
+
+  /* Translucent neutral lines remain quiet on light cards and embedded dark panels. */
+  :is(.border-neutral-100, .border-neutral-200, .border-neutral-300, .border-gray-100, .border-gray-200,
+      .border-zinc-100, .border-stone-200\/80, .border-slate-100,
+      .border-slate-200\/20, .border-slate-200\/50, .border-slate-200\/60, .border-slate-200\/70,
+      .border-slate-200\/80, .border-slate-200\/90, .border-slate-700\/30, .border-slate-700\/50,
+      .border-slate-700\/60, .dark\:border-slate-600\/70, .dark\:border-slate-600\/80,
+      .border-slate-200, .border-slate-300, .border-slate-600, .border-slate-700,
+      .dark\:border-slate-600, .dark\:border-slate-700, .dark\:border-gray-700,
+      .dark\:border-zinc-700, .dark\:border-neutral-700):not(:focus-visible, [aria-invalid="true"], [aria-selected="true"], [aria-pressed="true"]) {
+    border-color: rgb(130 139 157 / 19%);
+  }
+
+  :is(.bg-slate-100, .bg-slate-200, .bg-gray-100, .bg-neutral-100):is(
+      .dark\:bg-slate-700, .dark\:bg-slate-800, .dark\:bg-gray-800, .dark\:bg-neutral-800) {
+    background-color: var(--muted);
+    color: var(--cc-text-secondary);
+  }
 }

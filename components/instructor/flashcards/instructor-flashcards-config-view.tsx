@@ -1,16 +1,15 @@
 "use client"
+import { useQueryClient } from "@tanstack/react-query"
+import { flashQuery } from "@/lib/data/faculty-flashcards"
+import { Button } from "@/components/ui/button"
+import { LecturePagination } from "@/components/instructor/lectures/lecture-pagination"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import {
@@ -53,6 +52,11 @@ type ConfigTopic = {
 
 export function InstructorFlashcardsConfigView() {
   const chrome = facultyEmbedChrome("flashcards")
+  const qc = useQueryClient()
+  const [failed, fail] = useState(false),
+    [page, setPage] = useState(1),
+    [savingTopic, setSavingTopic] = useState(false)
+  const invalidate = () => qc.invalidateQueries({ queryKey: flashQuery("flashcards/configuration").queryKey })
   const [loading, setLoading] = useState(true)
   const [sections, setSections] = useState<ConfigSection[]>([])
   const [topics, setTopics] = useState<ConfigTopic[]>([])
@@ -70,15 +74,23 @@ export function InstructorFlashcardsConfigView() {
   const [search, setSearch] = useState("")
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | "visible" | "hidden">("all")
 
-  const headers = () =>
-    buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
+  const headers = () => buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
 
   const loadConfiguration = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await instructorApiFetch("/api/instructor/flashcards/configuration", { headers: headers() })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to load configuration")
+      fail(false)
+      const data = await qc.fetchQuery(
+        flashQuery<{
+          sections: ConfigSection[]
+          topics: ConfigTopic[]
+          requireMcqValidation: boolean
+          cardsBeforeQuiz: number
+          dailyGoal: number
+          timedModeSeconds: number
+          studyPolicy: FlashcardStudyPolicy
+        }>("flashcards/configuration"),
+      )
       setSections(data.sections || [])
       setTopics(data.topics || [])
       setRequireMcqValidation(data.requireMcqValidation !== false)
@@ -87,19 +99,22 @@ export function InstructorFlashcardsConfigView() {
       setTimedModeSeconds(Number(data.timedModeSeconds) || DEFAULT_FLASHCARD_TIMED_MODE_SECONDS)
       setStudyPolicy({ ...DEFAULT_FLASHCARD_STUDY_POLICY, ...(data.studyPolicy || {}) })
     } catch (err: unknown) {
+      fail(true)
       toast.error("Could not load card configuration", {
         description: err instanceof Error ? err.message : undefined,
       })
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [qc])
 
   useEffect(() => {
     void loadConfiguration()
   }, [loadConfiguration])
 
   const toggleTopic = async (topicName: string, sessionCode: string, currentValue: boolean) => {
+    if (savingTopic) return
+    setSavingTopic(true)
     try {
       const res = await instructorApiFetch("/api/instructor/flashcards/topics/toggle", {
         method: "POST",
@@ -114,17 +129,16 @@ export function InstructorFlashcardsConfigView() {
         const data = await res.json()
         throw new Error(data.error || "Toggle failed")
       }
+      await invalidate()
       await loadConfiguration()
       const label = sessionCode === "ALL" ? "all sections" : sessionCode
-      toast.success(
-        !currentValue
-          ? `"${topicName}" enabled for ${label}`
-          : `"${topicName}" hidden from ${label}`,
-      )
+      toast.success(!currentValue ? `"${topicName}" enabled for ${label}` : `"${topicName}" hidden from ${label}`)
     } catch (err: unknown) {
       toast.error("Could not update availability", {
         description: err instanceof Error ? err.message : undefined,
       })
+    } finally {
+      setSavingTopic(false)
     }
   }
 
@@ -138,6 +152,7 @@ export function InstructorFlashcardsConfigView() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Update failed")
+      void invalidate()
       setRequireMcqValidation(Boolean(data.requireMcqValidation))
       toast.success(next ? "New decks will require quiz checks" : "New decks will use flip-only mode")
     } catch (err: unknown) {
@@ -159,6 +174,7 @@ export function InstructorFlashcardsConfigView() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Update failed")
+      void invalidate()
       setCardsBeforeQuiz(Number(data.cardsBeforeQuiz) || DEFAULT_FLASHCARD_BATCH_SIZE)
       toast.success("Default batch size updated for new decks")
     } catch (err: unknown) {
@@ -180,6 +196,7 @@ export function InstructorFlashcardsConfigView() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Update failed")
+      void invalidate()
       setDailyGoal(Number(data.dailyGoal) || dailyGoal)
       setTimedModeSeconds(Number(data.timedModeSeconds) || timedModeSeconds)
       toast.success("Study experience defaults updated")
@@ -202,6 +219,7 @@ export function InstructorFlashcardsConfigView() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Update failed")
+      void invalidate()
       setStudyPolicy({ ...DEFAULT_FLASHCARD_STUDY_POLICY, ...(data.studyPolicy || {}) })
       toast.success("Membership tier limits updated")
     } catch (err: unknown) {
@@ -213,10 +231,7 @@ export function InstructorFlashcardsConfigView() {
     }
   }
 
-  const sectionKeys = useMemo(
-    () => ["ALL", ...[...new Set(sections.map((s) => s.code))]],
-    [sections],
-  )
+  const sectionKeys = useMemo(() => (sections.length ? ["ALL", ...sections.map((s) => s.code)] : []), [sections])
 
   const filteredTopics = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -228,12 +243,22 @@ export function InstructorFlashcardsConfigView() {
     })
   }, [topics, search, visibilityFilter])
 
+  useEffect(() => setPage(1), [search, visibilityFilter])
+  const current = Math.min(page, Math.max(1, Math.ceil(filteredTopics.length / 6)))
+  if (failed) return <Button onClick={() => void loadConfiguration()}>Retry study settings</Button>
+  if (loading && !sections.length && !topics.length) return <ModuleListSkeleton rows={5} />
   return (
-    <div className="space-y-3 min-w-0">
+    <fieldset
+      disabled={
+        savingTopic || loading || savingBatchSize || savingMcqDefault || savingStudyDefaults || savingTierPolicy
+      }
+      className="space-y-3 min-w-0"
+    >
+      <h1 className="text-[22px] font-semibold">Study settings</h1>
       <div className={cn(PORTAL_CARD, "space-y-3 p-4 sm:p-5")}>
         <p className="text-xs text-muted-foreground">Defaults for newly created decks</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex h-9 items-center justify-between gap-3 rounded-md border border-[var(--border)] px-3">
+        <div className="grid min-w-0 gap-3 @[590px]/decks:grid-cols-2">
+          <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--border)] px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-2">
               <ListChecks className={cn("h-3.5 w-3.5 shrink-0", chrome.p.iconText)} />
               <span className="truncate text-sm">Require quiz check</span>
@@ -250,11 +275,11 @@ export function InstructorFlashcardsConfigView() {
           </div>
 
           {requireMcqValidation ? (
-            <div className="flex h-9 items-center justify-between gap-3 rounded-md border border-[var(--border)] px-3">
-              <Label htmlFor="course-cards-before-quiz" className="shrink-0 text-sm font-normal">
+            <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--border)] px-2.5 py-1.5">
+              <Label htmlFor="course-cards-before-quiz" className="text-sm font-normal">
                 Cards before quiz
               </Label>
-              <div className="relative flex items-center">
+              <div className="relative flex w-16 items-center">
                 {savingBatchSize ? (
                   <Loader2 className="absolute -left-5 h-3.5 w-3.5 animate-spin text-muted-foreground" />
                 ) : null}
@@ -268,13 +293,16 @@ export function InstructorFlashcardsConfigView() {
                   onChange={(e) => {
                     const n = Number.parseInt(e.target.value, 10)
                     if (!Number.isFinite(n)) return
-                    const clamped = Math.min(
-                      MAX_FLASHCARD_BATCH_SIZE,
-                      Math.max(MIN_FLASHCARD_BATCH_SIZE, n),
-                    )
+                    const clamped = Math.min(MAX_FLASHCARD_BATCH_SIZE, Math.max(MIN_FLASHCARD_BATCH_SIZE, n))
                     setCardsBeforeQuiz(clamped)
                   }}
-                  onBlur={() => void saveCourseBatchSize(cardsBeforeQuiz)}
+                  onFocus={(e) => {
+                    e.currentTarget.dataset.initial = e.currentTarget.value
+                  }}
+                  onBlur={(e) => {
+                    if (e.currentTarget.dataset.initial !== e.currentTarget.value)
+                      void saveCourseBatchSize(cardsBeforeQuiz)
+                  }}
                   className="h-7 w-16 border-0 bg-transparent px-0 text-right tabular-nums shadow-none focus-visible:ring-0"
                 />
               </div>
@@ -285,11 +313,11 @@ export function InstructorFlashcardsConfigView() {
 
       <div className={cn(PORTAL_CARD, "space-y-3 p-4 sm:p-5")}>
         <p className="text-xs text-muted-foreground">Student study experience</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex h-9 items-center justify-between gap-3 rounded-md border border-[var(--border)] px-3">
+        <div className="grid min-w-0 gap-3 @[590px]/decks:grid-cols-2">
+          <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--border)] px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-2">
               <Target className={cn("h-3.5 w-3.5 shrink-0", chrome.p.iconText)} />
-              <Label htmlFor="daily-goal" className="truncate text-sm font-normal">
+              <Label htmlFor="daily-goal" className="text-sm font-normal">
                 Daily goal (cards)
               </Label>
             </div>
@@ -305,14 +333,19 @@ export function InstructorFlashcardsConfigView() {
                 if (!Number.isFinite(n)) return
                 setDailyGoal(Math.min(MAX_FLASHCARD_DAILY_GOAL, Math.max(MIN_FLASHCARD_DAILY_GOAL, n)))
               }}
-              onBlur={() => void saveStudyDefaults()}
+              onFocus={(e) => {
+                e.currentTarget.dataset.initial = e.currentTarget.value
+              }}
+              onBlur={(e) => {
+                if (e.currentTarget.dataset.initial !== e.currentTarget.value) void saveStudyDefaults()
+              }}
               className="h-7 w-16 border-0 bg-transparent px-0 text-right tabular-nums shadow-none focus-visible:ring-0"
             />
           </div>
-          <div className="flex h-9 items-center justify-between gap-3 rounded-md border border-[var(--border)] px-3">
+          <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--border)] px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-2">
               <Timer className={cn("h-3.5 w-3.5 shrink-0", chrome.p.iconText)} />
-              <Label htmlFor="timed-seconds" className="truncate text-sm font-normal">
+              <Label htmlFor="timed-seconds" className="text-sm font-normal">
                 Timed mode (seconds)
               </Label>
             </div>
@@ -330,7 +363,12 @@ export function InstructorFlashcardsConfigView() {
                   Math.min(MAX_FLASHCARD_TIMED_MODE_SECONDS, Math.max(MIN_FLASHCARD_TIMED_MODE_SECONDS, n)),
                 )
               }}
-              onBlur={() => void saveStudyDefaults()}
+              onFocus={(e) => {
+                e.currentTarget.dataset.initial = e.currentTarget.value
+              }}
+              onBlur={(e) => {
+                if (e.currentTarget.dataset.initial !== e.currentTarget.value) void saveStudyDefaults()
+              }}
               className="h-7 w-16 border-0 bg-transparent px-0 text-right tabular-nums shadow-none focus-visible:ring-0"
             />
           </div>
@@ -342,27 +380,23 @@ export function InstructorFlashcardsConfigView() {
           <Shield className={cn("h-3.5 w-3.5", chrome.p.iconText)} />
           <p className="text-xs text-muted-foreground">Membership tier limits (course decks)</p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-3 @[450px]/decks:grid-cols-2 @[760px]/decks:grid-cols-3">
           <TierPolicyField
             label="Scholar deck access"
-            hint="0 = blocked, 0.5 = half the deck"
+            hint="0% blocks access. 50% unlocks half the deck."
             value={Math.round(studyPolicy.scholar_unlock_fraction * 100)}
             suffix="%"
             disabled={savingTierPolicy}
-            onChange={(pct) =>
-              setStudyPolicy((p) => ({ ...p, scholar_unlock_fraction: pct / 100 }))
-            }
+            onChange={(pct) => setStudyPolicy((p) => ({ ...p, scholar_unlock_fraction: pct / 100 }))}
             onBlur={() => void saveTierPolicy()}
           />
           <TierPolicyField
             label="Explorer deck access"
-            hint="Fraction of cards unlocked"
+            hint="Percentage of cards unlocked"
             value={Math.round(studyPolicy.explorer_unlock_fraction * 100)}
             suffix="%"
             disabled={savingTierPolicy}
-            onChange={(pct) =>
-              setStudyPolicy((p) => ({ ...p, explorer_unlock_fraction: pct / 100 }))
-            }
+            onChange={(pct) => setStudyPolicy((p) => ({ ...p, explorer_unlock_fraction: pct / 100 }))}
             onBlur={() => void saveTierPolicy()}
           />
           <TierPolicyField
@@ -392,7 +426,11 @@ export function InstructorFlashcardsConfigView() {
         </div>
       </div>
 
+      <div id="flash-topic-list" className="text-base font-semibold">
+        Topic visibility
+      </div>
       <FacultyIntegratedToolbar
+        wrapControls
         moduleId="flashcards"
         search={search}
         onSearchChange={setSearch}
@@ -403,7 +441,10 @@ export function InstructorFlashcardsConfigView() {
             value={visibilityFilter}
             onValueChange={(v) => setVisibilityFilter(v as typeof visibilityFilter)}
           >
-            <SelectTrigger className={facultyToolbarSelectTriggerClass(visibilityFilter !== "all")}>
+            <SelectTrigger
+              aria-label="Topic visibility"
+              className={facultyToolbarSelectTriggerClass(visibilityFilter !== "all")}
+            >
               <SelectValue placeholder="Visibility" />
             </SelectTrigger>
             <SelectContent>
@@ -426,17 +467,27 @@ export function InstructorFlashcardsConfigView() {
           <Loader2 className={cn("h-6 w-6 animate-spin", chrome.p.iconText)} />
         </div>
       ) : filteredTopics.length === 0 ? (
-        <div className={cn(PORTAL_CARD, "rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground")}>
+        <div
+          className={cn(
+            PORTAL_CARD,
+            "rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground",
+          )}
+        >
           {topics.length === 0
             ? "Add decks with topics first — section access controls appear here once topics exist."
             : "No topics match your search."}
         </div>
       ) : sections.length === 0 ? (
         <div className="space-y-3">
-          <div className={cn(PORTAL_CARD, "rounded-xl border border-dashed border-amber-200/80 bg-amber-50/40 px-4 py-4 text-sm text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/20 dark:text-amber-200")}>
+          <div
+            className={cn(
+              PORTAL_CARD,
+              "rounded-xl border border-dashed border-amber-200/80 bg-amber-50/40 px-4 py-4 text-sm text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/20 dark:text-amber-200",
+            )}
+          >
             No academic sections found. Add sections under Course → Academic Terms.
           </div>
-          {filteredTopics.map((topic) => (
+          {filteredTopics.slice((current - 1) * 6, current * 6).map((topic) => (
             <TopicSectionRow
               key={topic.name}
               topic={topic}
@@ -448,7 +499,7 @@ export function InstructorFlashcardsConfigView() {
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredTopics.map((topic) => (
+          {filteredTopics.slice((current - 1) * 6, current * 6).map((topic) => (
             <TopicSectionRow
               key={topic.name}
               topic={topic}
@@ -459,7 +510,17 @@ export function InstructorFlashcardsConfigView() {
           ))}
         </div>
       )}
-    </div>
+      <LecturePagination
+        label="Topic settings"
+        page={current}
+        size={6}
+        count={filteredTopics.length}
+        change={(n) => {
+          setPage(n)
+          document.getElementById("flash-topic-list")?.scrollIntoView({ block: "start" })
+        }}
+      />
+    </fieldset>
   )
 }
 
@@ -487,14 +548,22 @@ function TierPolicyField({
       <div className="flex items-center gap-1">
         <Input
           type="number"
+          aria-label={label}
+          min={suffix === "%" ? 0 : -1}
+          max={suffix === "%" ? 100 : undefined}
           value={value}
           disabled={disabled}
           onChange={(e) => {
             const n = Number.parseInt(e.target.value, 10)
             if (!Number.isFinite(n)) return
-            onChange(n)
+            onChange(suffix === "%" ? Math.max(0, Math.min(n, 100)) : Math.max(-1, n))
           }}
-          onBlur={onBlur}
+          onFocus={(e) => {
+            e.currentTarget.dataset.initial = e.currentTarget.value
+          }}
+          onBlur={(e) => {
+            if (e.currentTarget.dataset.initial !== e.currentTarget.value) onBlur()
+          }}
           className="h-8"
         />
         {suffix ? <span className="text-xs text-muted-foreground shrink-0">{suffix}</span> : null}
@@ -545,7 +614,7 @@ function TopicSectionRow({
                 <p className="text-sm font-medium">{isAll ? "All sections" : code}</p>
                 <p className="text-[11px] text-muted-foreground mt-0.5">
                   {isAll
-                    ? "Course-wide default for this topic"
+                    ? "Apply to every section in this course"
                     : sectionMeta
                       ? `${sectionMeta.studentCount} student${sectionMeta.studentCount === 1 ? "" : "s"}`
                       : "Section cohort"}
@@ -558,9 +627,7 @@ function TopicSectionRow({
                 </span>
               ) : null}
               <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs text-muted-foreground w-12 text-right">
-                  {isAvailable ? "On" : "Off"}
-                </span>
+                <span className="text-xs text-muted-foreground w-12 text-right">{isAvailable ? "On" : "Off"}</span>
                 <Switch
                   checked={isAvailable}
                   onCheckedChange={() => void onToggle(topic.name, code, isAvailable)}

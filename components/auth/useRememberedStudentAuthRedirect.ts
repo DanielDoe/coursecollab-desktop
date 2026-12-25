@@ -15,14 +15,14 @@ export function useRememberedStudentAuthRedirect(target: "/auth/student" = "/aut
     if (searchParams.get("next") === "faculty") return
     if (searchParams.get("role") === "faculty") return
     if (searchParams.get("change") === "1" || searchParams.get("signed_out") === "1" || hasStudentExplicitSignOut()) {
-      clearLeftoverClientSessions()
+      clearLeftoverClientSessions("student")
       return
     }
 
     void (async () => {
       const restored = await tryRestoreStudentSessionFromRefresh()
       if (hasStudentExplicitSignOut()) {
-        clearLeftoverClientSessions()
+        clearLeftoverClientSessions("student")
         return
       }
       if (restored) {
@@ -30,7 +30,7 @@ export function useRememberedStudentAuthRedirect(target: "/auth/student" = "/aut
         return
       }
 
-      clearLeftoverClientSessions()
+      clearLeftoverClientSessions("student")
       if (!hasRememberedStudentUniversity()) return
 
       hydrateSessionUniversityFromRemembered()

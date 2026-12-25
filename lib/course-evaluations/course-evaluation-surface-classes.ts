@@ -1,16 +1,12 @@
 import { cn } from "@/lib/utils"
-import {
-  PORTAL_CARD,
-  PORTAL_TEXT,
-  PORTAL_TEXT_MUTED,
-} from "@/lib/appearance/portal-nav-classes"
+import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 
 export const CE_TILE = cn(PORTAL_CARD, "shadow-none")
 
 export const CE_PANEL = cn(CE_TILE, "p-3 sm:p-4")
 
 export const CE_ROW = cn(
-  "flex items-stretch gap-2 sm:gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40",
+  "flex items-stretch gap-2 sm:gap-3 px-3 py-2.5 transition-colors hover:bg-[var(--sidebar-accent)]/25",
 )
 
 export const CE_LABEL = cn("text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)
@@ -25,7 +21,7 @@ export function ceStatusPillClass(status: string): string {
   if (status === "approved") {
     return cn(CE_STATUS_PILL, "bg-[var(--cc-sem-success)]/10 text-[var(--cc-sem-success)]")
   }
-  return cn(CE_STATUS_PILL, "bg-muted text-[var(--cc-text-muted)]")
+  return cn(CE_STATUS_PILL, "bg-[var(--sidebar-accent)]/40 text-[var(--cc-text-secondary)]")
 }
 
 export function ceChartFill(index: number): string {

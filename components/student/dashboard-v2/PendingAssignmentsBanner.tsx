@@ -1,4 +1,6 @@
 "use client"
+import { ensureUtcDate } from "@/lib/timezone"
+import { formatCentralDateTime } from "@/lib/timezone"
 
 import { useState, useEffect } from "react"
 import { motion, AnimatePresence } from "@/components/student/dashboard-v2/light-motion"
@@ -14,7 +16,6 @@ import {
   Calendar,
 } from "lucide-react"
 import Link from "next/link"
-import { format, isAfter } from "date-fns"
 import { cn } from "@/lib/utils"
 import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import {
@@ -28,6 +29,7 @@ import {
   buildAssessmentHubItem,
   type StudentAssessmentHubItem,
 } from "@/lib/student-assessment-hub"
+import { postedClassroomWork } from "@/lib/student-semester-timeline"
 import {
   Collapsible,
   CollapsibleContent,
@@ -71,7 +73,7 @@ function pushAssessmentPending(
   )
 }
 
-interface PendingItem extends StudentAssessmentHubItem {}
+type PendingItem = StudentAssessmentHubItem
 
 const dashboardTheme = getStudentModuleTheme("dashboard")
 
@@ -176,27 +178,28 @@ export function PendingAssignmentsBanner() {
           }
         }
 
-        for (const s of feed.missingSubmissions) {
-          const sub = s as { id: number; title?: string; expires_at?: string; is_active?: boolean }
-          if (sub.is_active === false) continue
-          const expiresAt = sub.expires_at ? new Date(sub.expires_at) : null
-          if (!expiresAt || isAfter(expiresAt, now)) {
-            pendingItems.push(
-              buildAssessmentHubItem({
-                type: "code_submission",
-                id: sub.id,
-                title: sub.title,
-                available_until: sub.expires_at,
-                status: "open",
-                idPrefix: "sub",
-              }),
-            )
-          }
+        const classroomRows = [
+          ...(feed.classroomSubmissions ?? []),
+          ...feed.missingSubmissions,
+        ].map(row => ({...row,id:Number(row.id)})).filter(row => Number.isSafeInteger(row.id) && row.id > 0)
+        for (const item of postedClassroomWork(classroomRows, now)) {
+          if (item.status !== "open" || item.assessmentId == null) continue
+          pendingItems.push(
+            buildAssessmentHubItem({
+              type: "code_submission",
+              id: item.assessmentId,
+              title: item.title,
+              available_from: item.opensAt,
+              available_until: item.dueDate,
+              status: "open",
+              idPrefix: "sub",
+            }),
+          )
         }
 
         pendingItems.sort((a, b) => {
-          const aDate = a.dueDate ? new Date(a.dueDate).getTime() : Infinity
-          const bDate = b.dueDate ? new Date(b.dueDate).getTime() : Infinity
+          const aDate = a.dueDate ? ensureUtcDate(a.dueDate).getTime() : Infinity
+          const bDate = b.dueDate ? ensureUtcDate(b.dueDate).getTime() : Infinity
           return aDate - bDate
         })
         setItems(pendingItems)
@@ -366,9 +369,9 @@ export function PendingAssignmentsBanner() {
                               <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
                                 {item.title}
                               </p>
-                              <p className="text-xs text-slate-500 dark:text-white/50">
+                              <p className="text-xs text-[var(--cc-text-muted)]">
                                 {item.dueDate
-                                  ? `Due ${format(new Date(item.dueDate), "MMM d, yyyy")} · ${cfg.label}`
+                                  ? `Due ${formatCentralDateTime(item.dueDate, "MMM d, h:mm a z")} · ${cfg.label}`
                                   : cfg.label}
                               </p>
                               {item.instructions ? (

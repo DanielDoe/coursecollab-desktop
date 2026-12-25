@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, FolderKanban, Zap, Crown, Users, Target, Calendar, FileText, Sparkles, Rocket, Star, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { logoutStudent, getStudentData } from "@/lib/auth";
+import { logoutStudent, getStudentData, studentApiFetch } from "@/lib/auth";
+import { buildStudentScopedSearchParams } from "@/lib/student-session-ids";
 import { ProjectsManager } from "@/components/projects-manager";
 import { ProjectsList } from "@/components/projects-list";
 import { ProjectPresentationScheduler } from "@/components/project-presentation-scheduler";
@@ -47,9 +48,8 @@ export default function StudentProjectsPage() {
     const fetchAllProjects = async () => {
       try {
         setLoadingProjects(true);
-        const response = await fetch(
-          `/api/projects/list?session=${studentSection}`
-        );
+        const params = buildStudentScopedSearchParams({ session: studentSection });
+        const response = await studentApiFetch(`/api/projects/list?${params}`);
         if (!response.ok) {
           throw new Error("Failed to fetch projects");
         }
@@ -77,10 +77,11 @@ export default function StudentProjectsPage() {
       try {
         console.log("[DEBUG] Fetching groups for session:", studentSection);
         // Get all groups in the student's section
-        const groupResponse = await fetch(
-          `/api/groups?session=${encodeURIComponent(studentSection)}&studentId=${encodeURIComponent(String(studentDatabaseId))}`,
-          { headers: { "x-student-id": String(studentDatabaseId) } },
-        );
+        const groupParams = buildStudentScopedSearchParams({
+          session: studentSection,
+          studentId: String(studentDatabaseId),
+        });
+        const groupResponse = await studentApiFetch(`/api/groups?${groupParams}`);
         if (!groupResponse.ok) {
           console.error("[DEBUG] Failed to fetch groups");
           return;
@@ -351,7 +352,7 @@ export default function StudentProjectsPage() {
               </div>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
                 <span className="sm:hidden">Book presentation slot</span>
-                <span className="hidden sm:inline">Book a 20-minute slot to present your approved project</span>
+                <span className="hidden sm:inline">Book an in-class presentation slot for your approved project</span>
               </p>
             </div>
             <ProjectPresentationScheduler

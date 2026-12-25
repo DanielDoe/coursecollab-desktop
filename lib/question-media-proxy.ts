@@ -9,7 +9,11 @@ export function normalizeQuestionMediaPath(url: string): string {
     if (/^https?:\/\//i.test(trimmed)) {
       const parsed = new URL(trimmed)
       const path = `${parsed.pathname}${parsed.search}`
-      if (path.startsWith("/uploads/") || path.startsWith("/ece2202/")) {
+      if (
+        path.startsWith("/uploads/") ||
+        path.startsWith("/ece2202/") ||
+        path.startsWith("/eleg130x/")
+      ) {
         return path
       }
     }
@@ -25,6 +29,7 @@ export function isAllowedQuestionMediaUrl(url: string): boolean {
   // Same-origin static figures (textbook extracts, classroom handouts, uploads)
   if (normalized.startsWith("/uploads/")) return true
   if (normalized.startsWith("/ece2202/")) return true
+  if (normalized.startsWith("/eleg130x/")) return true
   // Vercel Blob public URLs (campus networks often block direct CDN access)
   if (/^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i.test(normalized)) {
     return true

@@ -1,5 +1,6 @@
 .digital-note-editor .ProseMirror {
-  min-height: 320px;
+  min-height: 0;
+  overflow-wrap: anywhere;
   height: 100%;
   max-height: none;
   overflow-y: auto;
@@ -174,3 +175,32 @@
 .digital-note-markdown-preview .digital-note-markdown-body p {
   line-height: 1.65;
 }
+
+.notes-studio .course-note-paper .digital-note-markdown-body,
+.notes-studio .course-note-paper .ProseMirror {
+  max-width: 76ch;
+  margin: 0 auto;
+  padding: 0.5rem 0.25rem 2rem;
+  color: var(--cc-text);
+  line-height: 1.75;
+}
+.notes-studio .course-note-paper :is(h1, h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  margin: 1.2em 0 0.5em;
+  font-size: 1.125rem;
+}
+.notes-studio .course-note-paper .digital-note-markdown-body > :first-child { margin-top: 0; }
+.notes-studio .course-note-paper p + p { margin-top: 0.7rem; }
+.notes-studio .course-note-paper table { width: 100%; font-size: 0.9rem; }
+.notes-studio .course-note-paper :is(th, td) {
+  padding: 0.6rem 0.8rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.notes-studio .course-note-paper th { background: var(--muted); }
+.notes-studio .course-note-paper img { margin: 1.25rem auto; }
+.notes-studio .digital-note-editor-toolbar-scroll { scrollbar-width: thin; }
+.notes-studio [data-notes-scroll] { scrollbar-width: thin; }
+.notes-studio .digital-note-editor-toolbar-scroll button { border-radius: 0.55rem; }

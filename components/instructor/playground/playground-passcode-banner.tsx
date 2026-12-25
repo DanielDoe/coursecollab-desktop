@@ -58,7 +58,7 @@ export function PlaygroundPasscodeBanner({
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="rounded-xl bg-muted/70 px-3 py-1.5 font-mono text-lg font-bold tracking-[0.28em] text-[var(--cc-text)] sm:text-xl">
+          <span className="rounded-xl bg-slate-500/15/70 px-3 py-1.5 font-mono text-lg font-bold tracking-[0.28em] text-[var(--cc-text)] sm:text-xl">
             {passcode}
           </span>
           <button

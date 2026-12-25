@@ -1,5 +1,12 @@
 "use client"
 
+import { AnswerRecords } from "@/components/results/answer-records"
+import { ResultsSkeleton } from "@/components/results/results-skeleton"
+import {ChevronDown} from "lucide-react"
+import {useQueryClient} from "@tanstack/react-query"
+import {invalidateReports,reportQuery} from "@/lib/data/faculty-reports"
+import {normalizeTypingReplay} from "@/lib/typing-replay"
+import Link from "next/link"
 import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react"
 import dynamic from "next/dynamic"
 import { createPortal } from "react-dom"
@@ -181,7 +188,7 @@ function countFailedModeQuestions(questions: any[]): number {
       ((typeof q.ai_feedback === "string" && q.ai_feedback.includes("Processing")) ||
         (typeof q.ai_feedback === "object" &&
           (q.ai_feedback.status === "Processing..." || q.ai_feedback.statusMessage === "Processing...")))
-    if (hasZeroScore && !hasStudentAnswerContent(q) && !hasFailedAI && !isStuck) return false
+    if (!hasStudentAnswerContent(q) && !hasFailedAI && !isStuck) return false
     return hasZeroScore || hasFailedAI || isStuck
   }).length
 }
@@ -203,7 +210,7 @@ function computeHasAnyFlagOrError(results: any): boolean {
       (e: any) => e?.type === "score_pending" || e?.type === "evaluation_failed",
     )
   if (typeof apiPnd === "boolean") {
-    if (!apiPnd) return !!(results.auto_submitted || results.violation_reason)
+    if (!apiPnd) return false
     return true
   }
   return (
@@ -220,6 +227,9 @@ function computeHasAnyFlagOrError(results: any): boolean {
 
 function formatQuestionTypeLabel(raw: string | undefined): string {
   if (!raw || raw === "other") return "Other"
+  if (raw === "mcq") return "Multiple choice"
+  if (raw === "code_write") return "Write code"
+  if (raw === "true_false") return "True or false"
   const cleaned = raw.replace(/_/g, " ").trim()
   if (!cleaned) return "Other"
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
@@ -251,6 +261,14 @@ function isQuestionFullyCorrect(q: any): boolean {
 }
 
 /** Aggregates API + per-question rows for student KPIs (same data as the rest of the report). */
+function reportDuration(minutes: number | null) {
+  if (minutes == null) return "—"
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor(minutes / 60) % 24
+  const remainder = minutes % 60
+  return [days && days+"d", hours && hours+"h", remainder && remainder+"m"].filter(Boolean).join(" ")
+}
+
 function buildStudentReportInsights(results: any): {
   questionCount: number
   correctCount: number
@@ -258,6 +276,7 @@ function buildStudentReportInsights(results: any): {
   pointsEarned: number
   pointsPossible: number
   timeMinutes: number | null
+  elapsed: boolean
   timeDetail: string
   strongest: Array<{ label: string; pct: number; n: number }>
   growth: Array<{ label: string; pct: number; n: number }>
@@ -324,23 +343,15 @@ function buildStudentReportInsights(results: any): {
           ? (correctCount / qs.length) * 100
           : 0
 
-  let timeMinutes: number | null = null
-  let timeDetail = "Add-on timers weren’t recorded for this attempt."
-  if (timeSeconds >= 60) {
-    timeMinutes = Math.max(1, Math.round(timeSeconds / 60))
-    timeDetail = "Sum of per-question timers (where recorded)."
-  } else if (timeSeconds > 0) {
-    timeMinutes = 1
-    timeDetail = "Under a minute total on timed items (per-question timers)."
-  } else {
-    const startMs = parseIsoToMs(results.started_at)
-    const endMs = parseIsoToMs(results.completed_at)
-    if (startMs != null && endMs != null && endMs > startMs) {
-      const sessionMin = Math.max(1, Math.round((endMs - startMs) / 60000))
-      timeMinutes = sessionMin
-      timeDetail = "Session length (start → submit)."
-    }
-  }
+  const startMs = parseIsoToMs(results.started_at)
+  const endMs = parseIsoToMs(results.completed_at)
+  const duration = startMs != null && endMs != null && endMs > startMs ? endMs - startMs : null
+  const timeMinutes = duration != null
+    ? Math.max(1, Math.round(duration / 60000))
+    : timeSeconds > 0 ? Math.max(1, Math.round(timeSeconds / 60)) : null
+  const timeDetail = duration != null
+    ? "Elapsed from start to submission, including breaks and loading."
+    : timeSeconds > 0 ? "Recorded answer activity only." : "Timing unavailable."
 
   const typeRows = [...byType.entries()].map(([type, v]) => ({
     label: formatQuestionTypeLabel(type),
@@ -384,6 +395,7 @@ function buildStudentReportInsights(results: any): {
     pointsEarned,
     pointsPossible,
     timeMinutes,
+    elapsed: duration != null,
     timeDetail,
     strongest,
     growth,
@@ -393,12 +405,14 @@ function buildStudentReportInsights(results: any): {
 
 // Bulk Re-evaluation Panel Component for Instructors
 const BulkReEvaluatePanel = ({
+  userType,
   attemptId,
   questions,
   onReEvaluated,
   onQuestionEvaluated,
   portalTheme = null,
 }: {
+  userType: string
   attemptId: string
   questions: any[]
   onReEvaluated: () => void
@@ -410,18 +424,7 @@ const BulkReEvaluatePanel = ({
   const [result, setResult] = useState<any>(null)
 
   // Count questions that need re-evaluation
-  const failedCount = questions.filter(q => {
-    const hasZeroScore = (q.points_earned || 0) === 0
-    const hasFailedAI = q.ai_feedback && (
-      (typeof q.ai_feedback === 'string' && q.ai_feedback.includes('failed')) ||
-      (typeof q.ai_feedback === 'object' && (
-        q.ai_feedback.errorType ||
-        q.ai_feedback.score === 0 ||
-        (!q.ai_feedback.aiGraded && q.requires_review)
-      ))
-    )
-    return hasZeroScore || hasFailedAI
-  }).length
+  const failedCount = countFailedModeQuestions(questions)
 
   const stuckCount = questions.filter(q => {
     if (!q.ai_feedback) return false
@@ -461,7 +464,7 @@ const BulkReEvaluatePanel = ({
     try {
       const instructorSession = localStorage.getItem("instructorSession")
       const instructorId = localStorage.getItem("instructorId")
-      const adminId = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("adminId") : null
+      const adminId = userType === "admin" ? sessionStorage.getItem("adminId") : null
 
       if (!instructorSession && !instructorId && !adminId) {
         throw new Error("Instructor or admin authentication required")
@@ -500,6 +503,9 @@ const BulkReEvaluatePanel = ({
         const result = await response.json()
         lastResult = result
         answerIds = result.answerIds
+        if (!result.success || (!result.done && (!Array.isArray(answerIds) || !Number.isInteger(result.nextIndex) || result.nextIndex <= index || result.nextIndex >= answerIds.length))) {
+          throw new Error(result.error || "Evaluation stopped before the next question.")
+        }
         index = result.nextIndex ?? 0
         accumulated.evaluated += result.evaluated ?? 0
         accumulated.updated += result.updated ?? 0
@@ -507,33 +513,33 @@ const BulkReEvaluatePanel = ({
         accumulated.skipped += result.skipped ?? 0
         setResult({ ...result, evaluated: accumulated.evaluated, updated: accumulated.updated, failed: accumulated.failed, skipped: accumulated.skipped })
 
-        const detail = result.details?.[0]
-        if (detail?.status === "success" && onQuestionEvaluated) {
-          const questionIndex = questions.findIndex((q: any) => (q.answer_id ?? q.id) === detail.answerId)
-          const qIdx = questionIndex >= 0 ? questionIndex + 1 : index + 1
-          onQuestionEvaluated(
-            {
-              answerId: detail.answerId,
-              questionId: detail.questionId,
-              newPoints: detail.newPoints,
-              score: detail.score ?? 0,
-              isCorrect: detail.isCorrect,
-              aiFeedback: detail.aiFeedback
-            },
-            qIdx
-          )
-          toast.success(`Question ${qIdx} evaluated and grade updated`, {
-            description: `Score: ${detail.score ?? 0}% • ${detail.newPoints ?? 0} pts`
-          })
+        for (const detail of result.details ?? []) {
+          if (detail?.status === "success" && onQuestionEvaluated) {
+            const questionIndex = questions.findIndex((q: any) => Number(q.answer_id ?? q.id) === Number(detail.answerId))
+            const qIdx = questionIndex >= 0 ? questionIndex + 1 : (answerIds?.indexOf(detail.answerId) ?? 0) + 1
+            onQuestionEvaluated(
+              {
+                answerId: detail.answerId,
+                questionId: detail.questionId,
+                newPoints: detail.newPoints,
+                score: detail.score ?? 0,
+                isCorrect: detail.isCorrect,
+                aiFeedback: detail.aiFeedback
+              },
+              qIdx
+            )
+          }
         }
       } while (answerIds && answerIds.length > 0 && index < answerIds.length && !lastResult?.done)
 
-      toast.success("Bulk re-evaluation completed", {
-        description: lastResult?.message || `Re-evaluated ${accumulated.evaluated} question(s), ${accumulated.updated} updated`
+      const notify = accumulated.failed ? toast.error : toast.success
+      notify(accumulated.failed ? "Some answers failed evaluation" : "Bulk re-evaluation completed", {
+        description: `${accumulated.evaluated} evaluated · ${accumulated.updated} updated · ${accumulated.failed} failed · ${accumulated.skipped} skipped`,
       })
       onReEvaluated()
 
     } catch (err: any) {
+      onReEvaluated()
       toast.error("Bulk re-evaluation failed", {
         description: err.message || "Please try again"
       })
@@ -555,7 +561,7 @@ const BulkReEvaluatePanel = ({
           <span>Bulk Re-evaluate</span>
         </CardTitle>
         <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-          Re-evaluate questions: code and circuit uploads use AI; MCQ, true/false, select all use automatic grading. Updates grades in place—student answers and attempt are preserved.
+          AI reviews code and circuit uploads. Choice questions are auto-graded. Re-evaluation updates grades and keeps submitted answers.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -585,7 +591,7 @@ const BulkReEvaluatePanel = ({
 
         <div className="space-y-2">
           <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Re-evaluation Mode</label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))]">
             <Button
               onClick={() => handleBulkReEvaluate("failed")}
               disabled={isReEvaluating || failedCount === 0}
@@ -653,7 +659,7 @@ const BulkReEvaluatePanel = ({
             </div>
             {result.aiEvaluationMode && (
               <div className="text-xs text-slate-600 dark:text-slate-400 mb-2">
-                AI mode used: <span className="font-medium">{result.aiEvaluationMode}</span> (same as EditQuizForm)
+                AI mode used: <span className="font-medium">{result.aiEvaluationMode}</span>
               </div>
             )}
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -662,10 +668,10 @@ const BulkReEvaluatePanel = ({
               <div>Failed: <span className="font-bold text-red-600">{result.failed}</span></div>
               <div>Skipped: <span className="font-bold">{result.skipped}</span></div>
             </div>
-            {result.newAttemptScore !== undefined && (
+            {result.newAttemptScore != null && Number.isFinite(Number(result.newAttemptScore)) && (
               <div className="mt-2 pt-2 border-t border-green-200 dark:border-green-700">
                 <div className="text-xs">
-                  New Attempt Score: <span className="font-bold">{result.newAttemptScore.toFixed(2)}</span> / {result.totalPossible}
+                  New Attempt Score: <span className="font-bold">{Number(result.newAttemptScore).toFixed(2)}</span> / {result.totalPossible}
                 </div>
               </div>
             )}
@@ -897,7 +903,7 @@ const ReEvaluateButton = ({
     try {
       const instructorSession = localStorage.getItem("instructorSession")
       const instructorId = localStorage.getItem("instructorId")
-      const adminId = sessionStorage.getItem("adminId")
+      const adminId = userType === "admin" ? sessionStorage.getItem("adminId") : null
       const hasInstructorAuth = instructorSession || instructorId
       const hasAdminAuth = adminId
       if (!hasInstructorAuth && !hasAdminAuth) {
@@ -922,12 +928,13 @@ const ReEvaluateButton = ({
         throw new Error(errorData.error || errorData.details || `HTTP ${response.status}`)
       }
       const result = await response.json()
+      if (!result.success) throw new Error(result.error || "Answer was not evaluated")
       toast.success("Answer re-evaluated successfully", {
         description: isCodeQuestion
           ? `Score: ${result.pointsEarned}/${result.maxPoints}`
           : `Updated: ${result.isCorrect ? "Correct" : "Incorrect"} (${result.pointsEarned} pts)`
       })
-      setTimeout(() => onReEvaluated(), 1000)
+      onReEvaluated()
     } catch (err: any) {
       setError(err.message || "Failed to re-evaluate")
       toast.error("Re-evaluation failed", { description: err.message })
@@ -1295,7 +1302,7 @@ const AIFeedbackDisplay = ({
         )
         if (!explanation) return null
         return (
-          <div className="mb-4 p-4 bg-white/50 dark:bg-slate-800 rounded-xl border-l-4 border-blue-500 dark:border-blue-400">
+          <div className="mb-4 p-4 bg-white/50 dark:bg-slate-800 rounded-xl border border-border">
             <h5 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2 flex items-center gap-2">
               📝 Grade Explanation
             </h5>
@@ -1462,9 +1469,43 @@ const AIFeedbackDisplay = ({
   )
 }
 
+function QuestionExplanationPanel({ explanation }: { explanation?: string | null }) {
+  const text = explanation?.trim()
+  if (!text) return null
+  return (
+    <div className="mt-3 rounded-xl border border-sky-200/70 bg-sky-50/90 px-4 py-3 dark:border-sky-800/80 dark:bg-sky-950/40">
+      <p className="text-xs font-semibold uppercase tracking-wide text-sky-900 dark:text-sky-200">
+        Explanation
+      </p>
+      <QuestionTextRenderer
+        text={text}
+        className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300"
+      />
+    </div>
+  )
+}
+
 interface QuestionResult {
+  id?: number
+  question_id: number
+  answer_id?: number
+  section_title?: string
+  section_weight_percent?: number
+  reviewed_by?: string | null
+  reviewed_at?: string | null
+  override_points?: number | null
+  time_spent_seconds?: number
+  points_earned?: number
+  points?: number
+  max_points?: number
+  requires_review?: boolean
+  student_re_evaluate_used_at?: string | null
+  answer_data?: string | null
+  code?: string
+  plotImage?: string
   question_text: string
   question_type: string
+  explanation?: string | null
   option_a: string
   option_b: string
   option_c: string
@@ -1474,6 +1515,16 @@ interface QuestionResult {
   selected_answer: string | null
   is_correct: boolean
   ai_feedback?: {
+    questionType?: string
+    multiPartAiGraded?: boolean
+    multiPartMcqGraded?: boolean
+    uploadPending?: boolean
+    uploadScorePercentPreview?: number
+    mcqEarned?: number
+    mcqMaxPoints?: number
+    uploadMaxPoints?: number
+    uploadPointsEarned?: number
+    errorType?: string
     score?: number
     status?: string
     statusMessage?: string
@@ -1638,7 +1689,7 @@ const handleDownloadPDF = async (attemptId: string, results: ResultsData | null,
     a.download = filename
     document.body.appendChild(a)
     a.click()
-    URL.revokeObjectURL(url)
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
     document.body.removeChild(a)
     const duration = Date.now() - startTime
     const logModuleComplete = assessmentType === "mid_semester" ? "mid_semester" : "quiz"
@@ -1656,14 +1707,12 @@ const handleDownloadPDF = async (attemptId: string, results: ResultsData | null,
       assessmentType,
       phase: "pdf_generation",
     })
-    toast.error("Failed to generate PDF", {
-      description: "Please try again or contact support if the issue persists",
-      duration: 5000,
-    })
+    throw error
   }
 }
 
 export function QuizResults({
+  returnTo,
   attemptId,
   isAdminView = false,
   assessmentType = "quiz",
@@ -1672,6 +1721,7 @@ export function QuizResults({
   preferDashboardV2 = false,
   resultsOverride = null,
 }: { 
+  returnTo?: "history" | "reports" | "catalog"
   attemptId: string
   isAdminView?: boolean
   assessmentType?: string
@@ -1685,6 +1735,10 @@ export function QuizResults({
 }) {
   const router = useRouter()
   const pathname = usePathname()
+  const reportClient=useQueryClient()
+  const facultyReport=isAdminView && userType==="instructor" && embedInDashboard
+  const [reviewPage,setReviewPage]=useState(0)
+  const [reviewFilter,setReviewFilter]=useState("all")
   const [results, setResults] = useState<ResultsData | null>(null)
   const [retakeStatus, setRetakeStatus] = useState<RetakeStatus | null>(null)
   const [showUpgradeModal, setShowUpgradeModal] = useState(false)
@@ -1700,13 +1754,12 @@ export function QuizResults({
   const [attemptSelectorExpanded, setAttemptSelectorExpanded] = useState(true)
   const [selectedFinalAttempt, setSelectedFinalAttempt] = useState<number | null>(null)
   const [retakeAccess, setRetakeAccess] = useState<{ hasAccess: boolean } | null>(null)
-  const [backupData, setBackupData] = useState<any>(null)
-  const [showBackupSummary, setShowBackupSummary] = useState(false)
+
   // Default to false - show modal until we confirm PDF was downloaded
+  const [exporting, setExporting] = useState(false)
   const [hasDownloadedReport, setHasDownloadedReport] = useState(false)
   const [showExitWarningModal, setShowExitWarningModal] = useState(false)
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(null)
-  const [hasShownAutoModal, setHasShownAutoModal] = useState(false)
   const [isMounted, setIsMounted] = useState(false)
   const [isRecalculating, setIsRecalculating] = useState(false)
   const [isReEvaluatingAll, setIsReEvaluatingAll] = useState(false)
@@ -1728,10 +1781,9 @@ export function QuizResults({
     if (!results || isAdminView || userType !== "student") return false
     if ((results as any)?.student_bulk_re_evaluate_used_at) return false
     if ((results.questions || []).some((q: any) => q.override_points != null)) return false
-    return computeHasAnyFlagOrError(results)
+    return countFailedModeQuestions(results.questions || []) > 0 && computeHasAnyFlagOrError(results)
   }, [results, isAdminView, userType])
 
-  const blockExitModalForPnd = needsPndGuidance && !pndGuidanceDismissed
 
   const completedRetakeAttempts = useMemo(() => {
     return (retakeStatus?.attempts || [])
@@ -1812,124 +1864,14 @@ export function QuizResults({
     return () => clearTimeout(timer)
   }, [selectedSection])
 
-  // Check for pending navigation from "View Report" button - show immediately (before waiting for results)
+  // Download is optional. Keep report navigation independent from the PDF reminder.
   useEffect(() => {
-    // Only check for students, not admin/instructor views
-    if (isAdminView || userType !== "student") {
-      return
-    }
-    if (blockExitModalForPnd) return
-    if (results?.results_review_locked) {
-      try {
-        sessionStorage.removeItem("pendingReportNavigation")
-        sessionStorage.removeItem("pendingReportAttemptId")
-      } catch {
-        /* ignore */
-      }
-      return
-    }
-
-    // Don't show if already downloaded
-    if (hasDownloadedReport) {
-      // Clean up session storage if PDF is downloaded
-      sessionStorage.removeItem('pendingReportNavigation')
-      sessionStorage.removeItem('pendingReportAttemptId')
-      return
-    }
-
-    // Don't show if already shown (prevent multiple triggers)
-    if (hasShownAutoModal) {
-      return
-    }
-
-    // Check if we came from a "View Report" button - show immediately (don't wait for results)
-    const pendingNav = sessionStorage.getItem('pendingReportNavigation')
-    const pendingAttemptId = sessionStorage.getItem('pendingReportAttemptId')
-    
-    // Compare as strings to ensure match
-    const cameFromReportButton = pendingNav && pendingAttemptId && pendingAttemptId === attemptId.toString()
-
-    if (cameFromReportButton) {
-      // Show modal immediately (don't wait for results to load)
-      setShowExitWarningModal(true)
-      setHasShownAutoModal(true)
-      // Clean up session storage AFTER showing modal
-      setTimeout(() => {
-        sessionStorage.removeItem('pendingReportNavigation')
-        sessionStorage.removeItem('pendingReportAttemptId')
-      }, 1000) // Small delay to ensure modal is shown
-    }
-  }, [attemptId, isAdminView, userType, hasDownloadedReport, hasShownAutoModal, blockExitModalForPnd, results?.results_review_locked])
-
-  useEffect(() => {
-    if (isAdminView || userType !== "student" || !results?.results_review_locked) return
-    setShowExitWarningModal(false)
+    if (userType !== "student" || isAdminView) return
     try {
       sessionStorage.removeItem("pendingReportNavigation")
       sessionStorage.removeItem("pendingReportAttemptId")
-    } catch {
-      /* ignore */
-    }
-  }, [isAdminView, userType, results?.results_review_locked])
-
-  // Auto-show modal after 1.5 seconds on results page (only for students)
-  useEffect(() => {
-    // Only show for students, not admin/instructor views
-    if (isAdminView || userType !== "student") {
-      return
-    }
-    if (blockExitModalForPnd) return
-
-    // Wait for results to load
-    if (!results) {
-      return
-    }
-    if (results.results_review_locked) {
-      return
-    }
-
-    // Don't show if already downloaded
-    if (hasDownloadedReport) {
-      return
-    }
-
-    // Don't show if already shown (prevent multiple triggers)
-    if (hasShownAutoModal) {
-      return
-    }
-
-    // Show modal after 1.5 seconds
-    const timer = setTimeout(() => {
-      setShowExitWarningModal(true)
-      setHasShownAutoModal(true)
-    }, 1500)
-
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [results, hasDownloadedReport, hasShownAutoModal, isAdminView, userType, blockExitModalForPnd])
-
-  // Backup: Force show modal if conditions are met but modal isn't showing
-  useEffect(() => {
-    if (isAdminView || userType !== "student" || hasDownloadedReport || !results) {
-      return
-    }
-    if (blockExitModalForPnd) return
-    if (results.results_review_locked) return
-
-    // If we should show the modal but it's not showing, force it
-    if (!showExitWarningModal && !hasShownAutoModal) {
-      // Wait a bit longer (3 seconds) as backup
-      const backupTimer = setTimeout(() => {
-        setShowExitWarningModal(true)
-        setHasShownAutoModal(true)
-      }, 3000)
-
-      return () => {
-        clearTimeout(backupTimer)
-      }
-    }
-  }, [results, hasDownloadedReport, showExitWarningModal, hasShownAutoModal, isAdminView, userType, blockExitModalForPnd])
+    } catch { /* storage unavailable */ }
+  }, [attemptId, isAdminView, userType])
 
   useEffect(() => {
     if (resultsOverride) {
@@ -1938,6 +1880,8 @@ export function QuizResults({
       setError(null)
       return
     }
+    const controller = new AbortController()
+    let disposed = false
     const fetchResults = async () => {
       // Define endpoint outside try block so it's accessible in catch block
       const endpoint = isAdminView 
@@ -1959,12 +1903,26 @@ export function QuizResults({
                 }
               : getStudentAuthHeaders()
         
-        const response =
+        if (facultyReport && refreshTrigger) await invalidateReports(reportClient)
+        if(disposed)return
+        const response = facultyReport ? await reportClient.fetchQuery({
+          ...reportQuery("instructor/results/"+attemptId+"/view",20000),
+          queryFn:async({signal})=>{
+            const res=await instructorApiFetch(endpoint,{headers,cache:"no-store",signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])})
+            if(!res.ok) {
+              const body=await res.json().catch(()=>({}))
+              if(res.status===409&&body.is_in_progress)throw Error("IN_PROGRESS: "+body.message)
+              throw Error("Failed to fetch results: "+res.status)
+            }
+            return res.json()
+          }
+        }).then(data=>({ok:true,json:async()=>structuredClone(data)} as Response)) :
           userType === "instructor" && isAdminView
             ? await instructorApiFetch(endpoint, { headers, cache: "no-store" })
             : userType === "admin" && isAdminView
               ? await fetch(endpoint, { headers, credentials: "include", cache: "no-store" })
-              : await fetch(endpoint, { headers, credentials: "include", cache: "no-store" })
+              : await fetch(endpoint, { headers, credentials: "include", cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]) })
+        if (disposed) return
         if (!response.ok) {
           let errorText = ""
           try {
@@ -1991,7 +1949,10 @@ export function QuizResults({
           data.questions = []
         }
 
+        if (disposed) return
         setResults(data)
+        setError(null)
+        if(facultyReport)setLoading(false)
         
         // Set hasDownloadedReport from database flag (or instructor lock = no PDF nag)
         setHasDownloadedReport(studentResultsPdfGateSatisfied(data))
@@ -2001,27 +1962,24 @@ export function QuizResults({
           setShowAllQuestions(true)
         }
 
-        // Use assessment_type from API response if available
-        if (data.assessment_type && data.assessment_type !== assessmentType) {
-          // The PDF will use the correct type from results.assessment_type
-        }
-
         if (!isAdminView) {
           const studentId = sessionStorage.getItem("studentDatabaseId")
           if (studentId && data.quiz_id) {
 
-            // Check retake access
-            const accessResponse = await studentApiFetch(`/api/student/retake-access?studentId=${studentId}`)
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])
+            const [accessResponse, retakeResponse] = await Promise.all([
+              studentApiFetch(`/api/student/retake-access?studentId=${studentId}`, {signal}),
+              fetch(`/api/student/quiz-retake-status?studentId=${studentId}&quizId=${data.quiz_id}`, {signal,cache:"no-store"}),
+            ])
+            if (disposed) return
             if (accessResponse.ok) {
               const accessData = await accessResponse.json()
+              if (disposed) return
               setRetakeAccess(accessData)
             }
-
-            const retakeResponse = await fetch(
-              `/api/student/quiz-retake-status?studentId=${studentId}&quizId=${data.quiz_id}`,
-            )
             if (retakeResponse.ok) {
               const retakeData = await retakeResponse.json()
+              if (disposed) return
               setRetakeStatus(retakeData)
 
               const currentAttempt = retakeData.attempts?.find((a: any) => a.id === Number.parseInt(attemptId))
@@ -2072,7 +2030,8 @@ export function QuizResults({
 
         // Debug logging for answer data
 
-        if (data.percentage >= 70) {
+        if (disposed) return
+        if (!isAdminView && data.percentage >= 70 && refreshTrigger === 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
           confetti({
             particleCount: 100,
             spread: 70,
@@ -2080,117 +2039,16 @@ export function QuizResults({
           })
         }
         
-        // Backup / primary-storage comparison — instructors & admins only (debugging)
-        if (isAdminView) {
-          try {
-            const backupResponse =
-              userType === "instructor"
-                ? await instructorApiFetch(`/api/student/answer-backup/${attemptId}`, { headers })
-                : await fetch(`/api/student/answer-backup/${attemptId}`, {
-                    headers,
-                    credentials: "include",
-                    cache: "no-store",
-                  })
-            if (backupResponse.ok) {
-              const backupJson = await backupResponse.json()
-              setBackupData(backupJson)
-              if (
-                backupJson.summary &&
-                (backupJson.summary.missingInPrimary > 0 || backupJson.summary.failedToSave > 0)
-              ) {
-                setShowBackupSummary(true)
-              }
-            } else {
-              setBackupData(null)
-            }
-          } catch {
-            setBackupData(null)
-          }
-        } else {
-          setBackupData(null)
-        }
       } catch (error: any) {
-        setError(error.message || "Failed to load quiz results")
+        if (!disposed) setError(error.name === "TimeoutError" ? "The report took too long to load. Please try again." : error.message || "Failed to load quiz results")
       } finally {
-        setLoading(false)
+        if (!disposed) setLoading(false)
       }
     }
 
-    fetchResults()
-  }, [attemptId, isAdminView, userType, refreshTrigger, resultsOverride])
-
-  // Exit warning modal - only for students
-  useEffect(() => {
-    // Only show exit warning for students, not admin/instructor views
-    if (isAdminView || userType !== "student") {
-      return
-    }
-
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      // Don't block when there's an error - user should be able to leave freely
-      if (error) return
-      if (!hasDownloadedReport) {
-        e.preventDefault()
-        e.returnValue = "You haven't downloaded your report yet. Are you sure you want to leave?"
-        return e.returnValue
-      }
-    }
-
-    const handleVisibilityChange = () => {
-      if (!hasDownloadedReport && !document.hidden) {
-        // User came back to the tab - show warning modal
-        setShowExitWarningModal(true)
-      }
-    }
-
-    // Handle browser back/forward navigation
-    const handlePopState = (e: PopStateEvent) => {
-      if (!hasDownloadedReport) {
-        // Prevent navigation and show modal
-        e.preventDefault()
-        window.history.pushState(null, "", window.location.href)
-        setShowExitWarningModal(true)
-      }
-    }
-
-    window.addEventListener("beforeunload", handleBeforeUnload)
-    document.addEventListener("visibilitychange", handleVisibilityChange)
-    
-    // Push initial state to track navigation attempts
-    window.history.pushState(null, "", window.location.href)
-    window.addEventListener("popstate", handlePopState)
-
-    return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload)
-      document.removeEventListener("visibilitychange", handleVisibilityChange)
-      window.removeEventListener("popstate", handlePopState)
-    }
-  }, [hasDownloadedReport, isAdminView, userType, error])
-
-  // Handle navigation attempts - intercept link clicks and back button
-  useEffect(() => {
-    if (isAdminView || userType !== "student") {
-      return
-    }
-
-    const handleLinkClick = (e: MouseEvent) => {
-      const target = e.target instanceof Element ? e.target : e.target instanceof Node ? e.target.parentElement : null
-      const link = target?.closest("a")
-      if (link && link.href && !hasDownloadedReport) {
-        const url = new URL(link.href)
-        if (url.pathname !== window.location.pathname) {
-          e.preventDefault()
-          setPendingNavigation(url.pathname)
-          setShowExitWarningModal(true)
-        }
-      }
-    }
-
-    document.addEventListener('click', handleLinkClick, true)
-    return () => {
-      document.removeEventListener('click', handleLinkClick, true)
-    }
-  }, [hasDownloadedReport, isAdminView, userType])
+    const start = window.setTimeout(fetchResults, 0)
+    return () => { disposed = true; controller.abort(); window.clearTimeout(start) }
+  }, [attemptId, isAdminView, userType, refreshTrigger, resultsOverride,facultyReport,reportClient])
 
   const handleViewReportClick = () => {
     if (!isAdminView && results?.results_review_locked) {
@@ -2349,7 +2207,12 @@ export function QuizResults({
 
     // Check if student has donation or membership access
     // If they don't have access, show upgrade modal
-    if (!retakeStatus?.hasRetakeAccess) {
+    const singleSittingExam =
+      assessmentType === "mid_semester" ||
+      assessmentType === "final" ||
+      assessmentType === "finals" ||
+      assessmentType === "final_exam"
+    if (!singleSittingExam && !retakeStatus?.hasRetakeAccess) {
       setShowUpgradeModal(true)
       return
     }
@@ -2384,7 +2247,7 @@ export function QuizResults({
         ? `/student/practice/take/${results.quiz_id}`
         : `/student/quiz/${results.quiz_id}`
 
-    router.push(retakePath)
+    window.location.assign(retakePath)
   }
 
   const handleContinueQuiz = () => {
@@ -2421,6 +2284,7 @@ export function QuizResults({
       })
       const data = await res.json()
       if (res.ok && data.success) {
+        if(facultyReport)void invalidateReports(reportClient)
         setResults((prev) =>
           prev
             ? {
@@ -2542,6 +2406,13 @@ export function QuizResults({
           : assessmentTypeResolved === "practice"
             ? "Practice Summary"
             : "Quiz Performance Summary"
+  const originPath = returnTo === "history" ? "/student/dashboard-v2/quiz-history"
+    : returnTo === "reports" ? "/student/dashboard-v2/quiz-history/reports" : null
+  const originLabel = returnTo === "reports" ? "Back to quiz reports" : "Back to History"
+  const studentQuiz = !isAdminView && userType === "student" && assessmentTypeResolved === "quiz"
+  const studentReport = studentQuiz || (!isAdminView && userType === "student" && ["homework","mid_semester","final"].includes(assessmentTypeResolved))
+  const redesigned=studentReport||facultyReport
+  const overview = redesigned ? buildStudentReportInsights(results) : null
   const gradedProgressPct = Math.min(100, rawPercentageValue)
   /** SVG donut gauge (performance summary circle) */
   const donutRadius = 75
@@ -2557,12 +2428,24 @@ export function QuizResults({
 
   // For admin/instructor view, always show all questions
   // CRITICAL FIX: Ensure questionsToShow is always an array, never undefined
-  const questionsToShow = isAdminView
+  const reportAttempt = completedRetakeAttempts.find(a => String(a.id) === String(attemptId))
+  const allQuestions=results?.questions??[]
+  const positions = new Map(allQuestions.map((question,i)=>[question,i]))
+  const matches=facultyReport ? allQuestions.filter(q=>{
+    if(selectedSection && q.section_title!==selectedSection)return false
+    if(reviewFilter==="pending")return isPendingManualReview(q)||hasCodeDataButZeroPoints(q)
+    if(reviewFilter==="missed")return !q.is_correct
+    if(reviewFilter==="code")return q.question_type?.toLowerCase().startsWith("code")
+    return true
+  }):allQuestions
+  const pageCount=Math.max(1,Math.ceil(matches.length/5))
+  const currentReview=Math.min(reviewPage,pageCount-1)
+  const questionsToShow = facultyReport ? matches.slice(currentReview*5,currentReview*5+5) : isAdminView
     ? results?.questions || []
     : studentResultsReviewLocked
       ? []
-      : isAutoSubmitted
-        ? results?.questions || [] // Always show all questions for auto-submitted
+      : isAutoSubmitted && !studentQuiz
+        ? results?.questions || []
         : showIncorrectOnly
           ? (results?.questions || []).filter((q) => !q.is_correct)
           : showAllQuestions
@@ -2626,6 +2509,9 @@ export function QuizResults({
   }
   const errorContent = getErrorModalContent()
 
+  if (loading && !results && !error) {
+    return <ResultsSkeleton detail />
+  }
   if (error && errorContent) {
     const handleErrorModalClose = (open: boolean) => {
       if (!open) {
@@ -2692,27 +2578,16 @@ export function QuizResults({
     )
   }
 
-  return (
-    <div className="w-full min-w-0 max-w-full space-y-6 sm:space-y-8 text-slate-900 dark:text-slate-100">
-      {isAdminView && userType === "instructor" && (results?.student_attempts?.length ?? 0) > 1 ? (
-        <InstructorStudentAttemptPicker
-          attempts={results!.student_attempts!}
-          currentAttemptId={Number.parseInt(attemptId, 10)}
-          studentName={results!.student_name ?? "Student"}
-          detailPath={(id) => instructorResultDetailPath(id, embedInDashboard)}
-          onFinalChanged={() => setRefreshTrigger((t) => t + 1)}
-        />
-      ) : null}
-      {showAttemptSelector && completedRetakeAttempts.length > 1 && (
+  const attemptPanel = showAttemptSelector && completedRetakeAttempts.length > 1 && (
         <Card
           className={cn(
             resultsPanelClass(isResultsDark, false),
-            !isResultsDark && "rounded-2xl",
+            !isResultsDark && "rounded-2xl", studentQuiz && "gap-0 py-0 shadow-none",
           )}
           style={isResultsDark ? resultsDarkElevatedStyle() : undefined}
         >
           {!attemptSelectorExpanded && confirmedFinalRetakeAttempt ? (
-            <CardContent className="p-5 sm:p-6">
+            <CardContent className={studentQuiz ? "p-4" : "p-5 sm:p-6"}>
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-start gap-3">
                   <div
@@ -2726,7 +2601,7 @@ export function QuizResults({
                   </div>
                   <div className="min-w-0 space-y-1">
                     <p className="font-semibold text-gray-800 dark:text-slate-100">
-                      Final attempt selected
+                      {studentQuiz ? "Selected for your grade" : "Final attempt selected"}
                     </p>
                     <p className="text-sm text-gray-700 dark:text-slate-300">
                       Attempt {confirmedFinalRetakeAttempt.attemptNumber} ·{" "}
@@ -2896,18 +2771,62 @@ export function QuizResults({
             </>
           )}
         </Card>
-      )}
+      )
 
-      <div id="printable-report" className="min-w-0 space-y-6 sm:space-y-8">
-        <Card className={fr?.mainCard ?? "question-card min-w-0 overflow-hidden border border-slate-200/60 dark:border-slate-500 shadow-[0_8px_25px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_25px_rgba(0,0,0,0.4)] rounded-2xl bg-white dark:bg-slate-800 backdrop-blur-sm"}>
-          <CardHeader className="pb-4 text-center p-4 sm:p-6 md:p-8">
+  return (
+    <div className={redesigned ? "mx-auto w-full min-w-0 max-w-[1240px] space-y-4" : "w-full min-w-0 max-w-full space-y-6 sm:space-y-8 text-slate-900 dark:text-slate-100"}>
+      {facultyReport&&results&&<header className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+ <Button size="sm" variant="outline" asChild><Link href={instructorResultsListPath(true)}><ArrowLeft/>Results</Link></Button>
+ <div className="flex items-center gap-2">
+ <Button size="sm" variant="outline" disabled={loading} onClick={()=>{setLoading(true);setRefreshTrigger(t=>t+1)}}><RefreshCw className={loading?"animate-spin":""}/>Refresh</Button>
+ <Button size="sm" disabled={exporting} onClick={async()=>{setExporting(true);try{await handleDownloadPDF(attemptId,results,results.assessment_type||assessmentType)}catch{toast.error("PDF export failed")}finally{setExporting(false)}}}><Printer/>Download PDF</Button>
+ </div></header>}
+ {isAdminView && userType === "instructor" && (results?.student_attempts?.length ?? 0) > 1 ? (
+        <InstructorStudentAttemptPicker
+          attempts={results!.student_attempts!}
+          currentAttemptId={Number.parseInt(attemptId, 10)}
+          studentName={results!.student_name ?? "Student"}
+          detailPath={(id) => instructorResultDetailPath(id, embedInDashboard)}
+          onFinalChanged={() => setRefreshTrigger((t) => t + 1)}
+        />
+      ) : null}
+      {!studentReport && attemptPanel}
+      <div data-student-quiz={studentReport || undefined} id="printable-report" className="min-w-0 space-y-6 sm:space-y-8">
+        <Card className={redesigned ? "min-w-0 gap-0 overflow-hidden rounded-3xl py-0 shadow-sm" : fr?.mainCard ?? "question-card min-w-0 overflow-hidden border border-slate-200/60 dark:border-slate-500 shadow-[0_8px_25px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_25px_rgba(0,0,0,0.4)] rounded-2xl bg-white dark:bg-slate-800 backdrop-blur-sm"}>
+          {redesigned ? null : <CardHeader className="pb-4 text-center p-4 sm:p-6 md:p-8">
             <CardTitle className={fr?.title ?? cn("text-xl sm:text-2xl md:text-3xl font-bold tracking-tight break-words", RESULTS_ACCENT_TITLE)}>{results?.quiz_title}</CardTitle>
             <p className={fr?.subtitle ?? "text-xs sm:text-sm text-slate-700 dark:text-slate-200 mt-2"}>{performanceSummaryLabel}</p>
-          </CardHeader>
+          </CardHeader>}
 
-          <CardContent className="question-options flex flex-col items-center justify-center text-center space-y-4 sm:space-y-6 md:space-y-8 pt-4 sm:pt-6 p-4 sm:p-6 md:p-8">
-            <div className="flex flex-col items-center">
-              <div
+          <CardContent className={redesigned ? "min-w-0 space-y-5 px-4 pb-5 text-center sm:px-7" : "question-options flex flex-col items-center justify-center text-center space-y-4 sm:space-y-6 md:space-y-8 pt-4 sm:pt-6 p-4 sm:p-6 md:p-8"}>
+            <div className="flex w-full flex-col items-center">
+              {redesigned ? <section aria-label="Attempt overview" className="-mx-4 grid w-[calc(100%+2rem)] items-center gap-6 bg-[#191b3b] px-5 py-7 text-white sm:-mx-7 sm:w-[calc(100%+3.5rem)] sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-9 sm:px-9 sm:py-9" style={{backgroundImage:"radial-gradient(#ffffff0e 1px, transparent 1px)",backgroundSize:"16px 16px"}}>
+                <div className="relative mx-auto grid size-40 place-items-center rounded-full bg-[#151731] sm:size-48">
+                  <svg viewBox="0 0 160 160" aria-hidden className="absolute inset-0 size-full -rotate-90 fill-none" strokeWidth="9">
+                    <circle cx="80" cy="80" r="70" stroke="#393c60" />
+                    {!hasAnyFlagOrError && gradedProgressPct > 0 && <circle cx="80" cy="80" r="70" pathLength="100" strokeDasharray={String(gradedProgressPct)+" 100"} strokeLinecap="round" stroke="#62e4cf" />}
+                  </svg>
+                  <div><strong className={hasAnyFlagOrError ? "text-2xl" : "text-4xl tracking-tight tabular-nums"}>{hasAnyFlagOrError ? "Pending" : Number(rawPercentageValue.toFixed(1))+"%"}</strong>
+                    <p className="mt-1 text-xs font-medium text-indigo-100">Attempt score</p>
+                  </div>
+                </div>
+                <div className="min-w-0 sm:text-left">
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-indigo-100 sm:justify-start">
+                    <span className="rounded-full bg-white/10 px-3 py-1 text-teal-200">{facultyReport ? "Report #"+attemptId : reportAttempt ? "Attempt "+reportAttempt.attemptNumber : "Report #"+attemptId}</span>
+                    {facultyReport ? results?.section : isAutoSubmitted ? "Submitted automatically" : studentQuiz ? "Quiz report" : performanceSummaryLabel}
+                  </div>
+                  {facultyReport&&<p className="mt-3 font-medium text-teal-200">{results?.student_name} · {results?.student_id}</p>}
+                  <h2 className="my-4 break-words text-2xl font-semibold tracking-tight text-white sm:text-3xl">{results?.quiz_title}</h2>
+                  {overview && <dl className="grid grid-cols-3 gap-2 border-t border-white/15 pt-4">
+                    {[
+                      {Icon:CheckCircle2,label:"Full credit",value:hasAnyFlagOrError ? "—" : overview.correctCount+" / "+overview.questionCount},
+                      {Icon:Target,label:"Points",value:hasAnyFlagOrError ? "—" : Number(overview.pointsEarned.toFixed(2))+" / "+overview.pointsPossible},
+                      {Icon:Clock,label:overview.elapsed ? "Elapsed time" : "Answer time",value:reportDuration(overview.timeMinutes)},
+                    ].map(({Icon,label,value})=><div key={label}><dt className="flex items-center justify-center gap-1.5 text-xs text-indigo-100 sm:justify-start"><Icon className="hidden size-4 text-indigo-300 md:block"/>{label}</dt><dd className="mt-1 text-base font-semibold tabular-nums sm:text-xl">{value}</dd></div>)}
+                  </dl>}
+                  {questionsToShow.length > 0 && <a href="#answer-review" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#e6fffa] px-4 py-2.5 text-sm font-semibold text-[#112337] hover:bg-teal-100"><List size={16}/>Jump to answers</a>}
+                </div>
+              </section> : <div
                 className={`relative flex shrink-0 items-center justify-center ${
                   hasAnyFlagOrError
                     ? "h-[11.5rem] w-[11.5rem] min-h-[11.5rem] min-w-[11.5rem] sm:h-52 sm:w-52 sm:min-h-[13rem] sm:min-w-[13rem] md:h-56 md:w-56"
@@ -3009,21 +2928,27 @@ export function QuizResults({
                       </div>
                     )}
                   </div>
-                </div>
+                </div>}
 
               {hasAnyFlagOrError ? (
                 <p className="mt-4 sm:mt-6 text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-md px-4">
-                  Your answers are saved. Score is pending review — this is not a final grade. Re-evaluate or wait for instructor review.
+                  {facultyReport?"Attempt recorded.":"Your attempt is recorded."} The score will appear when review is complete.
                 </p>
               ) : null}
+              {studentReport && (attemptPanel || (studentQuiz && returnTo && returnTo !== "reports")) && (
+                <div className="mt-4 w-full space-y-2 text-left print:hidden">
+                  {attemptPanel}
+                  {studentQuiz && returnTo && returnTo !== "reports" && <Link href={"/student/dashboard-v2/quiz-history/reports?from="+attemptId+(returnTo==="history"?"&origin=history":"")} className="inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm font-medium text-[var(--cc-accent)] hover:bg-[var(--muted)]"><List size={16}/>Browse all quiz attempts</Link>}
+                </div>
+              )}
               {results?.section_breakdown &&
                 results.section_breakdown.length > 0 &&
                 !studentResultsReviewLocked && (
-                <div className="mt-8 w-full max-w-4xl mx-auto px-1">
-                  <h3 className="mb-5 text-center text-sm font-bold uppercase tracking-widest text-gray-800 dark:text-slate-300">
+                <div className={redesigned ? "mt-5 w-full text-left" : "mt-8 w-full max-w-4xl mx-auto px-1"}>
+                  <h3 className={redesigned ? "mb-3 text-lg font-semibold tracking-tight" : "mb-5 text-center text-sm font-bold uppercase tracking-widest text-gray-800 dark:text-slate-300"}>
                     Section Breakdown
                   </h3>
-                  <div className="flex flex-wrap justify-center gap-5">
+                  <div className={redesigned ? "grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(260px,1fr))]" : "flex flex-wrap justify-center gap-5"}>
                     {results.section_breakdown.map((s, i) => {
                       const contribution = s.weightPercent > 0 && s.max > 0
                         ? ((s.earned / s.max) * s.weightPercent).toFixed(1)
@@ -3033,6 +2958,11 @@ export function QuizResults({
                       const sectionId = `section-${s.title.replace(/\s+/g, "-").toLowerCase()}`
                       const isSelected = selectedSection === s.title || highlightedSection === s.title
                       const handleSectionClick = () => {
+                        if(facultyReport){
+                          setSelectedSection(s.title);setReviewPage(0);setReviewFilter("all")
+                          document.getElementById("answer-review")?.scrollIntoView()
+                          return
+                        }
                         if (studentResultsReviewLocked) {
                           toast("Detailed review is locked", {
                             description:
@@ -3054,6 +2984,18 @@ export function QuizResults({
                           if (el) el.scrollIntoView({ behavior: "smooth", block: "start" })
                         }
                       }
+                      if (redesigned) return (
+                        <button key={i} type="button" onClick={handleSectionClick} aria-pressed={isSelected}
+                          className="w-full min-w-0 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)] aria-pressed:border-[var(--cc-accent)]">
+                          <span className="flex items-center justify-between gap-2 text-sm font-semibold">
+                            <span className="min-w-0 break-words">{s.title}</span><span className="tabular-nums">{pct}%</span>
+                          </span>
+                          <span className="my-3 block h-1.5 overflow-hidden rounded-full bg-[var(--muted)]"><span className="block h-full rounded-full bg-[var(--cc-accent)]" style={{width:Math.min(100,Math.max(0,pct))+"%"}} /></span>
+                          <span className="flex flex-wrap justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                            <span>{s.earned} / {s.max} points · {s.weightPercent}% weight</span><span>+{contribution} to total</span>
+                          </span>
+                        </button>
+                      )
                       return (
                         <motion.button
                           key={i}
@@ -3278,16 +3220,16 @@ export function QuizResults({
                   </div>
                 </div>
               ) : !isAdminView && !hasAnyFlagOrError ? (
-                <div className="mt-6 w-full max-w-3xl mx-auto px-1">
+                <div className={studentQuiz ? "mt-4 w-full" : "mt-6 w-full max-w-3xl mx-auto px-1"}>
                   <div
-                    className={cn(
+                    className={studentQuiz ? "rounded-2xl border border-[var(--border)] text-left" : cn(
                       "relative overflow-hidden text-left",
                       isResultsDark
                         ? "rounded-2xl border border-[var(--cc-accent)]/30"
                         : cn(RESULTS_JEANS_CARD_STATIC, "rounded-2xl group"),
                     )}
                     style={
-                      isResultsDark
+                      !studentQuiz && isResultsDark
                         ? {
                             ...resultsDarkElevatedStyle(),
                             backgroundImage:
@@ -3296,13 +3238,13 @@ export function QuizResults({
                         : undefined
                     }
                   >
-                    {!isResultsDark ? (
+                    {!studentQuiz && !isResultsDark ? (
                       <div aria-hidden className={RESULTS_JEANS_HOVER_WASH} />
                     ) : null}
-                    <div
+                    {!studentQuiz && <div
                       className="pointer-events-none absolute -right-14 -top-24 h-52 w-52 rounded-full bg-[var(--cc-accent)]/15 blur-3xl"
                       aria-hidden
-                    />
+                    />}
                     <div className="relative z-10 space-y-5 p-5 sm:p-7">
                       <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between sm:gap-8">
                         <div className="flex items-start gap-3 min-w-0">
@@ -3332,17 +3274,17 @@ export function QuizResults({
                                 aria-hidden
                               />
                               {results?.results_finalized
-                                ? "Finalized — instructor reviewed"
+                                ? "Score finalized"
                                 : "Grading complete"}
                             </div>
                             <p className="text-sm leading-relaxed text-gray-700 dark:text-slate-300">
                               {results?.results_finalized
-                                ? "Your instructor has reviewed and approved this score. This is your official result for this attempt."
-                                : "Final score for this attempt. Other coursework and exams still count toward your overall course grade."}
+                                ? "Your score for this attempt has been finalized."
+                                : "Your answers and score have been saved."}
                             </p>
                           </div>
                         </div>
-                        <div className="flex shrink-0 flex-col items-start gap-0.5 border-t border-gray-200 pt-4 sm:border-t-0 sm:border-l sm:border-gray-200 sm:pl-8 sm:pt-0 dark:border-white/15">
+                        {!studentQuiz && <div className="flex shrink-0 flex-col items-start gap-0.5 border-t border-gray-200 pt-4 sm:border-t-0 sm:border-l sm:border-gray-200 sm:pl-8 sm:pt-0 dark:border-white/15">
                           <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-700 dark:text-slate-300">
                             Attempt score
                           </span>
@@ -3356,10 +3298,10 @@ export function QuizResults({
                           >
                             {Math.round(gradedProgressPct)}%
                           </span>
-                        </div>
+                        </div>}
                       </div>
 
-                      <div
+                      {!studentQuiz && <div
                         className={cn(
                           "rounded-xl p-4",
                           isResultsDark
@@ -3389,7 +3331,7 @@ export function QuizResults({
                           value={gradedProgressPct}
                           className="mt-4 h-2 w-full rounded-full bg-[var(--cc-accent-soft)] [&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:bg-[var(--cc-accent)]"
                         />
-                      </div>
+                      </div>}
 
                       {(() => {
                         const pendingCount = (results?.questions || []).filter((q: any) => isPendingManualReview(q)).length
@@ -3418,7 +3360,7 @@ export function QuizResults({
                         <div className="flex flex-wrap gap-2">
                           <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-300/80 bg-emerald-50/90 px-3 py-2 text-xs font-medium text-emerald-950 dark:border-emerald-700/70 dark:bg-emerald-950/50 dark:text-emerald-100">
                             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                            Instructor reviewed &amp; approved
+                            Finalized
                           </div>
                         </div>
                       )}
@@ -3495,7 +3437,10 @@ export function QuizResults({
                       )}
 
                       {results && hasIntegritySignals(results) && (
-                        <div className="space-y-2 border-t border-gray-200 pt-5 dark:border-white/15">
+                        studentQuiz ? <details className="border-t pt-4">
+                          <summary className="cursor-pointer text-sm font-semibold">{isAutoSubmitted ? "Why this attempt was submitted automatically" : "Assessment activity"}</summary>
+                          <div className="mt-3 rounded-xl bg-[var(--muted)] p-4"><StudentIntegrityBehaviorRecord results={results} variant="embedded" /></div>
+                        </details> : <div className="space-y-2 border-t border-gray-200 pt-5 dark:border-white/15">
                           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-800 dark:text-slate-300">
                             Integrity &amp; behavior
                           </p>
@@ -3724,7 +3669,14 @@ export function QuizResults({
           </div>
         )}
         {(userType === "instructor" || userType === "admin") && results && results.questions && results.questions.length > 0 && (
+          <details className="group rounded-2xl border border-[var(--border)]">
+            <summary className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3 text-sm font-semibold">
+              Bulk re-evaluation
+              <span className="ml-auto text-xs font-normal">{failedReevalCandidateCount} failed or zero</span>
+              <ChevronDown className="size-4 group-open:rotate-180" />
+            </summary>
           <BulkReEvaluatePanel
+            userType={userType}
             attemptId={attemptId}
             questions={results.questions}
             portalTheme={fr}
@@ -3738,7 +3690,7 @@ export function QuizResults({
                 const next = { ...prev }
                 next.questions = prev.questions.map((q: any) => {
                   const aid = q.answer_id ?? q.id
-                  if (aid !== detail.answerId) return q
+                  if (Number(aid) !== Number(detail.answerId)) return q
                   return {
                     ...q,
                     points_earned: detail.newPoints,
@@ -3799,122 +3751,21 @@ export function QuizResults({
               })
             }}
           />
+          </details>
         )}
 
-        {/* Instructor/admin: backup vs primary storage (internal debugging) */}
-        {isAdminView && backupData && (
-          <Card className="border border-blue-200/60 dark:border-blue-700/60 bg-blue-50/80 dark:bg-blue-900/30 rounded-2xl shadow-[0_8px_25px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_25px_rgba(0,0,0,0.4)]">
-            <CardHeader className="p-6">
-              <div className="flex items-center justify-between">
-                <CardTitle className="text-xl font-bold tracking-tight text-slate-800 dark:text-slate-200 flex items-center gap-3">
-                  <div className="p-2 bg-blue-100/80 dark:bg-blue-800/80 rounded-xl">
-                    <List className="h-5 w-5 text-blue-700 dark:text-blue-400" />
-                  </div>
-                  Summary of Student Recorded Answers
-                </CardTitle>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowBackupSummary(!showBackupSummary)}
-                  className="text-blue-700 dark:text-blue-400"
-                >
-                  {showBackupSummary ? "Hide Details" : "Show Details"}
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-                <div className="p-4 bg-white/60 dark:bg-slate-800/60 rounded-xl border border-blue-200/60 dark:border-blue-700/60">
-                  <div className="text-sm text-slate-700 dark:text-slate-200">Total Recorded</div>
-                  <div className="text-2xl font-bold text-blue-700 dark:text-blue-400">
-                    {backupData.summary?.totalBackupRecords || 0}
-                  </div>
-                </div>
-                <div className="p-4 bg-white/60 dark:bg-slate-800/60 rounded-xl border border-emerald-200/60 dark:border-emerald-700/60">
-                  <div className="text-sm text-slate-700 dark:text-slate-200">Successfully Saved</div>
-                  <div className="text-2xl font-bold text-emerald-700 dark:text-emerald-400">
-                    {backupData.summary?.successfullySaved || 0}
-                  </div>
-                </div>
-                <div className="p-4 bg-white/60 dark:bg-slate-800/60 rounded-xl border border-amber-200/60 dark:border-amber-700/60">
-                  <div className="text-sm text-slate-700 dark:text-slate-200">Primary Storage</div>
-                  <div className="text-2xl font-bold text-amber-700 dark:text-amber-400">
-                    {backupData.summary?.totalPrimaryRecords || 0}
-                  </div>
-                </div>
-                <div className={`p-4 bg-white/60 dark:bg-slate-800/60 rounded-xl border ${
-                  (backupData.summary?.missingInPrimary || 0) > 0
-                    ? "border-red-200/60 dark:border-red-700/60"
-                    : "border-slate-200/60 dark:border-slate-600"
-                }`}>
-                  <div className="text-sm text-slate-700 dark:text-slate-200">Missing in Primary</div>
-                  <div className={`text-2xl font-bold ${
-                    (backupData.summary?.missingInPrimary || 0) > 0
-                      ? "text-red-700 dark:text-red-400"
-                      : "text-slate-800 dark:text-slate-200"
-                  }`}>
-                    {backupData.summary?.missingInPrimary || 0}
-                  </div>
-                </div>
-              </div>
-
-              {showBackupSummary && backupData.comparison && backupData.comparison.length > 0 && (
-                <div className="mt-6 space-y-3 max-h-96 overflow-y-auto">
-                  <h4 className="font-semibold text-slate-800 dark:text-slate-200 mb-3">Answer Recording Details:</h4>
-                  {backupData.comparison.map((item: any, idx: number) => (
-                    <div
-                      key={idx}
-                      className={`p-4 rounded-xl border ${
-                        item.match && item.backup.primaryStorageSuccess
-                          ? "bg-emerald-50/60 dark:bg-emerald-900/20 border-emerald-200/60 dark:border-emerald-700/60"
-                          : !item.backup.primaryStorageSuccess
-                          ? "bg-red-50/60 dark:bg-red-900/20 border-red-200/60 dark:border-red-700/60"
-                          : "bg-amber-50/60 dark:bg-amber-900/20 border-amber-200/60 dark:border-amber-700/60"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between">
-                        <div className="flex-1">
-                          <div className="font-semibold text-slate-800 dark:text-slate-200 mb-1">
-                            Question {item.questionOrder || idx + 1}
-                          </div>
-                          <div className="text-sm text-slate-700 dark:text-slate-200 mb-2">
-                            {item.questionText?.substring(0, 100)}...
-                          </div>
-                          <div className="flex flex-wrap gap-2 text-xs">
-                            <Badge variant="outline" className={
-                              item.backup.primaryStorageSuccess
-                                ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-400"
-                                : "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-400"
-                            }>
-                              {item.backup.primaryStorageSuccess ? "✓ Saved" : "✗ Not Saved"}
-                            </Badge>
-                            <Badge variant="outline" className={
-                              item.match ? "bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-400" : "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-400"
-                            }>
-                              {item.match ? "✓ Match" : "⚠ Mismatch"}
-                            </Badge>
-                            <Badge variant="outline" className="bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200">
-                              Format: {item.backup.answerFormat}
-                            </Badge>
-                            <Badge variant="outline" className="bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200">
-                              Method: {item.backup.submissionMethod}
-                            </Badge>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        )}
+        {isAdminView && results?.questions && <AnswerRecords questions={results.questions} jump={index=>{
+          setSelectedSection(null)
+          setReviewFilter("all")
+          setReviewPage(Math.floor(index/5))
+          requestAnimationFrame(()=>document.getElementById("question-"+(index+1))?.scrollIntoView({block:"start"}))
+        }}/>}
 
         {/* Student: actionable snapshot (replaces backup / storage summary) */}
         {!isAdminView &&
           results &&
           (() => {
-            const insights = buildStudentReportInsights(results)
+            const insights = overview ?? buildStudentReportInsights(results)
             if (!insights) return null
             const pendingReview = (results.questions || []).filter((q: any) => isPendingManualReview(q)).length
             let tip = hasAnyFlagOrError
@@ -4018,14 +3869,14 @@ export function QuizResults({
                     >
                       <Sparkles className="h-5 w-5" />
                     </div>
-                    <span className="min-w-0">Your performance snapshot</span>
+                    <span className="min-w-0">Study insights</span>
                   </CardTitle>
                   <p className="mt-2 text-xs leading-relaxed text-gray-700 dark:text-slate-300 sm:pl-[3.25rem] sm:text-sm">
                     {tip}
                   </p>
                 </CardHeader>
                 <CardContent className="space-y-4 p-4 pt-2 sm:space-y-5 sm:p-6">
-                  <div className="grid w-full min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
+                  {!studentReport && <div className="grid w-full min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
                     {metricTile(
                       "Accuracy",
                       hasAnyFlagOrError ? "—" : `${Math.round(insights.accuracyPct)}%`,
@@ -4054,7 +3905,7 @@ export function QuizResults({
                       tim,
                       null,
                     )}
-                  </div>
+                  </div>}
 
                   {(showShined || showGrow) && (
                     <div
@@ -4206,7 +4057,7 @@ export function QuizResults({
                   return
                 }
                   setShowIncorrectOnly(!showIncorrectOnly)
-                  setShowAllQuestions(false)
+                  setShowAllQuestions(studentQuiz && showIncorrectOnly)
                 setSelectedSection(null)
               }}
               variant="outline"
@@ -4217,7 +4068,7 @@ export function QuizResults({
               ) : (
                 <AlertCircle className="h-4 w-4" />
               )}
-              Review Incorrect
+              {studentQuiz && showIncorrectOnly ? "Clear incorrect filter" : "Review Incorrect"}
             </Button>
             {results?.can_continue && (
               <Button
@@ -4308,8 +4159,8 @@ export function QuizResults({
           </Card>
         )}
 
-        {questionsToShow.length > 0 && (
-          <div className="space-y-6">
+        {(questionsToShow.length > 0 || facultyReport) && (
+          <div id={redesigned ? "answer-review" : undefined} className="scroll-mt-24 space-y-5">
             <div className="flex items-center justify-between gap-4 flex-wrap">
             <h3 className="text-2xl font-semibold tracking-tight text-slate-800 dark:text-slate-200">Question Review</h3>
               {selectedSection && (
@@ -4328,12 +4179,15 @@ export function QuizResults({
               )}
             </div>
             {/* Question Navigator - instructor/admin and student. Shows score per question for quick jump to 0% for re-evaluation. */}
-            {results?.questions && results.questions.length > 0 && (
+            {facultyReport&&<div className="flex flex-wrap items-center gap-2">
+              {["all","pending","missed","code"].map((key,i)=><Button key={key} size="sm" variant={reviewFilter===key?"default":"outline"} aria-pressed={reviewFilter===key} onClick={()=>{setReviewFilter(key);setReviewPage(0)}}>{["All questions","Needs review","Incorrect","Code"][i]}</Button>)}
+              <span className="ml-auto text-xs">{matches.length} questions</span></div>}
+            {facultyReport&&!matches.length&&<p className="p-4 text-sm">No matching answers.</p>}
+            {questionsToShow.length > 0 && (
               <div className={fr?.neutralPanel ?? "flex flex-wrap items-center gap-2 p-4 rounded-xl border border-slate-200/60 dark:border-slate-600 bg-slate-50/50 dark:bg-slate-800/50"}>
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider mr-2">Jump to:</span>
-                {questionsToShow.map((question, index) => {
-                  const fullList = results?.questions || []
-                  const originalIndex = fullList.findIndex((q: any) => (q.question_id ?? q.id) === (question.question_id ?? question.id))
+                {(facultyReport?matches:questionsToShow).map((question, index) => {
+                  const originalIndex = positions.get(question) ?? -1
                   const questionNumber = originalIndex >= 0 ? originalIndex + 1 : index + 1
                   const hasOverride = (userType === "instructor" || userType === "admin") && question.override_points != null
                   const isCorrect = question.is_correct === true
@@ -4358,6 +4212,11 @@ export function QuizResults({
                       key={question.question_id ?? question.id ?? index}
                       type="button"
                       onClick={() => {
+                        if(facultyReport){
+                          setReviewPage(Math.floor(index/5))
+                          requestAnimationFrame(()=>document.getElementById("question-"+questionNumber)?.scrollIntoView({block:"start"}))
+                          return
+                        }
                         const el = document.getElementById(`question-${questionNumber}`)
                         el?.scrollIntoView({ behavior: "smooth", block: "start" })
                       }}
@@ -4384,8 +4243,7 @@ export function QuizResults({
             {questionsToShow.map((question, index) => {
               const prevQuestion = index > 0 ? questionsToShow[index - 1] : null
               const showSectionHeader = question.section_title && question.section_title !== (prevQuestion as any)?.section_title
-              const fullList = results?.questions || []
-              const originalIndex = fullList.findIndex((q: any) => (q.question_id ?? q.id) === (question.question_id ?? question.id))
+              const originalIndex = positions.get(question) ?? -1
               const questionNumber = originalIndex >= 0 ? originalIndex + 1 : index + 1
               return (
               <div key={question.question_id ?? question.id ?? index} className="space-y-4">
@@ -4415,7 +4273,7 @@ export function QuizResults({
                 )}
               <Card id={`question-${questionNumber}`} className={cn(
                 fr ? fr.questionCard : "border shadow-[0_2px_8px_rgba(0,0,0,0.05)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.3)] rounded-2xl backdrop-blur-sm",
-                "transition-all duration-300",
+                (studentQuiz||facultyReport) ? "scroll-mt-24 gap-0 overflow-hidden rounded-2xl py-0 shadow-sm" : "transition-all duration-300",
                 question.override_points != null
                   ? fr
                     ? cn("ring-1 ring-amber-500/35", fr.fp.softBg)
@@ -4424,11 +4282,11 @@ export function QuizResults({
                     ? fr?.questionHighlight ?? RESULTS_ACCENT_QUESTION_HIGHLIGHT
                     : fr ? "" : "border-slate-200/60 dark:border-white/15 bg-white dark:bg-slate-800",
               )}>
-                <CardHeader className="pb-4 p-6">
+                <CardHeader className={(studentQuiz||facultyReport) ? "border-b bg-[var(--muted)]/40 p-4 sm:p-5" : "pb-4 p-6"}>
                   <div className="flex items-start justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-3 flex-wrap">
                     <CardTitle className="text-lg font-semibold tracking-tight text-slate-800 dark:text-slate-200">
-                      Question {questionNumber}
+                      {studentQuiz ? <span className="inline-flex items-center gap-2 text-sm"><span className="grid size-8 place-items-center rounded-lg bg-indigo-600 text-white">{String(questionNumber).padStart(2,"0")}</span><span className="sr-only">Question {questionNumber}</span><span className="capitalize">{formatQuestionTypeLabel(question.question_type)}</span></span> : <>Question {questionNumber}</>}
                       </CardTitle>
                       {(() => {
                         // Check if manually evaluated or re-evaluated (priority check)
@@ -4467,6 +4325,9 @@ export function QuizResults({
                           )
                         }
                         
+                        if (studentQuiz && !question.is_correct && Number(question.override_points ?? question.points_earned ?? 0) === 0 && !hasStudentAnswerContent(question)) {
+                          return <Badge variant="outline">Unanswered</Badge>
+                        }
                         // Check if this is an AI-graded question
                         const isAiGraded = ['code_write', 'code_problem', 'debug_code', 'code_explain', 'code_debug', 'code_write_plot'].includes(
                           question.question_type?.toLowerCase()
@@ -4611,7 +4472,7 @@ export function QuizResults({
                   <div className="text-sm text-slate-700 dark:text-slate-200 mt-3">
                     <QuestionTextRenderer text={question.question_text} />
                   </div>
-                  <div className="flex items-center gap-3 mt-2 flex-wrap">
+                  {studentQuiz ? (question.time_spent_seconds != null && question.time_spent_seconds >= 0 && <p className="mt-2 flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]"><Clock size={14}/>{question.time_spent_seconds}s spent</p>) : <div className="flex items-center gap-3 mt-2 flex-wrap">
                     <p className="text-xs text-slate-600 dark:text-slate-300">Type: {question.question_type}</p>
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       Time: {question.time_spent_seconds != null && question.time_spent_seconds >= 0
@@ -4620,9 +4481,9 @@ export function QuizResults({
                           : `${question.time_spent_seconds}s`
                         : "—"}
                     </span>
-                  </div>
+                  </div>}
                 </CardHeader>
-                <CardContent className="space-y-3 p-6">
+                <CardContent className={studentQuiz ? "space-y-3 p-4 sm:p-5" : "space-y-3 p-6"}>
                   {question.question_type?.toLowerCase() !== "multi_part" &&
                   question.question_type?.toLowerCase() !== "circuit_submission" &&
                   hasActiveQuestionMedia(
@@ -4663,7 +4524,6 @@ export function QuizResults({
                       ) : null}
                       <CircuitSubmissionResultsDisplay
                         question={{
-                          question_type: question.question_type,
                           question_text: question.question_text,
                           question_media: (question as { question_media?: unknown }).question_media,
                           hint: (question as { hint?: string | null }).hint,
@@ -5014,6 +4874,10 @@ export function QuizResults({
                     </div>
                   )}
 
+                  {["mcq", "true_false", "select_all", "multi_output"].includes(
+                    question.question_type?.toLowerCase() ?? "",
+                  ) && <QuestionExplanationPanel explanation={question.explanation} />}
+
                   {/* Handle Fill-in-the-Blank and other text input questions */}
                   {["fill_blank", "code_output", "trace_output", "fill_code", "trace_logic", "scenario_match", "code_write", "code_problem", "debug_code", "code_explain", "code_write_plot"].includes(question.question_type?.toLowerCase()) && (
                     <div className="space-y-4">
@@ -5039,7 +4903,7 @@ export function QuizResults({
                         <div className="flex items-start gap-2">
                           <span className="font-semibold text-sm">
                             {["code_write", "code_problem", "debug_code", "code_explain", "code_write_plot", "code_debug"].includes(question.question_type?.toLowerCase())
-                              ? "Student's Code:"
+                              ? studentQuiz ? "Your code" : "Student's Code:"
                               : "Your Answer:"}
                           </span>
                           <div className="flex-1">
@@ -5123,7 +4987,7 @@ export function QuizResults({
                               // RECOVERY: corrupt / empty → derive from replay; then align stored vs replay final doc
                               const looksCorrupt = isCodeType && studentCode && isCodeAnswerCorrupt(studentCode)
                               if (typingReplay?.events?.length && isCodeType && (!studentCode || !studentCode.trim() || looksCorrupt)) {
-                                const lastT = Math.max(...typingReplay.events.map((e) => e.t), 0)
+                                const lastT = typingReplay.events.reduce((t,e) => Math.max(t,e.t), 0)
                                 const derived = getDocumentAtTime(typingReplay, lastT + 1000)
                                 if (derived && derived.trim() && (!studentCode || derived.length > studentCode.length)) {
                                   studentCode = derived
@@ -5333,6 +5197,7 @@ export function QuizResults({
                           }`}>
                             {(() => {
                               const p = canonicalAiPercentForUi(question.ai_feedback)
+                              if (studentQuiz && !hasStudentAnswerContent(question) && !question.is_correct && question.override_points == null) return "Unanswered"
                               return question.ai_feedback?.status || (p !== undefined ? formatCanonicalAiPercent(p) : (question.is_correct ? "CORRECT" : "INCORRECT"))
                             })()}
                           </Badge>
@@ -5349,7 +5214,7 @@ export function QuizResults({
                           return null;
                         }
                         
-                        let correctAnswer = question.correct_answer;
+                        let correctAnswer = Array.isArray(question.correct_answer) ? question.correct_answer.join(", ") : question.correct_answer;
                         const isCodeQuestion = ["fill_code", "trace_logic"].includes(question.question_type?.toLowerCase());
                         
                         // Handle different formats of correct_answer
@@ -5363,8 +5228,6 @@ export function QuizResults({
                           } catch (e) {
                             // Keep as string
                           }
-                        } else if (Array.isArray(correctAnswer)) {
-                          correctAnswer = correctAnswer.join(", ");
                         }
                         
                         // Only render this section if there's an actual answer to display
@@ -5410,25 +5273,25 @@ export function QuizResults({
                       try {
                         const ad = typeof question.answer_data === "string" ? JSON.parse(question.answer_data) : question.answer_data
                         const t = ad?.typing_replay
-                        if (t && Array.isArray(t?.events) && t.events.length > 0) tr = t as TypingReplay
+                        tr = normalizeTypingReplay(t)
                       } catch { /* ignore */ }
                     }
                     const qt = question.question_type?.toLowerCase() || ""
                     const isCodeWrite = ["code_write", "code_problem", "code_debug", "code_write_plot", "code_explain"].includes(qt)
-                    const showSection = isCodeWrite
-                    if (!showSection) return null
+                    const showSection = isCodeWrite || !!tr
+                    if (!showSection || (studentQuiz && !tr)) return null
                     const hasReplay = !!tr
                     return (
                       <div className="mt-4 p-4 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50/80 dark:bg-slate-800/50">
                         <div className="flex items-center justify-between gap-3 flex-wrap">
                           <div>
-                            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Typing Replay (Anti-Cheat)</p>
+                            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Code replay</p>
                             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                              {hasReplay ? "Watch how the student wrote this code over time" : "No keystroke data recorded"}
+                              {tr ? tr.events.length === 1 ? "Single recorded change. No detailed edit history." : tr.events.length+" recorded changes" : "No recording available"}
                             </p>
                           </div>
                           <Button
-                            variant="outline"
+                            disabled={!hasReplay} variant="outline"
                             size="sm"
                             onClick={() => {
                               setReplayViewerReplay(tr)
@@ -5437,7 +5300,7 @@ export function QuizResults({
                             className="gap-2"
                           >
                             <Play className="h-4 w-4" />
-                            {hasReplay ? "Play Typing Replay" : "View"}
+                            {hasReplay ? "Play typing replay" : "Unavailable"}
                           </Button>
                         </div>
                       </div>
@@ -5445,7 +5308,7 @@ export function QuizResults({
                   })()}
 
                   {/* AI Feedback Display — circuit_submission uses instructor feedback only */}
-                  {question.ai_feedback &&
+                  {question.ai_feedback && (!studentQuiz || !["mcq","true_false","select_all","multi_output"].includes(question.question_type?.toLowerCase()) || question.requires_review) && (!studentQuiz || hasStudentAnswerContent(question) || question.override_points != null || question.requires_review) &&
                     question.question_type?.toLowerCase() !== "circuit_submission" && (
                     <div className="mt-4">
                       <AIFeedbackDisplay 
@@ -5542,7 +5405,7 @@ export function QuizResults({
                   )}
 
                   {/* Student Re-evaluate for questions that failed evaluation */}
-                  {userType === "student" && (question.answer_id || question.question_id) && (
+                  {userType === "student" && hasStudentAnswerContent(question) && (question.answer_id || question.question_id) && (
                     <StudentReEvaluateButton
                       answerId={question.answer_id}
                       attemptId={attemptId}
@@ -5560,6 +5423,10 @@ export function QuizResults({
               </div>
             )
             })}
+            {facultyReport&&pageCount>1&&<nav aria-label="Answer pages" className="flex items-center justify-between gap-2 text-sm">
+            <Button variant="outline" disabled={!currentReview} onClick={()=>{setReviewPage(currentReview-1);document.getElementById("answer-review")?.scrollIntoView()}}>Previous</Button>
+            Page {currentReview+1} of {pageCount}
+            <Button variant="outline" disabled={currentReview+1>=pageCount} onClick={()=>{setReviewPage(currentReview+1);document.getElementById("answer-review")?.scrollIntoView()}}>Next</Button></nav>}
           </div>
         )}
       </div>
@@ -5609,6 +5476,7 @@ export function QuizResults({
           onClick={async () => {
             if (!results) return
             try {
+              setExporting(true)
               await handleDownloadPDF(attemptId, results, results.assessment_type || assessmentType)
               
               // Mark PDF as downloaded in database
@@ -5632,17 +5500,17 @@ export function QuizResults({
                 description: "Please try again or contact support if the issue persists",
                 duration: 5000,
               })
-            }
+            } finally { setExporting(false) }
           }}
           className={cn("rounded-full px-8 gap-2 shadow-lg", fr?.cta ?? "bg-emerald-600 hover:bg-emerald-700 text-white")}
-          disabled={shouldLockReviewButtons || pdfOrReviewBlockedByInstructor}
+          disabled={exporting || shouldLockReviewButtons || pdfOrReviewBlockedByInstructor}
         >
           {shouldLockReviewButtons || pdfOrReviewBlockedByInstructor ? (
             <Lock className="h-4 w-4" />
           ) : (
             <Printer className="h-4 w-4" />
           )}
-          Download PDF
+          {exporting ? "Preparing PDF…" : "Download PDF"}
         </Button>
         {(userType === "instructor" || userType === "admin") && (
           <Button
@@ -5665,7 +5533,7 @@ export function QuizResults({
                   "diagnostic",
                 )
                 a.click()
-                URL.revokeObjectURL(url)
+                window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
                 toast.success("Diagnostic report downloaded", {
                   description: "Contains error logs, submission issues, and violation details",
                   duration: 4000,
@@ -5785,13 +5653,13 @@ export function QuizResults({
               // For student, always use dashboard-v2 paths
               const assessmentTypeValue = results?.assessment_type || assessmentType
               const referrer = typeof window !== "undefined" ? document.referrer : ""
-              backPath = referrer.includes("/student/quiz-history")
+              backPath = originPath ?? (referrer.includes("/student/quiz-history")
                 ? `${DASHBOARD_V2_BASE}/quiz-history`
-                : getBackPathForAssessmentV2(assessmentTypeValue || "quiz")
+                : getBackPathForAssessmentV2(assessmentTypeValue || "quiz"))
             }
 
             // Check if student needs to download before leaving
-            if (!isAdminView && userType === "student" && !hasDownloadedReport) {
+            if (!isAdminView && userType === "student" && !hasDownloadedReport && !shouldLockReviewButtons && !pdfOrReviewBlockedByInstructor) {
               setPendingNavigation(backPath)
               setShowExitWarningModal(true)
               return
@@ -5836,6 +5704,7 @@ export function QuizResults({
               return "Back to Results"
             } else {
               // Student view
+              if (originPath) return originLabel
               const assessmentTypeValue = results?.assessment_type || assessmentType
               const referrer = typeof window !== "undefined" ? document.referrer : ""
               if (assessmentTypeValue === "homework" || results?.assessment_type === "homework") {
@@ -5862,38 +5731,15 @@ export function QuizResults({
       </div>
 
       <Dialog open={showViewReportDialog} onOpenChange={(open) => { setShowViewReportDialog(open); if (!open) setPendingReportAction(null) }}>
-        <DialogContent className="sm:max-w-md bg-white/85 dark:bg-slate-800/85 backdrop-blur-md border border-slate-200/60 dark:border-slate-600 rounded-2xl shadow-[0_8px_25px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_25px_rgba(0,0,0,0.4)]">
-          <DialogHeader className="p-6">
-            <DialogTitle className="flex items-center gap-3 text-slate-800 dark:text-slate-200">
-              <div className="p-2 bg-amber-100/80 dark:bg-amber-900/80 rounded-xl">
-                <AlertCircle className="h-5 w-5 text-amber-700 dark:text-amber-400" />
-              </div>
-              Forfeit Retake Opportunity?
-            </DialogTitle>
-            <DialogDescription className="pt-4 text-slate-700 dark:text-slate-200">
-                  Viewing the detailed report will show you the correct answers to all questions.
-            </DialogDescription>
-            <div className="space-y-4 px-6">
-                <div className="p-4 bg-amber-50/80 dark:bg-amber-900/30 border border-amber-200/60 dark:border-amber-700/60 rounded-2xl">
-                  <div className="font-semibold text-amber-900 dark:text-amber-200 mb-2">⚠️ Warning:</div>
-                  <div className="text-sm text-amber-800 dark:text-amber-300">
-                    Once you view the correct answers, your retake opportunity will be forfeited to maintain quiz
-                    integrity.
-                  </div>
-                </div>
-              <div className="text-sm text-slate-700 dark:text-slate-200">Do you want to proceed and forfeit your retake?</div>
-              </div>
+        <DialogContent className="max-h-[90dvh] overflow-auto rounded-2xl bg-[var(--card)] sm:max-w-md">
+          <DialogHeader className="space-y-3 text-left">
+            <div className="grid size-11 place-items-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"><AlertCircle /></div>
+            <DialogTitle>View answers and give up retakes?</DialogTitle>
+            <DialogDescription>Opening the detailed report reveals the answer key. You’ll lose your remaining retakes for this assessment.</DialogDescription>
           </DialogHeader>
-          <DialogFooter className="flex gap-3 p-6 pt-0">
-            <Button variant="outline" onClick={() => { setShowViewReportDialog(false); setPendingReportAction(null) }} className="rounded-full bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-600">
-              Cancel
-            </Button>
-            <Button
-              onClick={confirmViewReport}
-              className="bg-amber-600 hover:bg-amber-700 text-white rounded-full shadow-lg"
-            >
-              Yes, View Report
-            </Button>
+          <DialogFooter className="grid gap-2 sm:grid-cols-2">
+            <Button variant="outline" className="h-11 rounded-xl" onClick={() => { setShowViewReportDialog(false); setPendingReportAction(null) }}>Keep retakes</Button>
+            <Button onClick={confirmViewReport} className="h-11 rounded-xl bg-amber-800 text-white hover:bg-amber-900">Give up retakes</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -5966,7 +5812,7 @@ export function QuizResults({
             aria-labelledby="pnd-reeval-title"
           >
             <div
-              className="relative w-full max-w-lg bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border-2 border-amber-200 dark:border-amber-800 overflow-hidden"
+              className="relative w-full max-w-lg max-h-[90dvh] overflow-auto bg-[var(--card)] rounded-2xl shadow-xl border border-[var(--border)]"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3 p-5 border-b border-slate-200 dark:border-slate-600">
@@ -5976,7 +5822,7 @@ export function QuizResults({
                   </div>
                   <div>
                     <h2 id="pnd-reeval-title" className="text-lg font-bold text-slate-800 dark:text-slate-100 leading-tight">
-                      Pending score (PND%) — re-evaluate before you finalize
+                      Some answers need another check
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
                       We noticed your result isn&apos;t final yet
@@ -6000,7 +5846,7 @@ export function QuizResults({
                 <div className={cn("rounded-xl px-4 py-3 text-sm", RESULTS_ACCENT_SOFT_PILL)}>
                   <p className="font-medium mb-1">Recommended next step</p>
                   <p>
-                    Run re-evaluation now so fewer items need manual fixes later. Then download your report and submit on Canvas as your instructor directed.
+                    Retry the affected answers first. A regrade can change your score. You can also wait for instructor review.
                   </p>
                 </div>
 
@@ -6050,185 +5896,38 @@ export function QuizResults({
 
       {/* Custom Exit Warning Modal - Only for students */}
       {(() => {
-        const shouldShowModal = !isAdminView && userType === "student" && showExitWarningModal && isMounted && typeof document !== 'undefined' && document.body
-        
-        if (!shouldShowModal) {
-          return null
+        if (isAdminView || userType !== "student" || !showExitWarningModal || !isMounted) return null
+        const leave = () => {
+          setShowExitWarningModal(false)
+          if (pendingNavigation) router.push(pendingNavigation)
+          setPendingNavigation(null)
         }
-        
-        return createPortal(
-        <div 
-          className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
-          style={{
-            backgroundColor: 'rgba(0, 0, 0, 0.5)',
-            backdropFilter: 'blur(4px)',
-            opacity: 1,
-            display: 'flex',
-            visibility: 'visible',
-            pointerEvents: 'auto',
-          }}
-          onClick={(e) => {
-            // Prevent closing by clicking outside
-            e.stopPropagation()
-          }}
-          onKeyDown={(e) => {
-            // Prevent closing with Escape key
-            if (e.key === 'Escape' && !hasDownloadedReport) {
-              e.preventDefault()
-              e.stopPropagation()
-            }
-          }}
-        >
-          <div 
-            className="relative w-full max-w-lg bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border-2 border-amber-200 dark:border-amber-800 overflow-hidden"
-            style={{
-              animation: 'fadeInScale 0.3s ease-out',
-              opacity: 1,
-              visibility: 'visible',
-              display: 'block',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="p-6 border-b border-slate-200 dark:border-slate-600">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-amber-100 dark:bg-amber-900/50 rounded-xl">
-                    <TriangleAlert className="h-6 w-6 text-amber-700 dark:text-amber-400" />
-                  </div>
-                  <h2 className="text-xl font-bold text-slate-800 dark:text-slate-200">
-                    📌 Important: Save & Submit Your Assessment Report
-                  </h2>
-                </div>
-                <button
-                  onClick={() => {
-                    setHasDownloadedReport(true)
-                    setShowExitWarningModal(false)
-                    
-                    if (pendingNavigation) {
-                      router.push(pendingNavigation)
-                      setPendingNavigation(null)
-                    }
-                  }}
-                  className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors flex-shrink-0"
-                  aria-label="Close modal"
-                >
-                  <X className="h-5 w-5 text-slate-600 dark:text-slate-300" />
-                </button>
-              </div>
+        return <Dialog open onOpenChange={open => { if (!open) { setShowExitWarningModal(false); setPendingNavigation(null) } }}>
+          <DialogContent className="max-h-[90dvh] overflow-auto rounded-2xl sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Keep a copy of your report?</DialogTitle>
+              <DialogDescription>Your submission is saved in CourseCollab. You can return to this report from your quiz history.</DialogDescription>
+            </DialogHeader>
+            <div className="flex items-center gap-3 rounded-xl bg-[var(--muted)] p-4 text-sm">
+              <Printer className="size-5 shrink-0 text-[var(--cc-accent)]" />
+              <span className="min-w-0 break-words font-medium">{results?.quiz_title}</span>
             </div>
-
-            {/* Content */}
-            <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
-              <div className="space-y-3">
-                <p className="font-medium text-slate-700 dark:text-slate-300">
-                  To ensure your grade is properly recorded, you must complete the steps below:
-                </p>
-                <ol className="list-decimal list-inside space-y-2 ml-2 text-sm text-slate-700 dark:text-slate-300">
-                  <li>Download your assessment report from this page (PDF or report download button).</li>
-                  <li>Upload the downloaded report to Canvas under the correct assignment.</li>
-                  <li>Submit on Canvas to finalize your grade.</li>
-                </ol>
-                <div className="p-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg mt-4">
-                  <p className="text-sm text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                    <AlertCircle className="h-5 w-5 mt-0.5 flex-shrink-0" />
-                    <span>⚠️ Do not skip this step. Grades are recorded based on Canvas submissions only.</span>
-                  </p>
-                </div>
-              </div>
-              
-              <div className="p-3 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 rounded-lg">
-                <p className="font-semibold text-blue-900 dark:text-blue-200 flex items-center gap-2 mb-2">
-                  <AlertCircle className="h-5 w-5" />
-                  ⏰ Data Retention Notice
-                </p>
-                <p className="text-sm text-blue-800 dark:text-blue-300">
-                  CourseCollab assessment results are automatically deleted after 24 hours.
-                </p>
-                <p className="text-sm text-blue-800 dark:text-blue-300 mt-1">
-                  If you do not download your report within this time window, it cannot be recovered.
-                </p>
-                <p className="text-sm text-blue-800 dark:text-blue-300 mt-1">
-                  Always keep a personal copy of your report for your records.
-                </p>
-              </div>
-
-              <div className="p-4 bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 rounded-lg">
-                <p className="font-semibold text-emerald-900 dark:text-emerald-200 mb-2">
-                  ✅ Action required now:
-                </p>
-                <p className="text-sm text-emerald-800 dark:text-emerald-300">
-                  Download → Upload to Canvas → Submit
-                </p>
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="flex flex-col sm:flex-row gap-3 p-6 pt-0 border-t border-slate-200 dark:border-slate-600">
-              <Button
-                onClick={async () => {
-                  if (results) {
-                    try {
-                      // Download the PDF
-                      await handleDownloadPDF(attemptId, results, results.assessment_type || assessmentType)
-                      
-                      // Mark PDF as downloaded in database
-                      try {
-                        const markResponse = await studentApiFetch(`/api/student/results/${attemptId}/mark-pdf-downloaded`, {
-                          method: 'POST',
-                          headers: getStudentAuthHeaders(),
-                        })
-                        if (!markResponse.ok) {
-                          // Silently fail - don't interrupt user flow
-                        }
-                      } catch (markError) {
-                        // Don't fail the download if marking fails
-                      }
-                      
-                      setHasDownloadedReport(true)
-                      setShowExitWarningModal(false)
-                      
-                      // Navigate if there was a pending navigation
-                      if (pendingNavigation) {
-                        router.push(pendingNavigation)
-                        setPendingNavigation(null)
-                      }
-                    } catch (error) {
-                      toast.error("Failed to download report", {
-                        description: "Please try again or contact support if the issue persists",
-                        duration: 5000,
-                      })
-                    }
-                  }
-                }}
-                className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white rounded-full px-6 gap-2 shadow-lg"
-              >
-                <Printer className="h-4 w-4" />
-                Download Now
-              </Button>
-              <Button
-                onClick={() => {
-                  setHasDownloadedReport(true)
-                  setShowExitWarningModal(false)
-                  
-                  if (pendingNavigation) {
-                    router.push(pendingNavigation)
-                    setPendingNavigation(null)
-                  }
-                }}
-                variant="outline"
-                className="w-full sm:w-auto rounded-full px-6 gap-2 bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-600 hover:bg-slate-100/80 dark:hover:bg-slate-700/80"
-              >
-                <Check className="h-4 w-4" />
-                I've downloaded my report
-              </Button>
-            </div>
-          </div>
-        </div>,
-        document.body
-        )
+            <Button className="h-11 rounded-xl" disabled={exporting || shouldLockReviewButtons || pdfOrReviewBlockedByInstructor} onClick={async () => {
+              if (!results) return
+              setExporting(true)
+              try {
+                await handleDownloadPDF(attemptId, results, results.assessment_type || assessmentType)
+                void studentApiFetch("/api/student/results/"+attemptId+"/mark-pdf-downloaded", {method:"POST",headers:getStudentAuthHeaders(),keepalive:true}).catch(()=>{})
+                setHasDownloadedReport(true)
+                leave()
+              } catch { toast.error("Unable to create your PDF. Please try again.") }
+              finally { setExporting(false) }
+            }}>{exporting ? "Preparing PDF…" : "Download PDF and leave"}</Button>
+            <Button variant="outline" className="h-11 rounded-xl" disabled={exporting} onClick={leave}>Continue without downloading</Button>
+          </DialogContent>
+        </Dialog>
       })()}
-      
+
       {/* Retake Upgrade Modal */}
       <RetakeUpgradeModal
         open={showUpgradeModal}

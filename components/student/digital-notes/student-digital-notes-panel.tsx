@@ -1,6 +1,6 @@
 "use client"
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState, type CSSProperties } from "react"
+import { useRef, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState, type CSSProperties } from "react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -53,7 +53,7 @@ import {
   type CircuitWorkspace,
 } from "@/lib/circuit-workspace"
 import { workspacePageToBlob } from "@/lib/circuit-workspace-render"
-import { CircuitWorkspaceEditor } from "@/components/circuit-workspace-editor"
+import dynamic from "next/dynamic"
 import { CircuitWorkspaceBackupActions } from "@/components/circuit-workspace-backup-actions"
 import {
   FacultyIntegratedToolbar,
@@ -64,6 +64,7 @@ import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/F
 import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
 import { PORTAL_CARD, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import {
+  Download,
   ChevronDown,
   FileJson,
   FileText,
@@ -92,6 +93,10 @@ type RosterStudent = {
   full_name: string
 }
 
+const CircuitWorkspaceEditor = dynamic(() => import("@/components/circuit-workspace-editor").then(m => m.CircuitWorkspaceEditor), {
+  loading: () => <div role="status" aria-label="Loading ink workspace" className="h-full rounded-xl bg-[var(--muted)] motion-safe:animate-pulse" />,
+})
+
 type Props = {
   nativeLayout?: boolean
   /** Open this note after load (e.g. Move to My Notes from AI Notetaker). */
@@ -102,6 +107,7 @@ type Props = {
   layout?: "full" | "detail"
   controlledActiveId?: number | null
   sharedSearch?: string
+  onSaved?: (saved: StudentDigitalNote) => void
   notesOverride?: StudentDigitalNote[]
   onNotesChange?: (notes: StudentDigitalNote[]) => void
 }
@@ -121,6 +127,7 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
       sharedSearch,
       notesOverride,
       onNotesChange,
+      onSaved,
     },
     ref,
   ) {
@@ -130,12 +137,18 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
       ? initialNoteId
       : null
   const [notes, setNotes] = useState<StudentDigitalNote[]>(notesOverride ?? [])
-  const [activeNoteId, setActiveNoteId] = useState<number | null>(null)
-  const [title, setTitle] = useState("")
-  const [bodyText, setBodyText] = useState("")
-  const [inkWorkspace, setInkWorkspace] = useState<CircuitWorkspace>(createEmptyWorkspace())
+  const [activeNoteId, setActiveNoteId] = useState<number | null>(controlledActiveId)
+  const initial = notesOverride?.find(note => note.id === controlledActiveId)
+  const [title, setTitle] = useState(initial?.title ?? "")
+  const [bodyText, setBodyText] = useState(() => prepareNoteContentForEditor(initial?.bodyText ?? ""))
+  const [inkWorkspace, setInkWorkspace] = useState<CircuitWorkspace>(() => initial?.inkWorkspace ?? createEmptyWorkspace())
   const [loading, setLoading] = useState(!notesOverride)
   const [saving, setSaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const revision = useRef(0)
+  const dirty = useRef(false)
+  const writeQueue = useRef(Promise.resolve())
+  const loaded = useRef<number | null>(null)
   const [creating, setCreating] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -237,6 +250,8 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
   }, [loadNotes])
 
   useEffect(() => {
+    if (activeNote && loaded.current === activeNote.id && dirty.current) return
+    loaded.current = activeNote?.id ?? null
     if (!activeNote) {
       setTitle("")
       setBodyText("")
@@ -256,10 +271,15 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
       inkWorkspace?: CircuitWorkspace
     }) => {
       if (!activeNoteId || isReadOnly) return
-      setSaving(true)
+      const version = revision.current
+      const previous = writeQueue.current
+      let release!: () => void
+      writeQueue.current = new Promise<void>(resolve => { release = resolve })
+      await previous
       try {
         const res = await studentApiFetch(`/api/student/digital-notes/${activeNoteId}`, {
           method: "PATCH",
+          signal: AbortSignal.timeout(15_000),
           headers: {
             ...getStudentAuthHeaders(),
             "Content-Type": "application/json",
@@ -272,29 +292,60 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
         })
         const data = await res.json()
         if (!res.ok) throw new Error(data.error || "Save failed")
+        if (version !== revision.current) return
+        dirty.current = false
         const saved = data.note as StudentDigitalNote
         const next = notes.map((note) =>
           note.id === saved.id ? { ...saved, isOwner: note.isOwner ?? true } : note,
         )
         setNotes(next)
-        queueMicrotask(() => onNotesChange?.(next))
+        if (onSaved) onSaved(saved)
+        else queueMicrotask(() => onNotesChange?.(next))
       } catch (err: unknown) {
+        if (version !== revision.current) return
+        setSaveFailed(true)
         toast.error("Save failed", {
           description: err instanceof Error ? err.message : undefined,
         })
       } finally {
-        setSaving(false)
+        release()
+        if (version === revision.current) setSaving(false)
       }
     },
-    [activeNoteId, title, bodyText, inkWorkspace, isReadOnly, notes, onNotesChange],
+    [activeNoteId, title, bodyText, inkWorkspace, isReadOnly, notes, onNotesChange, onSaved],
   )
 
-  const debouncedSave = useDebouncedCallback(
+  const pendingSave = useDebouncedCallback(
     (patch: { title?: string; bodyText?: string; inkWorkspace?: CircuitWorkspace }) => {
       void saveNote(patch)
     },
-    900,
+    500,
   )
+
+  const debouncedSave = (patch: Parameters<typeof saveNote>[0]) => {
+    revision.current++
+    dirty.current = true
+    setSaving(true)
+    setSaveFailed(false)
+    pendingSave(patch)
+  }
+
+  useEffect(() => {
+    const flush = () => pendingSave.flush()
+    const onHide = () => { if (document.hidden) flush() }
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      if (!dirty.current) return
+      flush()
+      e.preventDefault()
+      e.returnValue = true
+    }
+    document.addEventListener("visibilitychange", onHide)
+    window.addEventListener("beforeunload", beforeUnload)
+    return () => {
+      document.removeEventListener("visibilitychange", onHide)
+      window.removeEventListener("beforeunload", beforeUnload)
+    }
+  }, [pendingSave])
 
   const handleCreateNote = async (draft: CreateNoteDraft) => {
     setCreating(true)
@@ -338,9 +389,9 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
   }))
 
   useEffect(() => {
-    if (!nativeLayout) return
+    if (!nativeLayout || layout === "detail") return
     onNativeStackChange?.(nativeScreen === "edit")
-  }, [nativeLayout, nativeScreen, onNativeStackChange])
+  }, [layout, nativeLayout, nativeScreen, onNativeStackChange])
 
   const handleDeleteNote = async () => {
     if (!activeNoteId || isReadOnly) return
@@ -510,7 +561,7 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
       </Button>
     </div>
   ) : (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-1 sm:gap-3">
       <div className="min-w-0 shrink-0 space-y-1">
           <Input
             value={title}
@@ -520,7 +571,8 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
               debouncedSave({ title: e.target.value })
             }}
             readOnly={isReadOnly}
-            className="h-9 max-w-xl border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+            className="h-9 max-w-xl md:text-lg border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+            aria-label="Note title"
             placeholder="Note title"
           />
           {isReadOnly && activeNote.ownerName ? (
@@ -541,7 +593,7 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
           } as CSSProperties
         }
       >
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1">
           <TabsList
             className="h-9 w-auto shrink-0 rounded-full border-0 bg-[var(--notes-tab-track)] p-1 shadow-none text-[var(--cc-text-muted)]"
           >
@@ -558,20 +610,27 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
               Ink
             </TabsTrigger>
           </TabsList>
-          {saving && !isReadOnly ? (
-            <span className="hidden text-xs text-[var(--cc-text-muted)] sm:inline">Saving…</span>
-          ) : null}
+          {!isReadOnly && (
+            <span role="status" className="order-last w-full text-xs text-[var(--cc-text-secondary)] xl:order-none xl:ml-2 xl:w-auto">
+              {saveFailed ? <button className="font-medium text-[var(--cc-danger)] underline" onClick={() => {
+                debouncedSave({})
+                pendingSave.flush()
+              }}>Not saved · Retry</button> : saving ? "Saving…" : "Saved"}
+            </span>
+          )}
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {!isReadOnly ? (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-9 rounded-xl px-2.5 text-[var(--cc-text)]"
+                className="h-10 rounded-xl px-2 sm:px-2.5 text-[var(--cc-text)]"
+                aria-label="Share note"
+                disabled={saving || saveFailed}
                 onClick={() => setShareOpen(true)}
               >
                 <Share2 className="h-4 w-4" />
-                <span className="ml-1.5 hidden sm:inline">Share</span>
+                <span className="ml-1.5 hidden xl:inline">Share</span>
               </Button>
             ) : null}
             <DropdownMenu>
@@ -580,10 +639,11 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-9 rounded-xl px-2.5 text-[var(--cc-text)]"
+                  className="h-10 rounded-xl px-2 sm:px-2.5 text-[var(--cc-text)]"
                 >
-                  Export
-                  <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                  <Download className="size-4 sm:hidden" />
+                  <span className="max-sm:sr-only">Export</span>
+                  <ChevronDown className="ml-1 hidden h-3.5 w-3.5 sm:block" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -606,7 +666,9 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-9 rounded-xl px-2.5 text-[var(--cc-danger)]"
+                className="h-10 rounded-xl px-2 sm:px-2.5 text-[var(--cc-danger)]"
+                aria-label="Delete note"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 <Trash2 className="h-4 w-4" />
@@ -628,9 +690,10 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
             }}
           />
         </TabsContent>
-        <TabsContent value="ink" className="mt-3 min-h-0 flex-1 space-y-3 data-[state=active]:flex data-[state=active]:flex-col">
+        <TabsContent value="ink" className="mt-1 min-h-0 flex-1 space-y-1 sm:mt-3 sm:space-y-3 data-[state=active]:flex data-[state=active]:flex-col">
           {!isReadOnly ? (
             <CircuitWorkspaceBackupActions
+              compact
               workspace={inkWorkspace}
               onImport={(next) => {
                 setInkWorkspace(next)
@@ -646,11 +709,8 @@ export const StudentDigitalNotesPanel = forwardRef<StudentDigitalNotesPanelHandl
               onChange={(next, options) => {
                 if (isReadOnly) return
                 setInkWorkspace(next)
-                if (options?.flush) {
-                  void saveNote({ inkWorkspace: next })
-                } else {
-                  debouncedSave({ inkWorkspace: next })
-                }
+                debouncedSave({ inkWorkspace: next })
+                if (options?.flush) pendingSave.flush()
               }}
             />
           </div>

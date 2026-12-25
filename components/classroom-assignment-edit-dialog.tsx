@@ -1,7 +1,7 @@
 "use client"
 
 
-import { studentApiFetch } from "@/lib/auth"
+import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useEffect, useState } from "react"
 import { CalendarClock, FileText, Loader2, PenLine, Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -120,7 +120,7 @@ export function ClassroomAssignmentEditDialog({
     try {
       setSaving(true)
       const payload = classroomAssignmentFormToApiPayload(values)
-      const response = await studentApiFetch(`/api/classroom-points/submissions/${submission.id}`, {
+      const response = await instructorApiFetch(`/api/classroom-points/submissions/${submission.id}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",

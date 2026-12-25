@@ -3,7 +3,11 @@
 import { useSearchParams } from "next/navigation"
 import { CourseExchangePanel } from "@/components/instructor/CourseExchangePanel"
 
-const TAB_MAP: Record<string, "discover" | "received" | "sent" | "shared-with-me" | "my-shared" | "share-settings"> = {
+const TAB_MAP: Record<
+  string,
+  "discover" | "received" | "sent" | "shared-with-me" | "my-shared" | "share-settings" | "ecourses"
+> = {
+  ecourses: "ecourses",
   discover: "discover",
   received: "received",
   sent: "sent",

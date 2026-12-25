@@ -2,7 +2,6 @@
 
 import { Badge } from "@/components/ui/badge"
 import { QuestionTextRenderer } from "@/components/question-text-renderer"
-import { formatEngineeringQuestionText } from "@/lib/engineering-question-text"
 import { QuestionMediaDisplay } from "@/components/question-media-display"
 import { cn } from "@/lib/utils"
 import {
@@ -180,9 +179,9 @@ export function QuestionBankPreviewPanel({ question }: { question: QuestionBankP
                   >
                     {optionLetter(i)}
                   </span>
-                  <span className="flex-1 min-w-0 pt-0.5 text-slate-800 dark:text-slate-100 break-words">
-                    {formatEngineeringQuestionText(opt)}
-                  </span>
+                  <div className="min-w-0 flex-1 pt-0.5 text-sm text-slate-800 break-words dark:text-slate-100 [&_div]:mb-0 [&_p]:mb-0 [&_pre]:my-1">
+                    <QuestionTextRenderer text={opt} />
+                  </div>
                   {correct ? (
                     <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
                   ) : null}

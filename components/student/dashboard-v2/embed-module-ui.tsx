@@ -6,14 +6,8 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-/** Outer shell — matches announcements / messages; visible edge in light + dark */
-export const EMBED_CARD = cn(
-  "rounded-xl bg-[var(--card)] overflow-x-hidden",
-  "border border-[color-mix(in_srgb,var(--cc-text)_14%,transparent)]",
-  "shadow-[0_1px_2px_rgba(15,23,42,0.06),0_10px_28px_rgba(15,23,42,0.09)]",
-  "dark:border-white/[0.10]",
-  "dark:shadow-[0_1px_0_rgba(255,255,255,0.05)_inset,0_12px_36px_rgba(0,0,0,0.4)]",
-)
+export const EMBED_CARD =
+  "rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-sm overflow-x-hidden"
 
 export const EMBED_SEARCH =
   "h-10 rounded-full border border-[var(--border)] bg-[var(--muted)]/40 pl-9 pr-9 shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/30"
@@ -26,15 +20,8 @@ export const EMBED_TOOLBAR_ICON_ACTIVE =
 
 export const EMBED_INNER_PANEL = "rounded-xl bg-[var(--muted)]/30"
 
-/** Lifted material tile — depth via tone + shadow; dark mode uses accent tint, not flat gray. */
-export const EMBED_MATERIAL_PANEL = cn(
-  "rounded-xl bg-[var(--card)]",
-  "border border-[color-mix(in_srgb,var(--cc-text)_8%,transparent)]",
-  "shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_22px_rgba(15,23,42,0.07)]",
-  "dark:border-[color-mix(in_srgb,var(--cc-accent)_14%,var(--border))]",
-  "dark:bg-[color-mix(in_srgb,var(--card)_84%,var(--cc-accent)_16%)]",
-  "dark:shadow-[0_1px_0_color-mix(in_srgb,var(--cc-accent)_10%,transparent)_inset,0_8px_24px_rgba(0,0,0,0.35)]",
-)
+export const EMBED_MATERIAL_PANEL =
+  "rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm dark:bg-[var(--muted)] dark:shadow-none"
 
 export const EMBED_LIST = "space-y-2"
 

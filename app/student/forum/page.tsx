@@ -1,9 +1,9 @@
 "use client"
 
 
-import { studentApiFetch } from "@/lib/auth"
+import { getStudentData, studentApiFetch } from "@/lib/auth"
 import type React from "react"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useRef } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
   GraduationCap,
@@ -23,8 +23,6 @@ import {
   Clock,
   Send,
   Star,
-  Filter,
-  SortAsc,
   SortDesc,
   Zap,
   Flame,
@@ -55,7 +53,7 @@ import {
 import Link from "next/link"
 import { motion, AnimatePresence } from "framer-motion"
 import { StudentProfileDropdown } from "@/components/student-profile-dropdown"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { StudentModuleMenu } from "@/components/student/dashboard-v2/StudentModuleMenu"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -71,7 +69,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useSmartHomeLink } from "@/hooks/useSmartHomeLink"
+import { getDashboardPath } from "@/lib/student-dashboard-paths"
 import { useToast } from "@/components/ui/use-toast"
 
 type Thread = {
@@ -145,11 +143,10 @@ type LeaderboardEntry = {
 export default function StudentForumPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const homeLink = useSmartHomeLink()
+  const homeLink = getDashboardPath()
   const { toast } = useToast()
   const [studentId, setStudentId] = useState<string | null>(null)
-  const [studentName, setStudentName] = useState("")
-  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [section, setSection] = useState("")
   const [loading, setLoading] = useState(true)
 
   const [threads, setThreads] = useState<Thread[]>([])
@@ -159,10 +156,12 @@ export default function StudentForumPage() {
   const [weeklyLeaderboard, setWeeklyLeaderboard] = useState<LeaderboardEntry[]>([])
   const [allTimeLeaderboard, setAllTimeLeaderboard] = useState<LeaderboardEntry[]>([])
 
-  const [searchQuery, setSearchQuery] = useState("")
+  const [searches, setSearches] = useState<Record<string, string>>({})
   const [sortBy, setSortBy] = useState("recent")
-  const [selectedTag, setSelectedTag] = useState("")
-  const [selectedStatus, setSelectedStatus] = useState("all")
+  const [failed, setFailed] = useState<string[]>([])
+  const [pending, setPending] = useState(true)
+  const [revision, refreshForum] = useState(0)
+  const latest = useRef(0)
 
   // Dialog states
   const [showNewThread, setShowNewThread] = useState(false)
@@ -195,73 +194,85 @@ export default function StudentForumPage() {
     availability: "",
   })
 
-  const activeTab = searchParams.get("tab") || "overview"
-
-  useEffect(() => {
-    const id = sessionStorage.getItem("studentDatabaseId")
-    const name = sessionStorage.getItem("studentName")
-    const session = sessionStorage.getItem("studentSection")
-
-    if (!id) {
-      router.push("/student/login")
-      return
-    }
-
-    setStudentId(id)
-    setStudentName(name || "")
-    if (session) {
-      fetchSessionId(session)
-    }
-    setLoading(false)
-  }, [router])
-
-  const fetchSessionId = async (sectionCode: string) => {
-    try {
-      const response = await studentApiFetch(`/api/student/sessions?section=${sectionCode}`)
-      const data = await response.json()
-      if (response.ok && data.sessions.length > 0) {
-        setSessionId(data.sessions[0].id.toString())
-        fetchForumData(data.sessions[0].id.toString())
-      }
-    } catch (error) {
-      console.error("Failed to fetch session:", error)
-    }
+  const activeTab = (["overview", "discussions", "features", "bugs", "tutoring", "leaderboard"] as const)
+    .find(tab => tab === searchParams.get("tab")) ?? "overview"
+  const navigate = (id: string) => {
+    if (activeTab !== id) router.push(`/student/forum?tab=${id}`, { scroll: false })
   }
 
-  const fetchForumData = async (sessionId: string) => {
-    try {
-      const [threadsRes, featuresRes, bugsRes, tutoringRes, leaderboardRes] = await Promise.all([
-        fetch(`/api/forum/threads?sortBy=${sortBy}`),
-        fetch(`/api/forum/feature-requests?sortBy=${sortBy}`),
-        fetch(`/api/forum/bug-reports?sortBy=${sortBy}`),
-        fetch(`/api/forum/tutoring?sortBy=${sortBy}`),
-        fetch(`/api/forum/reputation?sessionId=${sessionId}`),
-      ])
-
-      if (threadsRes.ok) {
-        const threadsData = await threadsRes.json()
-        setThreads(threadsData.threads || [])
-      }
-      if (featuresRes.ok) {
-        const featuresData = await featuresRes.json()
-        setFeatureRequests(featuresData.requests || [])
-      }
-      if (bugsRes.ok) {
-        const bugsData = await bugsRes.json()
-        setBugReports(bugsData.reports || [])
-      }
-      if (tutoringRes.ok) {
-        const tutoringData = await tutoringRes.json()
-        setTutoringOffers(tutoringData.offers || [])
-      }
-      if (leaderboardRes.ok) {
-        const leaderboardData = await leaderboardRes.json()
-        setWeeklyLeaderboard(leaderboardData.weekly || [])
-        setAllTimeLeaderboard(leaderboardData.allTime || [])
-      }
-    } catch (error) {
-      console.error("Failed to fetch forum data:", error)
+  useEffect(() => {
+    const student = getStudentData()
+    const id = student?.databaseId ?? sessionStorage.getItem("studentDatabaseId")
+    if (!id) {
+      router.replace("/student/login")
+      return
     }
+    setStudentId(String(id))
+    setSection(student?.section || "")
+    setLoading(false)
+    setPending(true)
+    setFailed([])
+    // The session-bound Forum APIs resolve the enrolled term from the student.
+    const ticket = ++latest.current
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 15000)
+    const read = async (name: string, path: string, apply: (data: {
+      threads?: Thread[]
+      requests?: FeatureRequest[]
+      reports?: BugReport[]
+      offers?: TutoringOffer[]
+      weekly?: LeaderboardEntry[]
+      allTime?: LeaderboardEntry[]
+    }) => void) => {
+      try {
+        const res = await studentApiFetch("/api/forum/" + path, { signal: controller.signal })
+        if (!res.ok) throw Error("Forum request failed")
+        const data = await res.json()
+        if (ticket === latest.current) apply(data)
+      } catch {
+        if (ticket === latest.current) setFailed(previous => [...previous, name])
+      }
+    }
+    void Promise.all([
+      read("discussions", "threads", data => setThreads(data.threads ?? [])),
+      read("features", "feature-requests", data => setFeatureRequests(data.requests ?? [])),
+      read("bugs", "bug-reports", data => setBugReports(data.reports ?? [])),
+      read("tutoring", "tutoring", data => setTutoringOffers(data.offers ?? [])),
+      read("leaderboard", "reputation?rankings=1", data => {
+        setWeeklyLeaderboard(data.weekly ?? [])
+        setAllTimeLeaderboard(data.allTime ?? [])
+      }),
+    ]).finally(() => {
+      window.clearTimeout(timer)
+      if (ticket === latest.current) setPending(false)
+    })
+    return () => {
+      latest.current++
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [router, revision])
+
+  const scope = activeTab === "overview" ? "discussions" : activeTab
+  const searchQuery = searches[scope] ?? ""
+  const query = searchQuery.trim().toLowerCase()
+  function results<T extends Thread | FeatureRequest | BugReport | TutoringOffer>(items: T[]) {
+    const score = (item: T) => "rating" in item ? Number(item.rating) :
+      item.upvotes - ("downvotes" in item ? item.downvotes : 0)
+    return items.filter(item => [
+      "subject" in item ? item.subject : item.title, item.description,
+      "tags" in item ? item.tags?.join(" ") : "", item.author_name,
+    ].join(" ").toLowerCase().includes(query)).sort((a, b) =>
+      (sortBy === "popular" ? score(b) - score(a) : 0) ||
+      Date.parse(b.created_at) - Date.parse(a.created_at))
+  }
+  const discussions = scope === "discussions" ? results(threads) : []
+  const lists = {
+    overview: discussions, discussions,
+    features: scope === "features" ? results(featureRequests) : [],
+    bugs: scope === "bugs" ? results(bugReports) : [],
+    tutoring: scope === "tutoring" ? results(tutoringOffers) : [],
+    leaderboard: [...weeklyLeaderboard, ...allTimeLeaderboard],
   }
 
   const handleCreateThread = async () => {
@@ -275,7 +286,7 @@ export default function StudentForumPage() {
     }
 
     try {
-      const response = await fetch("/api/forum/threads", {
+      const response = await studentApiFetch("/api/forum/threads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -288,7 +299,7 @@ export default function StudentForumPage() {
         toast({ title: "Success", description: "Thread created successfully!" })
         setNewThread({ title: "", description: "", codeSnippet: "", tags: [], isAnonymous: false })
         setShowNewThread(false)
-        fetchForumData(sessionId!)
+        refreshForum(n => n + 1)
       } else {
         throw new Error("Failed to create thread")
       }
@@ -312,7 +323,7 @@ export default function StudentForumPage() {
     }
 
     try {
-      const response = await fetch("/api/forum/feature-requests", {
+      const response = await studentApiFetch("/api/forum/feature-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -325,7 +336,7 @@ export default function StudentForumPage() {
         toast({ title: "Success", description: "Feature request created successfully!" })
         setNewFeature({ title: "", description: "", priority: "medium" })
         setShowNewFeature(false)
-        fetchForumData(sessionId!)
+        refreshForum(n => n + 1)
       } else {
         throw new Error("Failed to create feature request")
       }
@@ -349,7 +360,7 @@ export default function StudentForumPage() {
     }
 
     try {
-      const response = await fetch("/api/forum/bug-reports", {
+      const response = await studentApiFetch("/api/forum/bug-reports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -362,7 +373,7 @@ export default function StudentForumPage() {
         toast({ title: "Success", description: "Bug report created successfully!" })
         setNewBug({ title: "", description: "", severity: "medium" })
         setShowNewBug(false)
-        fetchForumData(sessionId!)
+        refreshForum(n => n + 1)
       } else {
         throw new Error("Failed to create bug report")
       }
@@ -386,7 +397,7 @@ export default function StudentForumPage() {
     }
 
     try {
-      const response = await fetch("/api/forum/tutoring", {
+      const response = await studentApiFetch("/api/forum/tutoring", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -400,7 +411,7 @@ export default function StudentForumPage() {
         toast({ title: "Success", description: "Tutoring offer created successfully!" })
         setNewTutoring({ subject: "", description: "", hourlyRate: "", availability: "" })
         setShowNewTutoring(false)
-        fetchForumData(sessionId!)
+        refreshForum(n => n + 1)
       } else {
         throw new Error("Failed to create tutoring offer")
       }
@@ -417,7 +428,7 @@ export default function StudentForumPage() {
     if (!studentId) return
 
     try {
-      const response = await fetch("/api/forum/votes", {
+      const response = await studentApiFetch("/api/forum/votes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -429,7 +440,7 @@ export default function StudentForumPage() {
       })
 
       if (response.ok) {
-        fetchForumData(sessionId!)
+        refreshForum(n => n + 1)
       }
     } catch (error) {
       console.error("Failed to vote:", error)
@@ -465,126 +476,59 @@ export default function StudentForumPage() {
       </header>
 
       {/* Main Content */}
-      <main className="container mx-auto px-4 py-8">
-        <Button variant="ghost" onClick={() => router.push(homeLink)} className="mb-6">
+      <main className="container mx-auto px-4 py-3 sm:py-6">
+        <Button variant="ghost" onClick={() => router.push(homeLink)} className="mb-3">
           <ArrowLeft className="h-4 w-4 mr-2" />
           Back to Dashboard
         </Button>
 
-        {/* Hero Section */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 p-8 text-white mb-8"
-        >
-          <div className="absolute inset-0 bg-black/20"></div>
-          <div className="relative z-10">
-            <div className="flex items-center justify-between">
-              <div className="space-y-4">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur-sm flex items-center justify-center">
-                    <MessageSquare className="h-8 w-8 text-white" />
-          </div>
-                  <div>
-                    <h1 className="text-4xl font-bold bg-gradient-to-r from-white to-blue-100 bg-clip-text text-transparent">
-                      Forum & Collaboration Hub
-                    </h1>
-                    <p className="text-blue-100 text-lg">
-                      Connect, learn, and grow together with your peers
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4">
-                  <Badge className="bg-white/20 text-white border-white/30 px-4 py-2 text-sm">
-                    Session {sessionId}
-                  </Badge>
-                  <Badge className="bg-yellow-400/20 text-yellow-100 border-yellow-300/30 px-4 py-2 text-sm">
-                    {threads.length + featureRequests.length + bugReports.length} Active Discussions
-                  </Badge>
-                </div>
-              </div>
-              <div className="hidden lg:block">
-                <div className="w-32 h-32 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center">
-                  <Users className="h-16 w-16 text-white/80" />
-                </div>
-              </div>
+        <header className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-[#191938] p-4 text-white sm:p-6">
+          <MessageSquare aria-hidden className="size-6 shrink-0 text-teal-200" />
+          <h1 className="text-xl font-semibold sm:text-2xl">Forum Hub</h1>
+          {section && <span className="ml-auto rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium">{section}</span>}
+        </header>
+
+          <StudentModuleMenu moduleId="forum" title="Forum" activeId={activeTab}
+            onSelect={navigate}
+            items={[
+              { id: "overview", label: "Overview", icon: Activity },
+              { id: "discussions", label: "Discussions", icon: MessageSquare },
+              { id: "features", label: "Features", icon: Lightbulb },
+              { id: "bugs", label: "Bugs", icon: Bug },
+              { id: "tutoring", label: "Tutoring", icon: Users },
+              { id: "leaderboard", label: "Leaderboard", icon: Trophy },
+            ]}>
+
+          {activeTab !== "leaderboard" && (
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <label className="relative min-w-0 flex-[1_1_15rem]">
+                <Search aria-hidden className="absolute left-3 top-3 size-5 text-muted-foreground" />
+                <Input type="search" aria-label="Search this section" placeholder={activeTab === "overview" ? "Search discussions" : "Search " + activeTab}
+                  value={searchQuery} onChange={e => setSearches({ ...searches, [scope]: e.target.value })}
+                  className="h-11 rounded-xl bg-card pl-10 text-base text-foreground" />
+              </label>
+              <Select value={sortBy} onValueChange={setSortBy}>
+                <SelectTrigger aria-label="Sort results" className="h-11 w-full rounded-xl bg-card text-foreground sm:w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="recent">Most recent</SelectItem>
+                  <SelectItem value="popular">{activeTab === "tutoring" ? "Highest rated" : "Most popular"}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-          </div>
-        </motion.div>
-
-        {/* Search and Filters */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.2 }}
-          className="mb-8"
-        >
-          <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-800/80 backdrop-blur-sm">
-            <CardContent className="p-6">
-              <div className="flex items-center gap-4">
-                <div className="relative flex-1">
-                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <Input
-                    placeholder="Search discussions, features, bugs, or tutoring..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-12 h-12 text-lg border-2 border-slate-200 dark:border-slate-600 focus:border-indigo-500 rounded-xl bg-white/50 dark:bg-slate-700/50"
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <Select value={sortBy} onValueChange={setSortBy}>
-                    <SelectTrigger className="w-40 rounded-xl">
-                      <SortAsc className="h-4 w-4 mr-2" />
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="recent">Most Recent</SelectItem>
-                      <SelectItem value="popular">Most Popular</SelectItem>
-                      <SelectItem value="trending">Trending</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Button variant="outline" className="rounded-xl">
-                    <Filter className="h-4 w-4 mr-2" />
-                    Filters
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-
-        {/* Tabs */}
-          <Tabs value={activeTab} onValueChange={(v) => router.push(`/student/forum?tab=${v}`)} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-6 bg-white/80 dark:bg-slate-800/80 backdrop-blur-sm border-0 shadow-xl rounded-2xl p-2">
-            <TabsTrigger value="overview" className="rounded-xl data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-500 data-[state=active]:to-purple-600 data-[state=active]:text-white">
-              <Activity className="h-4 w-4 mr-2" />
-              Overview
-            </TabsTrigger>
-            <TabsTrigger value="discussions" className="rounded-xl data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-500 data-[state=active]:to-purple-600 data-[state=active]:text-white">
-              <MessageSquare className="h-4 w-4 mr-2" />
-              Discussions
-            </TabsTrigger>
-            <TabsTrigger value="features" className="rounded-xl data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-500 data-[state=active]:to-purple-600 data-[state=active]:text-white">
-              <Lightbulb className="h-4 w-4 mr-2" />
-              Features
-            </TabsTrigger>
-            <TabsTrigger value="bugs" className="rounded-xl data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-500 data-[state=active]:to-purple-600 data-[state=active]:text-white">
-              <Bug className="h-4 w-4 mr-2" />
-              Bugs
-            </TabsTrigger>
-            <TabsTrigger value="tutoring" className="rounded-xl data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-500 data-[state=active]:to-purple-600 data-[state=active]:text-white">
-              <Users className="h-4 w-4 mr-2" />
-              Tutoring
-            </TabsTrigger>
-            <TabsTrigger value="leaderboard" className="rounded-xl data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-500 data-[state=active]:to-purple-600 data-[state=active]:text-white">
-              <Trophy className="h-4 w-4 mr-2" />
-              Leaderboard
-            </TabsTrigger>
-            </TabsList>
-
+          )}
+          {pending && <p role="status" className="mb-3 text-sm text-muted-foreground">Updating forum…</p>}
+          {failed.length > 0 && <div role="alert" className="mb-3 rounded-xl bg-card p-3 text-sm text-foreground">
+            Couldn’t load {failed.join(", ")}. <button type="button" className="font-semibold underline" onClick={() => refreshForum(n => n + 1)}>Retry</button>
+          </div>}
+          {!pending && !lists[activeTab].length && !failed.includes(activeTab === "overview" ? "discussions" : activeTab) && (
+            <p role="status" className="mb-3 text-sm text-muted-foreground">
+              {activeTab === "leaderboard" ? "No rankings yet." : query ? "No matching results." : "No posts yet."}
+            </p>
+          )}
           {/* Overview Tab */}
-            <TabsContent value="overview" className="space-y-6">
+            {activeTab === "overview" && <section aria-label="Overview" className="space-y-6">
             <div className="grid lg:grid-cols-3 gap-6">
               {/* Quick Stats */}
               <motion.div
@@ -595,25 +539,25 @@ export default function StudentForumPage() {
               >
                 {/* Recent Activity */}
                 <Card className="border-0 shadow-xl bg-white/90 dark:bg-slate-800/90 backdrop-blur-sm">
-                  <CardHeader className="bg-gradient-to-r from-indigo-500/10 to-purple-500/10 p-6">
+                  <CardHeader className="bg-gradient-to-r from-indigo-500/10 to-purple-500/10 p-3 sm:p-6">
                     <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 flex items-center justify-center">
+                        <div className="hidden sm:flex shrink-0 w-10 h-10 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 items-center justify-center">
                           <Activity className="h-5 w-5 text-white" />
                       </div>
                       <div>
-                          <CardTitle className="text-xl font-bold">Recent Activity</CardTitle>
-                          <p className="text-slate-600 dark:text-slate-300">Latest discussions and updates</p>
+                          <CardTitle className="text-base sm:text-xl font-bold">Recent Activity</CardTitle>
+                          <p className="hidden sm:block text-slate-600 dark:text-slate-300">Latest discussions and updates</p>
                       </div>
                       </div>
-                      <Button variant="outline" size="sm" className="rounded-xl">
+                      <Button variant="outline" size="sm" className="rounded-xl" onClick={() => navigate("discussions")}>
                         View All
                       </Button>
                     </div>
                   </CardHeader>
                   <CardContent className="p-6">
                     <div className="space-y-4">
-                      {threads.slice(0, 3).map((thread, index) => (
+                      {lists.overview.slice(0, 3).map((thread, index) => (
                         <motion.div
                           key={thread.id}
                           initial={{ opacity: 0, x: -20 }}
@@ -666,7 +610,7 @@ export default function StudentForumPage() {
                     </div>
                   </CardHeader>
                   <CardContent className="p-6">
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <Dialog open={showNewThread} onOpenChange={setShowNewThread}>
                         <DialogTrigger asChild>
                           <Button className="h-20 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white rounded-xl">
@@ -676,7 +620,7 @@ export default function StudentForumPage() {
                             </div>
                           </Button>
                         </DialogTrigger>
-                        <DialogContent className="max-w-2xl">
+                        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                           <DialogHeader>
                             <DialogTitle>Start New Discussion</DialogTitle>
                             <DialogDescription>
@@ -724,7 +668,7 @@ export default function StudentForumPage() {
                               />
                               <Label htmlFor="anonymous">Post anonymously</Label>
                             </div>
-                            <div className="flex justify-end gap-2">
+                            <div className="flex flex-wrap justify-end gap-2">
                               <Button variant="outline" onClick={() => setShowNewThread(false)}>
                                 Cancel
                               </Button>
@@ -745,7 +689,7 @@ export default function StudentForumPage() {
                       </div>
                           </Button>
                         </DialogTrigger>
-                        <DialogContent className="max-w-2xl">
+                        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                           <DialogHeader>
                             <DialogTitle>Request New Feature</DialogTitle>
                             <DialogDescription>
@@ -786,7 +730,7 @@ export default function StudentForumPage() {
                                 </SelectContent>
                               </Select>
                             </div>
-                            <div className="flex justify-end gap-2">
+                            <div className="flex flex-wrap justify-end gap-2">
                               <Button variant="outline" onClick={() => setShowNewFeature(false)}>
                                 Cancel
                               </Button>
@@ -807,7 +751,7 @@ export default function StudentForumPage() {
                       </div>
                           </Button>
                         </DialogTrigger>
-                        <DialogContent className="max-w-2xl">
+                        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                           <DialogHeader>
                             <DialogTitle>Report a Bug</DialogTitle>
                             <DialogDescription>
@@ -849,7 +793,7 @@ export default function StudentForumPage() {
                                 </SelectContent>
                               </Select>
                             </div>
-                            <div className="flex justify-end gap-2">
+                            <div className="flex flex-wrap justify-end gap-2">
                               <Button variant="outline" onClick={() => setShowNewBug(false)}>
                                 Cancel
                               </Button>
@@ -870,7 +814,7 @@ export default function StudentForumPage() {
                             </div>
                           </Button>
                         </DialogTrigger>
-                        <DialogContent className="max-w-2xl">
+                        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                           <DialogHeader>
                             <DialogTitle>Offer Tutoring Services</DialogTitle>
                             <DialogDescription>
@@ -898,7 +842,7 @@ export default function StudentForumPage() {
                                 className="rounded-xl min-h-[120px]"
                               />
                             </div>
-                            <div className="grid grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                               <div>
                                 <Label htmlFor="hourlyRate">Hourly Rate ($)</Label>
                                 <Input
@@ -921,7 +865,7 @@ export default function StudentForumPage() {
                                 />
                               </div>
                             </div>
-                            <div className="flex justify-end gap-2">
+                            <div className="flex flex-wrap justify-end gap-2">
                               <Button variant="outline" onClick={() => setShowNewTutoring(false)}>
                                 Cancel
                               </Button>
@@ -1018,9 +962,7 @@ export default function StudentForumPage() {
                             <p className="font-semibold text-sm truncate">{entry.student_name}</p>
                             <p className="text-xs text-slate-500">{entry.points} points</p>
                   </div>
-                          <Badge variant="outline" className="text-xs">
-                            {entry.threads_count + entry.replies_count} posts
-                    </Badge>
+                          
                     </div>
                       ))}
                   </div>
@@ -1063,11 +1005,11 @@ export default function StudentForumPage() {
                 </Card>
               </motion.div>
             </div>
-          </TabsContent>
+          </section>}
 
           {/* Discussions Tab */}
-          <TabsContent value="discussions" className="space-y-6">
-            <div className="flex items-center justify-between">
+          {activeTab === "discussions" && <section aria-label="Discussions" className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-2xl font-bold">Discussions</h2>
                   <Dialog open={showNewThread} onOpenChange={setShowNewThread}>
                     <DialogTrigger asChild>
@@ -1076,7 +1018,7 @@ export default function StudentForumPage() {
                     New Discussion
                       </Button>
                     </DialogTrigger>
-                    <DialogContent className="max-w-2xl">
+                    <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                       <DialogHeader>
                     <DialogTitle>Start New Discussion</DialogTitle>
                     <DialogDescription>
@@ -1124,7 +1066,7 @@ export default function StudentForumPage() {
                       />
                       <Label htmlFor="anonymous">Post anonymously</Label>
                         </div>
-                        <div className="flex justify-end gap-2">
+                        <div className="flex flex-wrap justify-end gap-2">
                       <Button variant="outline" onClick={() => setShowNewThread(false)}>
                             Cancel
                           </Button>
@@ -1138,7 +1080,7 @@ export default function StudentForumPage() {
               </div>
 
             <div className="grid gap-6">
-              {threads.map((thread, index) => (
+              {lists.discussions.map((thread, index) => (
                 <motion.div
                   key={thread.id}
                   initial={{ opacity: 0, y: 20 }}
@@ -1200,7 +1142,7 @@ export default function StudentForumPage() {
                               <MessageCircle className="h-4 w-4" />
                               <span>{thread.reply_count} replies</span>
                             </div>
-                            {thread.tags.length > 0 && (
+                            {thread.tags?.length > 0 && (
                               <div className="flex items-center gap-1">
                                 <span>Tags:</span>
                                 {thread.tags.slice(0, 3).map((tag) => (
@@ -1208,8 +1150,8 @@ export default function StudentForumPage() {
                                     {tag}
                                   </Badge>
                                 ))}
-                                {thread.tags.length > 3 && (
-                                  <span className="text-xs">+{thread.tags.length - 3} more</span>
+                                {thread.tags?.length > 3 && (
+                                  <span className="text-xs">+{thread.tags?.length - 3} more</span>
                                 )}
                               </div>
                             )}
@@ -1221,11 +1163,11 @@ export default function StudentForumPage() {
                 </motion.div>
               ))}
               </div>
-            </TabsContent>
+            </section>}
 
           {/* Features Tab */}
-          <TabsContent value="features" className="space-y-6">
-            <div className="flex items-center justify-between">
+          {activeTab === "features" && <section aria-label="Features" className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-2xl font-bold">Feature Requests</h2>
                 <Dialog open={showNewFeature} onOpenChange={setShowNewFeature}>
                   <DialogTrigger asChild>
@@ -1234,7 +1176,7 @@ export default function StudentForumPage() {
                     Request Feature
                     </Button>
                   </DialogTrigger>
-                  <DialogContent className="max-w-2xl">
+                  <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                     <DialogHeader>
                     <DialogTitle>Request New Feature</DialogTitle>
                     <DialogDescription>
@@ -1275,7 +1217,7 @@ export default function StudentForumPage() {
                         </SelectContent>
                       </Select>
                       </div>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
                       <Button variant="outline" onClick={() => setShowNewFeature(false)}>
                           Cancel
                         </Button>
@@ -1289,7 +1231,7 @@ export default function StudentForumPage() {
               </div>
 
             <div className="grid gap-6">
-              {featureRequests.map((feature, index) => (
+              {lists.features.map((feature, index) => (
                 <motion.div
                   key={feature.id}
                   initial={{ opacity: 0, y: 20 }}
@@ -1361,11 +1303,11 @@ export default function StudentForumPage() {
                 </motion.div>
               ))}
               </div>
-            </TabsContent>
+            </section>}
 
           {/* Bugs Tab */}
-          <TabsContent value="bugs" className="space-y-6">
-            <div className="flex items-center justify-between">
+          {activeTab === "bugs" && <section aria-label="Bugs" className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-2xl font-bold">Bug Reports</h2>
                 <Dialog open={showNewBug} onOpenChange={setShowNewBug}>
                   <DialogTrigger asChild>
@@ -1374,7 +1316,7 @@ export default function StudentForumPage() {
                       Report Bug
                     </Button>
                   </DialogTrigger>
-                <DialogContent className="max-w-2xl">
+                <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                     <DialogHeader>
                       <DialogTitle>Report a Bug</DialogTitle>
                     <DialogDescription>
@@ -1416,7 +1358,7 @@ export default function StudentForumPage() {
                         </SelectContent>
                       </Select>
                       </div>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
                       <Button variant="outline" onClick={() => setShowNewBug(false)}>
                           Cancel
                         </Button>
@@ -1430,7 +1372,7 @@ export default function StudentForumPage() {
               </div>
 
             <div className="grid gap-6">
-              {bugReports.map((bug, index) => (
+              {lists.bugs.map((bug, index) => (
                 <motion.div
                   key={bug.id}
                   initial={{ opacity: 0, y: 20 }}
@@ -1503,11 +1445,11 @@ export default function StudentForumPage() {
                 </motion.div>
               ))}
               </div>
-            </TabsContent>
+            </section>}
 
           {/* Tutoring Tab */}
-          <TabsContent value="tutoring" className="space-y-6">
-            <div className="flex items-center justify-between">
+          {activeTab === "tutoring" && <section aria-label="Tutoring" className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-2xl font-bold">Tutoring Offers</h2>
                 <Dialog open={showNewTutoring} onOpenChange={setShowNewTutoring}>
                   <DialogTrigger asChild>
@@ -1516,7 +1458,7 @@ export default function StudentForumPage() {
                     Offer Tutoring
                     </Button>
                   </DialogTrigger>
-                  <DialogContent className="max-w-2xl">
+                  <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
                     <DialogHeader>
                     <DialogTitle>Offer Tutoring Services</DialogTitle>
                     <DialogDescription>
@@ -1544,7 +1486,7 @@ export default function StudentForumPage() {
                         className="rounded-xl min-h-[120px]"
                       />
                       </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <Label htmlFor="hourlyRate">Hourly Rate ($)</Label>
                         <Input
@@ -1567,7 +1509,7 @@ export default function StudentForumPage() {
                         />
                       </div>
                       </div>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
                       <Button variant="outline" onClick={() => setShowNewTutoring(false)}>
                           Cancel
                         </Button>
@@ -1581,7 +1523,7 @@ export default function StudentForumPage() {
               </div>
 
             <div className="grid gap-6">
-              {tutoringOffers.map((offer, index) => (
+              {lists.tutoring.map((offer, index) => (
                 <motion.div
                   key={offer.id}
                   initial={{ opacity: 0, y: 20 }}
@@ -1602,7 +1544,7 @@ export default function StudentForumPage() {
                             <div className="flex items-center gap-2 ml-4">
                               <div className="flex items-center gap-1 text-slate-500">
                                 <Star className="h-4 w-4 text-yellow-500" />
-                                <span className="text-sm">{offer.rating.toFixed(1)}</span>
+                                <span className="text-sm">{Number(offer.rating || 0).toFixed(1)}</span>
                               </div>
                               <Badge variant="outline" className="text-xs">
                                 ${offer.hourly_rate}/hr
@@ -1637,21 +1579,13 @@ export default function StudentForumPage() {
                 </motion.div>
               ))}
             </div>
-                </TabsContent>
+                </section>}
 
           {/* Leaderboard Tab */}
-          <TabsContent value="leaderboard" className="space-y-6">
-            <div className="flex items-center justify-between">
+          {activeTab === "leaderboard" && <section aria-label="Leaderboard" className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-2xl font-bold">Leaderboard</h2>
-              <div className="flex items-center gap-2">
-                <Badge className="bg-gradient-to-r from-yellow-400 to-orange-500 text-white">
-                  Weekly Rankings
-                </Badge>
-                <Badge variant="outline">
-                  All Time
-                </Badge>
-                              </div>
-                                </div>
+            </div>
 
             <div className="grid lg:grid-cols-2 gap-6">
               {/* Weekly Leaderboard */}
@@ -1689,8 +1623,6 @@ export default function StudentForumPage() {
                           <h4 className="font-semibold text-slate-800 dark:text-white">{entry.student_name}</h4>
                           <div className="flex items-center gap-4 mt-1 text-sm text-slate-500">
                             <span>{entry.points} points</span>
-                            <span>{entry.threads_count} threads</span>
-                            <span>{entry.replies_count} replies</span>
                               </div>
                             </div>
                         <div className="flex items-center gap-2">
@@ -1743,8 +1675,6 @@ export default function StudentForumPage() {
                           <h4 className="font-semibold text-slate-800 dark:text-white">{entry.student_name}</h4>
                           <div className="flex items-center gap-4 mt-1 text-sm text-slate-500">
                             <span>{entry.points} points</span>
-                            <span>{entry.threads_count} threads</span>
-                            <span>{entry.replies_count} replies</span>
                               </div>
                             </div>
                         <div className="flex items-center gap-2">
@@ -1762,8 +1692,8 @@ export default function StudentForumPage() {
                         </CardContent>
                       </Card>
             </div>
-                </TabsContent>
-              </Tabs>
+                </section>}
+              </StudentModuleMenu>
       </main>
     </div>
   )

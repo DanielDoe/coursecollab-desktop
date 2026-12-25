@@ -55,12 +55,7 @@ function PodiumSlot({
               }}
               className="relative z-20 mb-1"
             >
-              <div
-                className={cn(
-                  "rounded-full p-2.5 sm:p-3 ring-4 ring-[var(--border)]",
-                  medalClass,
-                )}
-              >
+              <div className={cn("rounded-full p-2.5 sm:p-3 ring-4 ring-[var(--border)]", medalClass)}>
                 <MedalIcon className="h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8" />
               </div>
             </motion.div>
@@ -75,7 +70,7 @@ function PodiumSlot({
                 className={cn(
                   "flex h-10 w-10 sm:h-11 sm:w-11 md:h-12 md:w-12 items-center justify-center rounded-full text-xs sm:text-sm font-bold shadow-md",
                   rank === 1
-                    ? "bg-[var(--cc-accent)] text-white"
+                    ? "bg-[var(--cc-accent)] dark:bg-violet-700 text-white"
                     : "border border-[var(--border)] bg-[var(--muted)] text-[var(--cc-text)]",
                 )}
               >
@@ -174,7 +169,7 @@ export function PlaygroundLeaderboardPodium({
       platformDelay: 0,
       medalDelay: 0.35,
       MedalIcon: Crown,
-      medalClass: "bg-[var(--cc-accent)] text-white",
+      medalClass: "bg-[var(--cc-accent)] dark:bg-violet-700 text-white",
       rankLabelClass: "text-white",
     },
     {
@@ -216,10 +211,7 @@ export function PlaygroundLeaderboardPodium({
             initial={{ opacity: 0 }}
             animate={{ opacity: listRevealed ? 0 : 1 }}
             transition={{ delay: 1.8, duration: 0.4 }}
-            className={cn(
-              "mt-3 text-center text-xs text-[var(--cc-text-muted)]",
-              listRevealed && "hidden",
-            )}
+            className={cn("mt-3 text-center text-xs text-[var(--cc-text-muted)]", listRevealed && "hidden")}
           >
             {revealHint}
           </motion.p>

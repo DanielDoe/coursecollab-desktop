@@ -1,8 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-import { instructorApiFetch, readInstructorApiJson } from "@/lib/instructor-api-headers"
-
+import { useQuery } from "@tanstack/react-query"
+import { benchQuery } from "@/lib/data/faculty-codebench"
 export type InstructorStudioAnalytics = {
   windowDays: number
   runs: number
@@ -14,7 +13,14 @@ export type InstructorStudioAnalytics = {
   avgScore: number | null
   families: Array<{ family: string; label: string; tip: string; count: number }>
   tools: Array<{ tool: string; count: number }>
-  students: Array<{ id: number; name: string; code: string | null; errors: number; successes: number; runs: number }>
+  students: Array<{
+    id: number
+    name: string
+    code: string | null
+    errors: number
+    successes: number
+    runs: number
+  }>
   teachingMove: string
 }
 
@@ -84,38 +90,14 @@ function normalizePayload(raw: unknown): InstructorStudioAnalytics {
 }
 
 export function useInstructorCodebenchStudioAnalytics() {
-  const [data, setData] = useState<InstructorStudioAnalytics>(EMPTY_INSTRUCTOR_STUDIO_ANALYTICS)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const reload = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await instructorApiFetch("/api/instructor/codebench/studio-analytics")
-      const parsed = await readInstructorApiJson<InstructorStudioAnalytics>(
-        res,
-        "CodeBench studio analytics",
-      )
-
-      if (!parsed.ok) {
-        setError(parsed.error)
-        setData(EMPTY_INSTRUCTOR_STUDIO_ANALYTICS)
-        return
-      }
-
-      setData(normalizePayload(parsed.data))
-    } catch {
-      setError("Could not reach studio analytics. Check your connection and try again.")
-      setData(EMPTY_INSTRUCTOR_STUDIO_ANALYTICS)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void reload()
-  }, [reload])
-
-  return { data, loading, error, reload }
+  const q = useQuery({
+    ...benchQuery<InstructorStudioAnalytics>("instructor/codebench/studio-analytics", 30000),
+    select: normalizePayload,
+  })
+  return {
+    data: q.data ?? EMPTY_INSTRUCTOR_STUDIO_ANALYTICS,
+    loading: q.isLoading,
+    error: q.error?.message ?? null,
+    reload: () => q.refetch(),
+  }
 }

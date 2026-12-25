@@ -1,4 +1,8 @@
 "use client"
+import { useQueryClient } from "@tanstack/react-query"
+import { invalidatePolicies } from "@/lib/data/faculty-policy-resource"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
+import { PolicyWorkspace } from "./PolicyWorkspace"
 
 import { useCallback, useEffect, useState } from "react"
 import { Check, Loader2, Save, Shield, Users } from "lucide-react"
@@ -63,12 +67,14 @@ const SOURCE_OPTIONS: Array<{
 ]
 
 export function InstructorAssessmentGovernancePanel() {
+  const client = useQueryClient()
   const { toast } = useToast()
   const { courseScopeVersion } = useInstructorDashboardV2()
   const chrome = facultyEmbedChrome("assessment-governance")
   const spinner = facultyModuleSpinnerClass("assessment-governance")
   const switchClass = chrome.switchChecked
 
+  const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [courseLabel, setCourseLabel] = useState("")
@@ -80,6 +86,7 @@ export function InstructorAssessmentGovernancePanel() {
   )
 
   const load = useCallback(async () => {
+    setFailed(false)
     setLoading(true)
     try {
       const res = await instructorApiFetch("/api/instructor/courses/assessment-governance", {
@@ -93,6 +100,7 @@ export function InstructorAssessmentGovernancePanel() {
       setStudentsImpacted(Number(data.students_impacted) || 0)
       setPlatformAccess(parseAssessmentPlatformAccess(data.platform_access))
     } catch (e) {
+      setFailed(true)
       toast({
         title: "Could not load governance settings",
         description: e instanceof Error ? e.message : "Unknown error",
@@ -121,6 +129,7 @@ export function InstructorAssessmentGovernancePanel() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to save")
+      await invalidatePolicies(client)
       toast({ title: "Assessment governance saved" })
       setStudentsImpacted(Number(data.students_impacted) || 0)
     } catch (e) {
@@ -134,20 +143,37 @@ export function InstructorAssessmentGovernancePanel() {
     }
   }
 
+  if (!loading && failed) return <PolicyRetry retry={load} />
   if (loading) {
-    return (
-      <InstructorPolicyLoadingState
-        moduleId="assessment-governance"
-        label="Loading assessment governance…"
-      />
-    )
+    return <InstructorPolicyLoadingState moduleId="assessment-governance" label="Loading assessment governance…" />
   }
 
   const membershipEnabled = membershipAssessmentBenefitsAllowed(source)
   const tradeEnabled = tradeCenterAssessmentBenefitsAllowed(source)
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <PolicyWorkspace
+      moduleId="assessment-governance"
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+            {assessmentPrivilegeSourceLabel(source)}
+            {membershipEnabled ? ` · ${studentsImpacted} students` : ""}
+            {tradeEnabled ? " · Trade Center on" : ""}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saving}
+            className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
+            onClick={() => void save()}
+          >
+            {saving ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Save className="h-4 w-4" />}
+            Save governance
+          </Button>
+        </div>
+      }
+    >
       <InstructorPolicySurfaceCard
         variant="section"
         title="Privilege source"
@@ -197,7 +223,13 @@ export function InstructorAssessmentGovernancePanel() {
 
         {membershipEnabled ? (
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-3.5 py-2.5">
-            <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", chrome.p.softBg, chrome.p.iconText)}>
+            <span
+              className={cn(
+                "flex size-8 shrink-0 items-center justify-center rounded-lg",
+                chrome.p.softBg,
+                chrome.p.iconText,
+              )}
+            >
               <Users className="h-4 w-4" aria-hidden />
             </span>
             <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
@@ -236,7 +268,11 @@ export function InstructorAssessmentGovernancePanel() {
         </InstructorPolicyDividedList>
       </InstructorPolicySurfaceCard>
 
-      <InstructorPolicySurfaceCard variant="section" title="Student visibility" description="Optional notice on the student course dashboard.">
+      <InstructorPolicySurfaceCard
+        variant="section"
+        title="Student visibility"
+        description="Optional notice on the student course dashboard."
+      >
         <InstructorPolicyDividedList>
           <InstructorPolicyToggleRow
             label="Show course policy notice"
@@ -247,28 +283,6 @@ export function InstructorAssessmentGovernancePanel() {
           />
         </InstructorPolicyDividedList>
       </InstructorPolicySurfaceCard>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-          {assessmentPrivilegeSourceLabel(source)}
-          {membershipEnabled ? ` · ${studentsImpacted} students` : ""}
-          {tradeEnabled ? " · Trade Center on" : ""}
-        </p>
-        <Button
-          type="button"
-          size="sm"
-          disabled={saving}
-          className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
-          onClick={() => void save()}
-        >
-          {saving ? (
-            <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} />
-          ) : (
-            <Save className="h-4 w-4" />
-          )}
-          Save governance
-        </Button>
-      </div>
-    </div>
+    </PolicyWorkspace>
   )
 }

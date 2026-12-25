@@ -2,9 +2,25 @@ import { jsPDF } from "jspdf"
 import { formatRichTextForPdf } from "@/lib/pdf-rich-text"
 import { parseProjectEvaluation } from "@/lib/projects/project-evaluation-text"
 import { pdfSplitLines, sanitizePdfPlainText } from "@/lib/pdf-text-sanitize"
-import { blockHasContent, blockPlain, creditsForBlock, summarizeContributions, type ContributionRow } from "@/lib/projects/project-contribution"
-import type { ProjectResponseField, ProjectTemplateSectionConfig, SectionContentBlock } from "@/lib/projects/project-template-types"
-import { collectFiguresFromSections, figureHeading, figureLine, figureSourceLine, figuresForBlock } from "@/lib/projects/project-report-figures"
+import {
+  blockHasContent,
+  blockPlain,
+  creditsForBlock,
+  summarizeContributions,
+  type ContributionRow,
+} from "@/lib/projects/project-contribution"
+import type {
+  ProjectResponseField,
+  ProjectTemplateSectionConfig,
+  SectionContentBlock,
+} from "@/lib/projects/project-template-types"
+import {
+  collectFiguresFromSections,
+  figureHeading,
+  figureLine,
+  figureSourceLine,
+  figuresForBlock,
+} from "@/lib/projects/project-report-figures"
 
 export type ProjectReportPdfSection = {
   id: number
@@ -12,13 +28,24 @@ export type ProjectReportPdfSection = {
   instructions?: string | null
   config?: ProjectTemplateSectionConfig
   current_revision?: {
-    content?: { blocks?: SectionContentBlock[]; field_meta?: Record<string, { author_name?: string; author_student_id?: number; contributors?: { student_id?: number; name: string; words: number }[] }> }
+    content?: {
+      blocks?: SectionContentBlock[]
+      field_meta?: Record<
+        string,
+        {
+          author_name?: string
+          author_student_id?: number
+          contributors?: { student_id?: number; name: string; words: number }[]
+        }
+      >
+    }
     created_by_student_id?: number | null
     author_name?: string | null
   } | null
 }
 
 export type ProjectReportPdfInput = {
+  files?: Array<{ id: number; file_name: string }>
   title: string
   groupName: string
   session: string
@@ -57,7 +84,10 @@ export function htmlToReportText(value: string) {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
-  return s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+  return s
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
 }
 
 function plain(value: string) {
@@ -98,6 +128,32 @@ function drawScoreRing(pdf: jsPDF, cx: number, cy: number, radius: number, pct: 
   }
 }
 
+function isPresentationField(fieldId: string, label: string) {
+  return fieldId === "talk-slides" || /powerpoint|slide deck|appendix b/i.test(label)
+}
+
+function presentationDecks(sections: ProjectReportPdfSection[]) {
+  const decks: Array<{ name: string; url: string }> = []
+  for (const section of sections) {
+    const fields = (section.config?.response_fields ?? []) as ProjectResponseField[]
+    const blocks = section.current_revision?.content?.blocks ?? []
+    for (const field of fields) {
+      if (!isPresentationField(field.id, field.label)) continue
+      const block = blocks.find((item) => item.id === field.id)
+      if (!block) continue
+      if (block.type === "link" && block.url) decks.push({ name: block.label || "Slide deck", url: block.url })
+      if ((block.type === "image" || block.type === "figure") && block.url) {
+        decks.push({ name: block.caption || field.label, url: block.url })
+      }
+      if (block.type === "file") {
+        const file = block as SectionContentBlock & { url?: string; label?: string }
+        if (file.url) decks.push({ name: file.label || "Slide deck", url: file.url })
+      }
+    }
+  }
+  return decks
+}
+
 function blockBody(block: SectionContentBlock): { text: string; mono: boolean } {
   switch (block.type) {
     case "code":
@@ -133,7 +189,9 @@ async function imageDataUrl(url: string): Promise<string | null> {
     if (!type.startsWith("image/")) return null
     const mime = type.split(";")[0]
     const bytes = new Uint8Array(await blob.arrayBuffer())
-    const bufferApi = (globalThis as { Buffer?: { from(data: Uint8Array): { toString(encoding: string): string } } }).Buffer
+    const bufferApi = (
+      globalThis as { Buffer?: { from(data: Uint8Array): { toString(encoding: string): string } } }
+    ).Buffer
     if (bufferApi) return `data:${mime};base64,${bufferApi.from(bytes).toString("base64")}`
     let binary = ""
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -199,6 +257,7 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
   const titleLines = textLines(input.title || "Project", width, 11)
   pdf.text(titleLines[0] || "Project", margin, 27)
   y = 40
+  if (titleLines.length > 1) writeLines(titleLines.slice(1), margin, 11, "normal", INK)
 
   const memberLine =
     input.members
@@ -258,11 +317,7 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
   pdf.roundedRect(scoreX, y + 28, Math.max(1.6, barW * (Math.min(100, input.totals.pct) / 100)), 2.4, 1, 1, "F")
   pdf.setFontSize(8)
   pdf.setTextColor(...MUTED)
-  pdf.text(
-    plain(`${input.totals.graded} of ${input.sections.length} sections graded`),
-    scoreX,
-    y + 36,
-  )
+  pdf.text(plain(`${input.totals.graded} of ${input.sections.length} sections graded`), scoreX, y + 36)
   if (input.integrityCount > 0) {
     pdf.setTextColor(146, 64, 14)
     pdf.text(
@@ -364,7 +419,11 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
     const earned = entry ? Number(entry.score) : null
     const feedback = (input.feedbackBySection[section.id] || entry?.feedback || "").trim()
     const fields = (section.config?.response_fields ?? []) as ProjectResponseField[]
-    const blocks = section.current_revision?.content?.blocks ?? []
+    const blocks = (section.current_revision?.content?.blocks ?? []).map((block) =>
+      block.type === "file" && !block.label?.trim()
+        ? { ...block, label: input.files?.find((file) => Number(file.id) === Number(block.file_id))?.file_name }
+        : block,
+    )
     const rows =
       fields.length > 0
         ? fields.map((field) => ({
@@ -376,18 +435,28 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
             .filter((block) => blockHasContent(block))
             .map((block) => ({ label: "", fieldId: block.id, block }))
 
+    if (fields.length)
+      for (const block of blocks) {
+        if (!fields.some((field) => field.id === block.id) && blockHasContent(block))
+          rows.push({ label: "Additional response", fieldId: block.id, block })
+      }
     need(22)
     pdf.setFillColor(...PURPLE)
-    pdf.rect(margin, y, width, 10, "F")
     pdf.setTextColor(255, 255, 255)
     pdf.setFont("helvetica", "bold")
     pdf.setFontSize(11)
     const heading = plain(`${index + 1}. ${section.title}`)
-    pdf.text(heading.length > 70 ? `${heading.slice(0, 68)}…` : heading, margin + 3, y + 6.5)
+    const headingLines = textLines(heading, width - 39, 11)
+    const headerHeight = 10 + 5 * (headingLines.length - 1)
+    need(headerHeight + 12)
+    pdf.rect(margin, y, width, headerHeight, "F")
+    pdf.text(headingLines, margin + 3, y + 6.5)
     pdf.setFont("helvetica", "normal")
     pdf.setFontSize(9)
-    pdf.text(earned == null ? `of ${max}` : `${earned.toFixed(1)} / ${max}`, margin + width - 3, y + 6.5, { align: "right" })
-    y += 14
+    pdf.text(earned == null ? `of ${max}` : `${earned.toFixed(1)} / ${max}`, margin + width - 3, y + 6.5, {
+      align: "right",
+    })
+    y += headerHeight + 4
 
     const authors = [
       ...new Set(
@@ -425,10 +494,18 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
       if (!filled || !row.block) {
         const roster =
           row.fieldId === "cover-members"
-            ? input.members.map((member) => member.full_name).filter(Boolean).join(", ")
+            ? input.members
+                .map((member) => member.full_name)
+                .filter(Boolean)
+                .join(", ")
             : ""
         writeLines([roster || "Not answered."], margin, 10, "normal", roster ? INK : MUTED)
         if (roster) writeLines(["From the project group"], margin, 8, "normal", MUTED)
+        y += 2
+        continue
+      }
+      if (isPresentationField(row.fieldId, row.label)) {
+        writeLines(["See Appendix B — Presentation slides."], margin, 10, "normal", INK)
         y += 2
         continue
       }
@@ -443,13 +520,17 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
       if (body.text) {
         const captions = new Set(attached.map((figure) => figure.caption.trim().toLowerCase()))
         if (body.mono) {
-          const lines = body.text.split("\n").flatMap((line) => pdfSplitLines(pdf, plain(line) || " ", width))
-          writeLines(lines.slice(0, 400), margin, 8, "normal", INK, "courier")
-          if (lines.length > 400) writeLines(["Further lines omitted."], margin, 8, "normal", MUTED)
+          pdf.setFont("courier", "normal")
+          pdf.setFontSize(8)
+          const lines = body.text
+            .split("\n")
+            .flatMap((line) => pdfSplitLines(pdf, sanitizePdfPlainText(line) || " ", width))
+          writeLines(lines, margin, 8, "normal", INK, "courier")
         } else {
-          const paragraphs = reportParagraphs(body.text)
-            .filter((paragraph) => !captions.has(paragraph.trim().toLowerCase()))
-            .slice(0, 40)
+          const paragraphs = reportParagraphs(body.text).filter(
+            (paragraph) => !captions.has(paragraph.trim().toLowerCase()),
+          )
+
           pdf.setFont("helvetica", "normal")
           pdf.setFontSize(10)
           for (const paragraph of paragraphs) {
@@ -463,8 +544,7 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
 
     const pageBeforeEvaluation = pdf.getNumberOfPages()
     const parsed = feedback ? parseProjectEvaluation(feedback) : null
-    const scoreLabel =
-      parsed?.score || (earned == null ? "Not scored" : `${earned.toFixed(1)} / ${max}`)
+    const scoreLabel = parsed?.score || (earned == null ? "Not scored" : `${earned.toFixed(1)} / ${max}`)
     pdf.setFont("helvetica", "bold")
     pdf.setFontSize(9)
     const rubricRows = (parsed?.rubric ?? []).map((item) => ({
@@ -475,7 +555,9 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
     pdf.setFontSize(9)
     const wrapList = (items: string[]) => items.flatMap((item) => pdfSplitLines(pdf, plain(item), width - 18))
     const groups = [
-      parsed?.reason ? { label: "WHY THIS SCORE", lines: pdfSplitLines(pdf, plain(parsed.reason), width - 16) } : null,
+      parsed?.reason
+        ? { label: "WHY THIS SCORE", lines: pdfSplitLines(pdf, plain(parsed.reason), width - 16) }
+        : null,
       parsed?.didWell.length ? { label: "WHAT YOU DID WELL", lines: wrapList(parsed.didWell) } : null,
       parsed?.missing.length ? { label: "WHAT'S MISSING", lines: wrapList(parsed.missing) } : null,
       parsed?.improve.length ? { label: "HOW TO IMPROVE", lines: wrapList(parsed.improve) } : null,
@@ -559,8 +641,13 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
       pdf.setFont("helvetica", "normal")
       pdf.setFontSize(10)
       pdf.setTextColor(...MUTED)
-      pdf.text(feedback ? plain(feedback).slice(0, 280) : "No evaluation feedback yet.", margin + 8, y)
-      y += 6
+      writeLines(
+        textLines(feedback || "No evaluation feedback yet.", width - 16, 10),
+        margin + 8,
+        10,
+        "normal",
+        MUTED,
+      )
     }
     const stayedOnCardPage = pdf.getNumberOfPages() === pageBeforeEvaluation
     y = (fits && stayedOnCardPage ? Math.max(y, cardTop + innerH) : y) + 8
@@ -628,6 +715,69 @@ export async function buildProjectReportPdf(input: ProjectReportPdfInput) {
     }
   }
 
+  const decks = presentationDecks(input.sections)
+  if (decks.length) {
+    newPage()
+    pdf.setFillColor(...PURPLE)
+    pdf.rect(margin, y, width, 10, "F")
+    pdf.setTextColor(255, 255, 255)
+    pdf.setFont("helvetica", "bold")
+    pdf.setFontSize(11)
+    pdf.text("Appendix B — Presentation slides", margin + 3, y + 6.5)
+    y += 14
+    writeLines(
+      [
+        "The slide deck is graded with Section 9. Students upload PowerPoint or a PDF of the slides; they do not paste slides into the report body.",
+      ],
+      margin,
+      9,
+      "normal",
+      MUTED,
+    )
+    y += 2
+    for (const deck of decks) {
+      const data = await imageDataUrl(deck.url)
+      let drawW = 0
+      let drawH = 0
+      let format: "PNG" | "JPEG" = "JPEG"
+      if (data) {
+        try {
+          const props = pdf.getImageProperties(data)
+          const maxH = 58
+          const maxW = Math.min(width - 12, 132)
+          drawW = maxW
+          drawH = (props.height / props.width) * drawW
+          if (drawH > maxH) {
+            drawH = maxH
+            drawW = (props.width / props.height) * drawH
+          }
+          format = data.includes("image/png") ? "PNG" : "JPEG"
+        } catch {
+          drawW = 0
+        }
+      }
+      const blockH = data && drawW ? 16 + drawH : 18
+      need(blockH + 4)
+      pdf.setFillColor(...PAPER)
+      pdf.roundedRect(margin, y, width, blockH, 1.5, 1.5, "F")
+      pdf.setFont("helvetica", "bold")
+      pdf.setFontSize(10)
+      pdf.setTextColor(...PURPLE)
+      pdf.text(plain(deck.name).slice(0, 90), margin + 4, y + 6)
+      pdf.setFont("helvetica", "normal")
+      pdf.setFontSize(8)
+      pdf.setTextColor(...MUTED)
+      if (data && drawW > 0) {
+        const imageX = margin + (width - drawW) / 2
+        const payload = data.includes(",") ? data.slice(data.indexOf(",") + 1) : data
+        pdf.addImage(payload, format, imageX, y + 14, drawW, drawH, undefined, "FAST")
+      } else {
+        pdf.text("Uploaded slide deck — open the file from the project workspace.", margin + 4, y + 12)
+      }
+      y += blockH + 5
+    }
+  }
+
   const pages = pdf.getNumberOfPages()
   for (let page = 1; page <= pages; page += 1) {
     pdf.setPage(page)
@@ -671,7 +821,8 @@ export function gradingWorkspaceToReportInput(data: {
   const status = data.workspace?.workspace?.submission_status
   const feedbackBySection: Record<number, string> = {}
   for (const grade of grades) {
-    if (grade.workspace_section_id != null && grade.feedback) feedbackBySection[grade.workspace_section_id] = grade.feedback
+    if (grade.workspace_section_id != null && grade.feedback)
+      feedbackBySection[grade.workspace_section_id] = grade.feedback
   }
   return {
     title: String(data.project?.title || "Project report"),
@@ -681,7 +832,13 @@ export function gradingWorkspaceToReportInput(data: {
     statusLabel: status ? String(status).replace(/_/g, " ") : "Draft",
     finalized: status === "FINALIZED",
     integrityCount: Number(data.integrityCount) || 0,
-    totals: { earned, cap, pct: cap > 0 ? Math.round((earned / cap) * 100) : 0, graded, possible: possible || cap },
+    totals: {
+      earned,
+      cap,
+      pct: cap > 0 ? Math.round((earned / cap) * 100) : 0,
+      graded,
+      possible: possible || cap,
+    },
     contributions: summarizeContributions(sections, members),
     sections,
     grades,
@@ -691,6 +848,9 @@ export function gradingWorkspaceToReportInput(data: {
 
 export async function saveProjectReportPdf(input: ProjectReportPdfInput) {
   const pdf = await buildProjectReportPdf(input)
-  const slug = (input.groupName || input.title || "project-report").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)
+  const slug = (input.groupName || input.title || "project-report")
+    .replace(/[^\w]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60)
   pdf.save(`${slug || "project-report"}.pdf`)
 }

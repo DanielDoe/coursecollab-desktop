@@ -57,6 +57,9 @@ export const FACULTY_MODULE_TOOL_HINTS: Partial<
 /** Base tools every faculty agent turn may use (reads + cross-module search). */
 export const FACULTY_BASE_AGENT_TOOLS: readonly CoraAgentToolName[] = [
   "get_faculty_course_summary",
+  "get_ecourses_connection",
+  "list_ecourses_courses",
+  "propose_ecourses_import",
   "list_course_announcements",
   "remember_fact",
   "search_platform",

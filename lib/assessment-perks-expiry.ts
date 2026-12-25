@@ -1,3 +1,4 @@
+import { ensureUtcDate } from "@/lib/timezone"
 /**
  * Membership rollover and tier retakes stay available until N days after
  * the assessment `available_until` deadline, then expire for grade finalization.
@@ -35,7 +36,7 @@ export function getAssessmentPerksExpiry(
   graceDays: number = getPlatformDefaultAssessmentPerksGraceDays(),
 ): Date | null {
   if (availableUntil == null) return null
-  const deadline = new Date(availableUntil)
+  const deadline = ensureUtcDate(availableUntil)
   if (Number.isNaN(deadline.getTime())) return null
   return new Date(deadline.getTime() + graceDays * 24 * 60 * 60 * 1000)
 }

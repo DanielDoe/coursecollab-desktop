@@ -22,17 +22,23 @@ export const EMPTY_ROSTER_COLUMN_MAPPING: RosterColumnMapping = {
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
 
 export function parseCsv(text: string): { headers: string[]; rows: Record<string, string>[] } {
-  const raw = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+  const raw = text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
   const records = splitCsvRecords(raw)
   if (records.length === 0) return { headers: [], rows: [] }
   const headers = records[0].map((h) => h.trim())
-  const rows = records.slice(1).map((values) => {
-    const row: Record<string, string> = {}
-    headers.forEach((header, index) => {
-      row[header] = (values[index] ?? "").trim()
+  const rows = records
+    .slice(1)
+    .map((values) => {
+      const row: Record<string, string> = {}
+      headers.forEach((header, index) => {
+        row[header] = (values[index] ?? "").trim()
+      })
+      return row
     })
-    return row
-  }).filter((row) => Object.values(row).some((v) => v.length > 0))
+    .filter((row) => Object.values(row).some((v) => v.length > 0))
   return { headers, rows }
 }
 
@@ -102,7 +108,10 @@ export function autoMapRosterHeaders(headers: string[]): RosterColumnMapping {
   return {
     student_id:
       pickExact("id", "student id", "canvas id", "canvas user id", "user id") ||
-      pickIncludes("canvas user id", "student id", "canvas id", "user id"),
+      Array.from(byNorm).find(
+        ([label]) => !/\bsis\b/.test(label) && /(?:student id|canvas id|user id)/.test(label),
+      )?.[1] ||
+      "",
     full_name:
       pickExact("student", "students", "full name", "name", "student name") ||
       pickIncludes("full name", "student name", "students"),
@@ -166,10 +175,7 @@ export function applyRosterColumnMapping(
   return out
 }
 
-export function rosterMappingComplete(
-  mapping: RosterColumnMapping,
-  rows: Record<string, string>[] = [],
-): boolean {
+export function rosterMappingComplete(mapping: RosterColumnMapping, rows: Record<string, string>[] = []): boolean {
   if (!mapping.full_name) return false
   if (mapping.student_id || mapping.email) return true
   return rows.some((row) => Boolean(emailFromCell(row[mapping.full_name] || "")))
@@ -217,9 +223,7 @@ async function extractFirstCsvFromZip(file: File): Promise<{ text: string; sourc
     throw new Error("No CSV file was found inside that zip. Export from Canvas Course Analytics → Students.")
   }
   const preferred =
-    csvs.find((e) => /student/i.test(e.name)) ||
-    csvs.find((e) => /analytic/i.test(e.name)) ||
-    csvs[0]
+    csvs.find((e) => /student/i.test(e.name)) || csvs.find((e) => /analytic/i.test(e.name)) || csvs[0]
   const text = await extractZipText(source, preferred, 8_000_000)
   return { text, sourceName: preferred.name.split("/").pop() || preferred.name }
 }

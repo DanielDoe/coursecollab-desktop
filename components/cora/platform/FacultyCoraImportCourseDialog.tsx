@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   ArrowLeft,
   BookOpen,
@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { ScrollArea } from "@/components/ui/scroll-area"
+
 import { cn } from "@/lib/utils"
 import type { CoraImportableItem } from "@/lib/cora/question-import-types"
 import type { CoraProblemContext } from "@/lib/cora/types"
@@ -66,6 +66,12 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
   const [resolvingRef, setResolvingRef] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const epoch = useRef(0)
+  const cancelPending = useCallback(() => { epoch.current++ }, [])
+  const [filter, setFilter] = useState("")
+  const term = filter.trim().toLowerCase()
+  const filteredContainers = containers.filter(x => [x.label, x.subtitle].join(" ").toLowerCase().includes(term))
+  const filteredQuestions = questions.filter(x => [x.label, x.preview].join(" ").toLowerCase().includes(term))
   const reset = useCallback(() => {
     setStep("source")
     setSourceKey(null)
@@ -77,17 +83,20 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
 
   const openContainer = useCallback(
     async (next: FacultyImportContainerOption, key: FacultyImportSourceKey) => {
+      const id = ++epoch.current
+      setFilter("")
       setContainer(next)
       setStep("question")
       setLoading(true)
       setError(null)
       try {
         const res = await listFacultyQuestionImportItems(key, next.id)
+        if (id !== epoch.current) return
         setQuestions(res.items ?? [])
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load questions")
+        if (id === epoch.current) setError(err instanceof Error ? err.message : "Failed to load questions")
       } finally {
-        setLoading(false)
+        if (id === epoch.current) setLoading(false)
       }
     },
     [],
@@ -95,12 +104,15 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
 
   const openSource = useCallback(
     async (key: FacultyImportSourceKey) => {
+      const id = ++epoch.current
+      setFilter("")
       setSourceKey(key)
       setStep("container")
       setLoading(true)
       setError(null)
       try {
         const res = await listFacultyQuestionImportContainers(key)
+        if (id !== epoch.current) return
         const nextContainers = res.containers ?? []
         setContainers(nextContainers)
         const preferred = hint?.containerHint
@@ -108,15 +120,18 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
           : undefined
         if (preferred) await openContainer(preferred, key)
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load topics")
+        if (id === epoch.current) setError(err instanceof Error ? err.message : "Failed to load topics")
       } finally {
-        setLoading(false)
+        if (id === epoch.current) setLoading(false)
       }
     },
     [hint?.containerHint, openContainer],
   )
 
   useEffect(() => {
+    const id = ++epoch.current
+    setFilter("")
+    setResolvingRef(null)
     if (!open) {
       reset()
       return
@@ -125,6 +140,7 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
     setError(null)
     void listFacultyQuestionImportSources()
       .then(async (res) => {
+        if (id !== epoch.current) return
         const nextSources = res.sources ?? []
         setSources(nextSources)
         const preferred = hint?.sourceKey
@@ -132,11 +148,16 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
           : undefined
         if (preferred) await openSource(preferred.key)
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load sources"))
-      .finally(() => setLoading(false))
-  }, [open, reset, hint?.sourceKey, openSource])
+      .catch((err) => { if (id === epoch.current) setError(err instanceof Error ? err.message : "Failed to load sources") })
+      .finally(() => { if (id === epoch.current) setLoading(false) })
+    return cancelPending
+  }, [open, reset, hint?.sourceKey, openSource, cancelPending])
 
   const goBack = () => {
+    epoch.current++
+    setLoading(false)
+    setFilter("")
+    setResolvingRef(null)
     setError(null)
     if (step === "question") {
       setStep("container")
@@ -154,16 +175,18 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
   }
 
   const importItem = async (item: CoraImportableItem) => {
+    const id = ++epoch.current
     setResolvingRef(item.ref)
     setError(null)
     try {
       const res = await resolveFacultyQuestionImport(item)
+      if (id !== epoch.current) return
       onImport(res.problem, item)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Import failed")
+      if (id === epoch.current) setError(err instanceof Error ? err.message : "Import failed")
     } finally {
-      setResolvingRef(null)
+      if (id === epoch.current) setResolvingRef(null)
     }
   }
 
@@ -198,7 +221,9 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
           </div>
         </DialogHeader>
 
-        <ScrollArea className="max-h-[60vh]">
+        {step !== "source" && <input type="search" value={filter} onChange={e => setFilter(e.target.value)}
+          aria-label="Filter course items" placeholder="Filter course items" className="mx-4 min-w-0 rounded-xl border border-[var(--border)] bg-transparent px-3 py-2 text-sm" />}
+        <div className="max-h-[55dvh] overflow-y-auto [overflow-wrap:anywhere]">
           <div className="space-y-1 p-3">
             {error ? <p className="px-2 py-2 text-sm text-red-600 dark:text-red-300">{error}</p> : null}
             {loading ? (
@@ -234,7 +259,7 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
               : null}
 
             {!loading && step === "container"
-              ? containers.map((entry) => (
+              ? filteredContainers.map((entry) => (
                   <button
                     key={entry.id}
                     type="button"
@@ -253,11 +278,11 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
               : null}
 
             {!loading && step === "question"
-              ? questions.map((item) => (
+              ? filteredQuestions.map((item) => (
                   <button
                     key={item.ref}
                     type="button"
-                    disabled={resolvingRef === item.ref}
+                    disabled={!!resolvingRef}
                     onClick={() => void importItem(item)}
                     className={cn(
                       "flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left hover:bg-[var(--muted)]/40",
@@ -278,16 +303,16 @@ export function FacultyCoraImportCourseDialog({ open, onClose, hint, onImport }:
                 ))
               : null}
 
-            {!loading &&
+            {!loading && !error &&
             ((step === "source" && sources.length === 0) ||
-              (step === "container" && containers.length === 0) ||
-              (step === "question" && questions.length === 0)) ? (
+              (step === "container" && filteredContainers.length === 0) ||
+              (step === "question" && filteredQuestions.length === 0)) ? (
               <p className="px-2 py-8 text-center text-sm text-[var(--cc-text-muted)]">
                 Nothing to import here yet.
               </p>
             ) : null}
           </div>
-        </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   )

@@ -1,10 +1,8 @@
 "use client"
 
 import { CalendarCheck, History, TrendingUp } from "lucide-react"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
-import { cn } from "@/lib/utils"
+import { RewardsNav } from "./RewardsUI"
 
-const MODULE_ID = "attendance"
 export const ATTENDANCE_HUB_BASE = "/student/dashboard-v2/attendance"
 
 export type AttendanceBrowseId = "overview" | "history" | "analytics"
@@ -16,26 +14,15 @@ export function resolveAttendanceBrowseId(pathname: string | null): AttendanceBr
   return "overview"
 }
 
-/** Shared Attendance browse rail (Practice Hub / Notes pattern). */
-export function AttendanceBrowseNav({
-  activeId,
-  className,
-}: {
-  activeId: AttendanceBrowseId
-  className?: string
-}) {
+export function AttendanceBrowseNav({ activeId }: { activeId: AttendanceBrowseId; className?: string }) {
   return (
-    <FacultyModuleSideMenu
-      embedded
-      className={cn("lg:border-r lg:border-[var(--border)] lg:pr-4", className)}
-      moduleId={MODULE_ID}
-      accent={{ soft: "var(--cc-accent-soft)", ink: "var(--cc-text)" }}
-      title="Browse"
+    <RewardsNav
+      label="Attendance"
       activeId={activeId}
       items={[
         {
           id: "overview",
-          label: "Home",
+          label: "Overview",
           icon: CalendarCheck,
           href: ATTENDANCE_HUB_BASE,
         },

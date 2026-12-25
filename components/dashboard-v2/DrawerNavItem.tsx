@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import type { ComponentType, ReactNode } from "react"
 import Link from "next/link"
 import type { LucideIcon } from "lucide-react"
 import { motion, useReducedMotion } from "framer-motion"
@@ -18,7 +18,7 @@ export type DrawerNavItemProps = {
   collapsed: boolean
   onNavigate?: () => void
   onClick?: () => void
-  icon?: LucideIcon
+  icon?: LucideIcon | ComponentType<{ className?: string }>
   iconNode?: ReactNode
   trailing?: ReactNode
   compact?: boolean

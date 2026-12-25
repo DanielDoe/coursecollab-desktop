@@ -116,7 +116,8 @@ export function DashboardChromeTitleSlots({ className }: { className?: string })
   return (
     <div
       className={cn(
-        "mb-3 flex min-w-0 items-center justify-between gap-3 empty:hidden",
+        // Keep both portal targets mounted, but reserve space only for populated slots.
+        "mb-3 hidden min-w-0 items-center justify-between gap-3 has-[>div:not(:empty)]:flex",
         className,
       )}
     >

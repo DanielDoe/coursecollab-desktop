@@ -28,7 +28,10 @@ export type SessionCatalogContextValue = {
   refresh: () => Promise<void>
 }
 
-const SessionCatalogContext = createContext<SessionCatalogContextValue | null>(null)
+// Preserve context identity across Vite updates to lazy routes. Values stay on the provider.
+const SessionCatalogContext: React.Context<SessionCatalogContextValue | null> =
+  import.meta.hot?.data.sessionCatalogContext ?? createContext<SessionCatalogContextValue | null>(null)
+if (import.meta.hot) import.meta.hot.data.sessionCatalogContext = SessionCatalogContext
 
 function selectedInstructorCourseScopeFromStorage(): {
   courseId: number | null
@@ -55,7 +58,7 @@ function selectedInstructorCourseScopeFromStorage(): {
 
 /** Session catalog is only needed on faculty/admin surfaces — skip network on student/auth routes. */
 function needsSessionCatalog(pathname: string | null): boolean {
-  if (!pathname) return false
+  if (!pathname || pathname === "/faculty/login" || pathname === "/faculty/select-course") return false
   return (
     pathname.startsWith("/admin") ||
     pathname.startsWith("/instructor") ||

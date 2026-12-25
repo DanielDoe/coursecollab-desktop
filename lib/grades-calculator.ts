@@ -151,13 +151,16 @@ export function calculateProvisionalTotalScore(
     return { total: 0, contributions, includedWeight: 0, pendingCategories }
   }
 
-  const weightedSum = entries.reduce((sum, e) => sum + e.score * e.weight, 0)
+  let earned = 0
   for (const e of entries) {
-    contributions[e.key] = Math.round(((e.score * e.weight) / includedWeight) * 100) / 100
+    const points = (e.score * e.weight) / 100
+    contributions[e.key] = Math.round(points * 100) / 100
+    earned += points
   }
+  const total = earned
 
   return {
-    total: Math.round((weightedSum / includedWeight) * 100) / 100,
+    total: Math.round(total * 100) / 100,
     contributions,
     includedWeight,
     pendingCategories,

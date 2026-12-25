@@ -30,6 +30,7 @@ export type FacultyIntegratedToolbarProps = {
   /** Search grows to fill remaining row width. */
   searchFill?: boolean
   /** Flat controls row when nested inside CardWrapper / embed shell */
+  wrapControls?: boolean
   embedded?: boolean
   className?: string
 }
@@ -72,7 +73,7 @@ const FacultyToolbarSearchField = memo(function FacultyToolbarSearchField({
       window.clearTimeout(timerRef.current)
       timerRef.current = null
     }
-    if (immediate) {
+    if (immediate || next === "") {
       onSearchChangeRef.current(next)
       return
     }
@@ -95,14 +96,17 @@ const FacultyToolbarSearchField = memo(function FacultyToolbarSearchField({
       className={cn(
         "relative transition-[width] duration-200 ease-out motion-reduce:transition-none",
         collapsed
-          ? "w-9 shrink-0"
+          ? "w-9 shrink-0 overflow-hidden"
           : searchFill
-            ? "min-w-[7.5rem] w-full flex-1"
+            ? "min-w-[16rem] w-full flex-1"
             : "w-[min(100%,14rem)] sm:w-[min(100%,18rem)] shrink-0 flex-1 min-w-[8.5rem] max-w-md",
       )}
     >
       <Search
-        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cc-text-muted)]"
+        className={cn(
+          "pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cc-text-muted)]",
+          collapsed ? "left-1/2 -translate-x-1/2" : "left-3",
+        )}
         aria-hidden
       />
       <input
@@ -126,12 +130,13 @@ const FacultyToolbarSearchField = memo(function FacultyToolbarSearchField({
           }
         }}
         placeholder={collapsed ? "" : placeholder}
-        aria-label={placeholder}
+        aria-label="Search"
         className={cn(
-          "h-9 w-full min-w-0 rounded-full border-0 bg-[var(--sidebar-accent)]/50 pl-9 text-sm shadow-none outline-none",
+          "h-9 min-w-0 rounded-full border-0 bg-[var(--sidebar-accent)]/50 text-sm shadow-none outline-none",
+          collapsed ? "w-9 max-w-9 px-0" : "w-full pl-9",
           "text-[var(--cc-text)] placeholder:text-[var(--cc-text-muted)]/80",
           "focus-visible:bg-[var(--sidebar-accent)]/70 focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/30",
-          hasValue ? "pr-9" : "pr-3",
+          !collapsed && (hasValue ? "pr-9" : "pr-3"),
           "[appearance:textfield] [&::-webkit-search-cancel-button]:hidden",
         )}
       />
@@ -166,6 +171,7 @@ export function FacultyIntegratedToolbar({
   trailing,
   searchCompact = false,
   searchFill = false,
+  wrapControls = false,
   embedded = false,
   className,
 }: FacultyIntegratedToolbarProps) {
@@ -179,11 +185,9 @@ export function FacultyIntegratedToolbar({
         <div
           className={cn(
             embedded
-              ? "flex flex-nowrap items-center gap-1.5 overflow-x-auto sm:gap-2"
-              : cn(
-                  PORTAL_CARD,
-                  "flex flex-nowrap items-center gap-1.5 overflow-x-auto p-2 sm:gap-2 sm:p-2.5",
-                ),
+              ? "flex flex-nowrap items-center gap-3 overflow-x-auto"
+              : cn(PORTAL_CARD, "flex flex-nowrap items-center gap-3 overflow-x-auto p-2 sm:p-2.5"),
+            wrapControls && "flex-wrap gap-2 overflow-visible",
             "[&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]",
           )}
         >
@@ -202,7 +206,9 @@ export function FacultyIntegratedToolbar({
           {filters ? (
             <div
               className={cn(
-                "flex shrink-0 flex-nowrap items-center gap-1.5",
+                "flex shrink-0 flex-nowrap items-center gap-2.5",
+                wrapControls &&
+                  "order-last flex-wrap min-w-0 max-w-full @[610px]/practice:order-none gap-2 [&>button]:min-w-0 [&>button]:max-w-full",
                 "[&_button]:h-9 [&_button]:shrink-0 [&_button]:rounded-lg",
               )}
             >

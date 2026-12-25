@@ -523,7 +523,7 @@ export function AttemptOverrideManager({ quizId, userType = "instructor" }: Atte
                           selected={expiresAt}
                           onSelect={setExpiresAt}
                           disabled={(date) => date < new Date()}
-                          initialFocus
+                          autoFocus
                         />
                       </PopoverContent>
                     </Popover>

@@ -78,7 +78,7 @@ export function FacultyModuleSplitLayout({
           {menu ? (
             <div
               className={cn(
-                "flex min-h-0 w-full shrink-0 flex-col self-stretch",
+                "flex min-h-0 w-full shrink-0 flex-col self-stretch overflow-hidden",
                 shell.menu,
                 menuWidthClass,
               )}
@@ -103,9 +103,9 @@ export function FacultyModuleSplitLayout({
       )}
     >
       {menu ? (
-        <div className={cn("flex min-h-0 w-full shrink-0 flex-col self-stretch lg:h-full", menuWidthClass)}>{menu}</div>
+        <div className={cn("flex min-h-0 w-full shrink-0 flex-col self-stretch overflow-hidden lg:h-full", menuWidthClass)}>{menu}</div>
       ) : null}
-      <div className={contentClass}>{children}</div>
+      <div className={cn(contentClass, scrollMode === "panel" && "overflow-hidden")}>{children}</div>
     </div>
   )
 }

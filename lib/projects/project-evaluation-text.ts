@@ -33,8 +33,12 @@ function unique(items: string[]) {
 }
 
 function parseRubricBullet(item: string): ParsedRubricItem {
-  const dash = item.match(/^(.{2,90}?)\s+[—–-]\s+(met|partially met|not met|exceeds expectations|exceeds)\b\.?\s*([\s\S]*)$/i)
-  const colon = item.match(/^([^:]{2,90}):\s*(met|partially met|not met|exceeds expectations|exceeds|not_met|partial)\b\.?\s*([\s\S]*)$/i)
+  const dash = item.match(
+    /^(.{2,90}?)\s+[—–-]\s+(met|partially met|not met|exceeds expectations|exceeds)\b\.?\s*([\s\S]*)$/i,
+  )
+  const colon = item.match(
+    /^([^:]{2,90}):\s*(met|partially met|not met|exceeds expectations|exceeds|not_met|partial)\b\.?\s*([\s\S]*)$/i,
+  )
   const match = dash || colon
   if (!match) return { title: item, level: null, note: "" }
   return {
@@ -46,11 +50,21 @@ function parseRubricBullet(item: string): ParsedRubricItem {
 
 /** Turn stored grader text into one score, one rubric, and the three student notes. */
 export function parseProjectEvaluation(raw: string): ParsedProjectEvaluation {
-  const empty: ParsedProjectEvaluation = { score: null, reason: null, rubric: [], didWell: [], missing: [], improve: [] }
+  const empty: ParsedProjectEvaluation = {
+    score: null,
+    reason: null,
+    rubric: [],
+    didWell: [],
+    missing: [],
+    improve: [],
+  }
   const text = stripTags(raw || "")
   if (!text) return empty
 
-  const chunks = text.split(/(?=^Score:\s*[\d.])/im).map((chunk) => chunk.trim()).filter(Boolean)
+  const chunks = text
+    .split(/(?=^Score:\s*[\d.])/im)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean)
   const kept: string[] = []
   for (const chunk of chunks.length ? chunks : [text]) {
     const key = chunk.replace(/\s+/g, " ").slice(0, 240).toLowerCase()
@@ -65,7 +79,7 @@ export function parseProjectEvaluation(raw: string): ParsedProjectEvaluation {
   const scoreMatch = source.match(/Score:\s*([\d.]+\s*\/\s*[\d.]+)/i)
 
   let section: "preamble" | "reason" | "rubric" | "well" | "missing" | "improve" = "preamble"
-  const buckets: Record<typeof section, string[]> = {
+  const buckets: Record<"preamble" | "reason" | "rubric" | "well" | "missing" | "improve", string[]> = {
     preamble: [],
     reason: [],
     rubric: [],
@@ -74,7 +88,7 @@ export function parseProjectEvaluation(raw: string): ParsedProjectEvaluation {
     improve: [],
   }
   for (const line of source.split("\n")) {
-    const trimmed = line.trim()
+    const trimmed = line.trim().replace(/^[*•]\s+/, "- ")
     if (!trimmed || /^score:/i.test(trimmed)) continue
     const why = trimmed.match(/^why this score:\s*(.*)$/i)
     if (why) {
@@ -82,10 +96,18 @@ export function parseProjectEvaluation(raw: string): ParsedProjectEvaluation {
       section = "reason"
       continue
     }
-    const heading = trimmed.match(/^(rubric|what you did well|what's missing|whats missing|how to improve)\s*$/i)
+    const heading = trimmed.match(
+      /^(rubric|what you did well|what's missing|whats missing|how to improve)\s*:?\s*$/i,
+    )
     if (heading) {
       const name = heading[1].toLowerCase()
-      section = name.startsWith("rubric") ? "rubric" : name.startsWith("what you") ? "well" : name.startsWith("how") ? "improve" : "missing"
+      section = name.startsWith("rubric")
+        ? "rubric"
+        : name.startsWith("what you")
+          ? "well"
+          : name.startsWith("how")
+            ? "improve"
+            : "missing"
       continue
     }
     buckets[section].push(trimmed)
@@ -95,11 +117,13 @@ export function parseProjectEvaluation(raw: string): ParsedProjectEvaluation {
     buckets.rubric.filter((line) => line.startsWith("-")).map((line) => line.replace(/^-\s+/, "")),
   ).map(parseRubricBullet)
   const spill = buckets.rubric.filter((line) => !line.startsWith("-"))
-  const bullets = (lines: string[]) => unique(lines.map((line) => line.replace(/^-\s+/, "")).filter((line) => !line.endsWith(":")))
+  const bullets = (lines: string[]) =>
+    unique(lines.map((line) => line.replace(/^-\s+/, "")).filter((line) => !line.endsWith(":")))
 
   return {
     score: scoreMatch ? scoreMatch[1].replace(/\s+/g, " ") : null,
-    reason: unique([...buckets.reason, ...buckets.preamble.filter((line) => !line.startsWith("-"))]).join(" ") || null,
+    reason:
+      unique([...buckets.reason, ...buckets.preamble.filter((line) => !line.startsWith("-"))]).join(" ") || null,
     rubric,
     didWell: bullets(buckets.well),
     missing: bullets(buckets.missing),

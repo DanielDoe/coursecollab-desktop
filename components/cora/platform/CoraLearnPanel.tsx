@@ -1,5 +1,7 @@
 "use client"
 
+import { CoraStudyHeader } from "./CoraStudyHeader"
+
 import { useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion } from "framer-motion"
@@ -39,6 +41,7 @@ import {
 } from "@/lib/cora/learn-workspace"
 
 type Props = {
+  onDraft?: (text: string, files?: import("@/lib/cora/chat-attachments").ChatAttachment[]) => void
   studentDatabaseId?: number | null
   studentContext?: CoraStudentContextPayload | null
   onOpenWorkspace?: () => void
@@ -50,11 +53,12 @@ type LearnFocus =
   | { kind: "material"; label: string; text: string }
 
 export function CoraLearnPanel({
+  onDraft,
   studentDatabaseId,
   studentContext = null,
   onOpenWorkspace,
 }: Props) {
-  const { cta, soft, mid, accent } = useCoraContentPalette()
+  const { cta, soft } = useCoraContentPalette()
   const cora = useCoraOptional()
   const fileRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
@@ -79,6 +83,7 @@ export function CoraLearnPanel({
     masteryPct?: number | null
   }) => {
     const prompt = buildLearnLaunchPrompt(opts)
+    if (onDraft) return onDraft(prompt)
     if (cora) {
       cora.openCora(
         coraContextFromQuestion({
@@ -100,56 +105,42 @@ export function CoraLearnPanel({
     setFocus({ kind: "topic", topic: trimmed, masteryPct })
     setQuery(trimmed)
     setSelectedConcept(
-      CONCEPT_EXPLORER_NODES.find((n) => n.label.toLowerCase().includes(trimmed.toLowerCase())) ??
-        null,
+      CONCEPT_EXPLORER_NODES.find((n) => n.label.toLowerCase().includes(trimmed.toLowerCase())) ?? null,
     )
   }
 
   const beginMaterial = (label: string, text: string) => {
     setFocus({ kind: "material", label, text })
+    setMaterialNote("Added " + label.toLowerCase() + ". Choose a lesson action above.")
     setPasteOpen(false)
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Continue Learning */}
-      <header className="relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 sm:p-8">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-80"
-          style={{
-            backgroundImage: `radial-gradient(ellipse at 0% 0%, ${soft}40, transparent 55%), radial-gradient(ellipse at 100% 0%, ${mid}28, transparent 50%), radial-gradient(ellipse at 50% 100%, ${accent}16, transparent 45%)`,
-          }}
-        />
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="min-w-0 space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--cc-text-muted)]">
-              Learn with Cora
-            </p>
-            <h2 className="text-2xl font-bold tracking-tight text-[var(--cc-text)] sm:text-3xl">
-              {cont.title}
-            </h2>
-            <p className="max-w-xl text-sm text-[var(--cc-text-secondary)]">{cont.subtitle}</p>
-            {cont.hasActivity ? (
-              <div className="pt-2">
-                <div className="mb-1.5 flex items-center justify-between text-xs text-[var(--cc-text-muted)]">
-                  <span>{cont.masteryPct}% mastered</span>
-                  <span>{cont.minutesRemaining} min remaining</span>
-                </div>
-                <Progress value={cont.masteryPct} className="h-2 max-w-md" />
-              </div>
-            ) : null}
-          </div>
+      <CoraStudyHeader
+        section="learn"
+        title={cont.hasActivity ? cont.title : "Learn a topic"}
+        description={cont.subtitle}
+        actions={
           <Button asChild className="rounded-2xl" style={{ backgroundColor: cta.fill, color: cta.icon }}>
             <Link href={cont.href}>
               {cont.hasActivity ? "Continue" : "Open lectures"}
               <ArrowRight className="ml-2 h-4 w-4" />
             </Link>
           </Button>
-        </div>
-      </header>
+        }
+      >
+        {cont.hasActivity && studentContext?.topicMastery?.length ? (
+          <div className="mt-3 max-w-sm space-y-1.5">
+            <p className="text-xs text-[var(--cc-text-muted)]">{cont.masteryPct}% average topic mastery</p>
+            <Progress value={cont.masteryPct} className="h-1.5" />
+          </div>
+        ) : null}
+      </CoraStudyHeader>
 
       {/* What would you like to learn? */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <h3 className="text-sm font-semibold text-[var(--cc-text)]">What would you like to learn?</h3>
         <form
           className="mt-3 flex flex-col gap-3 sm:flex-row"
@@ -211,8 +202,21 @@ export function CoraLearnPanel({
             onChange={(e) => {
               const file = e.target.files?.[0]
               if (!file) return
-              beginMaterial(file.name, `Student uploaded: ${file.name}. Teach from this material.`)
-              setMaterialNote(file.name)
+              setMaterialNote("Reading " + file.name + "…")
+              void import("@/lib/cora/chat-attachments")
+                .then((mod) => mod.processChatFiles([file]))
+                .then((files) => {
+                  if (!files.length || !onDraft) throw new Error()
+                  onDraft(
+                    "Teach me the main idea in this material with an example and a short self-check.",
+                    files,
+                  )
+                })
+                .catch(() =>
+                  setMaterialNote(
+                    "Could not read this file. Choose a searchable PDF, text or image up to 5 MB.",
+                  ),
+                )
               e.target.value = ""
             }}
           />
@@ -304,7 +308,7 @@ export function CoraLearnPanel({
       </section>
 
       {/* Cora recommends */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--cc-text-muted)]">
@@ -326,12 +330,12 @@ export function CoraLearnPanel({
             onClick={() => {
               beginTopic(
                 recommendation.topic,
-                knowledge.find((k) => k.label === recommendation.topic)?.mastery ?? 30,
+                knowledge.find((k) => k.label === recommendation.topic)?.mastery ?? null,
               )
               launch({
                 topic: recommendation.topic,
                 action: "explain",
-                masteryPct: knowledge.find((k) => k.label === recommendation.topic)?.mastery ?? 30,
+                masteryPct: knowledge.find((k) => k.label === recommendation.topic)?.mastery ?? null,
               })
             }}
           >
@@ -343,7 +347,7 @@ export function CoraLearnPanel({
 
       {/* Explore: Concept Explorer + Knowledge Map */}
       <div className="grid gap-5 lg:grid-cols-2">
-        <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+        <section className="rounded-2xl border bg-card p-5">
           <div className="mb-3 flex items-center gap-2">
             <Map className="h-4 w-4" style={{ color: cta.fill }} />
             <h3 className="text-sm font-semibold text-[var(--cc-text)]">Concept explorer</h3>
@@ -358,7 +362,9 @@ export function CoraLearnPanel({
                   (selectedConcept.id === a ||
                     selectedConcept.id === b ||
                     selectedConcept.related.some(
-                      (r) => r.toLowerCase() === na.label.toLowerCase() || r.toLowerCase() === nb.label.toLowerCase(),
+                      (r) =>
+                        r.toLowerCase() === na.label.toLowerCase() ||
+                        r.toLowerCase() === nb.label.toLowerCase(),
                     ))
                 return (
                   <line
@@ -379,7 +385,9 @@ export function CoraLearnPanel({
               const related =
                 selectedConcept &&
                 selectedConcept.id !== node.id &&
-                selectedConcept.related.some((r) => r.toLowerCase().includes(node.label.toLowerCase().split(" ")[0]!))
+                selectedConcept.related.some((r) =>
+                  r.toLowerCase().includes(node.label.toLowerCase().split(" ")[0]!),
+                )
               return (
                 <button
                   key={node.id}
@@ -460,7 +468,7 @@ export function CoraLearnPanel({
           </AnimatePresence>
         </section>
 
-        <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+        <section className="rounded-2xl border bg-card p-5">
           <div className="mb-3 flex items-center gap-2">
             <Target className="h-4 w-4" style={{ color: cta.fill }} />
             <h3 className="text-sm font-semibold text-[var(--cc-text)]">Knowledge map</h3>
@@ -514,23 +522,30 @@ export function CoraLearnPanel({
                 </ul>
               </div>
             ) : null}
+            {!knowledge.length && (
+              <p className="text-sm text-[var(--cc-text-secondary)]">
+                Topic progress will appear here after your first assessed topic.
+              </p>
+            )}
             {needsAttention.length === 0 && strongest.length === 0
-              ? knowledge.slice(0, 3).map((bar) => (
-                  <KnowledgeCard
-                    key={bar.id}
-                    bar={bar}
-                    ctaFill={cta.fill}
-                    ctaIcon={cta.icon}
-                    onContinue={() => beginTopic(bar.label, bar.mastery)}
-                  />
-                ))
+              ? knowledge
+                  .slice(0, 3)
+                  .map((bar) => (
+                    <KnowledgeCard
+                      key={bar.id}
+                      bar={bar}
+                      ctaFill={cta.fill}
+                      ctaIcon={cta.icon}
+                      onContinue={() => beginTopic(bar.label, bar.mastery)}
+                    />
+                  ))
               : null}
           </div>
         </section>
       </div>
 
       {/* Learn from anything */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <div className="flex items-start gap-3">
           <span
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
@@ -554,7 +569,7 @@ export function CoraLearnPanel({
                 Upload PDF
               </Button>
               <Button asChild variant="outline" className="rounded-full gap-1.5">
-                <Link href="/student/dashboard-v2/digital-notes">
+                <Link href="/student/dashboard-v2/notes">
                   <FileText className="h-3.5 w-3.5" />
                   Course notes
                 </Link>
@@ -577,9 +592,7 @@ export function CoraLearnPanel({
             </div>
 
             {materialNote ? (
-              <p className="mt-3 text-xs font-medium text-[var(--cc-text-secondary)]">
-                Ready: {materialNote}
-              </p>
+              <p className="mt-3 text-xs font-medium text-[var(--cc-text-secondary)]">{materialNote}</p>
             ) : null}
 
             <AnimatePresence>

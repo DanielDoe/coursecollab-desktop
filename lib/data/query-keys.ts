@@ -3,7 +3,8 @@ import type { ClientScope } from "@/lib/data/types"
 const ROOT = "cc" as const
 
 function scopeParts(scope: ClientScope) {
-  return [scope.role ?? "anon", scope.userId ?? "0", String(scope.courseId ?? "none"), scope.section ?? "all"] as const
+  return [scope.role ?? "anon", scope.userId ?? "0", String(scope.courseId ?? "none"), scope.section ?? "all",
+    String(scope.sessionId ?? "none"), String(scope.academicTermId ?? "none")] as const
 }
 
 /**

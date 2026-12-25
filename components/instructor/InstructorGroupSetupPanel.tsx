@@ -11,12 +11,18 @@ import {
   InstructorPolicyToggleRow,
 } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
-import { useInstructorCoursePolicies } from "@/components/instructor/useInstructorCoursePolicies"
+import { useState } from "react"
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
+import { groupQuery } from "@/lib/data/faculty-groups"
+import { instructorApiFetch } from "@/lib/instructor-api-headers"
+import { readJson } from "@/lib/data/fetch-json"
+import type { ProjectPolicy } from "@/lib/course-policy-settings"
+import { useToast } from "@/hooks/use-toast"
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
 import { CC_FIELD } from "@/lib/appearance/ui-primitives"
-import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
 const FIELD = cn("h-10 rounded-lg border shadow-none", CC_FIELD.base, CC_FIELD.focus)
@@ -49,7 +55,7 @@ function NumField({
         min={min}
         max={max}
         value={value}
-        onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value) || 0)))}
+        onChange={(e) => onChange(Math.max(min, Math.min(max, Math.trunc(Number(e.target.value)) || 0)))}
         className={FIELD}
       />
       {hint ? <p className={cn("text-[11px] leading-relaxed", PORTAL_TEXT_MUTED)}>{hint}</p> : null}
@@ -58,21 +64,47 @@ function NumField({
 }
 
 export function InstructorGroupSetupPanel() {
-  const { policies, setPolicies, loading, saving, save } = useInstructorCoursePolicies()
+  type Settings = Pick<ProjectPolicy, "min_team_size" | "max_team_size" | "allow_self_form_groups">
+  type Data = { project_policy: Settings }
+  const options = groupQuery<Data>("instructor/courses/policies?view=teams", 30000)
+  const result = useQuery(options)
+  const client = useQueryClient()
+  const { toast } = useToast()
+  const [draft, setDraft] = useState<Settings | null>(null)
+  const mutation = useMutation({
+    mutationFn: async ({ min_team_size, max_team_size, allow_self_form_groups }: Settings) =>
+      readJson<Data>(
+        await instructorApiFetch("/api/instructor/courses/policies?view=teams", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project_policy: { min_team_size, max_team_size, allow_self_form_groups } }),
+        }),
+      ),
+    onSuccess: async (data) => {
+      await client.cancelQueries({ queryKey: options.queryKey })
+      client.setQueryData(options.queryKey, data)
+      setDraft(null)
+      toast({ title: "Group setup saved" })
+    },
+  })
+  const saving = mutation.isPending
   const chrome = facultyEmbedChrome("groups")
   const spinner = facultyModuleSpinnerClass("groups")
-  const p = policies.project_policy
-
-  if (loading) {
-    return <InstructorPolicyLoadingState moduleId="groups" label="Loading group setup…" />
+  const p = draft ?? result.data?.project_policy
+  if (!options.enabled) return <p>Select a course to manage groups.</p>
+  if (result.isPending) return <InstructorPolicyLoadingState moduleId="groups" label="Loading group setup…" />
+  if (!p || result.isError)
+    return (
+      <div role="alert">
+        Could not load group settings.{" "}
+        <Button variant="outline" onClick={() => void result.refetch()}>
+          Retry
+        </Button>
+      </div>
+    )
+  const patch = (next: Partial<Settings>) => {
+    if (!saving) setDraft({ ...p, ...next })
   }
-
-  const patch = (next: Partial<typeof p>) =>
-    setPolicies((prev) => ({
-      ...prev,
-      project_policy: { ...prev.project_policy, ...next },
-    }))
-
   return (
     <div className="flex w-full min-w-0 flex-col gap-4">
       <InstructorPolicySurfaceCard
@@ -120,21 +152,40 @@ export function InstructorGroupSetupPanel() {
         </InstructorPolicyDividedList>
       </InstructorPolicySurfaceCard>
 
+      {mutation.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {mutation.error.message}
+        </p>
+      )}
       <div className="flex w-full flex-wrap items-center justify-between gap-3">
         <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
           Groups {p.min_team_size}–{p.max_team_size} members · student formation{" "}
           {p.allow_self_form_groups ? "on" : "off"}
         </p>
-        <Button
-          type="button"
-          size="sm"
-          disabled={saving}
-          className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
-          onClick={() => void save({ project_policy: p })}
-        >
-          {saving ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Save className="h-4 w-4" />}
-          Save group setup
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {draft && (
+            <Button
+              variant="outline"
+              disabled={saving}
+              onClick={() => {
+                setDraft(null)
+                mutation.reset()
+              }}
+            >
+              Discard changes
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            disabled={saving || !draft}
+            className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
+            onClick={() => mutation.mutate(p)}
+          >
+            {saving ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Save className="h-4 w-4" />}
+            Save group setup
+          </Button>
+        </div>
       </div>
     </div>
   )

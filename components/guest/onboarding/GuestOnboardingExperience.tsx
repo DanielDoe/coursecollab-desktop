@@ -1,5 +1,6 @@
 "use client"
 
+import { PortalSignIn } from "@/components/auth/PortalSignIn"
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -270,6 +271,75 @@ export function GuestOnboardingExperience() {
     setResumeFile(file)
   }
 
+  if (mode === "signin") {
+    return (
+      <PortalSignIn portal="career">
+        <form onSubmit={signIn} className="flex flex-col">
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Career sign in</h1>
+          <p className="mt-2 text-sm text-[var(--cc-text-secondary)]">Sign in to your {CAREER_MEMBER_WORKSPACE}.</p>
+          <div className="mt-5 space-y-4">
+            <label className="block">
+              <span className="text-sm font-medium">
+                Email
+              </span>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="mt-2 h-12 w-full rounded-xl border border-[var(--border)] bg-[var(--cc-background)] px-3 text-base focus-visible:outline-[var(--cc-accent)]"
+                autoComplete="email"
+                required
+              />
+            </label>
+            <label className="block">
+              <span className="text-sm font-medium">
+                Password
+              </span>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="mt-2 h-12 w-full rounded-xl border border-[var(--border)] bg-[var(--cc-background)] px-3 text-base focus-visible:outline-[var(--cc-accent)]"
+                autoComplete="current-password"
+                required
+              />
+            </label>
+          </div>
+          <Link
+            href="/student/forgot-password/guest"
+            className="mt-3 self-start text-sm font-medium text-[var(--cc-accent)] hover:underline"
+          >
+            Forgot password?
+          </Link>
+          {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
+          <div className="mt-5 flex flex-col-reverse gap-4">
+            <button
+              type="button"
+              className="text-sm font-medium text-[var(--cc-accent)] hover:underline"
+              onClick={() => {
+                setError("")
+                setMode("create")
+                setStep("intro")
+              }}
+            >
+              Create an account
+            </button>
+            <Button
+              type="submit"
+              disabled={loading}
+              className="h-12 rounded-xl bg-[var(--cc-accent)] font-semibold text-white hover:brightness-110"
+            >
+              {loading ? <Loader2 className="size-4 animate-spin" /> : "Sign in"}
+            </Button>
+          </div>
+        </form>
+        <Link href={loginHref} className="mt-4 block text-center text-sm text-[var(--cc-accent)] hover:underline">Student sign in</Link>
+      </PortalSignIn>
+    )
+  }
+
   return (
     <div className="cc-brand-surface flex min-h-[100dvh] flex-col bg-[#f4f2ee] text-[#1c1826] dark:bg-zinc-950 dark:text-white">
       <header className="z-10 h-16 shrink-0 border-b border-black/[0.06] bg-white dark:border-white/10 dark:bg-zinc-900">
@@ -299,86 +369,6 @@ export function GuestOnboardingExperience() {
             wide dead gap between it and the form on widescreen displays. */}
         <div className="mx-auto flex w-full max-w-[84rem] items-center justify-center gap-6 xl:gap-10">
         <section className="relative z-10 flex w-full max-w-[28rem] shrink-0 flex-col rounded-[22px] border border-black/[0.04] bg-white p-5 shadow-[0_14px_36px_rgba(40,20,80,0.06)] sm:p-6 dark:border-white/10 dark:bg-zinc-900">
-          {mode === "signin" ? (
-            <form onSubmit={signIn} className="flex flex-col">
-              {/* Matches the create-account intro: small uppercase eyebrow, large
-                  headline, borderless underlined fields. This pane used to run a
-                  different visual language entirely — gradient avatar badge,
-                  rounded-2xl boxed inputs with leading icons, and a 3-up chip
-                  grid — which read as a separate product beside "Start here". */}
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                Welcome back
-              </p>
-              <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#1c1826] dark:text-white sm:text-[2.15rem]">
-                Good to see you again.
-              </h1>
-              <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-300">
-                Sign in to your {CAREER_MEMBER_WORKSPACE}.
-              </p>
-
-              <div className="mt-9 space-y-6">
-                <label className="block">
-                  <span className="text-xs font-medium uppercase tracking-[0.12em] text-zinc-400">
-                    Email
-                  </span>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="mt-1.5 w-full border-0 border-b border-[#2b2140] bg-transparent px-1 py-1.5 text-lg font-semibold outline-none placeholder:font-normal placeholder:text-zinc-400 dark:border-[color-mix(in_srgb,var(--cc-accent)_45%,white)]"
-                    autoComplete="email"
-                    required
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="text-xs font-medium uppercase tracking-[0.12em] text-zinc-400">
-                    Password
-                  </span>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="mt-1.5 w-full border-0 border-b border-[#2b2140] bg-transparent px-1 py-1.5 text-lg font-semibold outline-none placeholder:font-normal placeholder:text-zinc-400 dark:border-[color-mix(in_srgb,var(--cc-accent)_45%,white)]"
-                    autoComplete="current-password"
-                    required
-                  />
-                </label>
-              </div>
-
-              <Link
-                href="/student/forgot-password/guest"
-                className="mt-3 self-start text-sm font-medium text-zinc-500 underline-offset-4 transition-colors hover:text-zinc-900 hover:underline dark:hover:text-white"
-              >
-                Forgot password?
-              </Link>
-
-              {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
-
-              <div className="mt-8 flex flex-col-reverse items-stretch gap-3 border-t border-zinc-100 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-white/10">
-                <button
-                  type="button"
-                  className="text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-                  onClick={() => {
-                    setError("")
-                    setMode("create")
-                    setStep("intro")
-                  }}
-                >
-                  Create an account
-                </button>
-                <Button
-                  type="submit"
-                  disabled={loading}
-                  className="h-12 rounded-full bg-[#1c1826] px-7 font-semibold text-white hover:bg-black dark:bg-white dark:text-[#1c1826] dark:hover:bg-zinc-100"
-                >
-                  {loading ? <Loader2 className="size-4 animate-spin" /> : "Sign in"}
-                </Button>
-              </div>
-            </form>
-          ) : (
             <div key={step} className="cc-step-enter flex flex-1 flex-col">
               {step === "intro" ? (
                 <>
@@ -615,7 +605,7 @@ export function GuestOnboardingExperience() {
 
               {step === "ready" ? (
                 <>
-                  <h1 className="text-3xl font-semibold tracking-tight text-[#1c1826] dark:text-white sm:text-[2.15rem]">You're in, {greeting}.</h1>
+                  <h1 className="text-3xl font-semibold tracking-tight text-[#1c1826] dark:text-white sm:text-[2.15rem]">You’re in, {greeting}.</h1>
                   <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-300">
                     Your {CAREER_MEMBER_ACCOUNT} is ready. Sign in to open the workspace and start {purposeSentence}.
                     Faculty will only review recommendation letters you request.
@@ -695,7 +685,6 @@ export function GuestOnboardingExperience() {
                 </Button>
               </div>
             </div>
-          )}
         </section>
 
           <aside className="cc-art-enter pointer-events-none hidden min-w-0 flex-1 lg:block">

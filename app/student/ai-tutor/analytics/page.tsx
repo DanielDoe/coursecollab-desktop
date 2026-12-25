@@ -368,7 +368,7 @@ export default function AITutorAnalyticsPage() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.5, delay: index * 0.1 }}
                   >
-                    <Card className="border-l-4 border-l-primary">
+                    <Card className="rounded-2xl border-border bg-card shadow-none">
                       <CardContent className="p-4">
                         <div className="flex items-center justify-between mb-3">
                           <h4 className="font-semibold text-gray-900 dark:text-gray-100">

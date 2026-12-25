@@ -1,3 +1,5 @@
+import { studentSemantic, studentStatus } from "./student-contrast"
+import type { SemanticRole } from "./semantic-tokens"
 import type { AppThemeTokens } from "@/lib/appearance/app-themes"
 import { hexToRgba } from "@/lib/appearance/app-themes"
 import {
@@ -10,6 +12,8 @@ import { applyAccentAliasSemanticTokens, applySemanticTokens, buildSemanticPalet
 import { DEFAULT_SEMANTIC_PALETTE_ID, type SemanticPaletteId } from "@/lib/appearance/semantic-palettes"
 
 export type ApplyWebThemeOptions = {
+  student?: boolean
+  dashboard?: boolean
   semanticColorsEnabled?: boolean
   semanticPaletteId?: SemanticPaletteId
 }
@@ -84,11 +88,15 @@ export function applyWebTheme(tokens: AppThemeTokens, options: ApplyWebThemeOpti
   const root = document.documentElement
   const set = (name: string, value: string) => root.style.setProperty(name, value)
 
+  const student = options.student === true
+  root.toggleAttribute("data-student-theme", student)
+  const dashboard = student || options.dashboard === true
+  root.toggleAttribute("data-dashboard-theme", dashboard)
   const pageBackground = tokens.background
-  const cardSurface = tokens.isDark ? tokens.card : "#FFFFFF"
-  const surfaceLight = tokens.isDark ? tokens.surface : "#FFFFFF"
-  const mutedLight = tokens.isDark ? tokens.tint : "#EEEEF2"
-  const borderLight = tokens.isDark ? tokens.border : "#EBEBEB"
+  const cardSurface = dashboard || tokens.isDark ? tokens.card : "#FFFFFF"
+  const surfaceLight = dashboard || tokens.isDark ? tokens.surface : "#FFFFFF"
+  const mutedLight = dashboard || tokens.isDark ? tokens.tint : "#EEEEF2"
+  const borderLight = dashboard || tokens.isDark ? tokens.border : "#EBEBEB"
 
   if (tokens.isDark) root.classList.add("dark")
   else root.classList.remove("dark")
@@ -134,8 +142,8 @@ export function applyWebTheme(tokens: AppThemeTokens, options: ApplyWebThemeOpti
         ? "#1e293b"
         : "#ffffff"
       : tokens.card
-  set("--cc-modal-surface", modalSurface)
-  set("--cc-modal-muted", tokens.isDark ? "#334155" : "#f4f4f5")
+  set("--cc-modal-surface", dashboard ? tokens.card : modalSurface)
+  set("--cc-modal-muted", dashboard ? tokens.tint : tokens.isDark ? "#334155" : "#f4f4f5")
   set(
     "--cc-modal-scrim",
     glassActive
@@ -222,12 +230,38 @@ export function applyWebTheme(tokens: AppThemeTokens, options: ApplyWebThemeOpti
   set("--cc-drawer-primary", drawer.primary)
 
   if (semanticOn) {
-    applySemanticTokens(root, buildSemanticPalette(tokens, semanticPaletteId))
+    const palette = buildSemanticPalette(tokens, semanticPaletteId)
+    if (dashboard) {
+      for (const role of Object.keys(palette) as SemanticRole[]) {
+        palette[role] = studentSemantic(palette[role], tokens)
+      }
+    }
+    applySemanticTokens(root, palette)
   } else {
     applyAccentAliasSemanticTokens(root, tokens)
   }
 
   applyUiPrimitiveTokens(root, tokens)
+  if (dashboard) {
+    for (const role of ["danger", "success", "warning"] as const) {
+      const status = studentStatus(tokens[role], tokens)
+      set(`--student-${role}-ink`, status.text)
+      if (role === "danger") set("--destructive", status.fill)
+    }
+    set("--sidebar", surfaceLight)
+    set("--sidebar-accent-foreground", tokens.accentDark)
+    set("--cc-drawer-panel-bg", surfaceLight)
+    set("--cc-drawer-nav-idle-bg", surfaceLight)
+    set("--cc-drawer-nav-hover-bg", mutedLight)
+    set("--cc-drawer-nav-active-bg", tokens.selected)
+    set("--cc-ui-surface", cardSurface)
+    set("--cc-ui-surface-muted", mutedLight)
+    set("--cc-ui-tabs-active-text", tokens.accentDark)
+    set("--cc-ui-focus-glow", "transparent")
+    set("--cc-ui-focus-border", tokens.accentDark)
+    set("--color-ring", tokens.accentDark)
+    set("--ring", tokens.accentDark)
+  }
 
   window.dispatchEvent(
     new CustomEvent("theme-change", { detail: tokens.isDark ? "dark" : "light" }),

@@ -2,39 +2,36 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import type { FlashcardDeck } from "@/lib/flashcards-types"
-import { InstructorFlashcardDeckEditor } from "@/components/instructor/flashcards/instructor-flashcard-deck-editor"
-import { useInstructorFlashcardSessions } from "@/components/instructor/flashcards/use-instructor-flashcard-sessions"
+import dynamic from "next/dynamic"
+import { LecturePagination } from "@/components/instructor/lectures/lecture-pagination"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { Dialog, DialogContent, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+const InstructorFlashcardDeckEditor = dynamic(
+  () => import("./instructor-flashcard-deck-editor").then((m) => m.InstructorFlashcardDeckEditor),
+  { loading: () => <ModuleListSkeleton rows={4} /> },
+)
 import {
   FacultyIntegratedToolbar,
   facultyToolbarSelectTriggerClass,
 } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import {
-  displayContentTitle,
-  FacultySidebarPagination,
-  formatContentCount,
-  orderContentByTopic,
-  pageForContentIndex,
-} from "@/components/instructor/dashboard-v2/FacultyContentNavigator"
+import { pageForContentIndex } from "@/components/instructor/dashboard-v2/FacultyContentNavigator"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { PORTAL_CARD, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { FlashcardDeckCard, FLASHCARD_DECK_PAGE_SIZE } from "./flashcard-deck-card"
 import { cn } from "@/lib/utils"
-import { FlashcardDeckList, FlashcardDeckCard, FLASHCARD_DECK_PAGE_SIZE, type FlashcardDeckListItem } from "@/components/instructor/flashcards/flashcard-deck-card"
 import { InstructorFlashcardGenerateDialog } from "@/components/instructor/flashcards/instructor-flashcard-generate-dialog"
-import { ChevronLeft, Layers, Plus, Sparkles, X } from "lucide-react"
+import { ChevronLeft, Layers, Plus, Sparkles, RefreshCw } from "lucide-react"
 import { toast } from "@/lib/app-toast"
 
 const MODULE_ID = "flashcards"
 
 type Props = {
+  canManage: boolean
+  session?: string
+  refreshing?: boolean
   decks: FlashcardDeck[]
   selectedDeckId: number | null
   topicFilter: string | null
@@ -45,6 +42,9 @@ type Props = {
 
 export function InstructorFlashcardsAllView({
   decks,
+  canManage,
+  session,
+  refreshing,
   selectedDeckId,
   topicFilter,
   onSelectDeck,
@@ -52,31 +52,23 @@ export function InstructorFlashcardsAllView({
   onReload,
 }: Props) {
   const chrome = facultyEmbedChrome(MODULE_ID)
-  const { sessions } = useInstructorFlashcardSessions()
+  const [creating, setCreating] = useState(false),
+    [newTitle, setNewTitle] = useState(""),
+    [dialog, setDialog] = useState(false)
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("faculty.flashcards.layout") === "grid") setViewMode("grid")
+    } catch {}
+  }, [])
   const [search, setSearch] = useState("")
   const [topicSelect, setTopicSelect] = useState<string>("all")
   const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all")
-  const [topicNames, setTopicNames] = useState<string[]>([])
+
   const [listPage, setListPage] = useState(1)
   const [viewMode, setViewMode] = useState<"grid" | "list">("list")
   const [generateOpen, setGenerateOpen] = useState(false)
 
-  const headers = () =>
-    buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await instructorApiFetch("/api/instructor/flashcards/topics?session=ALL", { headers: headers() })
-        const data = await res.json()
-        if (res.ok) {
-          setTopicNames((data.topics || []).map((t: { name: string }) => t.name))
-        }
-      } catch {
-        /* optional */
-      }
-    })()
-  }, [])
+  const headers = () => buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
 
   const filteredDecks = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -95,28 +87,22 @@ export function InstructorFlashcardsAllView({
     })
   }, [decks, search, topicFilter, topicSelect, statusFilter])
 
-  const orderedDecks = useMemo(() => orderContentByTopic(filteredDecks), [filteredDecks])
+  const orderedDecks = useMemo(
+    () =>
+      [...filteredDecks].sort(
+        (a, b) =>
+          (a.topic || "General").localeCompare(b.topic || "General", undefined, { numeric: true }) ||
+          a.title.localeCompare(b.title, undefined, { numeric: true }) ||
+          a.id - b.id,
+      ),
+    [filteredDecks],
+  )
 
   const totalListPages = Math.max(1, Math.ceil(orderedDecks.length / FLASHCARD_DECK_PAGE_SIZE))
   const pageDecks = useMemo(() => {
     const start = (listPage - 1) * FLASHCARD_DECK_PAGE_SIZE
     return orderedDecks.slice(start, start + FLASHCARD_DECK_PAGE_SIZE)
   }, [orderedDecks, listPage])
-
-  const pageDeckItems = useMemo(
-    (): FlashcardDeckListItem[] =>
-      pageDecks.map((deck) => ({
-        id: deck.id,
-        title: displayContentTitle(deck.title),
-        description: deck.description,
-        topic: deck.topic?.trim() || "General",
-        cardCount: deck.cardCount,
-        isPublished: deck.isPublished,
-        showInPracticeHub: deck.showInPracticeHub,
-        updatedAt: deck.updatedAt,
-      })),
-    [pageDecks],
-  )
 
   const selectedIndex = useMemo(
     () => (selectedDeckId ? orderedDecks.findIndex((deck) => deck.id === selectedDeckId) : -1),
@@ -145,13 +131,16 @@ export function InstructorFlashcardsAllView({
     }
   }, [orderedDecks, onSelectDeck, selectedIndex])
 
-  const createDeck = useCallback(async () => {
+  const createDeck = async () => {
+    if (creating || !newTitle.trim()) return
+    setCreating(true)
     try {
       const res = await instructorApiFetch("/api/instructor/flashcards/decks", {
         method: "POST",
         headers: headers(),
         body: JSON.stringify({
-          title: "New flashcard deck",
+          session,
+          title: newTitle.trim(),
           topic:
             topicFilter && topicFilter !== "General"
               ? topicFilter
@@ -164,12 +153,16 @@ export function InstructorFlashcardsAllView({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Create failed")
-      await onReload()
+      setDialog(false)
+      setNewTitle("")
+      void onReload()
       onSelectDeck(data.deck.id)
     } catch (err: unknown) {
       toast.error("Create failed", { description: err instanceof Error ? err.message : undefined })
+    } finally {
+      setCreating(false)
     }
-  }, [onReload, onSelectDeck, topicFilter, topicSelect])
+  }
 
   const topicOptions = useMemo(() => {
     const names = new Set<string>()
@@ -190,12 +183,13 @@ export function InstructorFlashcardsAllView({
         </button>
         <InstructorFlashcardDeckEditor
           deckId={selectedDeckId}
-          topicNames={topicNames}
+          key={selectedDeckId}
+          topicNames={topicOptions}
+          readOnly={!canManage}
           onReload={onReload}
           onDeleted={() => onSelectDeck(null)}
-          onCreateDeck={() => void createDeck()}
           navigation={
-            orderedDecks.length > 1
+            selectedIndex >= 0 && orderedDecks.length > 1
               ? {
                   currentIndex: selectedIndex,
                   total: orderedDecks.length,
@@ -205,21 +199,53 @@ export function InstructorFlashcardsAllView({
               : undefined
           }
         />
-        <InstructorFlashcardGenerateDialog
-          open={generateOpen}
-          onOpenChange={setGenerateOpen}
-          onGenerated={async (deckId) => {
-            await onReload()
-            onSelectDeck(deckId)
-          }}
-        />
       </div>
     )
   }
 
   return (
     <div className="space-y-3 min-w-0">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[22px] tracking-tight font-semibold [overflow-wrap:anywhere]">
+            {topicFilter || "Flashcard library"}
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {filteredDecks.length} of {decks.length} decks ·{" "}
+            {filteredDecks.reduce((sum, d) => sum + d.cardCount, 0).toLocaleString()} cards
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="Refresh decks"
+            disabled={refreshing}
+            onClick={() => void onReload()}
+          >
+            <RefreshCw className={refreshing ? "animate-spin" : ""} />
+          </Button>
+          {topicFilter && (
+            <Button variant="outline" onClick={onClearTopicFilter}>
+              All topics
+            </Button>
+          )}
+          {canManage && (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setGenerateOpen(true)}>
+                <Sparkles className="hidden @[360px]/decks:inline" />
+                From bank
+              </Button>
+              <Button size="sm" className={chrome.cta} onClick={() => setDialog(true)}>
+                <Plus className="hidden @[360px]/decks:inline" />
+                New deck
+              </Button>
+            </>
+          )}
+        </div>
+      </header>
       <FacultyIntegratedToolbar
+        wrapControls
         moduleId={MODULE_ID}
         search={search}
         onSearchChange={setSearch}
@@ -227,150 +253,109 @@ export function InstructorFlashcardsAllView({
         searchPlaceholder="Search decks…"
         filters={
           <>
-            <Select value={topicSelect} onValueChange={setTopicSelect}>
-              <SelectTrigger className={facultyToolbarSelectTriggerClass(topicSelect !== "all")}>
-                <SelectValue placeholder="Topic" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All topics</SelectItem>
-                {topicOptions.map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {!topicFilter && (
+              <Select value={topicSelect} onValueChange={setTopicSelect}>
+                <SelectTrigger
+                  aria-label="Topic"
+                  className={facultyToolbarSelectTriggerClass(topicSelect !== "all")}
+                >
+                  <SelectValue placeholder="Topic" />
+                </SelectTrigger>
+                <SelectContent
+                  position="popper"
+                  className="max-h-[min(18rem,var(--radix-select-content-available-height))] max-w-[min(24rem,90vw)] [&_[role=option]]:py-2"
+                >
+                  <SelectItem value="all">All topics</SelectItem>
+                  {topicOptions.map((t) => (
+                    <SelectItem key={t} value={t}>
+                      {t}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
-              <SelectTrigger className={facultyToolbarSelectTriggerClass(statusFilter !== "all")}>
+              <SelectTrigger
+                aria-label="Publication status"
+                className={facultyToolbarSelectTriggerClass(statusFilter !== "all")}
+              >
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All status</SelectItem>
+              <SelectContent
+                position="popper"
+                className="max-h-[min(18rem,var(--radix-select-content-available-height))] max-w-[min(24rem,90vw)] [&_[role=option]]:py-2"
+              >
+                <SelectItem value="all">Any status</SelectItem>
                 <SelectItem value="published">Published</SelectItem>
                 <SelectItem value="draft">Draft</SelectItem>
               </SelectContent>
             </Select>
           </>
         }
-        trailing={
-          <>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 shrink-0 gap-1.5"
-              onClick={() => setGenerateOpen(true)}
-            >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">From bank</span>
-            </Button>
-            <Button size="sm" className={cn("h-9 shrink-0 gap-1.5", chrome.cta)} onClick={() => void createDeck()}>
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">New deck</span>
-            </Button>
-          </>
-        }
         viewMode={viewMode}
-        onViewModeChange={setViewMode}
-        meta={
-          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-            {formatContentCount(filteredDecks.length, "deck")}
-            {sessions.length > 0
-              ? ` · ${formatContentCount(sessions.length, "section")}`
-              : ""}
-          </p>
-        }
+        onViewModeChange={(v) => {
+          setViewMode(v)
+          try {
+            localStorage.setItem("faculty.flashcards.layout", v)
+          } catch {}
+        }}
       />
-
-      {viewMode === "list" ? (
-        <section className={cn(PORTAL_CARD, "flex flex-col gap-3 p-4")}>
-          {topicFilter ? (
-            <div className="flex items-center gap-1.5 rounded-lg bg-[var(--sidebar-accent)]/50 px-2 py-1.5 text-xs">
-              <span className="truncate flex-1">{topicFilter}</span>
-              <button
-                type="button"
-                onClick={onClearTopicFilter}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : null}
-          {filteredDecks.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[var(--border)] px-3 py-10 text-center">
-              <Layers className="mx-auto h-7 w-7 text-muted-foreground/50" />
-              <p className="mt-2 text-sm text-muted-foreground">No decks match your filters.</p>
-              <Button size="sm" className={cn("mt-4", chrome.cta)} onClick={() => void createDeck()}>
-                <Plus className="mr-1.5 h-3.5 w-3.5" />
-                New deck
-              </Button>
-            </div>
-          ) : (
-            <>
-              <FlashcardDeckList
-                decks={pageDeckItems}
-                selectedDeckId={selectedDeckId}
-                onSelectDeck={onSelectDeck}
-              />
-              <FacultySidebarPagination
-                page={listPage}
-                totalPages={totalListPages}
-                totalItems={orderedDecks.length}
-                pageSize={FLASHCARD_DECK_PAGE_SIZE}
-                onPageChange={setListPage}
-              />
-            </>
-          )}
-        </section>
+      {!filteredDecks.length ? (
+        <div className="rounded-xl border border-dashed p-8 text-center text-sm">
+          <Layers className="mx-auto mb-3" />
+          {decks.length ? "No decks match your filters." : "No decks in this section yet."}
+        </div>
       ) : (
-        <section className={cn(PORTAL_CARD, "flex min-w-0 flex-col gap-3 p-4")}>
-          {topicFilter ? (
-            <div className="flex items-center gap-1.5 rounded-lg bg-[var(--sidebar-accent)]/50 px-2 py-1.5 text-xs">
-              <span className="truncate flex-1">{topicFilter}</span>
-              <button
-                type="button"
-                onClick={onClearTopicFilter}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : null}
-          {filteredDecks.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[var(--border)] px-3 py-10 text-center">
-              <Layers className="mx-auto h-7 w-7 text-muted-foreground/50" />
-              <p className="mt-2 text-sm text-muted-foreground">No decks match your filters.</p>
-            </div>
-          ) : (
-            <>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {pageDeckItems.map((deck) => (
-                  <FlashcardDeckCard
-                    key={deck.id}
-                    title={deck.title}
-                    description={deck.description}
-                    topic={deck.topic}
-                    cardCount={deck.cardCount}
-                    isPublished={deck.isPublished}
-                    showInPracticeHub={deck.showInPracticeHub}
-                    updatedAt={deck.updatedAt}
-                    selected={selectedDeckId === deck.id}
-                    onSelect={() => onSelectDeck(deck.id)}
-                  />
-                ))}
-              </div>
-              <FacultySidebarPagination
-                page={listPage}
-                totalPages={totalListPages}
-                totalItems={orderedDecks.length}
-                pageSize={FLASHCARD_DECK_PAGE_SIZE}
-                onPageChange={setListPage}
-              />
-            </>
-          )}
-        </section>
+        <div
+          className={
+            viewMode === "grid" ? "grid gap-3 @[525px]/decks:grid-cols-2 @[960px]/decks:grid-cols-3" : "grid gap-2"
+          }
+        >
+          {pageDecks.map((deck) => (
+            <FlashcardDeckCard
+              key={deck.id}
+              deck={deck}
+              grid={viewMode === "grid"}
+              open={() => onSelectDeck(deck.id)}
+            />
+          ))}
+        </div>
       )}
-
+      <LecturePagination
+        label="Deck"
+        count={orderedDecks.length}
+        size={FLASHCARD_DECK_PAGE_SIZE}
+        page={listPage}
+        change={(n) => {
+          setListPage(n)
+          document.querySelector("[data-flash-pane]")?.scrollTo(0, 0)
+        }}
+      />
+      <Dialog
+        open={dialog}
+        onOpenChange={(open) => {
+          if (!creating) setDialog(open)
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>New flashcard deck</DialogTitle>
+          <DialogDescription>Start an unpublished draft for the selected course.</DialogDescription>
+          <label className="space-y-2 text-sm">
+            Deck title
+            <Input maxLength={255} value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
+          </label>
+          <DialogFooter>
+            <Button variant="outline" disabled={creating} onClick={() => setDialog(false)}>
+              Cancel
+            </Button>
+            <Button disabled={!newTitle.trim() || creating} onClick={() => void createDeck()}>
+              {creating ? "Creating…" : "Create draft"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <InstructorFlashcardGenerateDialog
+        session={session}
         open={generateOpen}
         onOpenChange={setGenerateOpen}
         onGenerated={async (deckId) => {

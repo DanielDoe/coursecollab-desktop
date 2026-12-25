@@ -1,4 +1,5 @@
 "use client"
+import {formatCentralDateTime} from "@/lib/timezone"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
@@ -33,13 +34,7 @@ const HISTORY_SCROLL_MAX_H = "max-h-[min(22rem,50vh)]"
 
 function formatWhen(iso: string): string {
   try {
-    return new Date(iso).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    })
+    return formatCentralDateTime(iso)
   } catch {
     return iso
   }
@@ -112,7 +107,7 @@ function HistoryEntry({
           aria-hidden
         />
       )}
-      <span className="relative z-10 mt-1.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-2 border-white dark:border-slate-900 bg-[var(--cc-accent)] shadow-sm">
+      <span className="relative z-10 mt-1.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-[var(--cc-accent)] shadow-sm">
         <span className="h-2 w-2 rounded-full bg-white" />
       </span>
       <div className="min-w-0 flex-1 rounded-xl border border-slate-200/70 dark:border-slate-600/50 bg-white/90 dark:bg-slate-900/50 px-3.5 py-3 shadow-sm">

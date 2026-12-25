@@ -1,3 +1,5 @@
+import { formatElegScopedText, resolveElegCatalogDigits } from "@/lib/lecture-index-label"
+
 export const ANNOUNCEMENT_STUDENT_LOCKED_MESSAGE =
   "This announcement is locked until your instructor unlocks it in class. You can see the title now; content and files will appear after it is unlocked."
 
@@ -27,4 +29,31 @@ export function redactAnnouncementForStudent<T extends Record<string, unknown>>(
     allow_reactions: false,
     allow_comments: false,
   } as T
+}
+
+function scopeElegFields<T extends Record<string, unknown>>(
+  row: T,
+  scopeCourseCode?: string | null,
+): T {
+  if (!scopeCourseCode || !resolveElegCatalogDigits(scopeCourseCode)) return row
+  const next = { ...row }
+  const fields: Record<string, unknown> = next
+  if (typeof next.title === "string") {
+    fields.title = formatElegScopedText(next.title, scopeCourseCode)
+  }
+  if (typeof next.content === "string") {
+    fields.content = formatElegScopedText(next.content, scopeCourseCode)
+  }
+  if (typeof next.ai_summary === "string") {
+    fields.ai_summary = formatElegScopedText(next.ai_summary, scopeCourseCode)
+  }
+  return next as T
+}
+
+/** Redact locked content, then rewrite ELEG 130X → 1301/1304 for the student's catalog. */
+export function finalizeAnnouncementForStudent<T extends Record<string, unknown>>(
+  announcement: T,
+  options?: { scopeCourseCode?: string | null },
+): T {
+  return scopeElegFields(redactAnnouncementForStudent(announcement), options?.scopeCourseCode)
 }

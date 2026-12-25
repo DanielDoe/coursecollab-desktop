@@ -169,7 +169,7 @@ export function ObservabilityLogsViewer({ onClose, showHeader = true }: Observab
           log.session_id || "N/A"
         ])
 
-        const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(",")).join("\n")
+        const csvContent = [headers, ...rows].map(row => row.map((cell: unknown) => `"${cell}"`).join(",")).join("\n")
         const blob = new Blob([csvContent], { type: "text/csv" })
         const url = URL.createObjectURL(blob)
         const a = document.createElement("a")

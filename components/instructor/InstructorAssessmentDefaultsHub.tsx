@@ -1,28 +1,18 @@
 "use client"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
 
 import { useMemo, useState, type ReactNode } from "react"
-import {
-  Bot,
-  Clock,
-  Layers,
-  Loader2,
-  RotateCcw,
-  Save,
-  Shield,
-} from "lucide-react"
+import { Bot, Clock, Layers, Loader2, RotateCcw, Save, Shield } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import {
+  FacultyModuleSideMenu,
+  facultyInnerMenuProps,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
 import {
   InstructorPolicyDividedList,
   InstructorPolicySurfaceCard,
@@ -36,7 +26,7 @@ import { DEFAULT_OPUS_CONFIDENCE_THRESHOLD } from "@/lib/ai-model-catalog"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
 import { CC_FIELD } from "@/lib/appearance/ui-primitives"
-import { PORTAL_OUTLINE_BTN, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { PORTAL_OUTLINE_BTN, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
 type Section = "timing" | "sections" | "retakes" | "integrity" | "access"
@@ -107,7 +97,7 @@ export function InstructorAssessmentDefaultsHub() {
   const [section, setSection] = useState<Section>("timing")
   const chrome = facultyEmbedChrome("assessment-defaults")
   const spinner = facultyModuleSpinnerClass("assessment-defaults")
-  const { policy, setPolicy, loading, saving, save, resetToPlatformDefaults } =
+  const { policy, setPolicy, failed, reload, loading, saving, save, resetToPlatformDefaults } =
     useInstructorAssessmentPolicy()
 
   const t = policy.timer
@@ -137,9 +127,7 @@ export function InstructorAssessmentDefaultsHub() {
       case "sections":
         return "Backtracking and auto-submit for objective and circuit sections"
       case "retakes":
-        return r.retake_enabled_default
-          ? `Retakes on · limit ${r.retake_limit_default}`
-          : "Retakes off by default"
+        return r.retake_enabled_default ? `Retakes on · limit ${r.retake_limit_default}` : "Retakes off by default"
       case "integrity":
         return ac.strict_mode_default ? "Strict anti-cheat" : "Standard integrity defaults"
       case "access":
@@ -149,6 +137,7 @@ export function InstructorAssessmentDefaultsHub() {
     }
   }, [section, t, r, ac, policy.ai.ai_evaluation_mode_default])
 
+  if (!loading && failed) return <PolicyRetry retry={reload} />
   if (loading) {
     return <InstructorPolicyLoadingState moduleId="assessment-defaults" />
   }
@@ -157,22 +146,25 @@ export function InstructorAssessmentDefaultsHub() {
 
   return (
     <FacultyModuleSplitLayout
-      menuWidthClass="lg:w-52 xl:w-56"
+      menuWidthClass="lg:w-48 xl:w-52"
+      className="min-h-0 flex-1 lg:gap-4"
       menu={
         <FacultyModuleSideMenu
           moduleId="assessment-defaults"
           title="Defaults"
           activeId={section}
           onSelect={(id) => setSection(id as Section)}
-          items={SECTIONS.map(({ id, label, icon }) => ({ id, label, icon }))}
-          accent="theme"
+          items={SECTIONS.map(({ id, label, icon }) => ({ id, label, icon, section: "Defaults" }))}
+          {...facultyInnerMenuProps}
+          mobileHorizontal
         />
       }
     >
-      <div className="flex min-w-0 flex-col gap-4">
-        {section !== "access" ? (
-          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>{metaLine}</p>
-        ) : null}
+      <div
+        key={section}
+        className="min-h-0 flex-1 min-w-0 space-y-4 overflow-y-auto overscroll-contain pr-1 motion-safe:animate-in motion-safe:fade-in"
+      >
+        {section !== "access" ? <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>{metaLine}</p> : null}
         <div className="min-w-0 space-y-4">
           {section === "timing" ? (
             <InstructorPolicySurfaceCard
@@ -233,16 +225,10 @@ export function InstructorAssessmentDefaultsHub() {
             <InstructorPolicySurfaceCard
               variant="section"
               title="Section behavior"
-              description="Used when an assessment does not override timer mode or backtracking."
+              description="Used when an assessment does not override timer mode. Students can move between unanswered questions; a question locks only after they answer it or its time runs out."
             >
               <div className="grid gap-6 lg:grid-cols-2">
                 <SettingGroup title="Objective">
-                  <Toggle
-                    label="Allow backtracking"
-                    checked={s.objective_allow_backtracking}
-                    onCheckedChange={(v) => patchSections({ objective_allow_backtracking: v })}
-                    switchClass={switchClass}
-                  />
                   <Toggle
                     label="Auto-submit when time expires"
                     checked={s.objective_auto_submit_on_expire}
@@ -251,12 +237,6 @@ export function InstructorAssessmentDefaultsHub() {
                   />
                 </SettingGroup>
                 <SettingGroup title="Circuit / multi-part">
-                  <Toggle
-                    label="Allow backtracking"
-                    checked={s.circuit_allow_backtracking}
-                    onCheckedChange={(v) => patchSections({ circuit_allow_backtracking: v })}
-                    switchClass={switchClass}
-                  />
                   <Toggle
                     label="Auto-submit section on expiry"
                     checked={s.circuit_auto_submit_on_expire}
@@ -326,6 +306,22 @@ export function InstructorAssessmentDefaultsHub() {
                     checked={r.lock_student_results_review_default}
                     onCheckedChange={(v) => patchRetakes({ lock_student_results_review_default: v })}
                     switchClass={switchClass}
+                  />
+                </SettingGroup>
+                <SettingGroup title="Kicked-out reopen">
+                  <Toggle
+                    label="Auto-approve reopen requests"
+                    checked={r.auto_approve_reopen}
+                    onCheckedChange={(v) => patchRetakes({ auto_approve_reopen: v })}
+                    switchClass={switchClass}
+                  />
+                  <NumField
+                    label="Auto-approve limit"
+                    hint="How many times a student request reopens itself. Instructor reopen from Results is not limited by this count."
+                    value={r.auto_approve_reopen_limit}
+                    onChange={(n) => patchRetakes({ auto_approve_reopen_limit: n })}
+                    min={0}
+                    max={10}
                   />
                 </SettingGroup>
               </div>
@@ -414,7 +410,7 @@ export function InstructorAssessmentDefaultsHub() {
           {section === "access" ? (
             <div className="space-y-4">
               <InstructorPolicySurfaceCard
-              variant="section"
+                variant="section"
                 title="Evaluation defaults"
                 description="Strictness and location rules applied to new assessments."
               >
@@ -425,11 +421,7 @@ export function InstructorAssessmentDefaultsHub() {
                       value={policy.ai.ai_evaluation_mode_default}
                       onValueChange={(v) =>
                         patchAi({
-                          ai_evaluation_mode_default: v as
-                            | "relaxed"
-                            | "standard"
-                            | "strict"
-                            | "very_strict",
+                          ai_evaluation_mode_default: v as "relaxed" | "standard" | "strict" | "very_strict",
                         })
                       }
                     >
@@ -455,7 +447,7 @@ export function InstructorAssessmentDefaultsHub() {
               </InstructorPolicySurfaceCard>
 
               <InstructorPolicySurfaceCard
-              variant="section"
+                variant="section"
                 title="Default grading model"
                 description="Smart routing and fallback behavior for AI-graded submissions."
               >
@@ -470,8 +462,7 @@ export function InstructorAssessmentDefaultsHub() {
                     ai_model_by_task: policy.ai.ai_model_by_task_default,
                     ai_enable_opus_fallback: policy.ai.ai_enable_opus_fallback_default,
                     ai_opus_confidence_threshold:
-                      policy.ai.ai_opus_confidence_threshold_default ??
-                      DEFAULT_OPUS_CONFIDENCE_THRESHOLD,
+                      policy.ai.ai_opus_confidence_threshold_default ?? DEFAULT_OPUS_CONFIDENCE_THRESHOLD,
                   }}
                   onChange={(patch) =>
                     patchAi({
@@ -484,8 +475,7 @@ export function InstructorAssessmentDefaultsHub() {
                         : {}),
                       ...(patch.ai_opus_confidence_threshold !== undefined
                         ? {
-                            ai_opus_confidence_threshold_default:
-                              patch.ai_opus_confidence_threshold,
+                            ai_opus_confidence_threshold_default: patch.ai_opus_confidence_threshold,
                           }
                         : {}),
                     })
@@ -494,7 +484,7 @@ export function InstructorAssessmentDefaultsHub() {
               </InstructorPolicySurfaceCard>
 
               <InstructorPolicySurfaceCard
-              variant="section"
+                variant="section"
                 title="Student access"
                 description="Who can take assessments and how scores count."
               >
@@ -567,7 +557,7 @@ export function InstructorAssessmentDefaultsHub() {
             </div>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 sticky bottom-0 border-t border-[var(--border)] bg-[var(--card)] py-3">
           <Button
             type="button"
             variant="outline"
@@ -586,11 +576,7 @@ export function InstructorAssessmentDefaultsHub() {
             className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
             onClick={() => void save()}
           >
-            {saving ? (
-              <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
+            {saving ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Save className="h-4 w-4" />}
             Save defaults
           </Button>
         </div>

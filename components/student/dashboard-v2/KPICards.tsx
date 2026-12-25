@@ -10,11 +10,12 @@ import {
   Target,
   TrendingUp,
   TrendingDown,
+  GraduationCap,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { cachedFetchJson } from "@/lib/student-client-cache"
-import { getStudentAuthHeaders, resolveStudentDatabaseId, studentApiFetch } from "@/lib/auth"
+import { getStudentAuthHeaders, resolveStudentDatabaseId, resolveStudentSection, studentApiFetch } from "@/lib/auth"
 import { resolveStudentGradeDisplay } from "@/lib/student-grade-display"
 import {
   formatDashboardKpiValue,
@@ -74,15 +75,17 @@ export function KPICards() {
   useEffect(() => {
     const studentId = resolveStudentDatabaseId()
     if (!studentId) return
+    const section = resolveStudentSection()
     const fetchData = async () => {
       try {
         const [gradePayload, profilePayload] = await Promise.all([
           cachedFetchJson(
-            `grades:${studentId}`,
+            `grades:${studentId}:${section}`,
             async () => {
-              const res = await studentApiFetch(`/api/grades/student?studentId=${studentId}`, {
-                headers: getStudentAuthHeaders(),
-              })
+              const res = await studentApiFetch(
+                `/api/grades/student?studentId=${studentId}&session=${encodeURIComponent(section)}`,
+                { headers: getStudentAuthHeaders() },
+              )
               if (!res.ok) throw new Error("grades")
               return res.json()
             },

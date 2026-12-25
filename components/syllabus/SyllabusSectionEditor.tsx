@@ -6,21 +6,32 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { SyllabusRichTextEditor } from "@/components/syllabus/SyllabusRichTextEditor"
-import { SyllabusTableEditor } from "@/components/syllabus/SyllabusTableEditor"
-import { SyllabusSectionImageUpload } from "@/components/syllabus/SyllabusSectionImageUpload"
-import { SyllabusSectionDocumentUpload } from "@/components/syllabus/SyllabusSectionDocumentUpload"
-import { SyllabusSectionView } from "@/components/syllabus/SyllabusSectionView"
-import {
-  SYLLABUS_LABEL,
-  SYLLABUS_PREVIEW_PANEL,
-  PORTAL_TEXT_MUTED,
-} from "@/lib/syllabus/syllabus-surface-classes"
+const SyllabusRichTextEditor = dynamic(
+  () => import("@/components/syllabus/SyllabusRichTextEditor").then((m) => m.SyllabusRichTextEditor),
+  { loading: () => <p role="status">Loading…</p> },
+)
+const SyllabusTableEditor = dynamic(
+  () => import("@/components/syllabus/SyllabusTableEditor").then((m) => m.SyllabusTableEditor),
+  { loading: () => <p role="status">Loading…</p> },
+)
+const SyllabusSectionImageUpload = dynamic(
+  () => import("@/components/syllabus/SyllabusSectionImageUpload").then((m) => m.SyllabusSectionImageUpload),
+  { loading: () => <p role="status">Loading…</p> },
+)
+const SyllabusSectionDocumentUpload = dynamic(
+  () => import("@/components/syllabus/SyllabusSectionDocumentUpload").then((m) => m.SyllabusSectionDocumentUpload),
+  { loading: () => <p role="status">Loading…</p> },
+)
+const SyllabusSectionView = dynamic(
+  () => import("@/components/syllabus/SyllabusSectionView").then((m) => m.SyllabusSectionView),
+  { loading: () => <p role="status">Loading…</p> },
+)
+import { SYLLABUS_LABEL, SYLLABUS_PREVIEW_PANEL, PORTAL_TEXT_MUTED } from "@/lib/syllabus/syllabus-surface-classes"
 import type { SyllabusSection } from "@/lib/syllabus/types"
 import { cn } from "@/lib/utils"
-import { PORTAL_CARD, PORTAL_TEXT } from "@/lib/appearance/portal-nav-classes"
+import { PORTAL_TEXT } from "@/lib/appearance/portal-nav-classes"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { portalThemeStripe } from "@/lib/portal-module-themes"
+import dynamic from "next/dynamic"
 
 type SyllabusSectionEditorProps = {
   section: SyllabusSection
@@ -52,7 +63,7 @@ export function SyllabusSectionEditor({
   onDocumentRemove,
 }: SyllabusSectionEditorProps) {
   const chrome = facultyEmbedChrome("syllabus")
-  const stripe = portalThemeStripe(index)
+
   const [expanded, setExpanded] = useState(defaultExpanded)
 
   const updateField = (key: string, value: string) => {
@@ -92,13 +103,13 @@ export function SyllabusSectionEditor({
   }
 
   return (
-    <div className={cn(PORTAL_CARD, stripe.row, "overflow-hidden")}>
-      <div className="flex items-center gap-2 p-3 sm:gap-3 sm:p-4">
+    <div className={cn("min-w-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]")}>
+      <div className="flex items-center gap-1 p-2 sm:gap-3 sm:px-4 sm:py-3">
         {dragHandleProps ? (
           <button
             type="button"
             className="shrink-0 cursor-grab rounded-lg p-1.5 text-[var(--cc-text-muted)] hover:bg-muted/40"
-            aria-label="Reorder section"
+            aria-label={"Reorder " + section.title}
             {...dragHandleProps}
           >
             <GripVertical className="h-5 w-5" />
@@ -107,21 +118,20 @@ export function SyllabusSectionEditor({
 
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
           onClick={() => setExpanded((open) => !open)}
           aria-expanded={expanded}
         >
           <span
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-xl text-xs font-semibold",
-              stripe.iconBg,
-              stripe.iconText,
+              "flex size-7 sm:size-9 shrink-0 items-center justify-center rounded-xl text-xs font-semibold",
+              "bg-violet-50 text-violet-800 dark:bg-violet-950 dark:text-violet-200",
             )}
           >
             {index + 1}
           </span>
           <span className="min-w-0 flex-1">
-            <span className={cn("block truncate text-sm font-semibold", PORTAL_TEXT)}>
+            <span className={cn("block break-words text-sm font-semibold", PORTAL_TEXT)}>
               {section.title || "Untitled section"}
             </span>
             <span className={cn("block text-xs", PORTAL_TEXT_MUTED)}>
@@ -147,7 +157,7 @@ export function SyllabusSectionEditor({
             checked={section.isVisible}
             onCheckedChange={(checked) => onChange({ ...section, isVisible: checked })}
             className={chrome.switchChecked}
-            aria-label={section.isVisible ? "Hide section" : "Show section"}
+            aria-label={(section.isVisible ? "Hide " : "Show ") + section.title}
           />
           {!section.isRequired && onRemove ? (
             <Button
@@ -155,7 +165,7 @@ export function SyllabusSectionEditor({
               size="sm"
               className={cn("rounded-lg", chrome.danger)}
               onClick={onRemove}
-              aria-label="Remove section"
+              aria-label={"Remove " + section.title}
             >
               <Trash2 className="h-4 w-4" />
             </Button>
@@ -197,10 +207,7 @@ export function SyllabusSectionEditor({
               {(section.content.items ?? []).map((item, itemIndex) => (
                 <div
                   key={itemIndex}
-                  className={cn(
-                    "flex items-center gap-2 rounded-xl px-2 py-1.5",
-                    portalThemeStripe(itemIndex).row,
-                  )}
+                  className={cn("flex items-center gap-2 rounded-xl px-2 py-1.5", "bg-muted/40")}
                 >
                   <Input
                     value={item}
@@ -227,9 +234,7 @@ export function SyllabusSectionEditor({
           {"markdown" in section.content ? (
             <SyllabusRichTextEditor
               value={section.content.markdown ?? ""}
-              onChange={(markdown) =>
-                onChange({ ...section, content: { ...section.content, markdown } })
-              }
+              onChange={(markdown) => onChange({ ...section, content: { ...section.content, markdown } })}
             />
           ) : null}
 
@@ -276,7 +281,10 @@ export function SyllabusSectionEditor({
           ) : null}
 
           {section.content.tables?.map((table, tableIndex) => (
-            <div key={tableIndex} className="space-y-2 rounded-xl bg-[var(--muted)] p-3 ring-1 ring-[var(--border)]/40">
+            <div
+              key={tableIndex}
+              className="space-y-2 rounded-xl bg-[var(--muted)] p-3 ring-1 ring-[var(--border)]/40"
+            >
               <Input
                 value={table.title ?? ""}
                 placeholder="Table title (optional)"

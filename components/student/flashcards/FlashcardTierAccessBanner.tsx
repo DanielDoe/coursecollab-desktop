@@ -29,7 +29,7 @@ export function FlashcardTierAccessBanner({ tierAccess, className, compact }: Pr
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--cc-accent)]/10 text-[var(--cc-accent)]">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]">
             {blocked ? <Lock className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           </div>
           <div className="min-w-0 space-y-0.5">
@@ -52,7 +52,7 @@ export function FlashcardTierAccessBanner({ tierAccess, className, compact }: Pr
             asChild
             size="sm"
             variant="outline"
-            className="shrink-0 border-[var(--cc-accent)]/30 text-[var(--cc-accent)] hover:bg-[var(--cc-accent)]/10"
+            className="shrink-0 border-[var(--border)] text-[var(--cc-accent-dark)] hover:bg-[var(--cc-accent-soft)]"
           >
             <Link href="/student/membership">Upgrade to {tierAccess.upgradeRequiredTier}</Link>
           </Button>

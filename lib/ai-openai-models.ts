@@ -1,39 +1,39 @@
 /**
- * OpenAI model IDs for CourseCollab — env-backed with GPT-5.4 family defaults.
+ * OpenAI model IDs for CourseCollab.
  *
- * Pricing reference (per 1M tokens, OpenAI API):
- * - gpt-5.5:       $5 input / $30 output
- * - gpt-5.4:       $2.50 / $15
- * - gpt-5.4-mini:  $0.75 / $4.50
- * - gpt-5.4-nano:  $0.20 / $1.25
+ * Chosen from 30-day Cora usage (about 1.8M tokens, almost all on the cheap
+ * mini tier) and standard API prices per 1M tokens:
+ * - gpt-6.2-sol: $2 / $10. Newest reasoning tier. Cheaper than gpt-5.4 ($2.50 / $15)
+ *   and far cheaper than gpt-5.6-sol ($5 / $30) or gpt-6-astra ($10 / $50).
+ * - gpt-6-luna: $0.10 / $0.50. Summaries. Cheaper than gpt-5.4-nano ($0.20 / $1.25).
  */
 
-/** Platform default — high-volume grading, tutor, routine circuits (with expected_answer). */
+/** Cora, student messages, and routine work. */
 export function resolveOpenAiDefaultModel(): string {
-  return process.env.OPENAI_DEFAULT_MODEL?.trim() || "gpt-5.4-mini"
+  return process.env.OPENAI_DEFAULT_MODEL?.trim() || "gpt-6.2-sol"
 }
 
-/** Serious grading — code, messy handwriting, low-confidence second pass. */
+/** Quiz, code, and vision grading. */
 export function resolveOpenAiGradingModel(): string {
   return (
     process.env.OPENAI_GRADING_MODEL?.trim() ||
     process.env.OPENAI_SERIOUS_MODEL?.trim() ||
-    "gpt-5.4"
+    "gpt-6.2-sol"
   )
 }
 
-/** Expert / disputed / very low confidence only. */
+/** Disputed grades. Same Sol tier. Astra is reserved for a rare env override. */
 export function resolveOpenAiExpertModel(): string {
   return (
     process.env.OPENAI_EXPERT_MODEL?.trim() ||
     process.env.OPENAI_REVIEW_MODEL?.trim() ||
-    "gpt-5.5"
+    "gpt-6.2-sol"
   )
 }
 
 /** Cheapest tier — summaries, announcements, FAQs. */
 export function resolveOpenAiFastModel(): string {
-  return process.env.OPENAI_FAST_MODEL?.trim() || "gpt-5.4-nano"
+  return process.env.OPENAI_FAST_MODEL?.trim() || "gpt-6-luna"
 }
 
 /** AI tutor / student hints. */
@@ -41,7 +41,7 @@ export function resolveOpenAiTutorModel(): string {
   return (
     process.env.OPENAI_TUTOR_MODEL?.trim() ||
     process.env.OPENAI_DEFAULT_MODEL?.trim() ||
-    "gpt-5.4-mini"
+    "gpt-6.2-sol"
   )
 }
 

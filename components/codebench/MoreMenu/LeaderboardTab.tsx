@@ -1,4 +1,6 @@
 "use client"
+import { readCodebenchStats } from "@/lib/codebench-student-stats"
+import { resolveStudentDatabaseId } from "@/lib/auth"
 
 import { useMemo, useState, useEffect } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -33,10 +35,7 @@ interface LeaderboardEntry {
 
 function isYou(entry: LeaderboardEntry, currentId: string | null) {
   if (!currentId) return false
-  return (
-    String(entry.student_id ?? "") === currentId ||
-    String(entry.student_code ?? "") === currentId
-  )
+  return String(entry.student_id ?? "") === currentId || String(entry.student_code ?? "") === currentId
 }
 
 export function LeaderboardTab({ embedInDashboard }: LeaderboardTabProps = {}) {
@@ -44,20 +43,19 @@ export function LeaderboardTab({ embedInDashboard }: LeaderboardTabProps = {}) {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
   const [loading, setLoading] = useState(true)
   const { toast } = useToast()
-  const currentStudentId =
-    typeof window !== "undefined" ? sessionStorage.getItem("studentDatabaseId") : null
+  const currentStudentId = typeof window !== "undefined" ? resolveStudentDatabaseId() : null
 
   useEffect(() => {
     const fetchLeaderboard = async () => {
       setLoading(true)
       try {
-        const studentId = sessionStorage.getItem("studentDatabaseId")
+        const studentId = resolveStudentDatabaseId()
         if (!studentId) {
           setEntries([])
           return
         }
 
-        const response = await fetch(`/api/codebench/leaderboard?studentId=${studentId}`)
+        const response = await readCodebenchStats(`/api/codebench/leaderboard?studentId=${studentId}`)
         if (response.ok) {
           const data = await response.json()
           setEntries((data.leaderboard || []) as LeaderboardEntry[])
@@ -104,7 +102,11 @@ export function LeaderboardTab({ embedInDashboard }: LeaderboardTabProps = {}) {
     [entries],
   )
 
-  const listEntries = entries
+  const [search, setSearch] = useState("")
+  const me = entries.find((entry) => isYou(entry, currentStudentId))
+  const listEntries = entries.filter((entry) =>
+    [entry.student_name, entry.section].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
+  )
 
   const getRankIcon = (rank: number) => {
     if (rank === 1) return <Trophy className="h-6 w-6 text-yellow-400" />
@@ -120,17 +122,24 @@ export function LeaderboardTab({ embedInDashboard }: LeaderboardTabProps = {}) {
   if (embedInDashboard) {
     return (
       <div className="space-y-5">
-        <div className={cn("p-4 sm:p-5", EMBED_MATERIAL_PANEL)}>
-          <div className="flex items-center gap-2.5">
-            <SolidListThumbTile thumb={roles.leaderboard} icon={Trophy} size="compact" />
-            <div>
-              <h2 className={cn("text-lg font-semibold", PORTAL_TEXT)}>Global Leaderboard</h2>
-              <p className={cn("mt-0.5 text-sm", PORTAL_TEXT_MUTED)}>
-                Top performers based on CodeBench submissions and practice problems
-              </p>
+        <header className="cb-banner">
+          <div>
+            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-amber-200">
+              <Trophy size={17} />
+              CodeBench XP
             </div>
+            <h2>Leaderboard</h2>
+            <p>
+              {me
+                ? me.xp + " XP across " + me.total_activities + " activities"
+                : "Earn XP through submissions and coding practice."}
+            </p>
           </div>
-        </div>
+          <div className="shrink-0 rounded-xl bg-white/10 px-4 py-3 text-center">
+            <span className="block text-xs text-indigo-100">Your rank</span>
+            <strong className="text-2xl">{me ? "#" + me.rank : "—"}</strong>
+          </div>
+        </header>
 
         {entries.length === 0 ? (
           <div className={cn("py-12 text-center", EMBED_MATERIAL_PANEL)}>
@@ -145,20 +154,27 @@ export function LeaderboardTab({ embedInDashboard }: LeaderboardTabProps = {}) {
         ) : (
           <>
             {podiumEntries.length > 0 ? (
-              <PortalLeaderboardPodium entries={podiumEntries} heading="Podium" />
+              <PortalLeaderboardPodium entries={podiumEntries} heading="Top performers" />
             ) : null}
 
             <div className={cn("overflow-hidden", EMBED_MATERIAL_PANEL)}>
               <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-                <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Student rankings</h3>
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  aria-label="Search rankings"
+                  placeholder="Name or section"
+                  className="h-10 min-w-0 w-2/3 max-w-xs rounded-xl border bg-transparent px-3 text-sm"
+                />
                 <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-                  {entries.length} student{entries.length === 1 ? "" : "s"}
+                  {listEntries.length} student{listEntries.length === 1 ? "" : "s"}
                 </span>
               </div>
 
               {listEntries.length === 0 ? (
                 <p className={cn("px-4 py-8 text-center text-sm", PORTAL_TEXT_MUTED)}>
-                  More students will appear here as they earn XP.
+                  No students match this search.
                 </p>
               ) : (
                 <ul className="max-h-[min(520px,55vh)] space-y-1 overflow-y-auto p-2 sm:p-3">

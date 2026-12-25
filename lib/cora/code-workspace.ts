@@ -1,23 +1,11 @@
 import type { CoraStudentContextPayload } from "@/lib/cora/fetch-student-context"
 
-export type CoraCodeLanguage =
-  | "auto"
-  | "cpp"
-  | "matlab"
-  | "python"
-  | "java"
-  | "javascript"
-  | "unknown"
+export type CoraCodeLanguage = "auto" | "cpp" | "matlab" | "python" | "java" | "javascript" | "unknown"
 
 export type CoraCodeTemplateId = "new_program" | "homework" | "lab" | "project" | "practice"
 
 /** Student-facing intentions (not internal taxonomy cards). */
-export type CoraCodeActionId =
-  | "explain"
-  | "find_bugs"
-  | "visualize"
-  | "improve"
-  | "check_work"
+export type CoraCodeActionId = "explain" | "find_bugs" | "visualize" | "improve" | "check_work"
 
 export type CoraCodeAnalysisTab = "overview" | "execution" | "debug" | "quality"
 
@@ -321,10 +309,7 @@ function qualityLabel(score: number): CoraCodeQualityLabel {
   return "Needs work"
 }
 
-function qualityScore(
-  code: string,
-  issues: CoraCodePedagogicalIssue[],
-): CoraCodeAnalysis["quality"] {
+function qualityScore(code: string, issues: CoraCodePedagogicalIssue[]): CoraCodeAnalysis["quality"] {
   const lines = Math.max(1, code.split("\n").filter((l) => l.trim()).length)
   const commentRatio = (code.match(/\/\/|\/\*|#|%/g) || []).length / lines
   const penalty = issues.filter((i) => i.severity !== "info").length * 6
@@ -345,32 +330,23 @@ function qualityScore(
   }
 }
 
-function mockVariables(code: string): CoraCodeAnalysis["variables"] {
-  const names = Array.from(
-    code.matchAll(/\b(?:int|double|float|size_t|auto|var|let|const)\s+(\w+)/g),
-  ).map((m) => m[1]!)
-  const uniq = [...new Set(names)].slice(0, 5)
-  if (uniq.length === 0) {
-    return [
-      { name: "i", value: "0" },
-      { name: "sum", value: "0" },
-    ]
+function declaredVariables(code: string): CoraCodeAnalysis["variables"] {
+  const names = new Map<string, string>()
+  for (const match of code.matchAll(
+    /\b(?:int|double|float|size_t|auto|var|let|const)\s+(\w+)\s*(?:=\s*([^;,\n]+))?/g,
+  )) {
+    if (!names.has(match[1])) names.set(match[1], match[2]?.trim() || "—")
   }
-  return uniq.map((name, idx) => ({
-    name,
-    value: String(idx === 0 ? 0 : idx === 1 ? 3 : idx),
-  }))
+  return Array.from(names, ([name, value]) => ({ name, value })).slice(0, 10)
 }
-
-function mockCallStack(code: string): string[] {
-  const fns = Array.from(code.matchAll(/\b([A-Za-z_]\w*)\s*\([^;]*\)\s*\{/g)).map((m) => m[1]!)
-  const uniq = [...new Set(fns.filter((f) => !["if", "for", "while", "switch"].includes(f)))].slice(
-    0,
-    4,
-  )
-  if (uniq.length === 0) return ["main()"]
-  if (!uniq.includes("main")) return ["main()", ...uniq.map((f) => `${f}()`)]
-  return uniq.map((f) => `${f}()`)
+function functionNames(code: string) {
+  return [
+    ...new Set(
+      Array.from(code.matchAll(/\b([a-zA-Z_]\w*)\s*\([^;{}]*\)\s*\{/g), (m) => m[1]).filter(
+        (n) => !["for", "while", "if", "switch", "catch"].includes(n),
+      ),
+    ),
+  ]
 }
 
 function buildSummary(code: string, topics: string[]): string {
@@ -483,22 +459,12 @@ function buildChallenges(topics: string[], code: string): CoraCodeChallenge[] {
   return challenges.slice(0, 3)
 }
 
-function buildExecutionSteps(topics: string[]): CoraCodeAnalysis["executionSteps"] {
-  return [
-    { id: "compile", label: "Compile", detail: "Syntax check / translate source" },
-    { id: "init", label: "Initialize", detail: "Declare and set starting values" },
-    {
-      id: "loop",
-      label: topics.includes("Loops") ? "Loop body" : "Execute",
-      detail: topics.includes("Loops") ? "Update accumulators / indices" : "Run main logic",
-    },
-    {
-      id: "fn",
-      label: topics.includes("Functions") ? "Call function" : "Continue",
-      detail: topics.includes("Functions") ? "Enter callee frame" : "Finish remaining statements",
-    },
-    { id: "out", label: "Output", detail: "Print or return result" },
-  ]
+function buildExecutionSteps(code: string): CoraCodeAnalysis["executionSteps"] {
+  return code
+    .split("\n")
+    .map((line, i) => ({ id: String(i), label: "Line " + (i + 1), detail: line.trim() }))
+    .filter((s) => s.detail)
+    .slice(0, 200)
 }
 
 export function analyzeCode(
@@ -510,12 +476,11 @@ export function analyzeCode(
   if (!trimmed) return null
 
   const detected = detectCodeLanguage(trimmed, filename)
-  const language =
-    languageOverride && languageOverride !== "auto" ? languageOverride : detected
+  const language = languageOverride && languageOverride !== "auto" ? languageOverride : detected
   const topics = detectTopics(trimmed)
   const difficulty = detectDifficulty(trimmed)
   const issues = detectPedagogicalIssues(trimmed, language)
-  const variables = mockVariables(trimmed)
+  const variables = declaredVariables(trimmed)
   const realIssues = issues.filter((i) => i.severity !== "info")
   const suggestions = buildSuggestions(trimmed, issues)
 
@@ -536,16 +501,13 @@ export function analyzeCode(
     suggestions,
     quality: qualityScore(trimmed, issues),
     variables,
-    callStack: mockCallStack(trimmed),
-    executionSteps: buildExecutionSteps(topics),
+    callStack: functionNames(trimmed),
+    executionSteps: buildExecutionSteps(trimmed),
     outputPreview: /cout\s*<<|print\s*\(|printf\s*\(|disp\s*\(/.test(trimmed)
-      ? "Waiting…"
+      ? "Run in CodeBench to check output"
       : "No output statement detected",
     challenges: buildChallenges(topics, trimmed),
-    relatedConcepts: [
-      ...topics.slice(0, 2),
-      "Algorithm Complexity",
-    ].filter((v, i, a) => a.indexOf(v) === i),
+    relatedConcepts: [...topics.slice(0, 2), "Algorithm Complexity"].filter((v, i, a) => a.indexOf(v) === i),
   }
 }
 

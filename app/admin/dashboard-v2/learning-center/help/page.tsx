@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion"
 import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { InstructorHelpCenterContent } from "@/app/instructor/help-center/page"
+import { InstructorHelpCenterContent } from "@/app/instructor/help-center/route-content"
 
 export default function LearningCenterHelpPage() {
   return (

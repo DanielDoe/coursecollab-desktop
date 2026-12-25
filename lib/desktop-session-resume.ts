@@ -36,6 +36,9 @@ export function homePathForPortal(portal: DesktopPortal): string {
 }
 
 function currentPortalFromSession(): DesktopPortal | null {
+  const preferred = readLastDesktopPortal()
+  if (preferred === "faculty" && isFacultyAuthenticated()) return preferred
+  if (preferred === "admin" && isAdminAuthenticated()) return preferred
   if (isStudentAuthenticated()) return "student"
   if (isFacultyAuthenticated()) return "faculty"
   if (isAdminAuthenticated()) return "admin"
@@ -45,11 +48,11 @@ function currentPortalFromSession(): DesktopPortal | null {
 async function restorePortal(portal: DesktopPortal): Promise<boolean> {
   if (portal === "student") {
     if (hasStudentExplicitSignOut()) return false
-    return restoreStudentSessionWithRetry()
+    return restoreStudentSessionWithRetry({ maxAttempts: 1 })
   }
   if (portal === "faculty") {
     if (hasFacultyExplicitSignOut()) return false
-    return restoreFacultySessionWithRetry()
+    return restoreFacultySessionWithRetry({ maxAttempts: 1 })
   }
   return isAdminAuthenticated()
 }
@@ -75,9 +78,7 @@ export async function resumeDesktopSession(): Promise<string | null> {
   for (const portal of order) {
     const restored = await restorePortal(portal)
     if (!restored) continue
-    const matched = currentPortalFromSession() ?? portal
-    persistLastDesktopPortal(matched)
-    return homePathForPortal(matched)
+    return homePathForPortal(portal)
   }
 
   return null

@@ -1,5 +1,6 @@
 "use client"
 
+import Markdown from "react-markdown"
 import Link from "next/link"
 import {
   CheckCircle2,
@@ -61,7 +62,13 @@ export function DailyChallengeCard({
 
   if (!challenge || !presentation) {
     return (
-      <div className={cn("flex min-h-[220px] flex-col items-center justify-center gap-3 p-6 text-center", CODEBENCH_PANEL, className)}>
+      <div
+        className={cn(
+          "flex min-h-[220px] flex-col items-center justify-center gap-3 p-6 text-center",
+          CODEBENCH_PANEL,
+          className,
+        )}
+      >
         <SolidListThumbTile thumb={roles.challenge} icon={Target} />
         <div>
           <h3 className="font-semibold text-[var(--cc-text)]">No challenge yet</h3>
@@ -119,14 +126,16 @@ export function DailyChallengeCard({
 
   return (
     <div className={cn("overflow-hidden", CODEBENCH_PANEL, className)}>
-      <div className={cn("px-5 py-4", CODEBENCH_HEADER_WASH)}>
+      <div className="cb-day-head">
         <div className="flex min-w-0 items-start gap-3">
-          <SolidListThumbTile thumb={roles.challenge} icon={Target} size="compact" />
+          <span className="cb-glyph" data-tone="0">
+            <Target size={24} />
+          </span>
           <div className="min-w-0 space-y-1.5">
             <p className="text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>
               Daily challenge
             </p>
-            <h3 className="text-lg font-semibold tracking-tight text-[var(--cc-text)] sm:text-xl">
+            <h3 className="text-xl font-semibold tracking-tight text-[var(--cc-text)] sm:text-2xl">
               {challenge.title}
             </h3>
             <div className="flex flex-wrap items-center gap-2">
@@ -161,11 +170,18 @@ export function DailyChallengeCard({
 
       <div className="space-y-4 px-5 py-5">
         <div className={cn("px-4 py-3", CODEBENCH_INSET)}>
-          <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>
+          <p
+            className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest"
+            style={{ color: accent }}
+          >
             <Sparkles className="h-3 w-3" />
             Goal
           </p>
-          <p className="text-sm leading-relaxed text-[var(--cc-text)]">{presentation.goal}</p>
+          <div className="text-sm leading-relaxed [overflow-wrap:anywhere] text-[var(--cc-text)]">
+            <Markdown skipHtml disallowedElements={["img"]}>
+              {presentation.goal}
+            </Markdown>
+          </div>
         </div>
 
         {presentation.requirements.length > 0 ? (
@@ -192,7 +208,11 @@ export function DailyChallengeCard({
                   >
                     {index + 1}
                   </span>
-                  <span className="text-sm leading-snug text-[var(--cc-text)]">{req}</span>
+                  <div className="min-w-0 text-sm leading-snug [overflow-wrap:anywhere] text-[var(--cc-text)]">
+                    <Markdown skipHtml disallowedElements={["img"]}>
+                      {req}
+                    </Markdown>
+                  </div>
                 </li>
               ))}
             </ol>
@@ -201,17 +221,23 @@ export function DailyChallengeCard({
 
         {presentation.extras.length > 0 ? (
           <div className="grid gap-2 sm:grid-cols-2">
-            {presentation.extras.map((extra) => (
+            {presentation.extras.map((extra, index) => (
               <div
-                key={extra.title}
-                className={cn("px-3 py-2.5", CODEBENCH_INSET)}
+                key={extra.title + index}
+                className={cn(
+                  "min-w-0 px-3 py-2.5",
+                  /example|sample/i.test(extra.title) && "sm:col-span-2",
+                  CODEBENCH_INSET,
+                )}
               >
                 <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--cc-text-muted)]">
                   {extra.title}
                 </p>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--cc-text-secondary)] line-clamp-4">
-                  {extra.body}
-                </p>
+                <div className="mt-1 space-y-2 text-sm leading-relaxed text-[var(--cc-text-secondary)] [overflow-wrap:anywhere] [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--card)] [&_pre]:p-3 [&_pre]:text-xs">
+                  <Markdown skipHtml disallowedElements={["img"]}>
+                    {extra.body}
+                  </Markdown>
+                </div>
               </div>
             ))}
           </div>

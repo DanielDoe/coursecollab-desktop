@@ -2,10 +2,9 @@
  * CourseCollab AI model presets and task-based routing catalog.
  *
  * OpenAI stack (default for `auto` when AI_GRADING_STACK=openai):
- * - gpt-5.4-mini: default, routine circuits, tutor
- * - gpt-5.4: code, serious grading, low-confidence escalation
- * - gpt-5.4-nano: summaries, FAQs
- * - gpt-5.5: disputed / very low confidence only
+ * - gpt-6.2-sol: Cora, tutor, quiz and code grading ($2 / $10 per 1M)
+ * - gpt-6-luna: summaries and FAQs ($0.10 / $0.50 per 1M)
+ * Preset ids below still say gpt-5.4 so saved quizzes keep working. They resolve to the models above.
  *
  * Claude stack (AI_GRADING_STACK=claude):
  * - Haiku 4.5: fast layer
@@ -52,7 +51,7 @@ export const AI_MODEL_PRESET_OPTIONS: AiModelPresetOption[] = [
     id: "auto",
     label: "Smart routing (recommended)",
     description:
-      "Uses AI_GRADING_STACK env (default: OpenAI). Routes by task — mini for volume, 5.4 for code, 5.5 only when fallback is enabled and confidence is very low.",
+      "Uses AI_GRADING_STACK env (default: OpenAI). Cora and quiz grading use GPT-6.2 Sol. Summaries use GPT-6 Luna.",
     tier: "auto",
     bestFor: "Most courses — best cost/quality balance",
     group: "routing",
@@ -61,7 +60,7 @@ export const AI_MODEL_PRESET_OPTIONS: AiModelPresetOption[] = [
     id: "auto-openai",
     label: "Smart routing (OpenAI)",
     description:
-      "gpt-5.4-mini for circuits & tutor, gpt-5.4 for code, gpt-5.4-nano for summaries. Escalates to gpt-5.4 then gpt-5.5 on low confidence.",
+      "GPT-6.2 Sol for Cora, quizzes, and code. GPT-6 Luna for summaries. Cheaper than the old 5.4 grader and far cheaper than 5.6 Sol or 6 Astra.",
     tier: "auto",
     bestFor: "High-volume OpenAI grading",
     group: "routing",
@@ -77,33 +76,32 @@ export const AI_MODEL_PRESET_OPTIONS: AiModelPresetOption[] = [
   },
   {
     id: "gpt-5.4-mini",
-    label: "GPT-5.4 Mini",
-    description:
-      "CourseCollab default. Best cost for routine circuit grading when expected_answer is set.",
+    label: "GPT-6.2 Sol",
+    description: "Cora and everyday grading. $2 / $10 per 1M tokens. Thinking, tools, and multimodal.",
     tier: "openai",
-    bestFor: "Default platform grading, routine circuits at scale",
+    bestFor: "Cora, student messages, routine grading",
     group: "openai",
   },
   {
     id: "gpt-5.4",
-    label: "GPT-5.4",
-    description: "Serious grading — C++/MATLAB, messy handwriting, vision with math checks.",
+    label: "GPT-6.2 Sol (grading)",
+    description: "Quiz, code, and vision grading. Same Sol model, cheaper than GPT-5.4.",
     tier: "reasoning",
     bestFor: "Code grading, handwritten circuits, second-opinion pass",
     group: "openai",
   },
   {
     id: "gpt-5.4-nano",
-    label: "GPT-5.4 Nano",
-    description: "Cheapest OpenAI tier ($0.20 / $1.25 per MTok).",
+    label: "GPT-6 Luna",
+    description: "Cheapest OpenAI tier ($0.10 / $0.50 per 1M tokens).",
     tier: "fast",
     bestFor: "Summaries, announcements, FAQs",
     group: "openai",
   },
   {
     id: "gpt-5.5",
-    label: "GPT-5.5",
-    description: "Highest OpenAI quality. Use for disputes and very messy student work only.",
+    label: "GPT-6.2 Sol (review)",
+    description: "Disputed work stays on Sol. Astra costs about four times more and is not the default.",
     tier: "expert",
     bestFor: "Disputed grades, very low confidence, finals review",
     group: "openai",

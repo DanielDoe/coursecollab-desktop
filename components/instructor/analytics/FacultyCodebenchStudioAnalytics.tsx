@@ -1,12 +1,6 @@
 "use client"
 
-import { useState } from "react"
 import { AlertTriangle, Code2, Loader2, RefreshCw, Sparkles, Users } from "lucide-react"
-import {
-  CODEBENCH_INSIGHTS_PAGE_SIZE,
-  CodebenchListPagination,
-  paginateCodebenchList,
-} from "@/components/instructor/codebench/CodebenchListPagination"
 import { DashboardKpiCard } from "@/components/dashboard-v2/DashboardKpiCard"
 import { Button } from "@/components/ui/button"
 import { useInstructorCodebenchStudioAnalytics } from "@/hooks/use-instructor-codebench-studio-analytics"
@@ -17,10 +11,6 @@ import { cn } from "@/lib/utils"
 export function FacultyCodebenchStudioAnalytics() {
   const chrome = facultyEmbedChrome("codebench")
   const { data, loading, error, reload } = useInstructorCodebenchStudioAnalytics()
-  const [faultPage, setFaultPage] = useState(1)
-  const [studentPage, setStudentPage] = useState(1)
-  const faultPaging = paginateCodebenchList(data.families, faultPage, CODEBENCH_INSIGHTS_PAGE_SIZE)
-  const studentPaging = paginateCodebenchList(data.students, studentPage, CODEBENCH_INSIGHTS_PAGE_SIZE)
 
   if (loading) {
     return (
@@ -49,7 +39,7 @@ export function FacultyCodebenchStudioAnalytics() {
           <div>
             <div className="mb-2 flex items-center gap-2">
               <Code2 className="h-4 w-4 text-[var(--cc-accent)]" />
-              <h2 className={cn("text-base font-semibold", PORTAL_TEXT)}>CodeBench studio pulse</h2>
+              <h2 className={cn("text-base font-semibold", PORTAL_TEXT)}>Class insights</h2>
             </div>
             <p className={cn("max-w-2xl text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>{data.teachingMove}</p>
           </div>
@@ -101,38 +91,35 @@ export function FacultyCodebenchStudioAnalytics() {
         </p>
 
         {!hasActivity ? (
-          <p className={cn("rounded-lg border border-dashed border-[var(--border)] px-3 py-2 text-xs", PORTAL_TEXT_MUTED)}>
+          <p
+            className={cn(
+              "rounded-lg border border-dashed border-[var(--border)] px-3 py-2 text-xs",
+              PORTAL_TEXT_MUTED,
+            )}
+          >
             No compile telemetry yet. Insights populate after students run code in CodeBench for this course.
           </p>
         ) : null}
       </section>
 
       <section className={cn(chrome.card, "space-y-3 p-4 sm:p-5")}>
-        <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Class fault heat map</h3>
+        <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Common compile errors</h3>
         {data.families.length === 0 ? (
           <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
             No compile faults recorded yet. They appear after students press Run in CodeBench.
           </p>
         ) : (
-          <div className="space-y-3">
-            <ul className="space-y-2">
-              {faultPaging.rows.map((item) => (
-                <li key={item.family} className="rounded-lg border border-[var(--border)] px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={cn("text-sm font-semibold", PORTAL_TEXT)}>{item.label}</span>
-                    <span className="text-xs font-semibold text-[var(--cc-accent)]">×{item.count}</span>
-                  </div>
-                  <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>{item.tip}</p>
-                </li>
-              ))}
-            </ul>
-            <CodebenchListPagination
-              page={faultPaging.page}
-              pageSize={CODEBENCH_INSIGHTS_PAGE_SIZE}
-              totalItems={faultPaging.total}
-              onPageChange={setFaultPage}
-            />
-          </div>
+          <ul className="space-y-2">
+            {data.families.map((item) => (
+              <li key={item.family} className="rounded-lg border border-[var(--border)] px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={cn("text-sm font-semibold", PORTAL_TEXT)}>{item.label}</span>
+                  <span className="text-xs font-semibold text-[var(--cc-accent)]">×{item.count}</span>
+                </div>
+                <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>{item.tip}</p>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 
@@ -157,7 +144,7 @@ export function FacultyCodebenchStudioAnalytics() {
         <section className={cn(chrome.card, "space-y-3 p-4 sm:p-5")}>
           <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Students who need a compile huddle</h3>
           <ul className="space-y-1.5">
-            {studentPaging.rows.map((student) => (
+            {data.students.map((student) => (
               <li key={student.id} className="flex items-center justify-between gap-3 rounded-lg px-1 py-1.5">
                 <div className="min-w-0">
                   <p className={cn("truncate text-sm font-medium", PORTAL_TEXT)}>{student.name}</p>
@@ -171,15 +158,8 @@ export function FacultyCodebenchStudioAnalytics() {
               </li>
             ))}
           </ul>
-          <CodebenchListPagination
-            page={studentPaging.page}
-            pageSize={CODEBENCH_INSIGHTS_PAGE_SIZE}
-            totalItems={studentPaging.total}
-            onPageChange={setStudentPage}
-          />
         </section>
       ) : null}
     </div>
   )
 }
-

@@ -1,10 +1,16 @@
 "use client"
+import { AttendanceMetrics } from "./AttendanceMetrics"
+import { rewardsRead, invalidateRewardsReads } from "@/lib/student-rewards-read"
+
+import { RewardsSkeleton, RewardsError } from "@/components/student/dashboard-v2/RewardsUI"
 
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowRight, Flame, MapPin, Sparkles, Trophy } from "lucide-react"
-import { getStudentData, studentApiFetch } from "@/lib/auth"
+import { ArrowRight, Sparkles } from "lucide-react"
+import { isAttendedAttendanceStatus, isMissedAttendanceStatus } from "@/lib/attendance-status"
+import { formatCentralDate } from "@/lib/timezone"
+import { getStudentData } from "@/lib/auth"
 import {
   formatKpiCount,
   formatKpiPercent,
@@ -15,7 +21,7 @@ import {
   projectRateIfPresent,
 } from "@/lib/attendance/student-attendance-insights"
 import { cn } from "@/lib/utils"
-import { getStudentModuleTheme, studentModuleSpinnerClass } from "@/lib/student-module-themes"
+import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { PORTAL_CARD, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { StudentAttendanceEmptyGuide } from "@/components/student/dashboard-v2/StudentAttendanceEmptyGuide"
 import {
@@ -50,23 +56,22 @@ type LeaderboardEntry = {
   is_current_user?: boolean
 }
 
-function weekLabel(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+function weekLabel(day: string): string {
+  return formatCentralDate(day + "T12:00:00Z", "MMM d")
 }
 
 function weekKey(iso: string): string {
-  const d = new Date(iso)
-  const day = d.getDay()
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-  const monday = new Date(d.setDate(diff))
-  return monday.toISOString().slice(0, 10)
+  const d = new Date(formatCentralDate(iso, "yyyy-MM-dd") + "T00:00:00Z")
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7)
+  return d.toISOString().slice(0, 10)
 }
 
 export function StudentAttendanceAnalyticsV2() {
   const router = useRouter()
   const theme = getStudentModuleTheme("attendance")
+  const [loadError, setLoadError] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [earnedPoints, setEarnedPoints] = useState(0)
   const [attendancePct, setAttendancePct] = useState(0)
   const [classesAttended, setClassesAttended] = useState(0)
   const [scoredSessions, setScoredSessions] = useState(0)
@@ -87,24 +92,27 @@ export function StudentAttendanceAnalyticsV2() {
   const load = async (studentId: string, section: string) => {
     try {
       setLoading(true)
+      setLoadError(false)
       setStudentDbId(studentId)
       const headers: HeadersInit = {
         "x-student-id": studentId,
         "x-student-session": section,
       }
       const [scoreRes, streakRes, recordsRes, leaderboardRes] = await Promise.all([
-        studentApiFetch(`/api/attendance/score?studentId=${studentId}`),
-        studentApiFetch(`/api/attendance/streaks?studentId=${studentId}`),
-        fetch(`/api/attendance/records?studentId=${studentId}`, { headers }),
-        fetch(`/api/attendance/leaderboard?section=${encodeURIComponent(section)}&limit=10`, {
+        rewardsRead(`/api/attendance/score?studentId=${studentId}`),
+        rewardsRead(`/api/attendance/streaks?studentId=${studentId}`),
+        rewardsRead(`/api/attendance/records?studentId=${studentId}`, { headers }),
+        rewardsRead(`/api/attendance/leaderboard?section=${encodeURIComponent(section)}&limit=10`, {
           headers,
           credentials: "include",
         }),
       ])
 
+      if (!scoreRes.ok || !streakRes.ok || !recordsRes.ok) throw new Error("Attendance unavailable")
       if (scoreRes.ok) {
         const data = await scoreRes.json()
         const att = data.attendance ?? {}
+        setEarnedPoints(Number(att.total_points_earned ?? 0))
         setAttendancePct(Number(att.attendance_percentage ?? 0))
         setClassesAttended(Number(att.classes_attended ?? 0))
         setScoredSessions(Number(att.sessions_scored_so_far ?? att.total_classes ?? 0))
@@ -127,6 +135,7 @@ export function StudentAttendanceAnalyticsV2() {
         )
       }
     } catch (error) {
+      setLoadError(true)
       console.error("[StudentAttendanceAnalyticsV2]", error)
     } finally {
       setLoading(false)
@@ -134,17 +143,18 @@ export function StudentAttendanceAnalyticsV2() {
   }
 
   const geoVerifiedCount = useMemo(
-    () => records.filter((r) => r.geoVerified && r.status === "present").length,
+    () => records.filter((r) => r.geoVerified && isAttendedAttendanceStatus(r.status)).length,
     [records],
   )
 
   const weeklyTrend = useMemo(() => {
     const map = new Map<string, { present: number; total: number; label: string }>()
     for (const record of records) {
+      if (!isAttendedAttendanceStatus(record.status) && !isMissedAttendanceStatus(record.status)) continue
       const key = weekKey(record.startTime)
       const entry = map.get(key) ?? { present: 0, total: 0, label: weekLabel(key) }
       entry.total += 1
-      if (record.status === "present") entry.present += 1
+      if (isAttendedAttendanceStatus(record.status)) entry.present += 1
       map.set(key, entry)
     }
     return [...map.entries()]
@@ -161,9 +171,10 @@ export function StudentAttendanceAnalyticsV2() {
   const topClasses = useMemo(() => {
     const map = new Map<string, { present: number; total: number }>()
     for (const record of records) {
+      if (!isAttendedAttendanceStatus(record.status) && !isMissedAttendanceStatus(record.status)) continue
       const entry = map.get(record.classTitle) ?? { present: 0, total: 0 }
       entry.total += 1
-      if (record.status === "present") entry.present += 1
+      if (isAttendedAttendanceStatus(record.status)) entry.present += 1
       map.set(record.classTitle, entry)
     }
     return [...map.entries()]
@@ -209,33 +220,24 @@ export function StudentAttendanceAnalyticsV2() {
     })
   }, [leaderboard, studentDbId])
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[240px] items-center justify-center">
-        <div
-          className={cn(
-            "h-9 w-9 animate-spin rounded-full border-2 border-[var(--border)]",
-            studentModuleSpinnerClass("attendance"),
-          )}
-        />
-      </div>
-    )
-  }
+  if (loading) return <RewardsSkeleton />
+  if (loadError) return <RewardsError label="attendance" retry={() => {
+    invalidateRewardsReads()
+    const student = getStudentData()
+    if (student?.databaseId) void load(student.databaseId, student.section)
+  }} />
 
   return (
     <div className="space-y-3">
+      {!isFreshStart && <AttendanceMetrics items={[
+        {kind:"rate",label:"Attendance",value:Number(attendancePct.toFixed(1))+"%",hint:classesAttended+" of "+scoredSessions+" sessions"},
+        {kind:"streak",label:"Streak",value:(streak.currentStreak ?? 0)+"d", hint:"Best streak · "+(streak.longestStreak ?? 0)+"d"},
+        {kind:"points",label:"Points",value:Number(earnedPoints.toFixed(2)),hint:"Attendance points"},
+        {kind:"verified",label:"Verified",value:geoVerifiedCount,hint:"Location checks"},
+      ]}/>}
       <div className={cn(PORTAL_CARD, "overflow-hidden")}>
-        <div
-          className={cn(
-            "border-b border-[var(--border)] px-5 py-6 sm:px-6",
-            isFreshStart ? "bg-[var(--cc-accent-soft)]/25" : "bg-[var(--muted)]/20",
-          )}
-        >
-          <p className={cn("text-[11px] font-semibold uppercase tracking-[0.14em]", PORTAL_TEXT_MUTED)}>
-            {isFreshStart ? "Insights" : "Attendance rate"}
-          </p>
-          {isFreshStart ? (
-            <>
+        {isFreshStart && (
+            <div className="p-5">
               <p className="mt-1 text-2xl font-semibold tracking-tight text-[var(--cc-text)] sm:text-[1.75rem]">
                 Your story starts at your first check-in
               </p>
@@ -250,40 +252,8 @@ export function StudentAttendanceAnalyticsV2() {
                 Open check-in on Home
                 <ArrowRight className="h-4 w-4" />
               </Link>
-            </>
-          ) : (
-            <>
-              <p className="mt-1 text-4xl font-semibold tabular-nums tracking-tight text-[var(--cc-text)] sm:text-[2.75rem]">
-                {formatKpiPercent(attendancePct)}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--cc-text-muted)]">
-                <span className="inline-flex items-center gap-1.5">
-                  <Flame className={cn("h-3.5 w-3.5", theme.page.iconText)} />
-                  {formatKpiCount(streak.currentStreak ?? 0)}-day streak
-                  {(streak.longestStreak ?? 0) > 0 ? (
-                    <span className="opacity-70">(best {formatKpiCount(streak.longestStreak ?? 0)})</span>
-                  ) : null}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Trophy className={cn("h-3.5 w-3.5", theme.page.iconText)} />
-                  {formatKpiCount(streak.totalPoints ?? 0)} pts earned
-                </span>
-                {geoVerifiedCount > 0 ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    <MapPin className={cn("h-3.5 w-3.5", theme.page.iconText)} />
-                    {formatKpiCount(geoVerifiedCount)} location verified
-                  </span>
-                ) : null}
-              </div>
-              <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-[var(--muted)]">
-                <div
-                  className="h-full rounded-full bg-[var(--cc-accent)] transition-all duration-500"
-                  style={{ width: `${Math.min(100, attendancePct)}%` }}
-                />
-              </div>
-            </>
-          )}
-        </div>
+            </div>
+        )}
 
         {!isFreshStart && !goalInsight.met && scoredSessions > 0 ? (
           <div className="border-b border-[var(--border)] px-5 py-3 sm:px-6">

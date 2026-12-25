@@ -10,7 +10,7 @@ export type LectureListItem = {
 }
 
 export function clampLectureProgress(value?: number | null): number {
-  if (value == null || Number.isNaN(value)) return 0
+  if (value == null || !Number.isFinite(Number(value))) return 0
   return Math.max(0, Math.min(100, Math.round(value)))
 }
 
@@ -19,7 +19,7 @@ export function resolveLectureCardKind(lecture: LectureListItem): LectureCardKin
   const progress = clampLectureProgress(lecture.progress_percentage)
 
   if (
-    status.includes("lock") ||
+    status === "locked" || status === "lock" ||
     status.includes("upcoming") ||
     status.includes("scheduled") ||
     status === "draft" ||
@@ -29,7 +29,7 @@ export function resolveLectureCardKind(lecture: LectureListItem): LectureCardKin
     return "locked"
   }
 
-  if (progress >= 100 || status.includes("complete")) return "completed"
+  if (progress >= 100 || status === "completed" || status === "complete") return "completed"
   if (progress > 0 || status.includes("progress")) return "in_progress"
   return "available"
 }

@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Circle,
   Keyboard,
-  Loader2,
   Pause,
   Play,
   Radio,
@@ -46,12 +45,6 @@ type Props = {
   editable?: boolean
   sending?: boolean
   onSendToStudent?: (code: string) => void | Promise<void>
-  onDisplayCodeChange?: (code: string) => void
-  onRunStudentCode?: () => void
-  onSyncStudentCode?: () => void
-  syncStudentLoading?: boolean
-  runStudentLoading?: boolean
-  runStudentDisabled?: boolean
   studentCursor?: { line: number; column: number } | null
 }
 
@@ -118,12 +111,6 @@ export function LiveTypingReplayPanel({
   editable = false,
   sending = false,
   onSendToStudent,
-  onDisplayCodeChange,
-  onRunStudentCode,
-  onSyncStudentCode,
-  syncStudentLoading = false,
-  runStudentLoading = false,
-  runStudentDisabled = false,
   studentCursor = null,
 }: Props) {
   const { isDark } = useAppearance()
@@ -134,7 +121,6 @@ export function LiveTypingReplayPanel({
   const [draft, setDraft] = useState<string | null>(null)
   const [draftBase, setDraftBase] = useState<string | null>(null)
   const [sentFix, setSentFix] = useState<string | null>(null)
-  const sentOverRef = useRef<string | null>(null)
   const [syncState, setSyncState] = useState<"idle" | "sending" | "error">("idle")
   const editorHostRef = useRef<HTMLDivElement>(null)
   const [editorHeight, setEditorHeight] = useState(220)
@@ -166,7 +152,7 @@ export function LiveTypingReplayPanel({
     showReplayFrames,
     isAtEnd,
   })
-  const displayCode = editing ? draft! : sentFix ?? streamedCode
+  const displayCode = editing ? draft! : streamedCode
   const studentTypedDuringEdit =
     editing && draftBase != null && (liveCode ?? "") !== draftBase
   const hasCode = displayCode.trim().length > 0
@@ -177,10 +163,6 @@ export function LiveTypingReplayPanel({
   const displayFile = fileName?.trim() || "main.cpp"
 
   useEffect(() => {
-    onDisplayCodeChange?.(displayCode)
-  }, [displayCode, onDisplayCodeChange])
-
-  useEffect(() => {
     if (isLive && followLive) {
       setIsPlaying(false)
       if (hasReplay) setCurrentMs(totalMs)
@@ -188,31 +170,17 @@ export function LiveTypingReplayPanel({
   }, [followLive, hasReplay, isLive, liveCode, totalMs])
 
   useEffect(() => {
-    if (isLive) return
-    setIsPlaying(false)
-    setFollowLive(true)
-  }, [isLive])
-
-  useEffect(() => {
     if (sentFix == null) return
-    const live = liveCode ?? ""
-    if (live.trim() === sentFix.trim()) {
-      sentOverRef.current = null
+    if (liveCode?.trim() === sentFix.trim()) {
       setSentFix(null)
       return
     }
-    // The student's previous file is still streaming. Keep the edit on screen
-    // until their editor catches up or they type something new.
-    if (sentOverRef.current != null && live === sentOverRef.current) return
-    const timer = window.setTimeout(() => {
-      sentOverRef.current = null
-      setSentFix(null)
-    }, SENT_FIX_HOLD_MS)
+    const timer = window.setTimeout(() => setSentFix(null), 6000)
     return () => window.clearTimeout(timer)
   }, [liveCode, sentFix])
 
   const beginHelpEdit = () => {
-    const base = sentFix ?? streamedCode
+    const base = streamedCode
     setDraft(base)
     setDraftBase(liveCode ?? "")
     setSentFix(null)
@@ -235,7 +203,6 @@ export function LiveTypingReplayPanel({
     setSyncState("sending")
     try {
       await onSendToStudent(sent)
-      sentOverRef.current = liveCode ?? ""
       setSentFix(sent)
       setDraft(null)
       setDraftBase(null)
@@ -270,8 +237,7 @@ export function LiveTypingReplayPanel({
     setIsPlaying((p) => !p)
   }
 
-  const submittedView = codeSource === "submitted"
-  const savedEditorView = !isLive && !submittedView && hasCode
+  const submittedView = codeSource === "submitted" || (!isLive && hasCode)
   const statusLabel = editing
     ? syncState === "sending" || sending
       ? "Sending your fix to the student…"
@@ -283,18 +249,14 @@ export function LiveTypingReplayPanel({
             ? "Student typed since you started — sending replaces their latest edits"
             : "Editing a fix — student stream paused here until you send or follow live"
     : sentFix != null
-      ? "Fix sent — waiting for the student's editor"
-      : !isLive && followLive && savedEditorView
-      ? "Saved editor"
+      ? "Suggestion sent · Showing the student's live code"
       : hasReplay
-        ? `Typing replay · ${formatDuration(timeSpentMs)}`
+      ? `Typing replay · ${formatDuration(timeSpentMs)}`
       : isLive
         ? "Following student live"
-        : savedEditorView
-          ? "Saved editor"
-          : submittedView
-            ? "Submitted Classroom Points solution"
-            : "No code captured yet"
+        : submittedView
+          ? "Submitted Classroom Points solution"
+          : "No code captured yet"
 
   return (
     <div className={cn("live-replay-studio flex min-h-0 flex-1 flex-col gap-3", className)}>
@@ -321,10 +283,6 @@ export function LiveTypingReplayPanel({
             ) : submittedView ? (
               <Badge variant="outline" className="live-replay-studio__lang-badge">
                 Submitted
-              </Badge>
-            ) : savedEditorView ? (
-              <Badge variant="outline" className="live-replay-studio__lang-badge">
-                Saved
               </Badge>
             ) : null}
             {studentCursor && isLive && !editing ? (
@@ -428,125 +386,81 @@ export function LiveTypingReplayPanel({
         </div>
       </div>
 
-      {hasReplay || onRunStudentCode ? (
+      {hasReplay ? (
         <div className="live-replay-studio__controls space-y-2 rounded-xl border border-[var(--border)] bg-[var(--muted)]/20 p-2.5">
-          {hasReplay ? (
-            <div className="flex items-center gap-2">
-              <Slider
-                value={[currentMs]}
-                max={totalMs}
-                step={100}
-                onValueChange={(v) => {
-                  setFollowLive(false)
-                  setCurrentMs(v[0])
-                  if (isPlaying) setIsPlaying(false)
-                }}
-                className="flex-1"
-              />
-              <span className="w-20 text-right text-xs tabular-nums text-[var(--cc-text-muted)]">
-                {Math.round(currentMs / 1000)}s / {Math.round(totalMs / 1000)}s
-              </span>
-            </div>
-          ) : null}
+          <div className="flex items-center gap-2">
+            <Slider
+              value={[currentMs]}
+              max={totalMs}
+              step={100}
+              onValueChange={(v) => {
+                setFollowLive(false)
+                setCurrentMs(v[0])
+                if (isPlaying) setIsPlaying(false)
+              }}
+              className="flex-1"
+            />
+            <span className="w-20 text-right text-xs tabular-nums text-[var(--cc-text-muted)]">
+              {Math.round(currentMs / 1000)}s / {Math.round(totalMs / 1000)}s
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {onRunStudentCode ? (
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 gap-1.5 px-3 text-[11px]"
-                onClick={onRunStudentCode}
-                disabled={runStudentDisabled || !hasCode}
-                title={
-                  runStudentLoading
-                    ? "Stop the current program and run this code"
-                    : "Run what you see in the editor (C++) in the panel on the right"
-                }
-              >
-                {runStudentLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Play className="h-3.5 w-3.5" />
-                )}
-                Run student code
-              </Button>
-            ) : null}
-            {onSyncStudentCode ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-8 gap-1.5 px-3 text-[11px]"
-                onClick={onSyncStudentCode}
-                disabled={syncStudentLoading}
-                title="Ask the student editor to save its current file into the live snapshot"
-              >
-                {syncStudentLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Radio className="h-3.5 w-3.5" />}
-                Sync from student
-              </Button>
-            ) : null}
-            {onRunStudentCode && hasReplay ? (
-              <div className="mx-0.5 h-6 w-px shrink-0 bg-[var(--border)]" aria-hidden />
-            ) : null}
-            {hasReplay ? (
-              <>
-                <Button type="button" variant="outline" size="sm" className="h-8 w-8 p-0" onClick={handlePlayPause}>
-                  {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                </Button>
+            <Button type="button" variant="outline" size="sm" className="h-8 w-8 p-0" onClick={handlePlayPause}>
+              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 p-0"
+              onClick={() => {
+                setFollowLive(false)
+                setCurrentMs(0)
+                setIsPlaying(false)
+              }}
+            >
+              <RotateCcw className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 p-0"
+              onClick={() => {
+                setFollowLive(false)
+                setCurrentMs(Math.max(0, currentMs - 500))
+                setIsPlaying(false)
+              }}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 p-0"
+              onClick={() => {
+                setFollowLive(false)
+                setCurrentMs(Math.min(totalMs, currentMs + 500))
+                if (isPlaying && currentMs + 500 >= totalMs) setIsPlaying(false)
+              }}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <div className="ml-1 flex gap-1 border-l border-[var(--border)] pl-2">
+              {SPEEDS.map((s, i) => (
                 <Button
+                  key={s}
                   type="button"
-                  variant="outline"
+                  variant={speedIndex === i ? "default" : "ghost"}
                   size="sm"
-                  className="h-8 w-8 p-0"
-                  onClick={() => {
-                    setFollowLive(false)
-                    setCurrentMs(0)
-                    setIsPlaying(false)
-                  }}
+                  className="h-8 min-w-9 px-2 text-[11px]"
+                  onClick={() => setSpeedIndex(i)}
                 >
-                  <RotateCcw className="h-4 w-4" />
+                  {s}x
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 w-8 p-0"
-                  onClick={() => {
-                    setFollowLive(false)
-                    setCurrentMs(Math.max(0, currentMs - 500))
-                    setIsPlaying(false)
-                  }}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 w-8 p-0"
-                  onClick={() => {
-                    setFollowLive(false)
-                    setCurrentMs(Math.min(totalMs, currentMs + 500))
-                    if (isPlaying && currentMs + 500 >= totalMs) setIsPlaying(false)
-                  }}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-                <div className="ml-1 flex gap-1 border-l border-[var(--border)] pl-2">
-                  {SPEEDS.map((s, i) => (
-                    <Button
-                      key={s}
-                      type="button"
-                      variant={speedIndex === i ? "default" : "ghost"}
-                      size="sm"
-                      className="h-8 min-w-9 px-2 text-[11px]"
-                      onClick={() => setSpeedIndex(i)}
-                    >
-                      {s}x
-                    </Button>
-                  ))}
-                </div>
-              </>
-            ) : null}
+              ))}
+            </div>
           </div>
         </div>
       ) : null}

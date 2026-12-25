@@ -359,7 +359,7 @@ export default function FinalExamStudyGuidePage() {
                                     initial={{ opacity: 0, y: 5 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     transition={{ delay: idx * 0.05 }}
-                                    className="p-4 rounded-lg bg-white dark:bg-slate-800 border-l-4 border-blue-500 dark:border-blue-400 shadow-sm hover:shadow-md transition-shadow"
+                                    className="p-4 rounded-lg bg-white dark:bg-slate-800 border border-border shadow-sm hover:shadow-md transition-shadow"
                                   >
                                     <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                                       {parts.map((part, partIdx) => {

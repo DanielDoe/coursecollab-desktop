@@ -1171,9 +1171,10 @@ Be encouraging and educational. Help students understand, not just memorize.`
           if (data.accessDenied) {
             onLockedCora?.("Pseudocode with Cora")
           } else if (data.pseudocode) {
+            const pseudocode = data.pseudocode
             setMessages((prev) => [...prev, {
               role: "assistant",
-              content: data.pseudocode,
+              content: pseudocode,
               timestamp: new Date(),
             }])
           } else {
@@ -3165,7 +3166,7 @@ Provide the final score NOW. Do NOT ask any more questions.`
                   variant: "destructive",
                 })
               }}
-              className="w-full sm:w-auto border-slate-500 bg-slate-700/50 text-slate-200 hover:bg-slate-600 hover:text-white hover:border-slate-500"
+              className="w-full sm:w-auto border-[var(--border)] bg-[var(--card)] text-[var(--cc-text)] hover:bg-[var(--muted)]"
             >
               Cancel
             </Button>

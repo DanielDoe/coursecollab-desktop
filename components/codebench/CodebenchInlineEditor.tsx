@@ -1,30 +1,30 @@
 "use client"
 
-import dynamic from "next/dynamic"
+import type { StudentLiveClassroomSession } from "@/lib/codebench-live-classroom-types"
 import { useEffect, useState } from "react"
 import { Maximize2, Minimize2 } from "lucide-react"
-import { CodebenchEditorSkeleton } from "@/components/codebench/CodebenchSkeletons"
+import CodeBenchPage from "@/app/student/codebench/route-content"
+import { ensureLocalMonaco } from "@/lib/monaco-editor-local"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-
-const CodeBenchPage = dynamic(
-  () => import("@/app/student/codebench/page").then((mod) => mod.default),
-  {
-    ssr: false,
-    loading: () => <CodebenchEditorSkeleton className="min-h-[320px] flex-1" />,
-  },
-)
 
 type Props = {
   className?: string
   /** Prefer starting a specific AI tool tab when the editor mounts. */
   initialTool?: string | null
-  /** Bind a classroom assignment (live session join) when the editor mounts. */
+  /** Bind a classroom assignment when the editor mounts. */
   initialAssignmentId?: string | null
+  /** Opt into live-classroom sharing for initialAssignmentId. Homework must pass false. */
+  onLiveJoin?: (session: StudentLiveClassroomSession) => void
+  joinLive?: boolean
 }
 
-export function CodebenchInlineEditor({ className, initialTool = null, initialAssignmentId = null }: Props) {
+export function CodebenchInlineEditor({ className, initialTool = null, initialAssignmentId = null, joinLive = false, onLiveJoin }: Props) {
   const [expanded, setExpanded] = useState(false)
+
+  useEffect(() => {
+    void ensureLocalMonaco()
+  }, [])
 
   useEffect(() => {
     if (initialTool) {
@@ -59,6 +59,8 @@ export function CodebenchInlineEditor({ className, initialTool = null, initialAs
         <CodeBenchPage
           embedded
           initialAssignmentId={initialAssignmentId}
+          joinLive={joinLive}
+          onLiveJoin={onLiveJoin}
           toolbarEnd={
             <Button
               type="button"

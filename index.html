@@ -18,10 +18,29 @@
         --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
         --font-mono: 'Roboto Mono', ui-monospace, monospace;
       }
+      .cc-startup {
+        min-height: 100dvh; display: grid; place-content: center; text-align: center;
+        font: 15px/1.5 var(--font-sans); color: #242438; background: #fafaff;
+      }
+      .cc-startup a { color: inherit; font-weight: 600; text-underline-offset: 4px; }
+      .cc-startup p { margin: 8px 20px; }
+      .cc-startup section { visibility: hidden; animation: reveal-retry 0s 10s forwards; }
+      @keyframes reveal-retry { to { visibility: visible; } }
+      @media (prefers-color-scheme: dark) {
+        .cc-startup { color: #eeeeff; background: #14141c; }
+      }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="cc-startup">
+        <strong>Opening CourseCollab…</strong>
+        <section>
+          <p>Taking longer than expected? Check your connection or retry.</p>
+          <a href="">Reload this window</a>
+        </section>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

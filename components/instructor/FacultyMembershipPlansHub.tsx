@@ -1,356 +1,320 @@
 "use client"
-
-import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
+import dynamic from "next/dynamic"
+import Link from "next/link"
+import { useQuery } from "@tanstack/react-query"
 import {
-  Bot,
   Check,
-  Crown,
-  Shield,
-  Sparkles,
+  ChevronDown,
+  Layers,
+  ChartNoAxesColumn,
+  Coins,
   CalendarDays,
+  RefreshCw,
+  GraduationCap,
+  Sparkles,
+  Users,
 } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
+import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
+import { accountQuery, planCatalog } from "@/lib/data/faculty-account"
 import { Button } from "@/components/ui/button"
-import { InstructorPolicySurfaceCard } from "@/components/instructor/InstructorPolicySurfaceCard"
-import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
-import { CoraCreditPacksPanel } from "@/components/cora/CoraCreditPacksPanel"
-import { CoraUsagePanel } from "@/components/cora/CoraUsagePanel"
+import { FacultyModuleSideMenu, facultyInnerMenuProps } from "./dashboard-v2/FacultyModuleSideMenu"
+import { FacultyModuleSplitLayout } from "./dashboard-v2/FacultyModuleSplitLayout"
+import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
+import { dashboardV2ModuleShellClass } from "@/lib/dashboard-v2-layout"
 import { InstitutionalAccessBanner } from "@/components/membership/InstitutionalAccessBanner"
-import { FACULTY_MEMBERSHIP_HREF } from "@/lib/faculty-portal-nav-config"
-import { readFacultySession } from "@/lib/faculty-auth-flow"
-import {
-  facultyModuleIconBadgeClass,
-  facultyModuleTabActiveClass,
-} from "@/lib/faculty-module-themes"
-import {
-  PORTAL_CTA,
-  PORTAL_OUTLINE_BTN,
-  PORTAL_TEXT,
-  PORTAL_TEXT_MUTED,
-  PORTAL_CARD,
-} from "@/lib/appearance/portal-nav-classes"
+import { FACULTY_MEMBERSHIP_HREF, FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
+import type { InstructorBillingCadence, InstructorMembershipTier } from "@/lib/instructor-membership-constants"
 import { cn } from "@/lib/utils"
-import type {
-  InstructorBillingCadence,
-  InstructorMembershipTier,
-} from "@/lib/instructor-membership-constants"
 
-type PlanResponse = {
-  id: InstructorMembershipTier
-  displayName: string
-  tagline: string
-  description: string
-  featureBullets: string[]
-  semesterPriceInCents: number
-  annualPriceInCents: number
-  annualSavingsCents: number
-  badge: string
-  recommended?: boolean
-}
-
-function formatPrice(cents: number) {
-  if (cents === 0) return "$0"
-  return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
-}
-
-function formatExpiry(iso: string | null) {
-  if (!iso) return null
-  try {
-    return new Date(iso).toLocaleDateString("en-US", {
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    })
-  } catch {
-    return null
+const loading = () => (
+  <div role="status" aria-label="Loading" className="grid gap-3 sm:grid-cols-3">
+    {[1, 2, 3].map((k) => (
+      <div key={k} className="h-52 motion-safe:animate-pulse rounded-2xl bg-[var(--muted)]" />
+    ))}
+  </div>
+)
+const Usage = dynamic(() => import("@/components/cora/CoraUsagePanel").then((m) => m.CoraUsagePanel), { loading })
+const Packs = dynamic(() => import("@/components/cora/CoraCreditPacksPanel").then((m) => m.CoraCreditPacksPanel), {
+  loading,
+})
+const items = [
+  { id: "plans", label: "Compare plans", icon: Layers, section: "Membership" },
+  { id: "billing", label: "Billing details", icon: CalendarDays, section: "Membership" },
+  { id: "cora-usage", label: "Credit usage", icon: ChartNoAxesColumn, section: "Cora" },
+  { id: "credits", label: "Credit packs", icon: Coins, section: "Cora" },
+]
+type Membership = {
+  membership: {
+    tier: InstructorMembershipTier
+    effectiveFeatureTier?: InstructorMembershipTier
+    status: string
+    billingCadence: InstructorBillingCadence | null
+    expiresAt: string | null
   }
+  institutionalAccess?: {
+    active: boolean
+    providedBy?: string
+    expiresAt?: string
+    personalTier?: string
+    sponsoredFeatureTier?: string
+  } | null
 }
-
+const icons = { Free: GraduationCap, Pro: Sparkles, Teams: Users }
+const muted = "text-sm text-[var(--cc-text-muted)]"
+const card = "rounded-2xl border border-[var(--border)] p-4"
+const price = (cents: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: cents % 100 ? 2 : 0,
+  }).format(cents / 100)
 export function FacultyMembershipPlansHub() {
-  const router = useRouter()
+  const [view, setView] = useState("plans")
   const [cadence, setCadence] = useState<InstructorBillingCadence>("semester")
-  const [plans, setPlans] = useState<PlanResponse[]>([])
-  const [currentTier, setCurrentTier] = useState<InstructorMembershipTier>("Free")
-  const [expiresAt, setExpiresAt] = useState<string | null>(null)
-  const [billingCadence, setBillingCadence] = useState<InstructorBillingCadence | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [instructorId, setInstructorId] = useState<string | null>(null)
-  const [institutionalAccess, setInstitutionalAccess] = useState<{
-    providedBy?: string | null
-    expiresAt?: string | null
-    personalTier?: string | null
-    sponsoredFeatureTier?: string | null
-  } | null>(null)
-
+  function chooseCadence(next: InstructorBillingCadence) {
+    setCadence(next)
+    const url = new URL(location.href)
+    url.searchParams.set("cadence", next)
+    history.replaceState(null, "", url)
+  }
   useEffect(() => {
-    const session = readFacultySession()
-    const id =
-      session?.id != null
-        ? String(session.id)
-        : localStorage.getItem("instructorId") || sessionStorage.getItem("instructorId")
-    setInstructorId(id)
-
-    if (!id) {
-      router.push("/faculty/login")
-      return
-    }
-
-    async function load() {
-      try {
-        const [plansRes, membershipRes] = await Promise.all([
-          instructorApiFetch("/api/instructor/membership/plans"),
-          instructorApiFetch(`/api/instructor/membership?instructorId=${id}`),
-        ])
-        if (plansRes.ok) {
-          const data = await plansRes.json()
-          setPlans(data.plans ?? [])
-        }
-        if (membershipRes.ok) {
-          const data = await membershipRes.json()
-          if (data.membership?.tier) setCurrentTier(data.membership.tier)
-          setExpiresAt(data.membership?.expiresAt ?? null)
-          setBillingCadence(data.membership?.billingCadence ?? null)
-          if (data.institutionalAccess?.active) {
-            setInstitutionalAccess(data.institutionalAccess)
-            if (data.membership?.effectiveFeatureTier) {
-              setCurrentTier(data.membership.effectiveFeatureTier)
-            }
-          }
-        }
-      } finally {
-        setLoading(false)
-      }
-    }
-    void load()
-  }, [router])
-
-  function goToCheckout(tier: InstructorMembershipTier) {
-    if (tier === "Free") return
-    router.push(`${FACULTY_MEMBERSHIP_HREF}/checkout?plan=${tier}&cadence=${cadence}`)
+    setCadence(new URLSearchParams(location.search).get("cadence") === "annual" ? "annual" : "semester")
+    const sync = () => setView(items.find((i) => "#" + i.id === location.hash)?.id ?? "plans")
+    sync()
+    window.addEventListener("hashchange", sync)
+    return () => window.removeEventListener("hashchange", sync)
+  }, [])
+  const id = buildInstructorApiHeaders()["x-instructor-id"] || null
+  const catalog = useQuery({ ...planCatalog, enabled: view === "plans" })
+  const status = useQuery(
+    accountQuery<Membership>("membership", id, view === "plans" || view === "billing", 30000),
+  )
+  const member = status.data?.membership
+  const access = status.data?.institutionalAccess
+  const tier = member?.effectiveFeatureTier ?? member?.tier
+  const expiry = member?.expiresAt ? new Date(member.expiresAt) : null
+  const annual = cadence === "annual"
+  const refresh = () => {
+    void status.refetch()
+    if (view === "plans") void catalog.refetch()
   }
-
-  if (loading) {
-    return <InstructorPolicyLoadingState moduleId="membership" label="Loading plans…" />
+  const busy = status.isFetching || catalog.isFetching
+  const select = (value: string) => {
+    setView(value)
+    history.replaceState(null, "", location.pathname + location.search + (value === "plans" ? "" : "#" + value))
   }
-
-  const expiryLabel = formatExpiry(expiresAt)
-
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 sm:space-y-8">
-      {institutionalAccess ? (
-        <InstitutionalAccessBanner
-          title={`Your access is currently sponsored by ${institutionalAccess.providedBy ?? "your institution"}.`}
-          providedBy={institutionalAccess.providedBy}
-          expiresAt={institutionalAccess.expiresAt}
-          personalTier={institutionalAccess.personalTier ?? currentTier}
-          sponsoredFeatureTier={institutionalAccess.sponsoredFeatureTier}
-        />
-      ) : null}
-      <InstructorPolicySurfaceCard variant="section" className="space-y-0">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex gap-4">
-            <div className={facultyModuleIconBadgeClass("membership")}>
-              <Bot className="h-6 w-6" />
-            </div>
-            <div className="min-w-0 space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className={cn("text-2xl font-bold tracking-tight sm:text-3xl", PORTAL_TEXT)}>
-                  Instructor Plans
-                </h1>
-                {currentTier !== "Free" && (
-                  <Badge
+    <PageEnter data-scroll-mode="panel" className={dashboardV2ModuleShellClass("panel")}>
+      <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-4 text-[var(--foreground)]">
+        <FacultyModuleSplitLayout
+          menuWidthClass="lg:w-48 xl:w-52"
+          className="min-h-0 flex-1 lg:gap-4"
+          menu={
+            <FacultyModuleSideMenu
+              {...facultyInnerMenuProps}
+              mobileHorizontal
+              title="Instructor plans"
+              moduleId="membership"
+              items={items}
+              activeId={view}
+              onSelect={select}
+            />
+          }
+        >
+          <div
+            key={view}
+            className="@container min-w-0 min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1 motion-safe:animate-in motion-safe:fade-in"
+          >
+            {view === "cora-usage" ? (
+              <Usage
+                userId={id}
+                role="instructor"
+                historyHref={FACULTY_DASHBOARD_BASE + "/settings?section=cora-usage"}
+              />
+            ) : view === "credits" ? (
+              <Packs
+                audience="instructor"
+                buyerId={id}
+                title="Cora credit packs"
+                subtitle="Purchased credits last 12 months."
+              />
+            ) : (
+              <>
+                <header className="flex flex-wrap items-center gap-3">
+                  <div className="mr-auto">
+                    <h2 className="text-lg font-semibold">
+                      {view === "plans" ? "Compare plans" : "Billing details"}
+                    </h2>
+                    {tier && (
+                      <p className={muted}>
+                        {access?.active ? "Institutional access" : "Current plan"} · {tier}
+                      </p>
+                    )}
+                  </div>
+                  {view === "plans" && (
+                    <div
+                      role="group"
+                      aria-label="Billing period"
+                      className="relative isolate grid grid-cols-2 rounded-xl bg-[var(--muted)] p-1 text-sm"
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "absolute inset-y-1 left-1 -z-10 w-[calc(50%-4px)] rounded-lg border border-[var(--border)] bg-[var(--card)] shadow-sm motion-safe:transition-transform",
+                          annual && "translate-x-full",
+                        )}
+                      />
+                      {(["semester", "annual"] as const).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          className="h-8 rounded-lg px-3 font-medium aria-pressed:text-[var(--cc-accent)]"
+                          aria-pressed={c === cadence}
+                          onClick={() => chooseCadence(c)}
+                        >
+                          {c === "annual" ? "Annual" : "Semester"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <Button
                     variant="outline"
-                    className="border-[var(--cc-accent-border)] bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]"
+                    size="icon"
+                    aria-label="Refresh membership"
+                    disabled={busy || !id}
+                    onClick={refresh}
                   >
-                    {currentTier}
-                  </Badge>
+                    <RefreshCw className={cn("size-4", busy && "animate-spin")} />
+                  </Button>
+                </header>
+                {access?.active && <InstitutionalAccessBanner {...access} title="Institutional coverage" />}
+                {!id ? (
+                  <p>Sign in to view plans.</p>
+                ) : status.isError || (view === "plans" && catalog.isError) || (!tier && !status.isLoading) ? (
+                  <div className={card} role="alert">
+                    Could not confirm membership or prices.{" "}
+                    <Button variant="outline" onClick={refresh}>
+                      Try again
+                    </Button>
+                  </div>
+                ) : !member || !tier || (view === "plans" && !catalog.data) ? (
+                  loading()
+                ) : view === "billing" ? (
+                  <div className="space-y-4">
+                    <dl className={card}>
+                      {[
+                        ["Personal plan", member.tier],
+                        ["Status", member.status],
+                        ["Billing period", member.billingCadence ?? "—"],
+                        [
+                          "Valid until",
+                          expiry && Number.isFinite(expiry.getTime())
+                            ? expiry.toLocaleDateString(undefined, { dateStyle: "long" })
+                            : "—",
+                        ],
+                      ].map(([key, value]) => (
+                        <div
+                          key={key}
+                          className="flex flex-wrap justify-between gap-2 border-b border-[var(--border)] py-3 last:border-0"
+                        >
+                          <dt className={muted}>{key}</dt>
+                          <dd className="font-medium capitalize">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className={muted}>
+                      Semester access ends at the close of the term. Annual access covers three terms. Payments go
+                      through Stripe and do not renew automatically.
+                    </p>
+                    <Button variant="outline" onClick={() => select("plans")}>
+                      Compare plans
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="grid gap-3 @[550px]:grid-cols-3">
+                    {catalog.data?.map((plan) => {
+                      const current = plan.id === tier
+                      const upgrade = !current && plan.id !== "Free" && tier !== "Teams"
+                      const Icon = icons[plan.id]
+                      return (
+                        <article
+                          key={plan.id}
+                          className={cn(
+                            card,
+                            "min-w-0 flex flex-col gap-4 @[550px]:px-3 @[790px]:px-5",
+                            current && "border-[var(--cc-accent)] bg-[var(--cc-accent-soft)]/30",
+                          )}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="grid size-9 place-items-center rounded-xl bg-[var(--cc-accent-soft)] text-[var(--cc-accent)]">
+                              <Icon className="size-5" />
+                            </span>
+                            <h3 className="text-base font-semibold">{plan.id}</h3>
+                          </div>
+                          <div className={annual ? "@[550px]:min-h-20" : ""}>
+                            <strong className="text-2xl tracking-tight tabular-nums @[740px]:text-3xl">
+                              {price(annual ? plan.annualPriceInCents : plan.semesterPriceInCents)}
+                            </strong>{" "}
+                            <span className={muted}>
+                              {plan.id === "Free" ? "" : annual ? "/ year" : "/ semester"}
+                            </span>
+                            {annual && plan.annualSavingsCents > 0 && (
+                              <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-300">
+                                Save {price(plan.annualSavingsCents)} over three terms
+                              </p>
+                            )}
+                          </div>
+                          {upgrade ? (
+                            <Button asChild className="h-10 w-full rounded-xl">
+                              <Link
+                                prefetch={false}
+                                href={
+                                  FACULTY_MEMBERSHIP_HREF + "/checkout?plan=" + plan.id + "&cadence=" + cadence
+                                }
+                              >
+                                Review {plan.id}
+                              </Link>
+                            </Button>
+                          ) : (
+                            <p className="flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--muted)] text-sm font-medium">
+                              <Check className="size-4" />
+                              {current ? "Current plan" : "Included"}
+                            </p>
+                          )}
+                          <p className={cn(muted, "@[550px]:min-h-20 @[760px]:min-h-16")}>{plan.tagline}</p>
+                          <ul className="space-y-3 border-t border-[var(--border)] pt-4">
+                            {plan.featureBullets.slice(0, 4).map((f) => (
+                              <li key={f} className="flex gap-2 text-[13px]">
+                                <Check className="mt-0.5 size-4 shrink-0 text-[var(--cc-accent)]" />
+                                {f}
+                              </li>
+                            ))}
+                          </ul>
+                          <details className="group mt-auto">
+                            <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-medium">
+                              Plan details
+                              <ChevronDown className="size-4 group-open:rotate-180" />
+                            </summary>
+                            <p className={cn(muted, "mt-3")}>{plan.description}</p>
+                            {plan.featureBullets.slice(4).map((f) => (
+                              <p key={f} className="mt-3 flex gap-2 text-sm">
+                                <Check className="mt-0.5 size-4 shrink-0" />
+                                {f}
+                              </p>
+                            ))}
+                          </details>
+                        </article>
+                      )
+                    })}
+                  </div>
                 )}
-              </div>
-              <p className={cn("max-w-2xl text-sm sm:text-base", PORTAL_TEXT_MUTED)}>
-                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--cc-accent-dark)]">
-                  <Sparkles className="h-4 w-4 shrink-0" />
-                  Cora Teaching Copilot + Complete Course Authoring Suite
-                </span>
-                {" — "}
-                Semester licenses for Fall, Spring, and Summer. No monthly subscription to cancel over breaks.
-              </p>
-              {currentTier !== "Free" && expiryLabel && (
-                <p className={cn("flex items-center gap-1.5 text-xs sm:text-sm", PORTAL_TEXT_MUTED)}>
-                  <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                  License active until {expiryLabel}
-                  {billingCadence ? ` · ${billingCadence === "annual" ? "Annual" : "Semester"} billing` : ""}
-                </p>
-              )}
-            </div>
+              </>
+            )}
           </div>
-
-          <div className="flex shrink-0 rounded-xl border border-[var(--border)] bg-[var(--sidebar-accent)]/20 p-1">
-            {(["semester", "annual"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setCadence(value)}
-                className={cn(
-                  "rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:px-4 sm:text-sm",
-                  cadence === value
-                    ? facultyModuleTabActiveClass("membership")
-                    : cn(PORTAL_TEXT_MUTED, "hover:bg-[var(--sidebar-accent)]/40 hover:text-[var(--cc-text)]"),
-                )}
-              >
-                {value === "semester" ? "Per semester" : "Annual · save more"}
-              </button>
-            ))}
-          </div>
-        </div>
-      </InstructorPolicySurfaceCard>
-
-      <div className="grid gap-4 md:grid-cols-3 md:gap-5">
-        {plans.map((plan) => {
-          const price =
-            cadence === "semester" ? plan.semesterPriceInCents : plan.annualPriceInCents
-          const priceLabel = cadence === "semester" ? "/ semester" : "/ year"
-          const isCurrent = plan.id === currentTier
-          const isPaid = plan.id !== "Free"
-          const canUpgrade =
-            isPaid &&
-            !isCurrent &&
-            (plan.id === "Teams" || currentTier === "Free")
-
-          return (
-            <div
-              key={plan.id}
-              className={cn(
-                PORTAL_CARD,
-                "relative flex flex-col p-5 sm:p-6 transition-shadow",
-                plan.recommended && "ring-2 ring-[var(--cc-accent)]/40 shadow-md",
-              )}
-            >
-              {plan.recommended && (
-                <Badge
-                  className="absolute -top-2.5 left-1/2 -translate-x-1/2 border-0 px-3 shadow-sm"
-                  style={{ background: "var(--cc-accent)", color: "white" }}
-                >
-                  Recommended
-                </Badge>
-              )}
-
-              <div className="mb-4 space-y-2">
-                <span className="text-2xl" aria-hidden>
-                  {plan.badge}
-                </span>
-                <h2 className={cn("text-lg font-semibold", PORTAL_TEXT)}>{plan.displayName}</h2>
-                <p className={cn("text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>{plan.tagline}</p>
-              </div>
-
-              <div className="mb-5 rounded-xl bg-[var(--sidebar-accent)]/15 px-4 py-3">
-                <div className="flex items-baseline gap-1">
-                  <span className={cn("text-3xl font-bold tabular-nums", PORTAL_TEXT)}>
-                    {formatPrice(price)}
-                  </span>
-                  <span className={cn("text-sm", PORTAL_TEXT_MUTED)}>{priceLabel}</span>
-                </div>
-                {isPaid && (
-                  <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>One-time · no auto-renew</p>
-                )}
-                {cadence === "annual" && plan.annualSavingsCents > 0 && isPaid && (
-                  <p className="mt-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                    Save {formatPrice(plan.annualSavingsCents)} vs three semesters
-                  </p>
-                )}
-              </div>
-
-              <ul className="mb-6 flex-1 space-y-2.5">
-                {plan.featureBullets.map((feature) => (
-                  <li key={feature} className="flex gap-2.5 text-sm">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cc-accent)]" />
-                    <span className={PORTAL_TEXT_MUTED}>{feature}</span>
-                  </li>
-                ))}
-              </ul>
-
-              {isPaid ? (
-                <Button
-                  className={cn(
-                    "h-11 w-full rounded-xl font-semibold",
-                    canUpgrade || plan.recommended ? PORTAL_CTA : PORTAL_OUTLINE_BTN,
-                  )}
-                  disabled={isCurrent || (plan.id === "Pro" && currentTier === "Teams")}
-                  onClick={() => goToCheckout(plan.id)}
-                >
-                  {isCurrent ? (
-                    "Current plan"
-                  ) : plan.id === "Pro" && currentTier === "Teams" ? (
-                    "Included in Teams"
-                  ) : plan.id === "Teams" ? (
-                    <>
-                      <Crown className="mr-2 h-4 w-4" />
-                      Upgrade to Teams
-                    </>
-                  ) : (
-                    "Upgrade to Pro"
-                  )}
-                </Button>
-              ) : (
-                <Button variant="outline" className="h-11 w-full rounded-xl" disabled={isCurrent}>
-                  {isCurrent ? "Current plan" : "Included"}
-                </Button>
-              )}
-            </div>
-          )
-        })}
-      </div>
-
-      <div id="cora-usage" className="scroll-mt-24 mt-2">
-        <CoraUsagePanel
-          userId={instructorId}
-          role="instructor"
-          historyHref="/instructor/dashboard-v2/settings?section=cora-usage"
-        />
-      </div>
-
-      <CoraCreditPacksPanel
-        audience="instructor"
-        buyerId={instructorId}
-        className="mt-2"
-        title="Faculty Cora Credit Packs"
-        subtitle="Semester top-ups for assessment generation and heavy Copilot workflows. Purchased credits last 12 months."
-      />
-
-      <InstructorPolicySurfaceCard
-        title="Academic billing"
-        description="Licenses are tied to the academic calendar — not consumer-style monthly SaaS."
-      >
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[
-            {
-              title: "Semester",
-              body: "Pay once per Fall, Spring, or Summer term. Expires at term end.",
-            },
-            {
-              title: "Annual",
-              body: "Covers all three terms for the year — best value for active instructors.",
-            },
-            {
-              title: "Secure checkout",
-              body: "Payments processed by Stripe. Upgrades activate immediately after checkout.",
-            },
-          ].map((item) => (
-            <div
-              key={item.title}
-              className="rounded-xl border border-[var(--border)] bg-[var(--sidebar-accent)]/10 px-4 py-3"
-            >
-              <p className={cn("text-sm font-medium", PORTAL_TEXT)}>{item.title}</p>
-              <p className={cn("mt-1 text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>{item.body}</p>
-            </div>
-          ))}
-        </div>
-        <p className={cn("mt-4 flex items-center gap-2 text-xs", PORTAL_TEXT_MUTED)}>
-          <Shield className="h-3.5 w-3.5 shrink-0" />
-          Need a department or multi-instructor workspace? Instructor Teams covers collaborative teaching. For campus-wide licensing, request an institutional quote.
-        </p>
-      </InstructorPolicySurfaceCard>
-    </div>
+        </FacultyModuleSplitLayout>
+      </EmbedModuleCard>
+    </PageEnter>
   )
 }

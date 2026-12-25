@@ -68,9 +68,7 @@ export function CourseEvaluationDetailBody({
             <span className={PORTAL_TEXT_MUTED}>Current standing: </span>
             <strong>
               {selected.actual_letter_grade || "—"}
-              {selected.actual_total_score != null
-                ? ` (${Number(selected.actual_total_score).toFixed(1)}%)`
-                : ""}
+              {selected.actual_total_score != null ? ` (${Number(selected.actual_total_score).toFixed(1)}%)` : ""}
             </strong>
           </div>
         </div>
@@ -91,15 +89,10 @@ export function CourseEvaluationDetailBody({
                 href={p.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group block overflow-hidden rounded-xl border border-[var(--border)] bg-muted/30"
+                className="group block overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--sidebar-accent)]/20"
               >
                 <div className="relative aspect-video">
-                  <CourseEvaluationProofPreview
-                    url={p.url}
-                    fileName={p.file_name}
-                    mime={p.mime}
-                    compact
-                  />
+                  <CourseEvaluationProofPreview url={p.url} fileName={p.file_name} mime={p.mime} compact />
                 </div>
                 <p
                   className={cn(
@@ -119,28 +112,24 @@ export function CourseEvaluationDetailBody({
 
       {showActions && selected.status === "pending" ? (
         <>
+          <label className="block text-sm font-medium" htmlFor="evaluation-note">
+            Note to student (optional)
+          </label>
           <Textarea
-            placeholder="Optional note to student (especially if returning)"
+            id="evaluation-note"
+            placeholder="Explain any changes the student should make."
             value={note}
             onChange={(e) => onNoteChange(e.target.value)}
             rows={2}
             className="rounded-lg border-[var(--border)] bg-[var(--card)] shadow-none"
           />
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
-            <Button
-              disabled={acting}
-              onClick={onReject}
-              className={cn("sm:flex-1", chrome.quiet)}
-            >
+            <Button disabled={acting} onClick={onReject} className={cn("sm:flex-1", chrome.quiet)}>
               <XCircle className="mr-2 h-4 w-4" />
               Return to student
             </Button>
             <Button disabled={acting} onClick={onApprove} className={cn("sm:flex-1", chrome.success)}>
-              {acting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <CheckCircle2 className="mr-2 h-4 w-4" />
-              )}
+              {acting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
               Approve evaluation
             </Button>
           </div>

@@ -431,7 +431,7 @@ export function StudyNotesWorkspacePanel({
             <Button
               type="button"
               className="rounded-xl"
-              style={{ background: cta.bg, color: cta.fg }}
+              style={{ background: cta.fill, color: cta.icon }}
               onClick={startNewNote}
             >
               <FilePlus2 className="mr-1.5 h-4 w-4" />
@@ -573,7 +573,7 @@ export function StudyNotesWorkspacePanel({
                   type="button"
                   size="sm"
                   className="rounded-xl"
-                  style={{ background: cta.bg, color: cta.fg }}
+                  style={{ background: cta.fill, color: cta.icon }}
                   onClick={goNext}
                 >
                   {stepIndex >= sections.length - 1 ? "Finish" : "Next section"}

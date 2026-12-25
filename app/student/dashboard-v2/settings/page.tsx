@@ -1,43 +1,45 @@
 "use client"
 
-import { useState, useEffect, type ReactNode } from "react"
+import { useState, useEffect, Suspense } from "react"
 import {
-  Settings,
   User,
-  Bell,
   Shield,
-  Lock,
   Save,
   Eye,
   EyeOff,
-  CheckCircle2,
   Loader2,
-  Receipt,
-  ChevronRight,
   Globe,
-  Palette,
-  History,
-  type LucideIcon,
+  ClipboardCheck,
+  Clock3,
+  NotebookPen,
+  GraduationCap,
+  Megaphone,
+  MessagesSquare,
 } from "lucide-react"
-import { motion } from "@/components/student/dashboard-v2/light-motion"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { useQueryClient } from "@tanstack/react-query"
+import { studentSettingsOptions } from "@/lib/data/resources/student-settings"
+import { useSearchParams } from "next/navigation"
+import dynamic from "next/dynamic"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useToast } from "@/components/ui/use-toast"
-import Link from "next/link"
 import { useUserTimezoneOptional } from "@/components/providers/user-timezone-provider"
 import { cn } from "@/lib/utils"
 import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { portalOutlineButtonClass } from "@/lib/portal-module-themes"
-import { useAppearance } from "@/components/appearance/AppearanceProvider"
-import { THEME_DEFINITIONS } from "@/lib/appearance/app-themes"
-import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
-import { MfaSecurityStatusCard } from "@/components/auth/MfaSecurityStatusCard"
-import { resolveStudentDatabaseId, studentApiFetch } from "@/lib/auth"
-import { CalendarFeedSettingsCard } from "@/components/calendar/CalendarFeedSettingsCard"
+import { patchStudentSessionPasswordChanged, resolveStudentDatabaseId, studentApiFetch } from "@/lib/auth"
+
 import { PORTAL_CTA } from "@/lib/appearance/portal-nav-classes"
+import {
+  ANOTHER_ETHNICITY,
+  ANOTHER_GENDER,
+  DEMOGRAPHIC_DISCLOSURE,
+  ETHNICITY_OPTIONS,
+  GENDER_OPTIONS,
+} from "@/lib/course-evaluation-survey"
+import { Checkbox } from "@/components/ui/checkbox"
 
 const settingsTheme = getStudentModuleTheme("settings")
 
@@ -50,125 +52,83 @@ const NOTIFICATION_KEYS = [
   { key: "forum_replies", label: "Forum replies", desc: "When someone replies" },
 ] as const
 
-const STORAGE_PREFS_KEY = "cc_notification_prefs"
+const preferencesKey = () => "cc_notification_prefs:" + resolveStudentDatabaseId()
 
-function SettingsSection({
-  title,
-  description,
-  children,
-  className,
-}: {
-  title: string
-  description?: string
-  children: ReactNode
-  className?: string
-}) {
+const tones = [
+  "text-violet-600 dark:text-violet-300",
+  "text-amber-700 dark:text-amber-300",
+  "text-sky-700 dark:text-sky-300",
+  "text-teal-700 dark:text-teal-300",
+  "text-orange-700 dark:text-orange-300",
+  "text-fuchsia-700 dark:text-fuchsia-300",
+]
+const action = cn("h-11 rounded-xl px-5 text-white", settingsTheme.page.cta)
+
+function LoadingPanel() {
   return (
-    <section className={cn("space-y-3 sm:space-y-4", className)}>
-      <div>
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">{title}</h2>
-        {description ? (
-          <p className="mt-0.5 text-sm text-[var(--cc-text-secondary)]">{description}</p>
-        ) : null}
-      </div>
-      {children}
-    </section>
+    <div
+      role="status"
+      aria-label="Loading settings"
+      className="h-40 rounded-2xl bg-[var(--muted)] motion-safe:animate-pulse"
+    />
   )
 }
+const MfaSecurityStatusCard = dynamic(
+  () => import("@/components/auth/MfaSecurityStatusCard").then((m) => m.MfaSecurityStatusCard),
+  { loading: LoadingPanel },
+)
+const CalendarFeedSettingsCard = dynamic(
+  () => import("@/components/calendar/CalendarFeedSettingsCard").then((m) => m.CalendarFeedSettingsCard),
+  { loading: LoadingPanel },
+)
 
-function SettingsLinkTile({
-  href,
-  icon: Icon,
-  title,
-  description,
-  meta,
-}: {
-  href: string
-  icon: LucideIcon
-  title: string
-  description: string
-  meta?: string
-}) {
+function Heading({ title, detail }: { title: string; detail: string }) {
   return (
-    <Link href={href} className="group block min-w-0">
-      <Card
-        className={cn(
-          "h-full rounded-xl border-0 bg-[var(--muted)]/30 shadow-none transition-colors",
-          "hover:bg-[var(--muted)]/45",
-        )}
-      >
-        <CardContent className="flex items-center gap-3 p-4 sm:p-5">
-          <span
-            className={cn(
-              "flex size-11 shrink-0 items-center justify-center rounded-2xl",
-              settingsTheme.page.iconBg,
-              settingsTheme.page.iconText,
-            )}
-          >
-            <Icon className="size-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold text-[var(--cc-text)]">{title}</p>
-            <p className="mt-0.5 text-sm text-[var(--cc-text-muted)] line-clamp-2">{description}</p>
-            {meta ? (
-              <p className="mt-1.5 text-xs font-medium text-[var(--cc-accent-dark)]">{meta}</p>
-            ) : null}
-          </div>
-          <ChevronRight className="size-5 shrink-0 text-[var(--cc-text-muted)] transition-transform group-hover:translate-x-0.5" />
-        </CardContent>
-      </Card>
-    </Link>
-  )
-}
-
-function SettingsPanel({
-  icon: Icon,
-  title,
-  description,
-  children,
-}: {
-  icon: LucideIcon
-  title: string
-  description: string
-  children: ReactNode
-}) {
-  return (
-    <Card className={cn("h-full rounded-xl border-0 bg-[var(--muted)]/30 shadow-none")}>
-      <CardHeader className="pb-4">
-        <div className="flex items-center gap-3">
-          <span
-            className={cn(
-              "flex size-10 shrink-0 items-center justify-center rounded-xl",
-              settingsTheme.page.iconBg,
-              settingsTheme.page.iconText,
-            )}
-          >
-            <Icon className="size-5" />
-          </span>
-          <div>
-            <CardTitle className="text-base font-semibold text-[var(--cc-text)]">{title}</CardTitle>
-            <CardDescription className="text-[var(--cc-text-muted)]">{description}</CardDescription>
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent className="pt-5">{children}</CardContent>
-    </Card>
+    <header>
+      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+      <p className="mt-1 text-sm text-[var(--cc-text-muted)]">{detail}</p>
+    </header>
   )
 }
 
 export default function DashboardV2SettingsPage() {
+  return (
+    <Suspense fallback={<LoadingPanel />}>
+      <SettingsContent />
+    </Suspense>
+  )
+}
+function SettingsContent() {
   const { toast } = useToast()
   const deviceTz = useUserTimezoneOptional()?.timezone
-  const { themeId, appearanceMode, isDark } = useAppearance()
-  const themeName = THEME_DEFINITIONS.find((t) => t.id === themeId)?.name ?? "Default"
-  const appearanceLabel =
-    appearanceMode === "system" ? "System" : isDark ? "Dark" : "Light"
+  const queryClient = useQueryClient()
+  const panel = useSearchParams().get("panel")
+  const [account, setAccount] = useState<string | null>(null)
+  useEffect(() => {
+    setAccount(resolveStudentDatabaseId())
+  }, [])
+  useEffect(() => {
+    if (panel !== "security") {
+      setShowPassword(false)
+      setPassword({ current: "", new: "", confirm: "" })
+      setPasswordError(null)
+    }
+  }, [panel])
+  const [savedName, setSavedName] = useState("")
+  const [savedPrefs, setSavedPrefs] = useState<Record<string, boolean>>({})
 
+  const [profileAttempt, setProfileAttempt] = useState(0)
+  const [profileUnavailable, setProfileUnavailable] = useState(false)
   const [profileLoading, setProfileLoading] = useState(true)
   const [profileSaving, setProfileSaving] = useState(false)
   const [fullName, setFullName] = useState("")
   const [email, setEmail] = useState("")
   const [studentIdCode, setStudentIdCode] = useState("")
+  const [gender, setGender] = useState("")
+  const [genderDetail, setGenderDetail] = useState("")
+  const [ethnicity, setEthnicity] = useState("")
+  const [ethnicityDetail, setEthnicityDetail] = useState("")
+  const [demographicsConsent, setDemographicsConsent] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
 
   const [passwordSaving, setPasswordSaving] = useState(false)
@@ -179,41 +139,73 @@ export default function DashboardV2SettingsPage() {
   const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>({})
   const [notifSaving, setNotifSaving] = useState(false)
 
+  const profileVisible = !["security", "notifications", "calendar"].includes(panel ?? "")
   useEffect(() => {
-    const dbId = sessionStorage.getItem("studentDatabaseId")
-    if (!dbId) return
-    studentApiFetch(`/api/student/profile?studentId=${dbId}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((data) => {
-        const s = data.student || data.profile
-        if (s) {
-          setFullName(s.full_name || "")
-          setEmail(s.email || "")
-          setStudentIdCode(s.student_id || "")
-        }
-      })
-      .catch(() => setProfileError("Could not load profile"))
-      .finally(() => setProfileLoading(false))
-  }, [])
+    if (!profileVisible || !profileLoading) return
+    const dbId = resolveStudentDatabaseId()
+    if (!dbId) {
+      setProfileLoading(false)
+      setProfileUnavailable(true)
+      setProfileError("Student session unavailable. Please sign in again.")
+      return
+    }
+    setProfileUnavailable(false)
+    setProfileLoading(true)
+    setProfileError(null)
+    let active = true
+    void queryClient.fetchQuery(studentSettingsOptions(dbId))
+        .then((s) => {
+          if (!active) return
+            setSavedName(s.full_name || "")
+            setFullName(s.full_name || "")
+            setEmail(s.email || "")
+            setStudentIdCode(s.student_id || "")
+            setGender(s.gender || "")
+            setGenderDetail(s.gender_detail || "")
+            setEthnicity(s.ethnicity || "")
+            setEthnicityDetail(s.ethnicity_detail || "")
+        })
+        .catch(() => {
+          if (active) setProfileUnavailable(true)
+        })
+        .finally(() => {
+          if (active) setProfileLoading(false)
+        })
+    return () => { active = false }
+  }, [profileAttempt, profileVisible, profileLoading, queryClient])
 
   useEffect(() => {
     try {
-      const stored = localStorage.getItem(STORAGE_PREFS_KEY)
+      const stored = localStorage.getItem(preferencesKey())
       const parsed = stored ? JSON.parse(stored) : {}
       const defaults: Record<string, boolean> = {}
       NOTIFICATION_KEYS.forEach(({ key }) => {
         defaults[key] = parsed[key] ?? true
       })
+      setSavedPrefs(defaults)
       setNotifPrefs(defaults)
     } catch {
-      setNotifPrefs(Object.fromEntries(NOTIFICATION_KEYS.map(({ key }) => [key, true])))
+      const defaults = Object.fromEntries(NOTIFICATION_KEYS.map(({ key }) => [key, true]))
+      setSavedPrefs(defaults)
+      setNotifPrefs(defaults)
     }
   }, [])
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
-    const dbId = sessionStorage.getItem("studentDatabaseId")
-    if (!dbId) return
+    const dbId = resolveStudentDatabaseId()
+    if (!dbId || dbId !== account) {
+      toast({ title: "Session changed. Reload settings.", variant: "destructive" })
+      return
+    }
+    if (fullName.trim().length < 2) {
+      setProfileError("Enter at least two characters for your name.")
+      return
+    }
+    if (!demographicsConsent) {
+      setProfileError("Agree to the demographic disclosure before saving.")
+      return
+    }
     setProfileError(null)
     setProfileSaving(true)
     try {
@@ -225,11 +217,27 @@ export default function DashboardV2SettingsPage() {
           fullName: fullName.trim(),
           email: email.trim() || null,
           studentIdCode: studentIdCode.trim() || undefined,
+          gender,
+          genderDetail,
+          ethnicity,
+          ethnicityDetail,
+          demographicsConsent: true,
         }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to update")
-      sessionStorage.setItem("studentName", fullName.trim())
+      queryClient.removeQueries({queryKey: ["student-settings", dbId]})
+      setDemographicsConsent(false)
+      setSavedName(fullName.trim())
+      try {
+        const session = JSON.parse(localStorage.getItem("studentSession") || "null")
+        if (session && String(session.databaseId) === dbId) {
+          localStorage.setItem("studentSession", JSON.stringify({ ...session, name: fullName.trim() }))
+          sessionStorage.setItem("studentName", fullName.trim())
+        }
+      } catch {
+        /* profile already saved on server */
+      }
       toast({
         title: "Profile updated",
         description: "Your changes have been saved successfully.",
@@ -254,8 +262,15 @@ export default function DashboardV2SettingsPage() {
       setPasswordError("Passwords do not match")
       return
     }
-    const dbId = sessionStorage.getItem("studentDatabaseId")
-    if (!dbId) return
+    if (!/\d/.test(password.new) || !/[!@#$%^&*(),.?":{}|<>]/.test(password.new)) {
+      setPasswordError("Include a number and a special character such as !, @ or #.")
+      return
+    }
+    const dbId = resolveStudentDatabaseId()
+    if (!dbId || dbId !== account) {
+      toast({ title: "Session changed. Reload settings.", variant: "destructive" })
+      return
+    }
     setPasswordSaving(true)
     try {
       const res = await studentApiFetch("/api/student/change-password", {
@@ -269,6 +284,8 @@ export default function DashboardV2SettingsPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to change password")
+      patchStudentSessionPasswordChanged()
+      setShowPassword(false)
       setPassword({ current: "", new: "", confirm: "" })
       toast({ title: "Success", description: "Password changed successfully" })
     } catch (err) {
@@ -282,12 +299,16 @@ export default function DashboardV2SettingsPage() {
   const handleSaveNotifs = () => {
     setNotifSaving(true)
     try {
-      localStorage.setItem(STORAGE_PREFS_KEY, JSON.stringify(notifPrefs))
+      if (!account || resolveStudentDatabaseId() !== account) throw new Error()
+      localStorage.setItem(preferencesKey(), JSON.stringify(notifPrefs))
+      setSavedPrefs(notifPrefs)
       toast({
         title: "Preferences saved",
-        description: "Your notification settings have been updated.",
+        description: "Your preferences were saved for this account on this device.",
         variant: "success",
       })
+    } catch {
+      toast({ title: "Preferences could not be saved in this browser", variant: "destructive" })
     } finally {
       setNotifSaving(false)
     }
@@ -297,266 +318,329 @@ export default function DashboardV2SettingsPage() {
     setNotifPrefs((p) => ({ ...p, [key]: value }))
   }
 
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      className="w-full min-w-0 pb-8"
-    >
-      <EmbedModuleCard>
-        <div className="space-y-8 p-4 sm:p-5">
-      <SettingsSection title="Quick access" description="Jump to dedicated settings pages.">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <SettingsLinkTile
-            href="/student/dashboard-v2/settings/appearance"
-            icon={Palette}
-            title="Appearance & themes"
-            description="Color themes and light / dark mode"
-            meta={`${themeName} · ${appearanceLabel}`}
-          />
-          <SettingsLinkTile
-            href="/student/dashboard-v2/settings/purchases"
-            icon={Receipt}
-            title="Purchase history"
-            description="Invoices, receipts, and refund requests"
-          />
-          <SettingsLinkTile
-            href="/student/dashboard-v2/cora-credits"
-            icon={History}
-            title="Cora Credits"
-            description="Balance, monthly allowance, packs, and usage history"
-          />
-          <SettingsLinkTile
-            href="/student/dashboard-v2/settings/privacy"
-            icon={Shield}
-            title="Privacy & legal"
-            description="Privacy policy, AI & data, and account deletion"
-          />
-        </div>
-      </SettingsSection>
+  const count = NOTIFICATION_KEYS.filter(({ key }) => notifPrefs[key]).length
 
-      {/* Account & security */}
-      <SettingsSection
-        title="Account & security"
-        description="Update your personal details and sign-in password."
-      >
-        <div className="grid gap-4 lg:grid-cols-2">
-          <SettingsPanel icon={User} title="Profile" description="Name, email, and student ID">
-            {profileLoading ? (
-              <div className="flex items-center gap-2 py-8 text-[var(--cc-text-muted)]">
-                <Loader2 className="size-4 animate-spin" />
-                Loading profile…
-              </div>
-            ) : (
-              <form onSubmit={handleSaveProfile} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="fullName">Full name</Label>
-                  <Input
-                    id="fullName"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Your name"
-                    className="rounded-lg"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="rounded-lg"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="studentIdCode">Student ID</Label>
-                  <Input
-                    id="studentIdCode"
-                    value={studentIdCode}
-                    onChange={(e) => setStudentIdCode(e.target.value)}
-                    placeholder="Your student ID"
-                    className="rounded-lg"
-                  />
-                </div>
-                {profileError ? (
-                  <p className="text-sm text-red-600 dark:text-red-400">{profileError}</p>
-                ) : null}
-                <Button type="submit" disabled={profileSaving} className={cn("text-white", settingsTheme.page.cta)}>
-                  {profileSaving ? (
-                    <Loader2 className="mr-2 size-4 animate-spin" />
-                  ) : (
-                    <Save className="mr-2 size-4" />
-                  )}
-                  Save profile
-                </Button>
-              </form>
-            )}
-          </SettingsPanel>
-
-          <SettingsPanel icon={Lock} title="Password" description="Change your sign-in password">
-            <form onSubmit={handleChangePassword} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="current">Current password</Label>
-                <div className="relative">
-                  <Input
-                    id="current"
-                    type={showPassword ? "text" : "password"}
-                    value={password.current}
-                    onChange={(e) => setPassword((p) => ({ ...p, current: e.target.value }))}
-                    placeholder="••••••••"
-                    className="rounded-lg pr-10"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--cc-text-muted)]"
-                  >
-                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="new">New password</Label>
-                <Input
-                  id="new"
-                  type={showPassword ? "text" : "password"}
-                  value={password.new}
-                  onChange={(e) => setPassword((p) => ({ ...p, new: e.target.value }))}
-                  placeholder="••••••••"
-                  className="rounded-lg"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="confirm">Confirm new password</Label>
-                <Input
-                  id="confirm"
-                  type={showPassword ? "text" : "password"}
-                  value={password.confirm}
-                  onChange={(e) => setPassword((p) => ({ ...p, confirm: e.target.value }))}
-                  placeholder="••••••••"
-                  className="rounded-lg"
-                />
-              </div>
-              {passwordError ? (
-                <p className="text-sm text-red-600 dark:text-red-400">{passwordError}</p>
-              ) : null}
-              <Button
-                type="submit"
-                disabled={passwordSaving || !password.current || !password.new || !password.confirm}
-                className={cn("text-white", settingsTheme.page.cta)}
-              >
-                {passwordSaving ? (
-                  <Loader2 className="mr-2 size-4 animate-spin" />
-                ) : (
-                  <Shield className="mr-2 size-4" />
-                )}
-                Change password
-              </Button>
-            </form>
-          </SettingsPanel>
-        </div>
-        {resolveStudentDatabaseId() ? (
-          <MfaSecurityStatusCard
-            userType="student"
-            userId={resolveStudentDatabaseId()!}
-            issuer="CourseCollab"
-          />
-        ) : null}
-      </SettingsSection>
-      <SettingsSection title="Preferences" description="Notifications and regional settings.">
-        <Card className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
-          <div className="flex flex-col gap-4 border-b border-[var(--border)] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <div className="flex items-center gap-3">
-              <span
-                className={cn(
-                  "flex size-10 shrink-0 items-center justify-center rounded-xl",
-                  settingsTheme.page.iconBg,
-                  settingsTheme.page.iconText,
-                )}
-              >
-                <Globe className="size-5" />
-              </span>
-              <div>
-                <p className="font-medium text-[var(--cc-text)]">Time zone</p>
-                <p className="text-sm text-[var(--cc-text-muted)]">
-                  Dates and times follow your device automatically
-                </p>
-              </div>
+  if (panel === "security")
+    return (
+      <>
+        <Heading title="Sign-in & security" detail="Manage your password and authenticator." />
+        <form
+          onSubmit={handleChangePassword}
+          className="space-y-4 rounded-2xl border border-[var(--border)] p-4 sm:p-5"
+        >
+          <h2 className="font-semibold">Change password</h2>
+          {(["current", "new", "confirm"] as const).map((key, i) => (
+            <div key={key} className="space-y-2">
+              <Label htmlFor={key}>{["Current password", "New password", "Confirm new password"][i]}</Label>
+              <Input
+                id={key}
+                required
+                autoComplete={key === "current" ? "current-password" : "new-password"}
+                type={showPassword ? "text" : "password"}
+                value={password[key]}
+                className="h-11 rounded-xl"
+                onChange={(event) => {
+                  setPassword({ ...password, [key]: event.target.value })
+                  setPasswordError(null)
+                }}
+              />
             </div>
-            <p className="rounded-lg bg-[var(--muted)] px-3 py-2 text-sm font-medium text-[var(--cc-text)] sm:text-right">
-              {deviceTz ?? "Detecting…"}
-            </p>
+          ))}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-[var(--cc-text-muted)]">
+              Use 8+ characters, a number and a symbol such as !, @ or #.
+            </span>
+            <button
+              className="inline-flex min-h-11 items-center gap-2 font-medium"
+              type="button"
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword(!showPassword)}
+            >
+              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              {showPassword ? "Hide passwords" : "Show passwords"}
+            </button>
           </div>
+          {passwordError && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {passwordError}
+            </p>
+          )}
+          <Button
+            disabled={passwordSaving || !password.current || !password.new || !password.confirm}
+            className={action}
+          >
+            <Shield className="size-4" />
+            {passwordSaving ? "Updating…" : "Update password"}
+          </Button>
+        </form>
+        {account && <MfaSecurityStatusCard userType="student" userId={account} issuer="CourseCollab" />}
+      </>
+    )
 
-          <CardHeader className="border-b border-[var(--border)] pb-4">
-            <div className="flex items-center gap-3">
-              <span
-                className={cn(
-                  "flex size-10 shrink-0 items-center justify-center rounded-xl",
-                  settingsTheme.page.iconBg,
-                  settingsTheme.page.iconText,
-                )}
-              >
-                <Bell className="size-5" />
-              </span>
-              <div>
-                <CardTitle className="text-base font-semibold text-[var(--cc-text)]">Notifications</CardTitle>
-                <CardDescription className="text-[var(--cc-text-muted)]">
-                  Choose which alerts you want to receive
-                </CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-
-          <CardContent className="pt-5">
-            <div className="grid gap-1 sm:grid-cols-2 sm:gap-x-6">
-              {NOTIFICATION_KEYS.map(({ key, label, desc }) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between gap-4 rounded-lg px-1 py-3 sm:py-3.5"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-[var(--cc-text)]">{label}</p>
-                    <p className="text-xs text-[var(--cc-text-muted)]">{desc}</p>
-                  </div>
+  if (panel === "notifications")
+    return (
+      <>
+        <Heading title="Notifications" detail="These preferences are stored for your account in this browser." />
+        <div className="overflow-hidden rounded-2xl border border-[var(--border)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--muted)] px-4 py-3">
+            <h2 className="font-semibold">Course alerts</h2>
+            <span className="text-sm tabular-nums">
+              {count} of {NOTIFICATION_KEYS.length} on
+            </span>
+          </div>
+          <div className="divide-y divide-[var(--border)] px-4">
+            {NOTIFICATION_KEYS.map(({ key, label, desc }, i) => {
+              const Icon = [ClipboardCheck, Clock3, NotebookPen, GraduationCap, Megaphone, MessagesSquare][i]
+              return (
+                <label key={key} className="flex cursor-pointer items-center gap-3 py-4">
+                  <span
+                    className={cn("grid size-10 shrink-0 place-items-center rounded-xl bg-current/10", tones[i])}
+                  >
+                    <Icon className="size-5" />
+                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-medium">
+                    {label}
+                    <span className="mt-0.5 block text-xs font-normal text-[var(--cc-text-muted)]">{desc}</span>
+                  </span>
                   <Switch
+                    aria-label={label}
                     checked={notifPrefs[key] ?? true}
                     onCheckedChange={(v) => setNotif(key, v)}
-                    className="shrink-0 data-[state=checked]:bg-[var(--cc-accent)]"
+                    className="data-[state=checked]:bg-[var(--cc-accent)]"
                   />
-                </div>
-              ))}
-            </div>
-            <div className="mt-4 pt-4">
-              <Button
-                onClick={handleSaveNotifs}
-                disabled={notifSaving}
-                variant="outline"
-                className={cn("w-full sm:w-auto", portalOutlineButtonClass(settingsTheme))}
-              >
-                {notifSaving ? (
-                  <Loader2 className="mr-2 size-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="mr-2 size-4" />
-                )}
-                Save notification preferences
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+                </label>
+              )
+            })}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 rounded-xl"
+            onClick={() => setNotifPrefs(savedPrefs)}
+          >
+            Discard changes
+          </Button>
+          <Button
+            disabled={
+              !account || notifSaving || NOTIFICATION_KEYS.every(({ key }) => savedPrefs[key] === notifPrefs[key])
+            }
+            className={action}
+            onClick={handleSaveNotifs}
+          >
+            <Save className="size-4" />
+            Save preferences
+          </Button>
+        </div>
+      </>
+    )
 
+  if (panel === "calendar")
+    return (
+      <>
+        <Heading title="Calendar & time" detail="Check your time zone and manage calendar subscriptions." />
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--border)] p-4">
+          <span className="grid size-11 place-items-center rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300">
+            <Globe />
+          </span>
+          <div>
+            <h2 className="text-sm text-[var(--cc-text-muted)]">Device time zone</h2>
+            <p className="font-semibold">{deviceTz ?? "Detecting…"}</p>
+          </div>
+        </div>
         <CalendarFeedSettingsCard
           portal="student"
-          description="Subscribe so Google, Outlook, or Apple Calendar stay updated when class times change. Separate from the in-app alerts above."
+          description="Subscribe with Google, Outlook or Apple Calendar to keep class times up to date."
           switchClass="data-[state=checked]:bg-[var(--cc-accent)]"
           ctaClass={PORTAL_CTA}
           quietClass={portalOutlineButtonClass(settingsTheme)}
         />
-      </SettingsSection>
+      </>
+    )
+
+  return (
+    <>
+      <header className="relative isolate flex min-w-0 items-center gap-4 overflow-hidden rounded-2xl bg-[#191b38] p-4 text-white sm:p-6">
+        <svg
+          aria-hidden
+          viewBox="0 0 264 156"
+          className="pointer-events-none absolute -right-8 -z-10 hidden h-full text-indigo-300/30 @[480px]/prefs:block"
+        >
+          {[40, 56, 72, 88, 104, 120].map((r) => (
+            <circle key={r} cx="155" cy="90" r={r} fill="none" stroke="currentColor" />
+          ))}
+          <circle cx="99" cy="90" r="6" fill="#5eead4" />
+          <circle cx="155" cy="18" r="5" fill="#b9aaff" />
+        </svg>
+        <span
+          aria-hidden
+          className="grid size-14 shrink-0 place-items-center rounded-2xl bg-indigo-400/20 text-lg font-semibold text-indigo-100 ring-1 ring-white/20 sm:size-16"
+        >
+          {savedName ? (
+            savedName
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((n) => n[0])
+              .join("")
+              .toUpperCase()
+          ) : (
+            <User />
+          )}
+        </span>
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-teal-200">Student profile</p>
+          <h1 className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">{savedName || "Your account"}</h1>
         </div>
-      </EmbedModuleCard>
-    </motion.div>
+      </header>
+      {profileLoading ? (
+        <div role="status" aria-label="Loading profile" className="space-y-4 motion-safe:animate-pulse">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-11 rounded-xl bg-[var(--muted)]" />
+          ))}
+        </div>
+      ) : profileUnavailable ? (
+        <p role="alert" className="text-sm">
+          Profile unavailable.{" "}
+          <button
+            className="min-h-11 underline"
+            onClick={() => {
+              setProfileLoading(true)
+              setProfileAttempt((n) => n + 1)
+            }}
+          >
+            Retry
+          </button>
+        </p>
+      ) : (
+        <form onSubmit={handleSaveProfile} className="space-y-5">
+          <fieldset
+            disabled={profileSaving}
+            className="grid min-w-0 gap-4 rounded-2xl border border-[var(--border)] p-4 sm:p-5 @[530px]/prefs:grid-cols-2 [&>div]:min-w-0"
+          >
+            <h2 className="col-span-full font-semibold">Personal details</h2>
+            <div className="col-span-full space-y-2">
+              <Label htmlFor="fullName">Full name</Label>
+              <Input
+                id="fullName"
+                required
+                minLength={2}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Your name"
+                className="h-11 rounded-xl"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="h-11 rounded-xl"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="studentIdCode">Student ID</Label>
+              <Input
+                id="studentIdCode"
+                maxLength={50}
+                value={studentIdCode}
+                onChange={(e) => setStudentIdCode(e.target.value)}
+                placeholder="Your student ID"
+                className="h-11 rounded-xl"
+              />
+            </div>
+          </fieldset>
+          <fieldset
+            disabled={profileSaving}
+            className="grid min-w-0 gap-4 rounded-2xl border border-[var(--border)] p-4 sm:p-5 @[530px]/prefs:grid-cols-2 [&>div]:min-w-0"
+          >
+            <h2 className="col-span-full font-semibold">Demographic information</h2>
+            <div className="space-y-2">
+              <Label htmlFor="gender">Gender</Label>
+              <select
+                id="gender"
+                required
+                value={gender}
+                onChange={(e) => setGender(e.target.value)}
+                className="h-11 min-w-0 w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 text-sm"
+              >
+                <option value="">Select gender</option>
+                {GENDER_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {gender === ANOTHER_GENDER ? (
+              <div className="space-y-2">
+                <Label htmlFor="genderDetail">Describe your gender</Label>
+                <Input
+                  id="genderDetail"
+                  required
+                  value={genderDetail}
+                  onChange={(e) => setGenderDetail(e.target.value)}
+                  className="h-11 rounded-xl"
+                />
+              </div>
+            ) : null}
+            <div className="space-y-2">
+              <Label htmlFor="ethnicity">Ethnicity</Label>
+              <select
+                id="ethnicity"
+                required
+                value={ethnicity}
+                onChange={(e) => setEthnicity(e.target.value)}
+                className="h-11 min-w-0 w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 text-sm"
+              >
+                <option value="">Select ethnicity</option>
+                {ETHNICITY_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {ethnicity === ANOTHER_ETHNICITY ? (
+              <div className="space-y-2">
+                <Label htmlFor="ethnicityDetail">Describe your ethnicity</Label>
+                <Input
+                  id="ethnicityDetail"
+                  required
+                  value={ethnicityDetail}
+                  onChange={(e) => setEthnicityDetail(e.target.value)}
+                  className="h-11 rounded-xl"
+                />
+              </div>
+            ) : null}
+            <label
+              htmlFor="demographics-consent"
+              className="col-span-full flex items-start gap-3 rounded-lg bg-[var(--muted)] p-3 text-xs leading-relaxed"
+            >
+              <Checkbox
+                id="demographics-consent"
+                checked={demographicsConsent}
+                onCheckedChange={(checked) => setDemographicsConsent(checked === true)}
+                className="mt-0.5"
+              />
+              <span>{DEMOGRAPHIC_DISCLOSURE}</span>
+            </label>
+          </fieldset>
+          {profileError ? (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {profileError}
+            </p>
+          ) : null}
+          <Button type="submit" disabled={profileSaving} className={action}>
+            {profileSaving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Save className="mr-2 size-4" />}
+            Save profile
+          </Button>
+        </form>
+      )}
+    </>
   )
 }

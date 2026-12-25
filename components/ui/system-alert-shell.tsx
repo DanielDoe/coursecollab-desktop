@@ -1,29 +1,15 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { cn } from "@/lib/utils"
-import {
-  SYSTEM_ALERT_CLOSE,
-  SYSTEM_ALERT_DESCRIPTION,
-  SYSTEM_ALERT_ICONS,
-  SYSTEM_ALERT_SHELL,
-  SYSTEM_ALERT_TITLE,
-  SYSTEM_ALERT_VARIANTS,
-  defaultAlertActionLabel,
-  systemAlertButtonClass,
-  type SystemAlertVariant,
-} from "@/lib/system-alert-theme"
+import { SYSTEM_ALERT_ICONS, type SystemAlertVariant } from "@/lib/system-alert-theme"
 
 type Props = {
   variant?: SystemAlertVariant
   title?: ReactNode
   description?: ReactNode
   action?: ReactNode
-  onDismiss?: () => void
-  onClose?: ReactNode
-  className?: string
-  showProgress?: boolean
-  duration?: number
+  onClose: ReactNode
+  duration: number
 }
 
 export function SystemAlertShell({
@@ -31,63 +17,41 @@ export function SystemAlertShell({
   title,
   description,
   action,
-  onDismiss,
   onClose,
-  className,
-  showProgress = false,
-  duration = 5000,
+  duration,
 }: Props) {
-  const tokens = SYSTEM_ALERT_VARIANTS[variant]
   const Icon = SYSTEM_ALERT_ICONS[variant]
-  const spinning = variant === "loading"
-  const showTimer = showProgress && Number.isFinite(duration) && duration > 0
-
-  const footerAction =
-    action ??
-    (onDismiss ? (
-      <button type="button" className={systemAlertButtonClass(variant)} onClick={onDismiss}>
-        {defaultAlertActionLabel(variant)}
-      </button>
-    ) : null)
-
   return (
-    <div className={cn("cc-system-alert relative overflow-hidden rounded-xl border", SYSTEM_ALERT_SHELL, className)}>
-      <div className="px-4 pb-4 pt-4">
-        <div className="flex items-center gap-2.5 pr-7">
-          <div
-            className={cn(
-              "flex size-5 shrink-0 items-center justify-center rounded-full",
-              tokens.iconWrap,
-            )}
-          >
-            <Icon
-              className={cn("size-3", tokens.iconColor, spinning && "animate-spin")}
-              strokeWidth={2.75}
+    <div className="cc-notice">
+      <span className="cc-notice-icon" aria-hidden>
+        <Icon
+          size={19}
+          strokeWidth={2.4}
+          className={variant === "loading" ? "motion-safe:animate-spin" : undefined}
+        />
+        {Number.isFinite(duration) && duration > 0 && (
+          <svg viewBox="0 0 40 40" className="absolute inset-0 size-full -rotate-90">
+            <circle
+              cx="20"
+              cy="20"
+              r="19"
+              pathLength="1"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeDasharray="1"
+              style={{ animationDuration: duration + "ms" }}
             />
-          </div>
-          {title ? <div className={cn("min-w-0 flex-1", SYSTEM_ALERT_TITLE)}>{title}</div> : null}
-        </div>
-
-        {onClose}
-
-        {description ? (
-          <div className={cn("mt-2 pl-7", SYSTEM_ALERT_DESCRIPTION)}>{description}</div>
-        ) : null}
-
-        {footerAction ? <div className="mt-4 flex justify-end">{footerAction}</div> : null}
+          </svg>
+        )}
+      </span>
+      <div className="cc-notice-body">
+        {title}
+        {description}
+        {action && <div className="mt-2 flex flex-wrap gap-2">{action}</div>}
       </div>
-
-      {showTimer ? (
-        <div className="h-[2px] w-full bg-[var(--muted)]">
-          <div
-            className="cc-system-alert-progress h-full origin-left rounded-full bg-[var(--cc-accent)]"
-            style={{ animationDuration: `${duration}ms` }}
-            aria-hidden
-          />
-        </div>
-      ) : null}
+      {onClose}
     </div>
   )
 }
-
-export { SYSTEM_ALERT_CLOSE, systemAlertButtonClass }

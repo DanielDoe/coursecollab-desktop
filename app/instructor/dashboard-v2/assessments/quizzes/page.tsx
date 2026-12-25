@@ -4,13 +4,13 @@ import { AssessmentProvider } from "@/context/assessment-context"
 import { InstructorQuizManagement } from "@/components/instructor-quiz-management"
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
-import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
+import { dashboardV2ModuleShellClass } from "@/lib/dashboard-v2-layout"
 
 export default function AssessmentsQuizzesManagePage() {
   return (
-    <PageEnter className={dashboardV2PageRootClass}>
-      <EmbedModuleCard>
-        <div className="w-full min-w-0 p-3 sm:p-4 md:p-5">
+    <PageEnter data-scroll-mode="panel" className={dashboardV2ModuleShellClass("panel")}>
+      <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-w-0 w-full flex-1 min-h-0 flex-col p-3 sm:p-4">
           <AssessmentProvider type="quiz">
             <InstructorQuizManagement embedInDashboard />
           </AssessmentProvider>

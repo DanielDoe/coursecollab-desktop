@@ -2,8 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
-import { refetchOnFocusFor, staleMsFor } from "@/lib/data/cache-times"
-import { beginOptimistic, rollbackOptimistic } from "@/lib/data/mutation"
+import { staleMsFor } from "@/lib/data/cache-times"
 import { queryKeys } from "@/lib/data/query-keys"
 import {
   fetchStudentLectureBookmarks,
@@ -24,32 +23,35 @@ export function useStudentLecturesQuery(studentId: string | null) {
 
   const lectures = useQuery({
     queryKey: lecturesKey,
-    queryFn: () => fetchStudentLectures(id),
+    queryFn: () => fetchStudentLectures(id, true),
     staleTime: staleMsFor("normal"),
-    refetchOnWindowFocus: refetchOnFocusFor("normal"),
+    gcTime: 30 * 60_000,
+    retry: 1,
     enabled,
   })
 
   const bookmarks = useQuery({
     queryKey: bookmarksKey,
-    queryFn: () => fetchStudentLectureBookmarks(id),
+    queryFn: () =>
+      fetchStudentLectureBookmarks(id, true),
     staleTime: staleMsFor("normal"),
-    refetchOnWindowFocus: refetchOnFocusFor("normal"),
+    gcTime: 30 * 60_000,
+    retry: 1,
     enabled,
   })
 
   const reminders = useQuery({
     queryKey: remindersKey,
-    queryFn: () => fetchStudentLectureReminders(id),
-    staleTime: staleMsFor("dynamic"),
-    refetchOnWindowFocus: refetchOnFocusFor("dynamic"),
+    queryFn: () =>
+      fetchStudentLectureReminders(id, true),
+    staleTime: staleMsFor("normal"),
+    gcTime: 30 * 60_000,
+    retry: 1,
     enabled,
   })
 
   const toggleBookmark = useMutation({
-    mutationFn: async (lectureId: number) => {
-      const current = new Set(queryClient.getQueryData<number[]>(bookmarksKey) ?? [])
-      const isBookmarked = current.has(lectureId)
+    mutationFn: async ({ lectureId, isBookmarked }: { lectureId: number; isBookmarked: boolean }) => {
       if (isBookmarked) {
         const res = await studentApiFetch(
           `/api/lectures/bookmarks?lectureId=${lectureId}&studentId=${id}`,
@@ -66,17 +68,16 @@ export function useStudentLecturesQuery(studentId: string | null) {
       if (!res.ok) throw new Error("Bookmark failed")
       return { lectureId, bookmarked: true }
     },
-    onMutate: async (lectureId) => {
+    onMutate: async ({ lectureId, isBookmarked }) => {
       await queryClient.cancelQueries({ queryKey: bookmarksKey })
-      return beginOptimistic<number[]>(queryClient, bookmarksKey, (current = []) => {
-        const next = new Set(current)
-        if (next.has(lectureId)) next.delete(lectureId)
-        else next.add(lectureId)
-        return [...next]
-      })
+      queryClient.setQueryData<number[]>(bookmarksKey, (current = []) =>
+        isBookmarked ? current.filter((n) => n !== lectureId) : [...new Set([...current, lectureId])],
+      )
     },
-    onError: (_err, _id, ctx) => {
-      if (ctx) rollbackOptimistic(queryClient, ctx)
+    onError: (_error, { lectureId, isBookmarked }) => {
+      queryClient.setQueryData<number[]>(bookmarksKey, (current = []) =>
+        isBookmarked ? [...new Set([...current, lectureId])] : current.filter((n) => n !== lectureId),
+      )
     },
   })
 
@@ -107,6 +108,10 @@ export function useStudentLecturesQuery(studentId: string | null) {
     lectures: lectures.data ?? [],
     bookmarks: new Set(bookmarks.data ?? []),
     reminders: new Set(reminders.data ?? []),
+    failed: lectures.isError && !lectures.data,
+    actionsFailed: bookmarks.isError || reminders.isError,
+    bookmarksReady: bookmarks.isSuccess && !toggleBookmark.isPending,
+    remindersReady: reminders.isSuccess && !addReminder.isPending,
     isLoading: lectures.isLoading && !lectures.data,
     isRefreshing: lectures.isFetching || bookmarks.isFetching,
     refreshFailed: lectures.isError && Boolean(lectures.data),

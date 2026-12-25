@@ -174,7 +174,7 @@ function messageNeedsImportRecovery(
   if (readEmbeddedImportedProblem(message)) return true
   if (isGenericImportOpener(message.content)) return true
   if (message.versions?.some((version) => version.importedQuestion)) return true
-  if (context?.isFirstUser && context.nextAssistant?.content.trim()) return true
+  // A first exchange alone is not evidence of an imported assessment.
   return false
 }
 

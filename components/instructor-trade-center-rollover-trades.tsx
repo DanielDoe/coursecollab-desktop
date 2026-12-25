@@ -1,28 +1,15 @@
 "use client"
 
-import { useEffect, useState, useCallback } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { tradeRead, tradeSections } from "@/lib/data/faculty-trades"
+import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { RotateCw, RefreshCw, User, FileQuestion, Coins, ChevronLeft, ChevronRight, Download, Loader2 } from "lucide-react"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { RotateCw, RefreshCw, ChevronLeft, ChevronRight, Download, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { buildInstructorAuthorizedApiHeaders } from "@/lib/instructor-api-headers"
 import { uniqueSessionCodes } from "@/lib/unique-session-codes"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { useToast } from "@/hooks/use-toast"
 import { downloadTradeCenterPdf } from "@/lib/trade-center-pdf-download"
 import {
@@ -34,7 +21,6 @@ import {
   TC_MODULE_ID,
   TC_PANEL,
   TC_SPINNER,
-  TC_TABLE_WRAP,
   PORTAL_TEXT,
   PORTAL_TEXT_MUTED,
   tcChrome,
@@ -62,79 +48,51 @@ interface RolloverTrade {
 
 const PAGE_SIZES = [10, 15, 25, 50]
 
-export function InstructorTradeCenterRolloverTrades({ instructorId }: { instructorId?: number }) {
+export function InstructorTradeCenterRolloverTrades(props: { instructorId?: number }) {
+  void props // Legacy routes pass this prop. Authentication comes from the scoped request headers.
   const fp = tcChrome().p
-  const [trades, setTrades] = useState<RolloverTrade[]>([])
-  const [sessions, setSessions] = useState<string[]>([])
-  const [loading, setLoading] = useState(true)
   const [exportingPdf, setExportingPdf] = useState(false)
-  const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(15)
-  const [totalPages, setTotalPages] = useState(1)
   const [sessionFilter, setSessionFilter] = useState<string>("")
   const [searchQuery, setSearchQuery] = useState("")
   const [searchInput, setSearchInput] = useState("")
-  const { courseScopeVersion } = useInstructorDashboardV2()
   const { toast } = useToast()
 
-  // Fetch sessions from instructor API (scoped to selected course)
-  useEffect(() => {
-    const headers = buildInstructorAuthorizedApiHeaders()
-    instructorApiFetch("/api/instructor/sessions", { headers })
-      .then((r) => r.json())
-      .then((d) => {
-        const sess = uniqueSessionCodes(d.sessions || []).map((s) => s.code)
-        if (sess.length > 0) setSessions(sess)
-      })
-      .catch(() => {})
-  }, [courseScopeVersion])
-
-  const fetchTrades = useCallback(async () => {
-    try {
-      setLoading(true)
-      const headers = buildInstructorAuthorizedApiHeaders()
-
-      const params = new URLSearchParams()
-      if (sessionFilter) params.set("session", sessionFilter)
-      if (searchQuery) params.set("search", searchQuery)
-      params.set("page", String(page))
-      params.set("limit", String(limit))
-
-      const res = await instructorApiFetch(`/api/instructor/trade-center/rollover-trades?${params}`, { headers })
-      const data = await res.json()
-      if (res.ok) {
-        setTrades(data.trades || [])
-        setTotal(data.total ?? 0)
-        setTotalPages(data.totalPages ?? 1)
-        // Merge API sessions with existing (instructor sessions loaded on mount)
-        if (data.sessions?.length > 0) {
-          setSessions((prev) => [...new Set([...prev, ...data.sessions])].sort())
-        }
-      } else {
-        setTrades([])
-      }
-    } catch (error) {
-      console.error("Error fetching rollover trades:", error)
-      setTrades([])
-    } finally {
-      setLoading(false)
-    }
-  }, [sessionFilter, searchQuery, page, limit, courseScopeVersion])
-
-  useEffect(() => {
-    fetchTrades()
-  }, [fetchTrades])
-
+  const sections = useQuery(tradeSections())
+  const params = new URLSearchParams()
+  if (sessionFilter) params.set("session", sessionFilter)
+  const codes = uniqueSessionCodes(sections.data?.sessions ?? []).map((s) => s.code)
+  if (searchQuery) params.set("search", searchQuery)
+  params.set("page", String(page))
+  params.set("limit", String(limit))
+  const log = useQuery(
+    tradeRead<{ trades: RolloverTrade[]; total: number; totalPages: number; sessions: string[] }>(
+      "instructor/trade-center/rollover-trades?" + params,
+    ),
+  )
+  const sessions = [...new Set([...codes, ...(log.data?.sessions ?? [])])].sort()
+  const trades = log.data?.trades ?? [],
+    total = log.data?.total ?? 0,
+    totalPages = log.data?.totalPages ?? 1,
+    loading = log.isLoading
+  const fetchTrades = () => Promise.all([log.refetch(), sections.refetch()])
   // Debounce search input
   useEffect(() => {
+    if (searchInput.trim() === searchQuery) return
     const t = setTimeout(() => {
       setSearchQuery(searchInput.trim())
       setPage(1)
     }, 300)
     return () => clearTimeout(t)
-  }, [searchInput])
+  }, [searchInput, searchQuery])
 
+  if (log.isError || sections.isError)
+    return (
+      <Button aria-label="Refresh" onClick={fetchTrades}>
+        Retry rollover trades
+      </Button>
+    )
   const handleExportPdf = async () => {
     setExportingPdf(true)
     try {
@@ -156,6 +114,7 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
   const formatDate = (d: string) => {
     try {
       return new Date(d).toLocaleString(undefined, {
+        year: "numeric",
         month: "short",
         day: "numeric",
         hour: "2-digit",
@@ -168,16 +127,21 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
 
   const tierColor = (tier: string) => {
     switch (tier?.toLowerCase()) {
-      case "trailblazer": return "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-300/50"
-      case "explorer": return "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-300/50"
-      case "scholar": return "bg-slate-500/20 text-slate-700 dark:text-slate-300 border-slate-300/50"
-      default: return "bg-slate-500/20 text-slate-600 dark:text-slate-400 border-slate-300/50"
+      case "trailblazer":
+        return "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-300/50"
+      case "explorer":
+        return "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-300/50"
+      case "scholar":
+        return "bg-slate-500/20 text-slate-700 dark:text-slate-300 border-slate-300/50"
+      default:
+        return "bg-slate-500/20 text-slate-600 dark:text-slate-400 border-slate-300/50"
     }
   }
 
   return (
     <div className="space-y-4 min-w-0">
       <FacultyIntegratedToolbar
+        wrapControls
         moduleId={TC_MODULE_ID}
         search={searchInput}
         onSearchChange={setSearchInput}
@@ -193,12 +157,16 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
               }}
             >
               <SelectTrigger
-                className={cn(facultyToolbarFilterButtonClass(Boolean(sessionFilter)), "h-9 w-[148px] shadow-none")}
+                aria-label="Section"
+                className={cn(
+                  facultyToolbarFilterButtonClass(Boolean(sessionFilter)),
+                  "h-9 w-[148px] shadow-none",
+                )}
               >
-                <SelectValue placeholder="All sessions" />
+                <SelectValue placeholder="All sections" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All sessions</SelectItem>
+                <SelectItem value="all">All sections</SelectItem>
                 {sessions.map((s) => (
                   <SelectItem key={s} value={s}>
                     {s}
@@ -213,7 +181,10 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
                 setPage(1)
               }}
             >
-              <SelectTrigger className={cn(facultyToolbarFilterButtonClass(), "h-9 w-[108px] shadow-none")}>
+              <SelectTrigger
+                aria-label="Rows per page"
+                className={cn(facultyToolbarFilterButtonClass(), "h-9 w-[108px] shadow-none")}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -228,23 +199,37 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
         }
         meta={
           <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-            {loading ? "Loading…" : `Showing ${total === 0 ? 0 : (page - 1) * limit + 1}–${Math.min(page * limit, total)} of ${total} rollover trades`}
+            {loading
+              ? "Loading…"
+              : `Showing ${total === 0 ? 0 : (page - 1) * limit + 1}–${Math.min(page * limit, total)} of ${total} rollover trades`}
           </p>
         }
         trailing={
           <>
             <Button
+              aria-label="Export PDF"
               type="button"
               variant="ghost"
               size="sm"
               className={facultyToolbarFilterButtonClass()}
-              disabled={exportingPdf || loading}
+              disabled={exportingPdf || loading || searchInput.trim() !== searchQuery}
               onClick={() => void handleExportPdf()}
             >
-              {exportingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 opacity-70" />}
+              {exportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5 opacity-70" />
+              )}
               <span className="hidden sm:inline">Export PDF</span>
             </Button>
-            <Button variant="ghost" size="sm" className={facultyToolbarFilterButtonClass()} onClick={fetchTrades} disabled={loading}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={facultyToolbarFilterButtonClass()}
+              aria-label="Refresh"
+              onClick={fetchTrades}
+              disabled={loading}
+            >
               <RefreshCw className={cn("h-3.5 w-3.5 opacity-70", loading && "animate-spin")} />
               <span className="hidden sm:inline">Refresh</span>
             </Button>
@@ -252,97 +237,73 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
         }
       />
 
-        {loading ? (
-          <div className="flex flex-col items-center justify-center py-16 gap-4">
-            <div className={cn("h-8 w-8", TC_SPINNER)} />
-            <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Loading rollover trades…</p>
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-16 gap-4">
+          <div className={cn("h-8 w-8", TC_SPINNER)} />
+          <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Loading rollover trades…</p>
+        </div>
+      ) : trades.length === 0 ? (
+        <div className={TC_EMPTY}>
+          <div className={cn("mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full", fp.softBg)}>
+            <RotateCw className={cn("h-6 w-6", fp.iconText)} />
           </div>
-        ) : trades.length === 0 ? (
-          <div className={TC_EMPTY}>
-            <div className={cn("mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full", fp.softBg)}>
-              <RotateCw className={cn("h-6 w-6", fp.iconText)} />
-            </div>
-            <p className={cn("text-sm font-medium", PORTAL_TEXT)}>
-              {searchQuery || sessionFilter ? "No matching rollover trades" : "No rollover trades yet"}
-            </p>
-            <p className={cn("text-sm mt-1 max-w-sm mx-auto", PORTAL_TEXT_MUTED)}>
-              {searchQuery || sessionFilter
-                ? "Try adjusting your search or filters."
-                : "Students can trade grade points for extensions in the Trade Center, or instructors can grant rollovers from the Edit Quiz form."}
-            </p>
-          </div>
-        ) : (
-          <>
-          <div className={TC_TABLE_WRAP}>
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-slate-50/80 dark:bg-slate-800/50 hover:bg-slate-50/80 dark:hover:bg-slate-800/50">
-                  <TableHead className="font-semibold">Student</TableHead>
-                  <TableHead className="font-semibold">Section</TableHead>
-                  <TableHead className="font-semibold">Membership</TableHead>
-                  <TableHead className="font-semibold">Assignment</TableHead>
-                  <TableHead className="font-semibold">Points</TableHead>
-                  <TableHead className="font-semibold">Source</TableHead>
-                  <TableHead className="font-semibold">Hours</TableHead>
-                  <TableHead className="font-semibold">Expires</TableHead>
-                  <TableHead className="font-semibold">Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {trades.map((t) => (
-                  <TableRow key={`${t.studentId}-${t.quizId}-${t.id}`} className="transition-colors">
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <User className="h-4 w-4 text-slate-400" />
-                        <div>
-                          <p className="font-medium">{t.studentName}</p>
-                          <p className="text-xs text-slate-500">{t.studentNumber}</p>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-slate-600 dark:text-slate-400">{t.section}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className={cn("text-xs", tierColor(t.membershipTier))}>
-                        {t.membershipTier}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <FileQuestion className="h-4 w-4 text-slate-400" />
-                        <div>
-                          <p className="font-medium">{t.quizTitle}</p>
-                          <p className="text-xs text-slate-500 capitalize">{t.assessmentType?.replace("_", " ")}</p>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Coins className="h-4 w-4 text-amber-500" />
-                        <span className="font-medium">{t.pointsTraded}</span>
-                        <span className="text-xs text-slate-500">pts</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary" className="text-xs">{t.sourceLabel}</Badge>
-                    </TableCell>
-                    <TableCell>{t.hours}h</TableCell>
-                    <TableCell className="text-slate-600 dark:text-slate-400 text-sm">
-                      {formatDate(t.expiresAt)}
-                    </TableCell>
-                    <TableCell>
-                      {t.isActive ? (
-                        <Badge className="bg-emerald-600 text-xs">Active</Badge>
-                      ) : (
-                        <Badge variant="secondary" className="text-xs">Expired</Badge>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          <div className={cn("flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mt-4 pt-4 border-t", "border-[var(--sidebar-border)]")}>
+          <p className={cn("text-sm font-medium", PORTAL_TEXT)}>
+            {searchQuery || sessionFilter ? "No matching rollover trades" : "No rollover trades yet"}
+          </p>
+          <p className={cn("text-sm mt-1 max-w-sm mx-auto", PORTAL_TEXT_MUTED)}>
+            {searchQuery || sessionFilter
+              ? "Try adjusting your search or filters."
+              : "Students can trade grade points for extensions in the Trade Center, or instructors can grant rollovers from the Edit Quiz form."}
+          </p>
+        </div>
+      ) : (
+        <>
+          <ul className={TC_PANEL}>
+            {trades.map((t) => (
+              <li
+                key={t.studentId + "-" + t.quizId + "-" + t.id}
+                className="grid gap-3 @[510px]:grid-cols-[1fr_1.1fr_auto] items-center p-4 border-b border-[var(--border)] last:border-0 break-words"
+              >
+                <div className="space-y-1 min-w-0">
+                  <p className="font-medium">{t.studentName}</p>
+                  <p className="text-xs text-[var(--cc-text-secondary)]">
+                    {t.studentNumber} · {t.section}
+                  </p>
+                  <Badge variant="outline" className={cn("text-xs", tierColor(t.membershipTier))}>
+                    {t.membershipTier}
+                  </Badge>
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="font-medium">{t.quizTitle}</p>
+                  <p className="text-xs text-[var(--cc-text-secondary)] capitalize">
+                    {t.assessmentType?.replaceAll("_", " ")} · {t.sourceLabel}
+                  </p>
+                  <p className="text-xs font-medium">
+                    {t.pointsTraded} pts · {t.hours}h extension
+                  </p>
+                </div>
+                <div className="space-y-2 @[510px]:text-right">
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-1 text-xs",
+                      t.isActive
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "bg-[var(--sidebar-accent)] text-[var(--cc-text-secondary)]",
+                    )}
+                  >
+                    {t.isActive ? "Active" : "Expired"}
+                  </span>
+                  <p className="text-xs text-[var(--cc-text-secondary)]">{formatDate(t.expiresAt)}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div
+            className={cn(
+              "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mt-4 pt-4 border-t",
+              "border-[var(--sidebar-border)]",
+            )}
+          >
             <p className={cn("text-sm order-2 sm:order-1", PORTAL_TEXT_MUTED)}>
               Page <span className={cn("font-medium", PORTAL_TEXT)}>{page}</span> of{" "}
               <span className={cn("font-medium", PORTAL_TEXT)}>{totalPages}</span>
@@ -352,6 +313,7 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
                 <Button
                   variant="outline"
                   size="sm"
+                  aria-label="Previous page"
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                   disabled={page <= 1}
                   className={cn("h-9 w-9 p-0 rounded-lg", tcOutlineClass())}
@@ -364,6 +326,7 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
                 <Button
                   variant="outline"
                   size="sm"
+                  aria-label="Next page"
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   disabled={page >= totalPages}
                   className={cn("h-9 w-9 p-0 rounded-lg", tcOutlineClass())}
@@ -373,8 +336,8 @@ export function InstructorTradeCenterRolloverTrades({ instructorId }: { instruct
               </div>
             ) : null}
           </div>
-          </>
-        )}
+        </>
+      )}
     </div>
   )
 }

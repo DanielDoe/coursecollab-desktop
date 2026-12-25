@@ -9,7 +9,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge"
 import { Search, Plus, BookOpen } from "lucide-react"
 import { useToast } from "@/components/ui/use-toast"
-import { getInstructorScopeHeaders } from "@/lib/instructor-client-scope-headers"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { facultyReadQuery } from "@/lib/data/faculty-read"
+import { questionSummary } from "@/lib/assessments/authoring"
 
 interface QuestionBankItem {
   id: number
@@ -60,22 +62,44 @@ export function AddQuestionModal({
   useInstructorBank = true,
 }: AddQuestionModalProps) {
   const [mode, setMode] = useState<"select" | "browse">("select")
-  const [questions, setQuestions] = useState<QuestionBankItem[]>([])
-  const [topics, setTopics] = useState<string[]>([])
+  const client = useQueryClient()
+  const enabled = open && mode === "browse"
+  const bank = useQuery(
+    facultyReadQuery<{ questions: QuestionBankItem[] }>(
+      "assessment-bank",
+      "instructor/question-bank?view=picker",
+      60000,
+      enabled && useInstructorBank,
+    ),
+  )
+  const admin = useQuery({
+    queryKey: ["admin-assessment-picker"],
+    enabled: enabled && !useInstructorBank,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await fetch("/api/admin/question-bank", { signal })
+      if (!r.ok) throw Error("Unable to load bank")
+      return (await r.json()) as { questions: QuestionBankItem[] }
+    },
+  })
+  const source = useInstructorBank ? bank : admin
+  const loading = source.isLoading
+  const questions = useMemo(() => source.data?.questions ?? [], [source.data])
+  const topics = useMemo(
+    () => Array.from(new Set(questions.map((q) => q.topic).filter(Boolean))).sort(),
+    [questions],
+  )
+  const [page, setPage] = useState(1)
   const [selectedTopic, setSelectedTopic] = useState<string>("all")
   const [selectedQuestionType, setSelectedQuestionType] = useState<string>("all")
   const [selectedDifficulty, setSelectedDifficulty] = useState<string>("all")
   const [searchQuery, setSearchQuery] = useState("")
-  const [loading, setLoading] = useState(false)
+
   const [addingQuestion, setAddingQuestion] = useState(false)
   const { toast } = useToast()
 
-  useEffect(() => {
-    if (open && mode === "browse") {
-      void fetchQuestions()
-    }
-  }, [open, mode, useInstructorBank])
-
+  useEffect(() => setPage(1), [selectedTopic, selectedQuestionType, selectedDifficulty, searchQuery, mode])
   const filteredQuestions = useMemo(() => {
     let filtered = questions
 
@@ -104,41 +128,26 @@ export function AddQuestionModal({
     return filtered
   }, [questions, selectedTopic, selectedQuestionType, selectedDifficulty, searchQuery])
 
-  const fetchQuestions = async () => {
-    setLoading(true)
-    try {
-      const apiUrl = useInstructorBank ? "/api/instructor/question-bank" : "/api/admin/question-bank"
-      const headers = useInstructorBank ? getInstructorScopeHeaders() : undefined
-      const response = await fetch(apiUrl, headers ? { headers } : undefined)
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}))
-        throw new Error(err.error || `Failed to load question bank (${response.status})`)
-      }
-      const data = await response.json()
-      const list = (data.questions || []) as QuestionBankItem[]
-      setQuestions(list)
-      const apiTopics = (data.topics || []) as string[]
-      const derivedTopics = Array.from(new Set(list.map((q) => q.topic).filter(Boolean)))
-      setTopics(apiTopics.length > 0 ? apiTopics : derivedTopics)
-    } catch (error) {
-      console.error("[AddQuestionModal] Failed to fetch questions:", error)
-      toast({
-        title: "Failed to load questions",
-        description:
-          error instanceof Error ? error.message : "Could not fetch questions from the question bank.",
-        variant: "destructive",
-      })
-    } finally {
-      setLoading(false)
-    }
-  }
-
+  const pages = Math.max(1, Math.ceil(filteredQuestions.length / 20))
+  const current = Math.min(page, pages)
   const handleAddQuestion = async (question: QuestionBankItem) => {
     if (addingQuestion) return
 
     setAddingQuestion(true)
     try {
-      await onAddFromBank(question)
+      const item = useInstructorBank
+        ? (
+            await client.fetchQuery(
+              facultyReadQuery<{ question: QuestionBankItem }>(
+                "assessment-bank",
+                "instructor/question-bank/" + question.id,
+                0,
+              ),
+            )
+          ).question
+        : question
+      if (!item || item.id !== question.id) throw Error("Unavailable question")
+      await onAddFromBank(item)
       resetBrowseState()
       onClose()
     } catch (error) {
@@ -168,7 +177,7 @@ export function AddQuestionModal({
   }
 
   const handleDialogOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
+    if (!nextOpen && !addingQuestion) {
       resetBrowseState()
       onClose()
     }
@@ -178,7 +187,7 @@ export function AddQuestionModal({
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[80vh] overflow-hidden flex flex-col">
+      <DialogContent aria-describedby={undefined} className="max-w-4xl max-h-[80vh] overflow-hidden flex flex-col">
         <DialogHeader>
           <DialogTitle>{mode === "select" ? "Add Question" : "Choose from Question Bank"}</DialogTitle>
         </DialogHeader>
@@ -274,8 +283,18 @@ export function AddQuestionModal({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto border rounded-lg">
-              {loading ? (
+            <div
+              key={[current, searchQuery, selectedTopic, selectedQuestionType, selectedDifficulty].join("|")}
+              className="min-h-0 flex-1 overflow-y-auto border border-[var(--border)] rounded-xl"
+            >
+              {source.isError ? (
+                <div role="alert" className="p-4">
+                  Unable to load questions.{" "}
+                  <Button variant="outline" onClick={() => void source.refetch()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : loading ? (
                 <div className="flex items-center justify-center py-12">
                   <div className="text-muted-foreground">Loading questions...</div>
                 </div>
@@ -288,11 +307,11 @@ export function AddQuestionModal({
                 </div>
               ) : (
                 <div className="divide-y">
-                  {filteredQuestions.map((question) => (
+                  {filteredQuestions.slice((current - 1) * 20, current * 20).map((question) => (
                     <div key={question.id} className="p-4 hover:bg-accent/50 transition-colors">
                       <div className="flex items-start justify-between gap-4">
                         <div className="flex-1 space-y-2">
-                          <p className="font-medium line-clamp-2">{question.question_text}</p>
+                          <p className="font-medium line-clamp-2">{questionSummary(question.question_text)}</p>
                           <div className="flex flex-wrap gap-2">
                             <Badge variant="outline" className="text-xs">
                               {question.question_type}
@@ -331,10 +350,24 @@ export function AddQuestionModal({
               )}
             </div>
 
-            <div className="flex justify-between items-center pt-2 border-t">
-              <Button variant="outline" onClick={() => setMode("select")}>
+            <div className="flex flex-wrap gap-2 items-center pt-2 border-t border-[var(--border)]">
+              <Button disabled={addingQuestion} variant="outline" onClick={() => setMode("select")}>
                 Back
               </Button>
+              <div className="ml-auto flex items-center gap-2 text-xs">
+                <Button size="sm" variant="outline" disabled={current === 1} onClick={() => setPage(current - 1)}>
+                  Previous
+                </Button>
+                {current} / {pages}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={current === pages}
+                  onClick={() => setPage(current + 1)}
+                >
+                  Next
+                </Button>
+              </div>
               <p className="text-sm text-muted-foreground">
                 {filteredQuestions.length} question{filteredQuestions.length !== 1 ? "s" : ""} found
               </p>

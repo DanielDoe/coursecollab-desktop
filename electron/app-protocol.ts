@@ -1,3 +1,4 @@
+import { createRendererCache } from './renderer-cache'
 import { app, net, protocol, session, type Session } from 'electron'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -64,10 +65,18 @@ function distRoot(): string {
   return normalize(join(__dirname, '../dist'))
 }
 
-function isInsideDist(filePath: string): boolean {
-  const root = distRoot()
-  const resolved = normalize(filePath)
-  return resolved === root || resolved.startsWith(`${root}${sep}`)
+const assets = createRendererCache(path => readFile(path))
+
+let rendererOverrideRoot: string | null = null
+
+/** Prefer a screen pack downloaded on restart over the screens shipped inside the app. */
+export function setRendererOverrideRoot(root: string | null): void {
+  assets.clear()
+  rendererOverrideRoot = root && existsSync(join(root, 'index.html')) ? normalize(root) : null
+}
+
+function activeDistRoot(): string {
+  return rendererOverrideRoot ?? distRoot()
 }
 
 function rewriteProxyCookies(headers: Headers): Headers {
@@ -86,23 +95,28 @@ function rewriteProxyCookies(headers: Headers): Headers {
 }
 
 async function serveDistFile(pathname: string): Promise<Response> {
+  const root = activeDistRoot()
   const relative = decodeURIComponent(pathname).replace(/^\/+/, '')
-  const requested = normalize(join(distRoot(), relative))
-  const hasExtension = Boolean(extname(pathname))
-  const filePath =
-    hasExtension && isInsideDist(requested) && existsSync(requested)
-      ? requested
-      : join(distRoot(), 'index.html')
-
-  if (!isInsideDist(filePath) || !existsSync(filePath)) {
-    return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } })
+  const requested = normalize(join(root, relative))
+  if (!requested.startsWith(root + sep) && requested !== root) {
+    return new Response('Not found', { status: 404 })
   }
-
-  const data = await readFile(filePath)
+  const asset = requested.startsWith(join(root, 'assets') + sep)
+  const immutable = asset && /-[a-zA-Z0-9_-]{8}\.(?:m?js|css|woff2?|wasm|png|webp|svg)$/.test(requested)
+  const filePath = asset || (extname(relative) && existsSync(requested)) ? requested : join(root, 'index.html')
+  let data: Buffer
+  try {
+    data = await (immutable ? assets.get(filePath) : readFile(filePath))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
+    }
+    throw error
+  }
   return new Response(data, {
     headers: {
       'content-type': MIME_TYPES[extname(filePath).toLowerCase()] || 'application/octet-stream',
-      'cache-control': 'no-cache',
+      'cache-control': immutable ? 'private, max-age=31536000, immutable' : 'no-cache',
     },
   })
 }
@@ -116,6 +130,7 @@ async function proxyApiRequest(request: Request, url: URL): Promise<Response> {
 
   const init: RequestInit & { duplex?: 'half' } = {
     method: request.method,
+    signal: request.signal,
     headers,
     redirect: 'manual',
   }

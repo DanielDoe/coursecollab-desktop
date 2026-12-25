@@ -14,6 +14,8 @@ import {
   DEFAULT_APPEARANCE_MODE,
   DEFAULT_THEME_ID,
   resolveThemeTokens,
+  resolveDashboardTheme,
+  usesDashboardPalette,
   type AppearanceMode,
   type AppThemeTokens,
   type ThemeId,
@@ -25,6 +27,7 @@ import {
   type SemanticPaletteId,
 } from "@/lib/appearance/appearance-preferences"
 import { DEFAULT_SEMANTIC_PALETTE_ID } from "@/lib/appearance/semantic-palettes"
+import { usePathname } from "next/navigation"
 import { applyWebTheme } from "@/lib/appearance/apply-web-theme"
 
 type AppearanceContextValue = {
@@ -43,7 +46,10 @@ type AppearanceContextValue = {
   toggleLightDark: () => void
 }
 
-const AppearanceContext = createContext<AppearanceContextValue | null>(null)
+// Lazy pages and the shell must share the same context after Vite updates.
+const AppearanceContext: React.Context<AppearanceContextValue | null> =
+  import.meta.hot?.data.appearanceContext ?? createContext<AppearanceContextValue | null>(null)
+if (import.meta.hot) import.meta.hot.data.appearanceContext = AppearanceContext
 
 function readSystemScheme(): "light" | "dark" {
   if (typeof window === "undefined") return "light"
@@ -76,15 +82,18 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener("change", onChange)
   }, [])
 
+  const pathname = usePathname()
+  const student = pathname?.startsWith("/student/") ?? false
+  const dashboard = usesDashboardPalette(pathname)
   const tokens = useMemo(
-    () => resolveThemeTokens(themeId, appearanceMode, systemScheme),
-    [themeId, appearanceMode, systemScheme],
+    () => (dashboard ? resolveDashboardTheme : resolveThemeTokens)(themeId, appearanceMode, systemScheme),
+    [dashboard, themeId, appearanceMode, systemScheme],
   )
 
   useEffect(() => {
     if (!ready) return
-    applyWebTheme(tokens, { semanticColorsEnabled, semanticPaletteId })
-  }, [tokens, ready, semanticColorsEnabled, semanticPaletteId])
+    applyWebTheme(tokens, { student, dashboard, semanticColorsEnabled, semanticPaletteId })
+  }, [tokens, ready, student, dashboard, semanticColorsEnabled, semanticPaletteId])
 
   const toggleLightDark = useCallback(() => {
     const next: AppearanceMode = tokens.isDark ? "light" : "dark"

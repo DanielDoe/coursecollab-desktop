@@ -28,7 +28,7 @@ export default function SummerCampOnboardingPage() {
     <motion.div
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className="max-w-xl mx-auto text-center"
+      className="max-w-xl mx-auto rounded-2xl border bg-card p-4 text-center shadow-sm sm:p-6"
     >
       <div className="inline-flex size-16 rounded-2xl bg-amber-500/15 items-center justify-center mb-6">
         <Sun className="h-8 w-8 text-amber-600 dark:text-amber-400" />

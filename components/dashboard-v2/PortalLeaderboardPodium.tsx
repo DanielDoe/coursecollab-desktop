@@ -35,6 +35,7 @@ type PodiumSlotConfig = {
   avatarClass: string
   scoreClass: string
   onSelect?: (entry: PortalPodiumEntry) => void
+  compact?: boolean
 }
 
 function PodiumSlot({
@@ -49,12 +50,13 @@ function PodiumSlot({
   avatarClass,
   scoreClass,
   onSelect,
+  compact,
 }: PodiumSlotConfig) {
   const interactive = Boolean(entry && onSelect)
 
   return (
-    <div className="flex w-[30%] max-w-[150px] flex-col items-center sm:max-w-[175px] md:max-w-[200px]">
-      <div className="relative mb-3 flex min-h-[104px] w-full flex-col items-center sm:min-h-[120px] md:min-h-[128px]">
+    <div className={cn("flex w-[30%] flex-col items-center", compact ? "max-w-[120px] sm:max-w-[140px]" : "max-w-[150px] sm:max-w-[175px] md:max-w-[200px]")}>
+      <div className={cn("relative flex w-full flex-col items-center", compact ? "mb-2 min-h-[72px]" : "mb-3 min-h-[104px] sm:min-h-[120px] md:min-h-[128px]")}>
         {entry ? (
           <>
             <motion.div
@@ -70,11 +72,12 @@ function PodiumSlot({
             >
               <div
                 className={cn(
-                  "rounded-full p-2.5 shadow-lg ring-4 ring-[var(--background)]/40 sm:p-3",
+                  "rounded-full shadow-lg ring-4 ring-[var(--background)]/40",
+                  compact ? "p-1.5" : "p-2.5 sm:p-3",
                   medalClass,
                 )}
               >
-                <MedalIcon className="h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8" aria-hidden />
+                <MedalIcon className={cn(compact ? "h-4 w-4" : "h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8")} aria-hidden />
               </div>
             </motion.div>
 
@@ -92,7 +95,8 @@ function PodiumSlot({
             >
               <div
                 className={cn(
-                  "flex h-10 w-10 items-center justify-center rounded-full text-xs font-bold shadow-md sm:h-11 sm:w-11 sm:text-sm md:h-12 md:w-12",
+                  "flex items-center justify-center rounded-full font-bold shadow-md",
+                  compact ? "h-8 w-8 text-[11px]" : "h-10 w-10 text-xs sm:h-11 sm:w-11 sm:text-sm md:h-12 md:w-12",
                   avatarClass,
                 )}
               >
@@ -156,7 +160,7 @@ function PodiumSlot({
       >
         <div className="absolute left-2 right-2 top-2.5 h-1 rounded-full bg-white/35" />
         <div className="absolute bottom-3 left-0 right-0 text-center sm:bottom-4">
-          <span className="text-xl font-black text-white/95 drop-shadow-sm sm:text-2xl">#{rank}</span>
+          <span className={cn("font-black text-white/95 drop-shadow-sm", compact ? "text-base" : "text-xl sm:text-2xl")}>#{rank}</span>
         </div>
       </motion.div>
     </div>
@@ -168,11 +172,13 @@ export function PortalLeaderboardPodium({
   heading = "Top performers",
   className,
   onEntrySelect,
+  compact = false,
 }: {
   entries: PortalPodiumEntry[]
   heading?: string
   className?: string
   onEntrySelect?: (entry: PortalPodiumEntry) => void
+  compact?: boolean
 }) {
   const byRank = (r: number) => entries.find((e) => e.rank === r)
 
@@ -181,7 +187,8 @@ export function PortalLeaderboardPodium({
       rank: 2,
       entry: byRank(2),
       platformClass: "bg-slate-400 dark:bg-slate-500",
-      platformHeight: "h-20 sm:h-24 md:h-28",
+      platformHeight: compact ? "h-20" : "h-20 sm:h-24 md:h-28",
+      compact,
       platformDelay: 0.15,
       medalDelay: 0.55,
       MedalIcon: Medal,
@@ -194,7 +201,8 @@ export function PortalLeaderboardPodium({
       rank: 1,
       entry: byRank(1),
       platformClass: "bg-amber-500 dark:bg-amber-500",
-      platformHeight: "h-32 sm:h-36 md:h-40",
+      platformHeight: compact ? "h-28" : "h-32 sm:h-36 md:h-40",
+      compact,
       platformDelay: 0,
       medalDelay: 0.35,
       MedalIcon: Crown,
@@ -207,7 +215,8 @@ export function PortalLeaderboardPodium({
       rank: 3,
       entry: byRank(3),
       platformClass: "bg-orange-600 dark:bg-orange-500",
-      platformHeight: "h-16 sm:h-20 md:h-24",
+      platformHeight: compact ? "h-16" : "h-16 sm:h-20 md:h-24",
+      compact,
       platformDelay: 0.25,
       medalDelay: 0.7,
       MedalIcon: Medal,
@@ -233,16 +242,17 @@ export function PortalLeaderboardPodium({
           initial={{ opacity: 0, scale: 0.8 }}
           animate={{ opacity: [0, 0.45, 0.15] }}
           transition={{ delay: 0.4, duration: 1.2 }}
-          className="absolute left-1/2 top-4 h-56 w-56 -translate-x-1/2 rounded-full bg-amber-400/20 blur-3xl"
+          className={cn("absolute left-1/2 top-4 -translate-x-1/2 rounded-full bg-amber-400/20 blur-3xl", compact ? "h-28 w-28" : "h-56 w-56")}
         />
       </div>
 
-      <div className="relative px-3 pb-4 pt-6 sm:px-6 sm:pb-5 sm:pt-8 md:px-8">
+      <div className={cn("relative", compact ? "px-3 pb-3 pt-4" : "px-3 pb-4 pt-6 sm:px-6 sm:pb-5 sm:pt-8 md:px-8")}>
         <motion.p
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
           className={cn(
-            "mb-5 text-center text-xs font-semibold uppercase tracking-widest sm:mb-6",
+            "text-center text-xs font-semibold uppercase tracking-widest",
+            compact ? "mb-3" : "mb-5 sm:mb-6",
             PORTAL_TEXT_MUTED,
           )}
         >

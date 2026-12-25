@@ -66,13 +66,27 @@ export const WORKLOAD_OPTIONS = [
   "Too Heavy",
 ] as const
 
-export const AI_TUTOR_USAGE_OPTIONS = [
-  "Never",
-  "Rarely",
-  "Sometimes",
-  "Often",
-  "Daily",
+export const AI_TUTOR_USAGE_OPTIONS = ["Never", "Rarely", "Sometimes", "Often", "Daily"] as const
+
+export const GENDER_OPTIONS = ["Female", "Male", "Another gender"] as const
+
+export const ETHNICITY_OPTIONS = [
+  "American Indian or Alaska Native",
+  "Asian",
+  "Black or African American",
+  "Hispanic or Latino",
+  "Middle Eastern or North African",
+  "Native Hawaiian or Other Pacific Islander",
+  "White",
+  "Two or more ethnicities",
+  "Another ethnicity",
 ] as const
+
+export const ANOTHER_GENDER = "Another gender"
+export const ANOTHER_ETHNICITY = "Another ethnicity"
+
+export const DEMOGRAPHIC_DISCLOSURE =
+  "I agree that CourseCollab may store my gender and ethnicity with my student record and with this course evaluation. This information is used for course reporting and research. I can update it later in Settings."
 
 export type FavoriteFeature = (typeof FAVORITE_FEATURE_OPTIONS)[number]
 export type FeatureToImprove = (typeof FEATURE_TO_IMPROVE_OPTIONS)[number]
@@ -92,7 +106,8 @@ export type CourseEvaluationSurveyResponses = {
   missingFeatures?: string | null
 }
 
-export function parseLikert1to5(raw: unknown, fieldName: string): number | null {
+export function parseLikert1to5(raw: unknown, fieldName: string): number | null
+export function parseLikert1to5(raw: unknown): number | null {
   const n = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10)
   if (!Number.isFinite(n) || n < 1 || n > 5) return null
   return n
@@ -137,10 +152,18 @@ export function isValidAiTutorUsage(value: string): value is AiTutorUsageOption 
   return (AI_TUTOR_USAGE_OPTIONS as readonly string[]).includes(value)
 }
 
-export function likertLabel(
-  options: readonly { value: number; label: string }[],
-  value?: number | null,
-): string {
+export function likertLabel(options: readonly { value: number; label: string }[], value?: number | null): string {
   if (value == null) return "—"
   return options.find((o) => o.value === value)?.label ?? String(value)
+}
+
+type GenderOption = (typeof GENDER_OPTIONS)[number]
+type EthnicityOption = (typeof ETHNICITY_OPTIONS)[number]
+
+export function isValidGender(value: string): value is GenderOption {
+  return (GENDER_OPTIONS as readonly string[]).includes(value)
+}
+
+export function isValidEthnicity(value: string): value is EthnicityOption {
+  return (ETHNICITY_OPTIONS as readonly string[]).includes(value)
 }

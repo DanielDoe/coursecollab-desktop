@@ -1,7 +1,7 @@
 "use client"
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { refetchOnFocusFor, staleMsFor } from "@/lib/data/cache-times"
+import { staleMsFor } from "@/lib/data/cache-times"
 import { queryKeys } from "@/lib/data/query-keys"
 import {
   fetchStudentAnnouncements,
@@ -16,15 +16,15 @@ export function useStudentAnnouncementsQuery(studentId: string) {
 
   const query = useQuery({
     queryKey: key,
-    queryFn: () => fetchStudentAnnouncements(studentId),
+    queryFn: () => fetchStudentAnnouncements(studentId, queryClient.getQueryState(key)?.data !== undefined),
     staleTime: staleMsFor("dynamic"),
-    refetchOnWindowFocus: refetchOnFocusFor("dynamic"),
+    gcTime: 10 * 60_000,
     enabled: Boolean(studentId && (scope.role === "student" || scope.role === "guest")),
-    retry: 2,
+    retry: false,
   })
 
-  const setAnnouncements = (next: StudentAnnouncement[]) => {
-    queryClient.setQueryData(key, next)
+  const setAnnouncements = (next: StudentAnnouncement[] | ((previous: StudentAnnouncement[]) => StudentAnnouncement[])) => {
+    queryClient.setQueryData<StudentAnnouncement[]>(key, old => typeof next === "function" ? next(old ?? []) : next)
   }
 
   return {

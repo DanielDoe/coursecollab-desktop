@@ -1,5 +1,7 @@
 "use client"
 
+import { portalPath, type Portal } from "./portal-session"
+
 const STUDENT_EXPLICIT_SIGNOUT_KEY = "studentExplicitSignOut"
 const FACULTY_EXPLICIT_SIGNOUT_KEY = "facultyExplicitSignOut"
 
@@ -28,15 +30,13 @@ export function hasSignedOutQuery(): boolean {
 }
 
 /** After an explicit sign-out, never silently rebuild a portal session. */
-export function shouldBlockSessionRestore(): boolean {
+export function shouldBlockSessionRestore(role?: Portal): boolean {
   if (typeof window === "undefined") return true
   try {
-    if (
-      sessionStorage.getItem(STUDENT_EXPLICIT_SIGNOUT_KEY) ||
-      localStorage.getItem(STUDENT_EXPLICIT_SIGNOUT_KEY) ||
-      sessionStorage.getItem(FACULTY_EXPLICIT_SIGNOUT_KEY) ||
-      localStorage.getItem(FACULTY_EXPLICIT_SIGNOUT_KEY)
-    ) {
+    const portal = role ?? portalPath(window.location.pathname)
+    const signedOut = (key: string) => sessionStorage.getItem(key) || localStorage.getItem(key)
+    if ((portal !== "instructor" && signedOut(STUDENT_EXPLICIT_SIGNOUT_KEY)) ||
+        (portal !== "student" && signedOut(FACULTY_EXPLICIT_SIGNOUT_KEY))) {
       return true
     }
   } catch {
@@ -47,21 +47,24 @@ export function shouldBlockSessionRestore(): boolean {
 }
 
 /** Drop stale local portal session blobs (keeps refresh token for silent restore). */
-export function clearLeftoverClientSessions(): void {
+export function clearLeftoverClientSessions(role?: Portal): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.removeItem("studentSession")
-    localStorage.removeItem("instructorSession")
-    localStorage.removeItem("instructorId")
-    localStorage.removeItem("adminSession")
-    localStorage.removeItem("adminId")
-    sessionStorage.removeItem("studentId")
-    sessionStorage.removeItem("studentName")
-    sessionStorage.removeItem("studentSection")
-    sessionStorage.removeItem("studentDatabaseId")
-    sessionStorage.removeItem("instructorId")
-    sessionStorage.removeItem("adminId")
-    sessionStorage.removeItem("adminUsername")
+    if (role !== "instructor") {
+      localStorage.removeItem("studentSession")
+      for (const key of ["studentId", "studentName", "studentSection", "studentDatabaseId"]) sessionStorage.removeItem(key)
+    }
+    if (role !== "student") {
+      localStorage.removeItem("instructorSession")
+      localStorage.removeItem("instructorId")
+      sessionStorage.removeItem("instructorId")
+    }
+    if (!role) {
+      localStorage.removeItem("adminSession")
+      localStorage.removeItem("adminId")
+      sessionStorage.removeItem("adminId")
+      sessionStorage.removeItem("adminUsername")
+    }
   } catch {
     /* ignore */
   }
@@ -69,6 +72,6 @@ export function clearLeftoverClientSessions(): void {
 
 /** Explicit sign-out only — also revoke the desktop refresh token fallback. */
 export function clearAllClientSessionsIncludingRefresh(): void {
-  clearLeftoverClientSessions()
+  clearLeftoverClientSessions(portalPath(window.location.pathname))
   clearDesktopRefreshTokenSafe()
 }

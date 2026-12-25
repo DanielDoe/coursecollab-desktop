@@ -16,25 +16,16 @@ const FacultyCoraDashboard = dynamic(
 )
 
 export default function FacultyCoraPage() {
-  const { coraImmersive } = useInstructorDashboardV2()
+  const { coraImmersive, courseScopeVersion } = useInstructorDashboardV2()
 
   return (
-    <PageEnter
-      className={cn("w-full min-w-0", coraImmersive && "flex min-h-0 flex-1 flex-col overflow-hidden")}
-    >
-      <EmbedModuleCard
-        className={cn(
-          "min-w-0 overflow-hidden",
-          coraImmersive && "flex min-h-0 flex-1 flex-col overflow-hidden border-0 shadow-none",
-        )}
-      >
-        <div
-          className={cn(
-            "min-w-0 overflow-x-hidden",
-            coraImmersive ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-4" : "p-2 sm:p-4 md:p-5",
-          )}
-        >
-          <FacultyCoraDashboard />
+    <PageEnter data-scroll-mode="panel" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <EmbedModuleCard className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden shadow-none",
+        coraImmersive && "border-0",
+      )}>
+        <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", !coraImmersive && "p-2 sm:p-3 lg:p-4")}>
+          <FacultyCoraDashboard key={courseScopeVersion} />
         </div>
       </EmbedModuleCard>
     </PageEnter>

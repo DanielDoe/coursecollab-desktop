@@ -1,8 +1,13 @@
 "use client"
 
+import { LoginBackdrop } from "./LoginBackdrop"
+import { ArrowLeft } from "lucide-react"
+import Link from "next/link"
 import { BrandSurfaceChromeSync } from "@/components/brand-surface-chrome-sync"
 import { CourseCollabLogo } from "@/components/course-collab-logo"
-import { desktopAuth, desktopAuthLayout } from "@/components/auth/desktop-auth-primitives"
+import { DesktopAuthShell } from "@/components/auth/DesktopAuthShell"
+import { desktopAuth } from "@/components/auth/desktop-auth-styles"
+import { useDesktopAppChrome } from "@/hooks/use-desktop-app-chrome"
 import { cn } from "@/lib/utils"
 import type { UniversityRecord } from "@/lib/universities-shared"
 
@@ -18,17 +23,17 @@ type AuthShellProps = {
   tagline?: string
 }
 
-export const authCardClass = desktopAuth.panelCard
+export const authCardClass =
+  "rounded-3xl border border-white/80 bg-[var(--cc-surface)] text-[var(--cc-text)] shadow-[0_24px_72px_-20px_rgba(53,23,82,0.24),0_2px_6px_rgba(53,23,82,0.04)] p-5 sm:p-8"
 
 export const authGhostBackButtonClass = desktopAuth.backLink
 
 /**
- * Centered auth panel — logo + wordmark above the card.
- * No full-width header bar.
+ * Web auth chrome: centered card with inline navigation.
+ * Desktop app keeps the Magnific panel via DesktopAuthShell.
  */
 export function AuthShell({
   children,
-  university,
   showBack = true,
   showHeader = true,
   backHref = "/",
@@ -37,9 +42,15 @@ export function AuthShell({
   brandLocked = true,
   tagline,
 }: AuthShellProps) {
-  void university
-  void showBack
-  void backHref
+  const desktopChrome = useDesktopAppChrome()
+
+  if (desktopChrome && showHeader) {
+    return (
+      <DesktopAuthShell sidebarTagline={tagline} className={className}>
+        {children}
+      </DesktopAuthShell>
+    )
+  }
 
   return (
     <div
@@ -50,33 +61,34 @@ export function AuthShell({
       )}
     >
       <BrandSurfaceChromeSync />
-      <div aria-hidden className="cc-desktop-aurora pointer-events-none absolute inset-0" />
-
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 [scrollbar-gutter:stable]">
-      <div
+      <LoginBackdrop />
+      <main id="main-content"
         className={cn(
-          "mx-auto flex min-h-full w-full flex-col justify-center py-6 sm:py-8",
-          contentMaxWidth ?? desktopAuthLayout.contentColumn,
+          "relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 sm:px-5 [scrollbar-gutter:stable_both-edges]",
+          "pt-[max(0.75rem,env(safe-area-inset-top))]",
+          "pb-[max(0.75rem,env(safe-area-inset-bottom))]",
+          className,
         )}
       >
-        {showHeader ? (
-          <div className="mb-5 flex flex-col items-center gap-1.5 text-center">
-            <CourseCollabLogo
-              size="md"
-              height={36}
-              framed={false}
-              withWordmark
-              wordmarkClassName="text-[18px] font-semibold tracking-tight text-[var(--cc-text)]"
-            />
-            {tagline ? (
-              <p className="max-w-[26rem] text-[12px] leading-snug text-[var(--cc-text-muted)]">{tagline}</p>
-            ) : null}
-          </div>
-        ) : null}
-
-        {children}
-      </div>
-      </div>
+        <div className={cn("m-auto w-full shrink-0 py-2 sm:py-4", contentMaxWidth ?? "max-w-md")}>
+          {showHeader ? (
+            <div className="mb-4 flex justify-center">
+              <Link href="/" aria-label="CourseCollab home" className="inline-flex items-center gap-2 rounded-xl px-3 py-1 text-sm font-semibold">
+                <CourseCollabLogo size="sm" withWordmark />
+              </Link>
+            </div>
+          ) : null}
+          {showHeader && showBack ? (
+            <Link href={backHref} className={cn(authGhostBackButtonClass, "mb-2 inline-flex min-h-10 items-center gap-2 px-2")}>
+              <ArrowLeft size={16} aria-hidden /> Back
+            </Link>
+          ) : null}
+          {tagline ? (
+            <p className="mb-2 text-center text-sm text-[var(--cc-text-muted)]">{tagline}</p>
+          ) : null}
+          {children}
+        </div>
+      </main>
     </div>
   )
 }

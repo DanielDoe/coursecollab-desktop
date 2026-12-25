@@ -1,5 +1,9 @@
 "use client"
 
+import { defaultExamWideTimerSeconds } from "@/lib/assessment-timer"
+import { useQueryClient } from "@tanstack/react-query"
+import { facultyReadQuery } from "@/lib/data/faculty-read"
+import { ensureUtcDate, CENTRAL_TIMEZONE } from "@/lib/timezone"
 import Link from "next/link"
 import {
   BookmarkCheck,
@@ -49,7 +53,11 @@ export type InstructorAssessmentCardQuiz = {
   is_active: boolean
   is_saved: boolean
   time_per_question: number
+  shared_seconds?: string | null
+  assessment_type?: string
   question_count: number
+  available_from?: string | null
+  available_until?: string | null
   created_at: string
   session_access?: Record<string, boolean | undefined>
   ta_content_visible?: boolean
@@ -78,14 +86,7 @@ type SessionTogglePillProps = {
   title?: string
 }
 
-function SessionTogglePill({
-  label,
-  sublabel,
-  active,
-  disabled,
-  onToggle,
-  title,
-}: SessionTogglePillProps) {
+function SessionTogglePill({ label, sublabel, active, disabled, onToggle, title }: SessionTogglePillProps) {
   return (
     <button
       type="button"
@@ -121,7 +122,7 @@ function SessionTogglePill({
           {active ? (
             <span className={cn(AM_STATUS_PILL, "bg-[var(--cc-accent)]/10 text-[var(--cc-accent-dark)]")}>On</span>
           ) : (
-            <span className={cn(AM_STATUS_PILL, "bg-muted text-[var(--cc-text-muted)]")}>Off</span>
+            <span className={cn(AM_STATUS_PILL, "bg-[var(--border)] text-[var(--cc-text-secondary)]")}>Off</span>
           )}
         </span>
         <span className={cn("mt-1 block truncate text-xs leading-snug", PORTAL_TEXT_MUTED)}>{sublabel}</span>
@@ -176,9 +177,7 @@ function SessionAccessRow({
         {isSupervisingInstructor && (
           <SessionTogglePill
             label="Teaching assistants"
-            sublabel={
-              quiz.ta_content_visible ? "TA access enabled" : "Hidden from TAs · click to enable"
-            }
+            sublabel={quiz.ta_content_visible ? "TA access enabled" : "Hidden from TAs · click to enable"}
             active={Boolean(quiz.ta_content_visible)}
             disabled={togglingKey === `ta-${quiz.id}`}
             title={
@@ -260,10 +259,7 @@ function AssessmentMoreMenu({
             </>
           )}
         </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => onAutoFinalize(quiz.id)}
-          disabled={autoFinalizingQuizId === quiz.id}
-        >
+        <DropdownMenuItem onClick={() => onAutoFinalize(quiz.id)} disabled={autoFinalizingQuizId === quiz.id}>
           {autoFinalizingQuizId === quiz.id ? (
             "Finalizing..."
           ) : (
@@ -273,10 +269,7 @@ function AssessmentMoreMenu({
             </>
           )}
         </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => onEmailMissed(quiz.id)}
-          disabled={emailingMissedQuizId === quiz.id}
-        >
+        <DropdownMenuItem onClick={() => onEmailMissed(quiz.id)} disabled={emailingMissedQuizId === quiz.id}>
           {emailingMissedQuizId === quiz.id ? (
             "Sending..."
           ) : (
@@ -331,7 +324,7 @@ function StatusBadges({ quiz }: { quiz: InstructorAssessmentCardQuiz }) {
           AM_STATUS_PILL,
           quiz.is_active
             ? "bg-[var(--cc-sem-success)]/10 text-[var(--cc-sem-success)]"
-            : "bg-muted text-[var(--cc-text-muted)]",
+            : "bg-[var(--border)] text-[var(--cc-text-secondary)]",
         )}
       >
         {quiz.is_active ? "Active" : "Inactive"}
@@ -394,34 +387,64 @@ export function InstructorAssessmentCard({
   onExport,
 }: InstructorAssessmentCardProps) {
   const chrome = facultyEmbedChrome(moduleId)
+  const client = useQueryClient()
+  const warm = () => {
+    if (editHref.startsWith("/faculty/") && !quiz.ta_content_restricted)
+      void client.prefetchQuery(facultyReadQuery("faculty-assessments", "instructor/quizzes/" + quiz.id, 20000))
+  }
   const stripe = portalListStripe(listIndex, chrome.theme.family)
-  const created = new Date(quiz.created_at).toLocaleDateString(undefined, {
+  const date = (value?: string | null) =>
+    value
+      ? ensureUtcDate(value).toLocaleString(undefined, {
+          timeZone: CENTRAL_TIMEZONE,
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          timeZoneName: "short",
+        })
+      : null
+  const schedule = (
+    <p className="text-xs leading-5 text-[var(--cc-text-secondary)]">
+      Opens {date(quiz.available_from) ?? "when published"} ·{" "}
+      {quiz.available_until ? "Closes " + date(quiz.available_until) : "No deadline"}
+    </p>
+  )
+  const created = ensureUtcDate(quiz.created_at).toLocaleDateString(undefined, {
+    timeZone: CENTRAL_TIMEZONE,
     month: "short",
     day: "numeric",
     year: "numeric",
   })
-  const hasPerQuestionTimer = Number(quiz.time_per_question) > 0
-  const publishedCount = releaseTargets.filter(
-    (t) => quiz.session_access?.[t.sessionCode] === true,
-  ).length
+  const seconds = Number(quiz.shared_seconds) || defaultExamWideTimerSeconds(quiz.assessment_type ?? "quiz")
+  const publishedCount = releaseTargets.filter((t) => quiz.session_access?.[t.sessionCode] === true).length
 
   const actionButtons = (
     <div className="flex flex-wrap items-center gap-2">
-      <Link href={previewHref}>
-        <Button size="sm" className={cn("h-9 gap-1.5", chrome.quiet)}>
+      <Button asChild size="sm" className={cn("h-9 gap-1.5", chrome.quiet)}>
+        <Link href={previewHref} onMouseEnter={warm} onFocus={warm}>
+          {" "}
           <Eye className="h-4 w-4" />
           Preview
-        </Button>
-      </Link>
-      <Link href={editHref}>
-        <Button size="sm" className={cn("h-9 gap-1.5", chrome.quiet)}>
+        </Link>
+      </Button>
+      <Button asChild size="sm" className={cn("h-9 gap-1.5", chrome.quiet)}>
+        <Link href={editHref} onMouseEnter={warm} onFocus={warm}>
+          {" "}
           <Edit className="h-4 w-4" />
           Edit
-        </Button>
-      </Link>
-      <Button size="sm" className={cn("h-9 gap-1.5", chrome.danger)} onClick={() => onDelete(quiz)}>
+        </Link>
+      </Button>
+      <Button
+        size="sm"
+        aria-label={"Delete " + quiz.title}
+        title="Delete"
+        variant="ghost"
+        className="size-9 p-0 text-[var(--cc-text-secondary)] hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+        onClick={() => onDelete(quiz)}
+      >
         <Trash2 className="h-4 w-4" />
-        Delete
       </Button>
       <AssessmentMoreMenu
         quiz={quiz}
@@ -444,7 +467,13 @@ export function InstructorAssessmentCard({
     return (
       <article className={AM_LIST_ROW}>
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", stripe.iconBg, stripe.iconText)}>
+          <div
+            className={cn(
+              "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
+              stripe.iconBg,
+              stripe.iconText,
+            )}
+          >
             <FileText className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1 space-y-1">
@@ -452,10 +481,11 @@ export function InstructorAssessmentCard({
               <div className="min-w-0">
                 <h3 className={cn("truncate text-sm font-semibold sm:text-base", PORTAL_TEXT)}>{quiz.title}</h3>
                 <p className={cn("mt-0.5 line-clamp-1 text-xs sm:text-sm", PORTAL_TEXT_MUTED)}>
-                  {quiz.description || "No description"} · {quiz.question_count} questions · {created}
+                  {quiz.description || "No description"}
                 </p>
+                {schedule}
                 <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>
-                  {publishedCount}/{releaseTargets.length} sections published
+                  {quiz.question_count} questions · {publishedCount}/{releaseTargets.length} sections published
                 </p>
               </div>
               <StatusBadges quiz={quiz} />
@@ -473,8 +503,11 @@ export function InstructorAssessmentCard({
         { icon: FileText, label: "Questions", value: quiz.question_count },
         {
           icon: Clock,
-          label: hasPerQuestionTimer ? "Time per Q" : "Timer",
-          value: hasPerQuestionTimer ? `${quiz.time_per_question}s` : "Pooled",
+          label: "Timer",
+          value:
+            quiz.assessment_type === "homework"
+              ? "Untimed"
+              : Math.round((seconds / 60) * 100) / 100 + " min shared",
         },
         { icon: Calendar, label: "Created", value: created },
       ].map(({ icon: Icon, label, value }) => (
@@ -537,6 +570,7 @@ export function InstructorAssessmentCard({
       </div>
 
       {stats}
+      {schedule}
       <div className="flex-1">{sessionAccess}</div>
 
       <div className="mt-auto border-t border-[var(--border)]/60 pt-4">{actionButtons}</div>

@@ -166,7 +166,7 @@ export function GradeSimulator({ studentId, session }: GradeSimulatorProps) {
           </p>
           {projectedGrade ? (
             <p className="text-2xl font-semibold tabular-nums text-[var(--cc-text)]">
-              {projectedGrade.total.toFixed(1)}%
+              {projectedGrade.total.toFixed(1)}
               <span className="ml-2 text-base text-[var(--cc-accent)]">{projectedGrade.letter}</span>
             </p>
           ) : null}
@@ -187,7 +187,7 @@ export function GradeSimulator({ studentId, session }: GradeSimulatorProps) {
                   >
                     <span className="text-sm text-[var(--cc-text)]">{f.label}</span>
                     <span className="text-sm font-semibold tabular-nums text-[var(--cc-accent-dark)]">
-                      +{(projectedGrade.contributions[f.key as ProvisionalCategoryKey] ?? 0).toFixed(2)}%
+                      +{(projectedGrade.contributions[f.key as ProvisionalCategoryKey] ?? 0).toFixed(2)}
                     </span>
                   </div>
                 ))}

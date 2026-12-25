@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation"
+import { Navigate } from "react-router-dom"
 
 export default function DonationCancelledPage() {
-  redirect("/student/dashboard-v2/membership")
+  return <Navigate replace to={"/student/dashboard-v2/membership"} />
 }

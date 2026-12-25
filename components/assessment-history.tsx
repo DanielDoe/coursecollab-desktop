@@ -3,16 +3,17 @@
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { dbTimeToCDT } from "@/lib/timezone"
-import { getStudentData, getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
+import { useAssessmentCache } from "@/components/student/dashboard-v2/assessment-cache"
+import { appendStudentCatalogScopeToUrl } from "@/lib/student-catalog-scope-client"
+import { getStudentData, studentApiFetch } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 import { getStudentNavGroupTheme } from "@/lib/student-module-themes"
 import {
   PORTAL_CTA,
-  PORTAL_MUTED_BTN,
+
   PORTAL_OUTLINE_BTN,
 } from "@/lib/appearance/portal-nav-classes"
 import { getBackPathForAssessmentV2 } from "@/lib/student-dashboard-paths"
@@ -30,12 +31,13 @@ import {
 
 interface AssessmentAttempt {
   id: number
+  attempt_number?: number
   started_at: string
   completed_at: string | null
   is_completed: boolean
-  score: number
+  score: number | null
   total_questions: number
-  percentage: number
+  percentage: number | null
 }
 
 interface AssessmentHistoryItem {
@@ -60,9 +62,9 @@ interface AssessmentStats {
 const HISTORY_CARD = cn(
   "rounded-xl border bg-white border-gray-200 shadow-md",
   "transition-shadow duration-300 hover:shadow-lg",
-  "dark:border-white/15 dark:bg-[color-mix(in_srgb,var(--card)_78%,white)]",
+  "dark:border-white/15 dark:bg-[var(--card)]",
   "dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_8px_22px_rgba(0,0,0,0.45)]",
-  "dark:hover:brightness-110",
+
 )
 
 const HISTORY_TITLE = "text-gray-800 dark:text-[var(--cc-text)]"
@@ -70,7 +72,7 @@ const HISTORY_BODY = "text-gray-700 dark:text-[var(--cc-text-muted)]"
 const HISTORY_MUTED = "text-gray-700/80 dark:text-[var(--cc-text-muted)]"
 
 function normalizeAssessmentType(type: string): string {
-  return type.toLowerCase().replace(/-/g, "_")
+  return type.trim().toLowerCase().replace(/-/g, "_").replace(/^midsem$/, "mid_semester")
 }
 
 function getAssessmentTypeLabel(type: string): string {
@@ -80,22 +82,6 @@ function getAssessmentTypeLabel(type: string): string {
   if (t === "mid_semester" || t === "midsem") return "Mid-Semester"
   if (t === "final") return "Final"
   return type
-}
-
-function getTakeAssessmentPath(id: number, type: string): string {
-  const t = normalizeAssessmentType(type)
-  if (t === "homework") return `/student/homework/${id}`
-  if (t === "mid_semester" || t === "midsem") return `/student/mid-semester/${id}`
-  if (t === "final") return `/student/final/${id}`
-  return `/student/quiz/${id}`
-}
-
-function getContinueLabel(type: string): string {
-  const t = normalizeAssessmentType(type)
-  if (t === "homework") return "Continue Homework"
-  if (t === "mid_semester" || t === "midsem") return "Continue Exam"
-  if (t === "final") return "Continue Final"
-  return "Continue Quiz"
 }
 
 /** Layout-accurate skeleton: stats row + timeline cards with rail + attempt nodes. */
@@ -174,63 +160,85 @@ export function AssessmentHistory({
   const [history, setHistory] = useState<AssessmentHistoryItem[]>([])
   const [stats, setStats] = useState<AssessmentStats>({ total: 0, completed: 0, pending: 0, overdue: 0 })
 
-  useEffect(() => {
-    const load = () => {
-      const studentData = getStudentData()
-      if (!studentData?.section) {
-        router.push("/student/login")
-        return
-      }
-      const studentId = studentData.databaseId || studentData.id
-      if (!studentId) {
-        setError("Student session not found. Please log in again.")
-        setLoading(false)
-        return
-      }
-      fetchHistory(studentId, studentData.section)
-    }
-    load()
-
-    const onFocus = () => load()
-    window.addEventListener("focus", onFocus)
-    const onVisibilityChange = () => document.visibilityState === "visible" && load()
-    document.addEventListener("visibilitychange", onVisibilityChange)
-    return () => {
-      window.removeEventListener("focus", onFocus)
-      document.removeEventListener("visibilitychange", onVisibilityChange)
-    }
-  }, [router, typeFilter])
-
-  const fetchHistory = async (studentId: string, section: string) => {
-    try {
-      const params = new URLSearchParams({
-        studentId,
-        session: section,
-      })
-      if (typeFilter) params.set("type", typeFilter)
-
-      const response = await studentApiFetch(`/api/student/assessment-history?${params.toString()}`, {
-        cache: "no-store",
-        headers: { ...getStudentAuthHeaders(), "Cache-Control": "no-cache" },
-      })
-      const data = await response.json()
-      if (!response.ok) {
-        setError(data.error || "Failed to load history")
-        return
-      }
-      setHistory(data.assessmentHistory || [])
-      setStats(data.stats || { total: 0, completed: 0, pending: 0, overdue: 0 })
-    } catch {
-      setError("Failed to load history. Please try again.")
-    } finally {
-      setLoading(false)
-    }
+  const cache = useAssessmentCache()
+  const [retry, setRetry] = useState(0)
+  const [query, setQuery] = useState("")
+  const [status, setStatus] = useState("total")
+  const [category, setCategory] = useState("")
+  const [expanded, setExpanded] = useState<number[]>([])
+  const rememberFilters = () => {
+    const student = getStudentData()
+    if (student) cache?.write("history-filters:"+student.databaseId+":"+student.section+":"+typeFilter,{query,status,category,expanded})
   }
 
+  useEffect(() => {
+    const student = getStudentData()
+    const id = student?.databaseId || student?.id
+    if (!id || !student?.section) {
+      router.replace("/student/login")
+      return
+    }
+    const filterKey = "history-filters:"+student.databaseId+":"+student.section+":"+typeFilter
+    const saved = cache?.read<{query:string;status:string;category:string;expanded:number[]}>(filterKey)
+    if (saved) {
+      setQuery(saved.query)
+      setStatus(saved.status)
+      setCategory(saved.category)
+      setExpanded(saved.expanded)
+    }
+    const params = new URLSearchParams({studentId:String(id),session:student.section})
+    if (typeFilter) params.set("type",typeFilter)
+    const url = appendStudentCatalogScopeToUrl("/api/student/assessment-history?"+params)
+    type Payload = {assessmentHistory:AssessmentHistoryItem[];stats:AssessmentStats}
+    const display = (data:Payload) => {
+      setHistory(data.assessmentHistory)
+      setStats(data.stats)
+      setError(null)
+      setLoading(false)
+    }
+    const hit = cache?.read<Payload>(url)
+    if (hit) display(hit)
+    else { setLoading(true); setError(null) }
+    const controller = new AbortController()
+    let busy = false
+    let last = 0
+    const load = async () => {
+      if (busy || document.hidden || Date.now()-last < 5000) return
+      busy = true
+      try {
+        const res = await studentApiFetch(url, {
+          cache:"no-store", signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])
+        })
+        if (!res.ok) throw new Error()
+        const data:Payload = await res.json()
+        if (controller.signal.aborted) return
+        if (!Array.isArray(data.assessmentHistory) || !data.stats) throw new Error()
+        cache?.write(url,data)
+        display(data)
+        last = Date.now()
+      } catch {
+        if (!controller.signal.aborted) {
+          cache?.remove(url)
+          setError("Couldn’t refresh assessment history.")
+          setLoading(false)
+        }
+      } finally { busy = false }
+    }
+    const start = window.setTimeout(() => { cache?.remove(filterKey); void load() },0)
+    window.addEventListener("focus",load)
+    document.addEventListener("visibilitychange",load)
+    return () => {
+      clearTimeout(start)
+      controller.abort()
+      window.removeEventListener("focus",load)
+      document.removeEventListener("visibilitychange",load)
+    }
+  }, [router,typeFilter,cache,retry])
+
   const getBestScore = (attempts: AssessmentAttempt[]) => {
-    const completed = attempts.filter((a) => a.is_completed)
+    const completed = attempts.filter((a) => a.is_completed && a.percentage != null)
     if (completed.length === 0) return null
-    return Math.max(...completed.map((a) => a.percentage))
+    return Math.max(...completed.map((a) => Number(a.percentage)))
   }
 
   const getStatusBadge = (status: string) => {
@@ -258,23 +266,15 @@ export function AssessmentHistory({
     )
   }
 
-  const handleViewReport = (item: AssessmentHistoryItem, latestAttemptId?: number) => {
-    if (latestAttemptId) {
-      router.push(`/student/results/${latestAttemptId}`)
-      return
-    }
-    const t = normalizeAssessmentType(item.assessment_type)
-    if (t === "homework") {
-      router.push(`/student/homework/${item.id}/results`)
-    }
-  }
+  const reportUrl = (item:AssessmentHistoryItem, id:number) =>
+    "/student/dashboard-v2/quiz-history/"+id+"?from=history&type="+encodeURIComponent(normalizeAssessmentType(item.assessment_type))
 
   if (loading) return <AssessmentHistorySkeleton embedInDashboard={embedInDashboard} />
 
   if (error) {
     return (
       <Alert variant="destructive" className="rounded-2xl">
-        <AlertDescription>{error}</AlertDescription>
+        <AlertDescription>{error} <button className="underline" onClick={()=>setRetry(n=>n+1)}>Try again</button></AlertDescription>
       </Alert>
     )
   }
@@ -294,16 +294,18 @@ export function AssessmentHistory({
         <p className={cn("mb-6 max-w-sm px-4 text-sm sm:text-base", HISTORY_BODY)}>
           Completed assessments and attempts will appear here.
         </p>
-        <Link href={getBackPathForAssessmentV2(typeFilter ?? "quiz")}>
-          <Button variant="ghost" className={cn("min-h-[44px] gap-2 rounded-xl", PORTAL_CTA)}>
+        <Link href={getBackPathForAssessmentV2(typeFilter ?? "quiz")} className={cn("inline-flex min-h-11 items-center gap-2 rounded-xl px-4", PORTAL_CTA)}>
             <BookOpen className="h-4 w-4" />
             Browse Assessments
-          </Button>
         </Link>
       </div>
     )
   }
 
+  const visible = history.filter(item =>
+    (status === "total" || status === item.status) &&
+    (!category || normalizeAssessmentType(item.assessment_type) === category) &&
+    item.title.toLowerCase().includes(query.trim().toLowerCase()))
   const statStrip = [
     { label: "total", value: stats.total, color: "var(--cc-accent)", icon: ClipboardList },
     { label: "completed", value: stats.completed, color: "#10B981", icon: CheckCircle2 },
@@ -315,33 +317,42 @@ export function AssessmentHistory({
     <div className="w-full min-w-0 space-y-5">
       <div className="space-y-3 border-b border-[var(--border)] pb-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-            History
-          </p>
+          <h1 className="text-xl font-bold tracking-tight">History</h1>
           <p className="mt-0.5 text-sm text-[var(--cc-text)]">
             Attempts and scores
-            <span className="text-[var(--cc-text-muted)]"> · review reports or continue</span>
+            <span className="text-[var(--cc-text-muted)]"> · most recent activity first</span>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4">
           {statStrip.map((stat) => (
-            <span key={stat.label} className="inline-flex items-center gap-1.5 text-sm">
+            <button key={stat.label} type="button" aria-pressed={status===stat.label} onClick={()=>setStatus(stat.label)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-2 text-sm hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:ring-1 aria-pressed:ring-[var(--cc-accent)]">
               <stat.icon className="h-3.5 w-3.5 shrink-0" style={{ color: stat.color }} aria-hidden />
-              <span className="font-semibold tabular-nums" style={{ color: stat.color }}>
+              <span className="font-semibold tabular-nums">
                 {stat.value}
               </span>
               <span className="text-[var(--cc-text-muted)]">{stat.label}</span>
-            </span>
+            </button>
           ))}
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="search" aria-label="Search history" placeholder="Search by assessment title" value={query} onChange={e=>setQuery(e.target.value)} className="h-11 min-w-0 flex-[1_1_14rem] rounded-xl border bg-[var(--card)] px-3 text-sm"/>
+        {!typeFilter && <select aria-label="Assessment type" value={category} onChange={e=>setCategory(e.target.value)} className="h-11 min-w-0 flex-auto rounded-xl border bg-[var(--card)] pl-3 sm:flex-none pr-9 text-sm">
+          <option value="">All assessments</option>
+          <option value="quiz">Quizzes</option><option value="homework">Homework</option>
+          <option value="mid_semester">Mid-Semester</option><option value="final">Finals</option>
+        </select>}
+        {(query || category || status !== "total") && <button className="min-h-10 px-2 text-sm font-medium text-[var(--cc-accent)]" onClick={()=>{setQuery("");setCategory("");setStatus("total")}}>Reset filters</button>}
+      </div>
+      {!visible.length && <p role="status" className="py-6 text-center text-sm">No assessments match these filters.</p>}
       <div className="relative space-y-4 pl-1 sm:pl-2">
-        {history.map((item, index) => {
+        {visible.map((item, index) => {
           const bestScore = getBestScore(item.attempts)
-          const latestAttempt = item.attempts[0]
+          const latestAttempt = item.attempts.find(a=>a.is_completed)
+          const attempts = expanded.includes(item.id) ? item.attempts : item.attempts.slice(0,5)
           const typeLabel = getAssessmentTypeLabel(item.assessment_type)
-          const isLast = index === history.length - 1
+          const isLast = index === visible.length - 1
 
           return (
             <div key={item.id} className="relative flex gap-3 sm:gap-4">
@@ -405,35 +416,19 @@ export function AssessmentHistory({
                       ) : null}
                       <span className="flex items-center gap-1">
                         <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--cc-accent-dark)] dark:text-[var(--cc-accent)]" />
-                        {item.attempts.length}/{item.retake_limit || 1} attempts
+                        {item.attempts.length} {item.attempts.length === 1 ? "attempt" : "attempts"}
                       </span>
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-end">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className={cn(
-                        "h-9 gap-2 rounded-lg px-3 text-xs font-medium",
-                        latestAttempt?.is_completed ? PORTAL_CTA : PORTAL_MUTED_BTN,
-                      )}
-                      onClick={() => handleViewReport(item, latestAttempt?.id)}
-                      disabled={!latestAttempt?.is_completed}
-                    >
-                      <Eye className="h-4 w-4" />
-                      View Report
-                    </Button>
-                    {item.status !== "completed" && item.attempts.length < (item.retake_limit || 1) ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className={cn("h-9 gap-2 rounded-lg px-3 text-xs font-medium", PORTAL_OUTLINE_BTN)}
-                        onClick={() => router.push(getTakeAssessmentPath(item.id, item.assessment_type))}
-                      >
-                        <BookOpen className="h-4 w-4" />
-                        {getContinueLabel(item.assessment_type)}
-                      </Button>
-                    ) : null}
+                    {latestAttempt && <Link className={cn("inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium",PORTAL_CTA)} onClick={rememberFilters} href={reportUrl(item,latestAttempt.id)} prefetch={false}>
+                      <Eye size={16}/>View Report
+                    </Link>}
+                    {(!latestAttempt || !item.attempts[0]?.is_completed) && <Link
+                      className={cn("inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium",PORTAL_OUTLINE_BTN)}
+                      href={getBackPathForAssessmentV2(normalizeAssessmentType(item.assessment_type))} prefetch={false}>
+                      <BookOpen size={16}/>View {typeLabel}
+                    </Link>}
                   </div>
                 </div>
 
@@ -443,9 +438,9 @@ export function AssessmentHistory({
                       Attempt timeline
                     </p>
                     <ol className="relative space-y-0">
-                      {item.attempts.slice(0, 5).map((attempt, idx) => {
-                        const attemptNo = item.attempts.length - idx
-                        const isAttemptLast = idx === Math.min(item.attempts.length, 5) - 1
+                      {attempts.map((attempt, idx) => {
+                        const attemptNo = attempt.attempt_number ?? item.attempts.length - idx
+                        const isAttemptLast = idx === attempts.length - 1
                         return (
                           <li key={attempt.id} className="relative flex gap-3 pb-4 last:pb-0">
                             <div className="relative flex w-2.5 shrink-0 flex-col items-center">
@@ -472,24 +467,26 @@ export function AssessmentHistory({
                                 <span
                                   className={cn(
                                     "shrink-0 text-sm font-bold tabular-nums",
-                                    attempt.is_completed
+                                    attempt.is_completed && attempt.percentage != null
                                       ? "text-emerald-700 dark:text-emerald-400"
                                       : HISTORY_MUTED,
                                   )}
                                 >
                                   {attempt.is_completed
-                                    ? `${Math.round(attempt.percentage)}%`
+                                    ? attempt.percentage == null ? "Under review" : `${Math.round(attempt.percentage)}%`
                                     : "Incomplete"}
                                 </span>
                               </div>
-                              <p className={cn("mt-0.5 truncate text-xs", HISTORY_MUTED)}>
-                                {dbTimeToCDT(attempt.started_at)}
+                              <p className={cn("mt-0.5 break-words text-xs", HISTORY_MUTED)}>
+                                {attempt.completed_at ? "Submitted "+dbTimeToCDT(attempt.completed_at) : "Started "+dbTimeToCDT(attempt.started_at)}
                               </p>
                             </div>
+                            {attempt.is_completed && <Link aria-label={"Review attempt "+attemptNo+" for "+item.title} onClick={rememberFilters} href={reportUrl(item,attempt.id)} prefetch={false} className="inline-flex size-10 items-center justify-center rounded-lg border bg-[var(--card)] hover:text-[var(--cc-accent)]"><Eye size={16}/></Link>}
                           </li>
                         )
                       })}
                     </ol>
+                    {item.attempts.length>5 && <button aria-expanded={expanded.includes(item.id)} className="mt-2 min-h-10 text-sm font-semibold" onClick={()=>setExpanded(ids=>ids.includes(item.id)?ids.filter(id=>id!==item.id):[...ids,item.id])}>{expanded.includes(item.id)?"Show fewer":"Show all "+item.attempts.length+" attempts"}</button>}
                   </div>
                 ) : null}
 

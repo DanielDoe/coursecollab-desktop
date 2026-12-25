@@ -39,7 +39,13 @@ export function ScoreTrendChart({
   const { accent } = useCodebenchChrome()
   if (!data.length) {
     return (
-      <p className={cn("rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm", PORTAL_TEXT_MUTED, className)}>
+      <p
+        className={cn(
+          "rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm",
+          PORTAL_TEXT_MUTED,
+          className,
+        )}
+      >
         Submit evaluated work to unlock your score trend.
       </p>
     )
@@ -56,10 +62,27 @@ export function ScoreTrendChart({
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" opacity={0.5} />
-          <XAxis dataKey="date" tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
-          <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
+          <XAxis
+            dataKey="date"
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            domain={[0, 100]}
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
           <Tooltip contentStyle={TOOLTIP_STYLE} />
-          <Area type="monotone" dataKey="score" stroke={accent} fill="url(#cbScoreFill)" strokeWidth={2} />
+          <Area
+            isAnimationActive={false}
+            type="monotone"
+            dataKey="score"
+            stroke={accent}
+            fill="url(#cbScoreFill)"
+            strokeWidth={2}
+          />
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -77,7 +100,13 @@ export function ActivityWeekChart({
   const hasData = data.some((d) => d.count > 0)
   if (!hasData) {
     return (
-      <p className={cn("rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm", PORTAL_TEXT_MUTED, className)}>
+      <p
+        className={cn(
+          "rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm",
+          PORTAL_TEXT_MUTED,
+          className,
+        )}
+      >
         Activity by weekday appears after you submit this month.
       </p>
     )
@@ -88,10 +117,20 @@ export function ActivityWeekChart({
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" opacity={0.5} />
-          <XAxis dataKey="day" tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
-          <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
+          <XAxis
+            dataKey="day"
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            allowDecimals={false}
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
           <Tooltip contentStyle={TOOLTIP_STYLE} />
-          <Bar dataKey="count" fill={accent} radius={[6, 6, 0, 0]} />
+          <Bar isAnimationActive={false} dataKey="count" fill={accent} radius={[6, 6, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -117,7 +156,13 @@ export function ConceptRadarChart({
   const hasData = data.some((d) => d.value > 0)
   if (!hasData) {
     return (
-      <p className={cn("rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm", PORTAL_TEXT_MUTED, className)}>
+      <p
+        className={cn(
+          "rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm",
+          PORTAL_TEXT_MUTED,
+          className,
+        )}
+      >
         Cora will map concept proficiency after reviewing your submissions.
       </p>
     )
@@ -129,7 +174,14 @@ export function ConceptRadarChart({
         <RadarChart data={data} cx="50%" cy="50%" outerRadius="70%">
           <PolarGrid stroke="var(--border)" />
           <PolarAngleAxis dataKey="concept" tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} />
-          <Radar name="Mastery" dataKey="value" stroke={accent} fill={soft} fillOpacity={0.45} />
+          <Radar
+            isAnimationActive={false}
+            name="Mastery"
+            dataKey="value"
+            stroke={accent}
+            fill={soft}
+            fillOpacity={0.45}
+          />
           <Tooltip contentStyle={TOOLTIP_STYLE} />
         </RadarChart>
       </ResponsiveContainer>
@@ -149,7 +201,13 @@ export function StatusMixChart({
   const total = data.reduce((sum, d) => sum + d.value, 0)
   if (total === 0) {
     return (
-      <p className={cn("rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm", PORTAL_TEXT_MUTED, className)}>
+      <p
+        className={cn(
+          "rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm",
+          PORTAL_TEXT_MUTED,
+          className,
+        )}
+      >
         Status mix unlocks once submissions are graded.
       </p>
     )
@@ -160,7 +218,14 @@ export function StatusMixChart({
       <div className="h-36 w-36 shrink-0">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={data} dataKey="value" innerRadius={34} outerRadius={52} paddingAngle={2}>
+            <Pie
+              isAnimationActive={false}
+              data={data}
+              dataKey="value"
+              innerRadius={34}
+              outerRadius={52}
+              paddingAngle={2}
+            >
               {data.map((entry, i) => (
                 <Cell key={entry.name} fill={palette[i % palette.length]} />
               ))}
@@ -172,7 +237,10 @@ export function StatusMixChart({
       <ul className="min-w-0 space-y-1.5 text-sm">
         {data.map((entry, i) => (
           <li key={entry.name} className="flex items-center gap-2">
-            <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: palette[i % palette.length] }} />
+            <span
+              className="size-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: palette[i % palette.length] }}
+            />
             <span className="truncate capitalize text-[var(--cc-text)]">{entry.name}</span>
             <span className={cn("ml-auto tabular-nums", PORTAL_TEXT_MUTED)}>{entry.value}</span>
           </li>
@@ -193,7 +261,13 @@ export function WorkshopMixChart({
   const hasData = data.some((d) => d.value > 0)
   if (!hasData) {
     return (
-      <p className={cn("rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm", PORTAL_TEXT_MUTED, className)}>
+      <p
+        className={cn(
+          "rounded-xl bg-[var(--muted)]/30 px-4 py-8 text-center text-sm",
+          PORTAL_TEXT_MUTED,
+          className,
+        )}
+      >
         Editor runs and Cora asks will show up here.
       </p>
     )
@@ -204,10 +278,20 @@ export function WorkshopMixChart({
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" opacity={0.5} />
-          <XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
-          <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
+          <XAxis
+            dataKey="name"
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            allowDecimals={false}
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
           <Tooltip contentStyle={TOOLTIP_STYLE} />
-          <Bar dataKey="value" fill={accent} radius={[6, 6, 0, 0]} />
+          <Bar isAnimationActive={false} dataKey="value" fill={accent} radius={[6, 6, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -236,10 +320,23 @@ export function ConceptBarsChart({
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} layout="vertical" margin={{ top: 4, right: 12, left: 8, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="var(--border)" opacity={0.45} />
-          <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
-          <YAxis type="category" dataKey="name" width={72} tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }} axisLine={false} tickLine={false} />
+          <XAxis
+            type="number"
+            domain={[0, 100]}
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            type="category"
+            dataKey="name"
+            width={72}
+            tick={{ fontSize: 11, fill: "var(--cc-text-muted)" }}
+            axisLine={false}
+            tickLine={false}
+          />
           <Tooltip contentStyle={TOOLTIP_STYLE} />
-          <Bar dataKey="value" fill={accent} radius={[0, 6, 6, 0]} />
+          <Bar isAnimationActive={false} dataKey="value" fill={accent} radius={[0, 6, 6, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>

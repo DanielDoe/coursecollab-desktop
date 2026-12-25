@@ -1,9 +1,12 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import {
   Beaker,
+  RefreshCw,
+  CalendarPlus,
+  Layers,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -14,16 +17,19 @@ import {
   Users,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
-import { instructorApiFetch } from "@/lib/instructor-api-headers"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  calendarQuery,
+  campusNow,
+  storedScope,
+  scopeKey,
+  zone,
+  previewCoursesQuery,
+} from "@/lib/data/faculty-calendar"
+import { toZonedTime } from "date-fns-tz"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { portalListStripe } from "@/lib/portal-module-themes"
@@ -32,7 +38,6 @@ import { CalendarFeedSettingsCard } from "@/components/calendar/CalendarFeedSett
 import {
   INSTRUCTOR_CALENDAR_INVALIDATE_EVENT,
   instructorEventCourseLabel,
-  type InstructorCalendarAdjustment,
   type InstructorCalendarEvent,
   type InstructorCalendarView,
 } from "@/lib/calendar/instructor-calendar-events"
@@ -40,14 +45,16 @@ import {
 const chrome = facultyEmbedChrome("calendar")
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
 const UPCOMING_PAGE_SIZE = 5
-const CALENDAR_SCOPE_KEY = "cc.faculty.calendar.scope"
-
-function readStoredCalendarScope(): InstructorCalendarView {
-  if (typeof window === "undefined") return "all"
-  return window.localStorage.getItem(CALENDAR_SCOPE_KEY) === "selected" ? "selected" : "all"
+function isCanvas(event: InstructorCalendarEvent) {
+  return event.eventType === "canvas_assignment" || event.eventType === "canvas_event"
 }
-
+function timeLabel(event: InstructorCalendarEvent) {
+  if (event.allDay) return "All day"
+  if (event.startTime === event.endTime) return formatTime(event.startTime)
+  return formatRange(event.startTime, event.endTime)
+}
 function typeIndex(event: InstructorCalendarEvent) {
+  if (isCanvas(event)) return 4
   if (event.eventType === "regular_office_hours") return 1
   if (event.eventType === "booked_office_hours") return 2
   if (event.meetingType === "laboratory") return 3
@@ -57,6 +64,7 @@ function typeIndex(event: InstructorCalendarEvent) {
 }
 
 function EventIcon({ event, className }: { event: InstructorCalendarEvent; className?: string }) {
+  if (isCanvas(event)) return <Layers className={className} />
   if (event.eventType === "regular_office_hours") return <Clock className={className} />
   if (event.eventType === "booked_office_hours") return <Users className={className} />
   if (event.meetingType === "laboratory") return <Beaker className={className} />
@@ -65,6 +73,7 @@ function EventIcon({ event, className }: { event: InstructorCalendarEvent; class
 }
 
 function cleanTitle(event: InstructorCalendarEvent) {
+  if (isCanvas(event)) return event.title
   if (event.eventType === "regular_office_hours") return "Office hours"
   if (event.eventType === "booked_office_hours") {
     return event.studentName ? event.studentName : "Booked office hours"
@@ -76,6 +85,7 @@ function cleanTitle(event: InstructorCalendarEvent) {
 }
 
 function shortLabel(event: InstructorCalendarEvent) {
+  if (isCanvas(event)) return event.title
   if (event.eventType === "regular_office_hours") return "Hours"
   if (event.eventType === "booked_office_hours") return "Booked"
   if (event.meetingType === "laboratory") return "Lab"
@@ -85,6 +95,7 @@ function shortLabel(event: InstructorCalendarEvent) {
 }
 
 function kindLabel(event: InstructorCalendarEvent) {
+  if (isCanvas(event)) return event.eventType === "canvas_assignment" ? "eCourses · Due" : "eCourses · Event"
   if (event.eventType === "regular_office_hours") return "Office hours"
   if (event.eventType === "booked_office_hours") return "Booked"
   if (event.meetingType === "laboratory") return "Laboratory"
@@ -94,7 +105,7 @@ function kindLabel(event: InstructorCalendarEvent) {
 }
 
 function parseWallClock(iso: string): Date {
-  if (/Z$/i.test(iso) || /[+-]\d{2}:\d{2}$/.test(iso)) return new Date(iso)
+  if (/Z$/i.test(iso) || /[+-]\d{2}:\d{2}$/.test(iso)) return toZonedTime(new Date(iso), zone)
   const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
   if (!match) return new Date(iso)
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]))
@@ -140,7 +151,7 @@ function getDaysInMonth(date: Date) {
   for (let day = 1; day <= lastDay.getDate(); day++) {
     days.push({ date: new Date(year, month, day), isCurrentMonth: true })
   }
-  const remaining = 42 - days.length
+  const remaining = Math.ceil(days.length / 7) * 7 - days.length
   for (let day = 1; day <= remaining; day++) {
     days.push({ date: new Date(year, month + 1, day), isCurrentMonth: false })
   }
@@ -161,105 +172,108 @@ function groupByDate(events: InstructorCalendarEvent[]) {
 
 export function InstructorCalendar() {
   const { courseScopeVersion } = useInstructorDashboardV2()
-  const [currentDate, setCurrentDate] = useState(new Date())
-  const [events, setEvents] = useState<InstructorCalendarEvent[]>([])
-  const [scheduleText, setScheduleText] = useState<string | null>(null)
-  const [openAdjustments, setOpenAdjustments] = useState<InstructorCalendarAdjustment[]>([])
-  const [loading, setLoading] = useState(true)
-  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date())
+  return <CalendarWorkspace key={courseScopeVersion} />
+}
+function CalendarWorkspace() {
+  const client = useQueryClient()
+  const [today, setToday] = useState(campusNow)
+  const [selectedDate, setSelectedDate] = useState(today)
+  const currentDate = selectedDate
+  const [canvas, setCanvas] = useState(false)
+  const [source, setSource] = useState("linked")
+  const [feed, setFeed] = useState(false)
   const [viewing, setViewing] = useState<InstructorCalendarEvent | null>(null)
   const [viewMode, setViewMode] = useState<"month" | "week">("month")
-  const [calendarScope, setCalendarScope] = useState<InstructorCalendarView>(() => readStoredCalendarScope())
-  const [refreshNonce, setRefreshNonce] = useState(0)
+  const [calendarScope, setCalendarScope] = useState<InstructorCalendarView>(() => storedScope())
   const [upcomingPage, setUpcomingPage] = useState(1)
-  const silentRefreshRef = useRef(false)
+  // The final day anchors the whole week, including dates in the previous month.
+  const anchor = viewMode === "week" ? addDays(startOfWeek(currentDate), 6) : currentDate
+  const year = anchor.getFullYear()
+  const month = anchor.getMonth()
+  const scheduleOptions = useMemo(
+    () => calendarQuery(new Date(year, month, 1), calendarScope),
+    [year, month, calendarScope],
+  )
+  const schedule = useQuery(scheduleOptions)
+  const overlayOptions = useMemo(
+    () => calendarQuery(new Date(year, month, 1), calendarScope, source),
+    [year, month, calendarScope, source],
+  )
 
+  const overlay = useQuery({ ...overlayOptions, enabled: canvas && !!overlayOptions.enabled })
+  const courseOptions = useMemo(previewCoursesQuery, [])
+  const choices = useQuery({ ...courseOptions, enabled: canvas })
+  const loading =
+    (schedule.isLoading || (canvas && overlay.isLoading)) &&
+    !schedule.data?.events.length &&
+    !(canvas && overlay.data?.events.length)
+  const { scheduleText, openAdjustments = [] } = schedule.data ?? {}
+  const refreshing = schedule.isFetching || (canvas && (overlay.isFetching || choices.isFetching))
+  function refresh() {
+    void schedule.refetch()
+    if (canvas) {
+      void overlay.refetch()
+      void choices.refetch()
+    }
+  }
   function changeCalendarScope(next: InstructorCalendarView) {
+    if (calendarScope === next) return
     setCalendarScope(next)
+    setSource("linked")
     setUpcomingPage(1)
     try {
-      window.localStorage.setItem(CALENDAR_SCOPE_KEY, next)
+      window.localStorage.setItem(scopeKey, next)
     } catch {
       /* ignore */
     }
   }
 
   useEffect(() => {
-    const refresh = () => {
-      silentRefreshRef.current = true
-      setRefreshNonce((value) => value + 1)
-    }
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") refresh()
-    }
-    window.addEventListener("focus", refresh)
-    window.addEventListener(INSTRUCTOR_CALENDAR_INVALIDATE_EVENT, refresh)
-    document.addEventListener("visibilitychange", onVisibility)
+    const tick = window.setInterval(
+      () =>
+        setToday((old) => {
+          const now = campusNow()
+          return sameDay(old, now) ? old : now
+        }),
+      60000,
+    )
+    const invalidate = () => void client.invalidateQueries({ queryKey: ["faculty-calendar"] })
+    window.addEventListener(INSTRUCTOR_CALENDAR_INVALIDATE_EVENT, invalidate)
     return () => {
-      window.removeEventListener("focus", refresh)
-      window.removeEventListener(INSTRUCTOR_CALENDAR_INVALIDATE_EVENT, refresh)
-      document.removeEventListener("visibilitychange", onVisibility)
+      window.clearInterval(tick)
+      window.removeEventListener(INSTRUCTOR_CALENDAR_INVALIDATE_EVENT, invalidate)
     }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    async function load() {
-      const silent = silentRefreshRef.current
-      silentRefreshRef.current = false
-      if (!silent) setLoading(true)
-      const startOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1)
-      const endDate = new Date(currentDate.getFullYear(), currentDate.getMonth() + 2, 0)
-      try {
-        const res = await instructorApiFetch(
-          `/api/instructor/calendar?startDate=${encodeURIComponent(startOfMonth.toISOString())}&endDate=${encodeURIComponent(endDate.toISOString())}&scope=${calendarScope}&_=${refreshNonce}`,
-        )
-        const data = await res.json()
-        if (cancelled) return
-        if (res.ok && data?.success) {
-          setEvents(Array.isArray(data.events) ? data.events : [])
-          setScheduleText(typeof data.scheduleText === "string" ? data.scheduleText : null)
-          setOpenAdjustments(Array.isArray(data.openAdjustments) ? data.openAdjustments : [])
-        } else {
-          setEvents([])
-          setScheduleText(null)
-          setOpenAdjustments([])
-        }
-      } catch {
-        if (!cancelled) {
-          setEvents([])
-          setScheduleText(null)
-          setOpenAdjustments([])
-        }
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
-    }
-  }, [currentDate, courseScopeVersion, refreshNonce, calendarScope])
-
-  const today = useMemo(() => {
-    const now = new Date()
-    now.setHours(0, 0, 0, 0)
-    return now
-  }, [])
+  }, [client])
   const calendarDays = useMemo(() => getDaysInMonth(currentDate), [currentDate])
   const monthLabel = currentDate.toLocaleDateString(undefined, { month: "long", year: "numeric" })
   const weekStart = useMemo(() => startOfWeek(selectedDate), [selectedDate])
   const weekDays = useMemo(() => WEEKDAYS.map((_, index) => addDays(weekStart, index)), [weekStart])
 
-  const eventsForDate = (date: Date) =>
-    events
-      .filter((event) => sameDay(parseWallClock(event.startTime), date))
-      .sort((a, b) => a.startTime.localeCompare(b.startTime))
-
+  const byDay = useMemo(() => {
+    const map = new Map<string, InstructorCalendarEvent[]>()
+    const items = [...(schedule.data?.events ?? []), ...(canvas ? (overlay.data?.events ?? []) : [])].map(
+      (event) => ({ event, date: parseWallClock(event.startTime) }),
+    )
+    items.sort((a, b) => a.date.getTime() - b.date.getTime())
+    for (const { date, event } of items) {
+      const key = date.toDateString()
+      if (!map.has(key)) map.set(key, [])
+      map.get(key)!.push(event)
+    }
+    return map
+  }, [schedule.data, canvas, overlay.data])
+  const eventsForDate = (date: Date) => byDay.get(date.toDateString()) ?? []
   const agendaEvents = eventsForDate(selectedDate)
-  const upcoming = events
-    .filter((event) => parseWallClock(event.startTime) > new Date())
-    .sort((a, b) => a.startTime.localeCompare(b.startTime))
+  const upcoming = useMemo(
+    () =>
+      Array.from(byDay.values())
+        .filter(
+          (group) =>
+            parseWallClock(group[0].startTime) > today && !sameDay(parseWallClock(group[0].startTime), today),
+        )
+        .flat(),
+    [byDay, today],
+  )
   const upcomingPageCount = Math.max(1, Math.ceil(upcoming.length / UPCOMING_PAGE_SIZE))
   const upcomingPageClamped = Math.min(upcomingPage, upcomingPageCount)
   const upcomingSlice = upcoming.slice(
@@ -277,48 +291,71 @@ export function InstructorCalendar() {
   }, [upcomingPageCount])
 
   function goToday() {
-    const now = new Date()
-    setCurrentDate(now)
-    setSelectedDate(now)
+    setSelectedDate(campusNow())
+    setUpcomingPage(1)
   }
-
   function shift(direction: -1 | 1) {
     if (viewMode === "week") {
       const next = addDays(selectedDate, direction * 7)
       setSelectedDate(next)
-      setCurrentDate(next)
+
       return
     }
     const next = new Date(currentDate.getFullYear(), currentDate.getMonth() + direction, 1)
-    setCurrentDate(next)
-    const keepDay = Math.min(selectedDate.getDate(), new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate())
+
+    const keepDay = Math.min(
+      selectedDate.getDate(),
+      new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate(),
+    )
     setSelectedDate(new Date(next.getFullYear(), next.getMonth(), keepDay))
   }
 
   return (
     <div className="space-y-3">
-      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-3">
-          <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", chrome.p.softBg, chrome.p.iconText)}>
+          <span
+            className={cn(
+              "hidden sm:flex size-10 shrink-0 items-center justify-center rounded-xl",
+              chrome.p.softBg,
+              chrome.p.iconText,
+            )}
+          >
             <CalendarDays className="h-5 w-5" />
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1">
-              <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => shift(-1)} aria-label="Previous">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9"
+                onClick={() => shift(-1)}
+                aria-label={"Previous " + viewMode}
+              >
                 <ChevronLeft className="h-4 w-4" />
               </Button>
               <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-[var(--cc-text)]">
                 {viewMode === "week"
                   ? weekStart.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
                     " – " +
-                    addDays(weekStart, 6).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+                    addDays(weekStart, 6).toLocaleDateString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })
                   : monthLabel}
               </h2>
-              <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => shift(1)} aria-label="Next">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9"
+                onClick={() => shift(1)}
+                aria-label={"Next " + viewMode}
+              >
                 <ChevronRight className="h-4 w-4" />
               </Button>
             </div>
-            {calendarScope === "selected" && scheduleText ? (
+            {calendarScope === "selected" && scheduleText && !scheduleText.includes("[Meeting Time]") ? (
               <p className="truncate pl-1 text-xs text-[var(--cc-text-muted)]">{scheduleText}</p>
             ) : null}
           </div>
@@ -328,7 +365,11 @@ export function InstructorCalendar() {
             <Button
               type="button"
               variant="ghost"
-              className={cn("h-8 px-3 text-xs", calendarScope === "all" ? cn(chrome.solid, "!text-white") : chrome.quiet)}
+              aria-pressed={calendarScope === "all"}
+              className={cn(
+                "h-8 px-3 text-xs",
+                calendarScope === "all" ? cn(chrome.solid, "!text-white") : chrome.quiet,
+              )}
               onClick={() => changeCalendarScope("all")}
             >
               All courses
@@ -336,7 +377,11 @@ export function InstructorCalendar() {
             <Button
               type="button"
               variant="ghost"
-              className={cn("h-8 px-3 text-xs", calendarScope === "selected" ? cn(chrome.solid, "!text-white") : chrome.quiet)}
+              aria-pressed={calendarScope === "selected"}
+              className={cn(
+                "h-8 px-3 text-xs",
+                calendarScope === "selected" ? cn(chrome.solid, "!text-white") : chrome.quiet,
+              )}
               onClick={() => changeCalendarScope("selected")}
             >
               This course
@@ -349,7 +394,11 @@ export function InstructorCalendar() {
             <Button
               type="button"
               variant="ghost"
-              className={cn("h-8 px-3 text-xs", viewMode === "month" ? cn(chrome.solid, "!text-white") : chrome.quiet)}
+              aria-pressed={viewMode === "month"}
+              className={cn(
+                "h-8 px-3 text-xs",
+                viewMode === "month" ? cn(chrome.solid, "!text-white") : chrome.quiet,
+              )}
               onClick={() => setViewMode("month")}
             >
               Month
@@ -357,7 +406,11 @@ export function InstructorCalendar() {
             <Button
               type="button"
               variant="ghost"
-              className={cn("h-8 px-3 text-xs", viewMode === "week" ? cn(chrome.solid, "!text-white") : chrome.quiet)}
+              aria-pressed={viewMode === "week"}
+              className={cn(
+                "h-8 px-3 text-xs",
+                viewMode === "week" ? cn(chrome.solid, "!text-white") : chrome.quiet,
+              )}
               onClick={() => setViewMode("week")}
             >
               Week
@@ -366,8 +419,106 @@ export function InstructorCalendar() {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3 text-xs">
+        <Button
+          size="sm"
+          variant={canvas ? "default" : "outline"}
+          aria-expanded={canvas}
+          className={cn(canvas ? cn(chrome.solid, "!text-white") : chrome.outline, "h-8 gap-2")}
+          onClick={() => {
+            setCanvas(!canvas)
+            setUpcomingPage(1)
+          }}
+        >
+          <Layers className="size-4" />
+          eCourses
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={feed}
+          className={cn(chrome.outline, "h-8 gap-2")}
+          onClick={() => setFeed(!feed)}
+        >
+          <CalendarPlus className="size-4" />
+          Subscribe & alerts
+        </Button>
+        <span role="status" className="ml-auto text-[var(--cc-text-muted)]">
+          {schedule.isLoading ? "Loading schedule…" : "Central time"}
+        </span>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Refresh calendar"
+          disabled={refreshing}
+          onClick={refresh}
+          className="size-8"
+        >
+          <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
+        </Button>
+      </div>
+      {feed && (
+        <CalendarFeedSettingsCard
+          portal="faculty"
+          description="Subscribe to CourseCollab meetings and office hours across your sections. eCourses previews are excluded."
+          switchClass={chrome.switchChecked}
+          ctaClass={cn(chrome.cta, "!text-white")}
+          quietClass={chrome.outline}
+        />
+      )}
+      {canvas && (
+        <div className={cn("flex flex-wrap items-center gap-3 rounded-xl p-3 text-sm", chrome.p.softBg)}>
+          <select
+            aria-label="eCourses overlay"
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value)
+              setUpcomingPage(1)
+            }}
+            className="min-w-0 max-w-full rounded-lg border !bg-white !text-slate-900 dark:!bg-zinc-900 dark:!text-zinc-100 dark:[color-scheme:dark] px-2 py-2 text-xs"
+          >
+            <option value="linked">Linked sections</option>
+            {choices.data?.map((c) => (
+              <option key={c.canvasCourseId} value={c.canvasCourseId}>
+                Preview · {c.termName} · {c.name}
+              </option>
+            ))}
+          </select>
+          <span role="status" className="text-xs">
+            {overlay.isError
+              ? "Cannot refresh eCourses."
+              : overlay.isPending
+                ? "Loading eCourses…"
+                : overlay.data?.linkedCount === 0
+                  ? "No linked sections in this view."
+                  : (overlay.data?.events.length ?? 0) + " items through next month · Read only"}
+          </span>
+          {choices.isError && <span>Check your eCourses connection.</span>}
+          {(overlay.isError || choices.isError) && (
+            <Button variant="outline" size="sm" onClick={refresh}>
+              Retry eCourses
+            </Button>
+          )}
+        </div>
+      )}
+      {(schedule.isError || !!schedule.data?.unavailableCount) && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl border p-3 text-sm">
+          {schedule.isError
+            ? "Couldn’t refresh your schedule."
+            : schedule.data?.unavailableCount + " sections unavailable."}
+          <Button size="sm" variant="outline" onClick={() => void schedule.refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
       {primaryAdjustment ? (
-        <div className={cn("flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between", chrome.p.softBg, "rounded-xl")}>
+        <div
+          className={cn(
+            "flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between",
+            chrome.p.softBg,
+            "rounded-xl",
+          )}
+        >
           <p className="text-sm text-[var(--cc-text)]">
             Schedule adjustment is open
             {primaryAdjustment.sessionCode || primaryAdjustment.courseCode
@@ -385,15 +536,9 @@ export function InstructorCalendar() {
         </div>
       ) : null}
 
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.85fr)] xl:items-start">
-        <section className={cn(chrome.card, "overflow-hidden")}>
-          {loading ? (
-            <div className="grid grid-cols-7">
-              {Array.from({ length: 42 }).map((_, index) => (
-                <Skeleton key={index} className="h-20 rounded-none border-b border-r border-[var(--border)]" />
-              ))}
-            </div>
-          ) : viewMode === "week" ? (
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(255px,30%)] lg:items-start">
+        <section aria-busy={schedule.isFetching} className={cn(chrome.card, "@container min-w-0 overflow-hidden")}>
+          {viewMode === "week" ? (
             <WeekBoard
               weekDays={weekDays}
               today={today}
@@ -414,7 +559,7 @@ export function InstructorCalendar() {
           )}
         </section>
 
-        <section className={cn(chrome.card, "flex min-h-[360px] flex-col overflow-hidden")}>
+        <section className={cn(chrome.card, "flex min-w-0 flex-col overflow-hidden")}>
           <div className="border-b border-[var(--border)] px-4 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
               {isTodaySelected ? "Today" : selectedDate.toLocaleDateString(undefined, { weekday: "long" })}
@@ -423,7 +568,7 @@ export function InstructorCalendar() {
               {selectedDate.toLocaleDateString(undefined, { month: "long", day: "numeric" })}
             </h3>
           </div>
-          <ScrollArea className="flex-1">
+          <div className="max-h-[36rem] overflow-y-auto">
             {loading ? (
               <div className="space-y-0 divide-y divide-[var(--border)]">
                 <Skeleton className="h-16 rounded-none" />
@@ -432,15 +577,23 @@ export function InstructorCalendar() {
               </div>
             ) : agendaEvents.length === 0 ? (
               <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
-                <span className={cn("flex size-10 items-center justify-center rounded-xl", chrome.p.softBg, chrome.p.iconText)}>
+                <span
+                  className={cn(
+                    "flex size-10 items-center justify-center rounded-xl",
+                    chrome.p.softBg,
+                    chrome.p.iconText,
+                  )}
+                >
                   <CalendarDays className="h-4 w-4" />
                 </span>
-                <p className="text-sm text-[var(--cc-text-muted)]">No meetings this day.</p>
+                <p className="text-sm text-[var(--cc-text-muted)]">
+                  {schedule.isError ? "Schedule unavailable." : "No events on this day."}
+                </p>
               </div>
             ) : (
               <div className="divide-y divide-[var(--border)]">
-                {agendaEvents.map((event, index) => (
-                  <AgendaRow key={event.id} event={event} index={index} onOpen={setViewing} />
+                {agendaEvents.map((event) => (
+                  <AgendaRow key={event.id} event={event} onOpen={setViewing} />
                 ))}
               </div>
             )}
@@ -448,7 +601,7 @@ export function InstructorCalendar() {
               <div className="border-t border-[var(--border)]">
                 <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-                    Coming up
+                    After today
                   </p>
                   <p className="text-[11px] tabular-nums text-[var(--cc-text-muted)]">
                     {upcomingStart}–{upcomingEnd} of {upcoming.length}
@@ -457,11 +610,15 @@ export function InstructorCalendar() {
                 {upcomingGroups.map((group) => (
                   <div key={group.key}>
                     <p className="px-4 pt-2 text-xs font-medium text-[var(--cc-text-muted)]">
-                      {group.date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+                      {group.date.toLocaleDateString(undefined, {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                      })}
                     </p>
                     <div className="divide-y divide-[var(--border)]">
-                      {group.items.map((event, index) => (
-                        <AgendaRow key={event.id} event={event} index={index} compact onOpen={setViewing} />
+                      {group.items.map((event) => (
+                        <AgendaRow key={event.id} event={event} compact onOpen={setViewing} />
                       ))}
                     </div>
                   </div>
@@ -491,17 +648,9 @@ export function InstructorCalendar() {
                 </div>
               </div>
             ) : null}
-          </ScrollArea>
+          </div>
         </section>
       </div>
-
-      <CalendarFeedSettingsCard
-        portal="faculty"
-        description="Applies to every section you teach. Configure reminders and subscribe here — they stay after a schedule change is finalized. The same settings live under Course Settings."
-        switchClass={chrome.switchChecked}
-        ctaClass={cn(chrome.cta, "!text-white")}
-        quietClass={chrome.outline}
-      />
 
       <EventDialog event={viewing} onClose={() => setViewing(null)} />
     </div>
@@ -542,56 +691,82 @@ function MonthBoard({
           const isTodayDate = sameDay(day.date, today)
           const isSelected = sameDay(day.date, selectedDate)
           return (
-            <button
+            <div
               key={index}
-              type="button"
-              onClick={() => onSelectDate(day.date)}
               className={cn(
-                "min-h-[3.75rem] border-b border-r border-[var(--border)] p-1 text-left transition-colors sm:min-h-[5.25rem] sm:p-1.5",
+                "relative min-w-0 min-h-12 border-b border-r border-[var(--border)] p-1 text-left transition-colors @md:min-h-[5rem] @md:p-1.5",
                 "hover:bg-muted/40 [&:nth-child(7n)]:border-r-0",
                 !day.isCurrentMonth && "bg-[var(--muted)]/25",
-                isSelected && "bg-[var(--cc-accent-soft)]",
+                isSelected && "bg-[var(--cc-accent-soft)] ring-1 ring-inset ring-[var(--cc-accent)]",
               )}
             >
-              <div className="mb-1 flex items-center justify-end">
-                <span
-                  className={cn(
-                    "flex size-6 items-center justify-center rounded-full text-xs font-semibold tabular-nums sm:size-7 sm:text-sm",
-                    isTodayDate && "bg-[var(--cc-accent)] !text-white",
-                    !isTodayDate && day.isCurrentMonth && "text-[var(--cc-text)]",
-                    !isTodayDate && !day.isCurrentMonth && "text-[var(--cc-text-muted)]",
-                  )}
-                >
-                  {day.date.getDate()}
+              <button
+                type="button"
+                className="static block w-full before:absolute before:inset-0 focus-visible:before:ring-2"
+                aria-label={
+                  day.date.toDateString() +
+                  ", " +
+                  dayEvents.length +
+                  (dayEvents.length === 1 ? " event" : " events")
+                }
+                aria-pressed={isSelected}
+                onClick={() => onSelectDate(day.date)}
+              >
+                <span className="pointer-events-none mb-1 flex items-center justify-center @md:justify-end">
+                  <span
+                    className={cn(
+                      "flex size-6 items-center justify-center rounded-full text-xs font-semibold tabular-nums sm:size-7 sm:text-sm",
+                      isTodayDate && "bg-[var(--cc-accent)] !text-white",
+                      !isTodayDate && day.isCurrentMonth && "text-[var(--cc-text)]",
+                      !isTodayDate && !day.isCurrentMonth && "text-[var(--cc-text-muted)]",
+                    )}
+                  >
+                    {day.date.getDate()}
+                  </span>
                 </span>
-              </div>
+              </button>
+              {dayEvents.length > 0 && (
+                <div className="pointer-events-none flex justify-center gap-0.5 @md:hidden">
+                  {dayEvents.slice(0, 3).map((e) => (
+                    <span key={e.id} className="size-1 rounded-full bg-[var(--cc-accent)]" />
+                  ))}
+                </div>
+              )}
               <div className="space-y-0.5">
                 {dayEvents.slice(0, 3).map((event) => {
                   const stripe = portalListStripe(typeIndex(event), chrome.theme.family)
                   return (
-                    <span
+                    <button
                       key={event.id}
-                      role="presentation"
-                      onClick={(click) => {
-                        click.stopPropagation()
+                      type="button"
+                      aria-label={[instructorEventCourseLabel(event), cleanTitle(event), timeLabel(event)].join(
+                        " ",
+                      )}
+                      title={[instructorEventCourseLabel(event), cleanTitle(event), timeLabel(event)].join(" · ")}
+                      onClick={() => {
+                        onSelectDate(day.date)
                         onOpen(event)
                       }}
                       className={cn(
-                        "flex min-w-0 items-center gap-1 truncate rounded-md px-1 py-0.5 text-[10px] font-medium leading-tight sm:text-[11px]",
+                        "relative hidden @md:flex w-full min-w-0 items-center gap-1 truncate rounded-md px-1 py-0.5 text-[10px] font-medium leading-tight sm:text-[11px]",
                         stripe.iconBg,
                         stripe.iconText,
                       )}
                     >
-                      <span className="hidden tabular-nums sm:inline">{formatTime(event.startTime)}</span>
-                      <span className="truncate">{shortLabel(event)}</span>
-                    </span>
+                      <span className="shrink-0 tabular-nums">
+                        {event.allDay ? "All day" : formatTime(event.startTime)}
+                      </span>
+                      <span className="hidden @3xl:block truncate">{shortLabel(event)}</span>
+                    </button>
                   )
                 })}
                 {dayEvents.length > 3 ? (
-                  <span className="block px-1 text-[10px] text-[var(--cc-text-muted)]">+{dayEvents.length - 3}</span>
+                  <span className="hidden @md:block px-1 text-[10px] text-[var(--cc-text-muted)]">
+                    +{dayEvents.length - 3}
+                  </span>
                 ) : null}
               </div>
-            </button>
+            </div>
           )
         })}
       </div>
@@ -616,58 +791,65 @@ function WeekBoard({
 }) {
   return (
     <div className="overflow-x-auto">
-      <div className="grid min-w-[52rem] grid-cols-7">
-      {weekDays.map((date, index) => {
-        const dayEvents = eventsForDate(date)
-        const isTodayDate = sameDay(date, today)
-        const isSelected = sameDay(date, selectedDate)
-        return (
-          <div
-            key={index}
-            className={cn(
-              "min-h-[22rem] border-b border-r border-[var(--border)] [&:nth-child(7n)]:border-r-0",
-              isSelected && "bg-[var(--cc-accent-soft)]/40",
-            )}
-          >
-            <button
-              type="button"
-              onClick={() => onSelectDate(date)}
-              className="flex w-full flex-col items-center gap-0.5 border-b border-[var(--border)] px-1 py-2 hover:bg-muted/40"
+      <div className="grid grid-cols-1 @lg:grid-cols-7">
+        {weekDays.map((date, index) => {
+          const dayEvents = eventsForDate(date)
+          const isTodayDate = sameDay(date, today)
+          const isSelected = sameDay(date, selectedDate)
+          return (
+            <div
+              key={index}
+              className={cn(
+                "min-w-0 @lg:min-h-[22rem] border-b border-r border-[var(--border)] [&:nth-child(7n)]:border-r-0",
+                isSelected && "bg-[var(--cc-accent-soft)]/40",
+              )}
             >
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
-                {WEEKDAYS[date.getDay()]}
-              </span>
-              <span
-                className={cn(
-                  "flex size-7 items-center justify-center rounded-full text-sm font-semibold tabular-nums",
-                  isTodayDate && "bg-[var(--cc-accent)] !text-white",
-                  !isTodayDate && "text-[var(--cc-text)]",
-                )}
+              <button
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => onSelectDate(date)}
+                className="flex w-full @lg:flex-col items-center gap-1 border-b border-[var(--border)] px-1 py-2 hover:bg-muted/40"
               >
-                {date.getDate()}
-              </span>
-            </button>
-            <div className="space-y-1 p-1.5">
-              {dayEvents.map((event) => {
-                const stripe = portalListStripe(typeIndex(event), chrome.theme.family)
-                return (
-                  <button
-                    key={event.id}
-                    type="button"
-                    onClick={() => onOpen(event)}
-                    className={cn("w-full rounded-lg px-1.5 py-1.5 text-left", stripe.iconBg)}
-                  >
-                    <p className={cn("text-[10px] font-semibold tabular-nums", stripe.iconText)}>
-                      {formatTime(event.startTime)}
-                    </p>
-                    <p className={cn("truncate text-xs font-medium", stripe.iconText)}>{shortLabel(event)}</p>
-                  </button>
-                )
-              })}
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
+                  {WEEKDAYS[date.getDay()]}
+                </span>
+                <span
+                  className={cn(
+                    "flex size-7 items-center justify-center rounded-full text-sm font-semibold tabular-nums",
+                    isTodayDate && "bg-[var(--cc-accent)] !text-white",
+                    !isTodayDate && "text-[var(--cc-text)]",
+                  )}
+                >
+                  {date.getDate()}
+                </span>
+              </button>
+              <div className="space-y-1 p-1">
+                {dayEvents.map((event) => {
+                  const stripe = portalListStripe(typeIndex(event), chrome.theme.family)
+                  return (
+                    <button
+                      key={event.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectDate(date)
+                        onOpen(event)
+                      }}
+                      className={cn("w-full rounded-lg px-1.5 py-1.5 text-left", stripe.iconBg)}
+                    >
+                      <p className={cn("text-[10px] font-semibold tabular-nums", stripe.iconText)}>
+                        {event.allDay ? "All day" : formatTime(event.startTime)}
+                      </p>
+                      <p className={cn("truncate text-xs font-medium", stripe.iconText)}>{shortLabel(event)}</p>
+                      <p className={cn("truncate text-[10px]", stripe.iconText)}>
+                        {instructorEventCourseLabel(event)}
+                      </p>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-          </div>
-        )
-      })}
+          )
+        })}
       </div>
     </div>
   )
@@ -675,12 +857,10 @@ function WeekBoard({
 
 function AgendaRow({
   event,
-  index,
   compact = false,
   onOpen,
 }: {
   event: InstructorCalendarEvent
-  index: number
   compact?: boolean
   onOpen: (event: InstructorCalendarEvent) => void
 }) {
@@ -689,28 +869,36 @@ function AgendaRow({
     <button
       type="button"
       onClick={() => onOpen(event)}
-      className="flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-muted/40"
+      className="flex w-full items-start gap-2 px-3 py-2.5 text-left hover:bg-muted/40"
     >
-      <span className="w-16 shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-[var(--cc-text)]">
-        {formatTime(event.startTime)}
-      </span>
-      <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", stripe.iconBg, stripe.iconText)}>
+      <span
+        className={cn(
+          "flex size-9 shrink-0 items-center justify-center rounded-xl",
+          stripe.iconBg,
+          stripe.iconText,
+        )}
+      >
         <EventIcon event={event} className="h-4 w-4" />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium text-[var(--cc-text)]">{cleanTitle(event)}</span>
           {event.pendingScheduleChange ? (
-            <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold", chrome.p.softBg, chrome.p.iconText)}>
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                chrome.p.softBg,
+                chrome.p.iconText,
+              )}
+            >
               Pending
             </span>
           ) : null}
         </span>
-        <span className="mt-0.5 block truncate text-xs text-[var(--cc-text-muted)]">
+        <span className="mt-0.5 block break-words text-xs text-[var(--cc-text-muted)]">
           {instructorEventCourseLabel(event) ? `${instructorEventCourseLabel(event)} · ` : ""}
-          {kindLabel(event)}
-          {" · "}
-          {formatRange(event.startTime, event.endTime)}
+          {cleanTitle(event) !== kindLabel(event) ? kindLabel(event) + " · " : null}
+          {timeLabel(event)}
           {!compact && event.location ? ` · ${event.location}` : ""}
         </span>
       </span>
@@ -718,13 +906,7 @@ function AgendaRow({
   )
 }
 
-function EventDialog({
-  event,
-  onClose,
-}: {
-  event: InstructorCalendarEvent | null
-  onClose: () => void
-}) {
+function EventDialog({ event, onClose }: { event: InstructorCalendarEvent | null; onClose: () => void }) {
   return (
     <Dialog open={Boolean(event)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-md">
@@ -746,7 +928,7 @@ function EventDialog({
                 day: "numeric",
               })}
               {" · "}
-              {formatRange(event.startTime, event.endTime)}
+              {timeLabel(event)}
             </p>
             {event.location ? (
               <p className="flex items-center gap-2 text-[var(--cc-text)]">
@@ -763,7 +945,13 @@ function EventDialog({
                 A schedule adjustment is in progress. This meeting time may change.
               </p>
             ) : null}
-            {event.href ? (
+            {event.href && isCanvas(event) ? (
+              <Button asChild className={chrome.solid}>
+                <a href={event.href} target="_blank" rel="noopener noreferrer">
+                  Open in eCourses
+                </a>
+              </Button>
+            ) : event.href ? (
               <Button asChild className={cn(chrome.solid, "!text-white")}>
                 <Link href={event.href}>
                   {event.eventType === "class_meeting" ? "Open schedule adjustment" : "Open office hours"}

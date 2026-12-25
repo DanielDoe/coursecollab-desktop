@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState, startTransition } from "react"
+import { useMemo, useCallback, useEffect, useRef, useState, startTransition } from "react"
 import { useDebouncedCallback } from "@/lib/use-debounced-callback"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -60,7 +60,6 @@ import {
   createEmptyWorkspacePage,
   defaultWorkspaceColorForTool,
   getWorkspacePaperDimensions,
-  getWorkspacePaperSize,
   mapInkColorToPaperTheme,
   newWorkspaceStrokeId,
   resolveWorkspaceColorForTool,
@@ -68,7 +67,6 @@ import {
   workspaceColorsForTool,
   workspaceToolUsesColor,
   type CircuitWorkspace,
-  type WorkspaceEraserMode,
   type WorkspacePaperSizeId,
   type WorkspacePaperTheme,
   type WorkspaceStroke,
@@ -147,6 +145,7 @@ export function CircuitWorkspaceEditor({
   const [cameraOpen, setCameraOpen] = useState(false)
   const [attachLoading, setAttachLoading] = useState(false)
   const [linkUrl, setLinkUrl] = useState("")
+  const [linkError, setLinkError] = useState("")
   const [localWorkspace, setLocalWorkspace] = useState(workspace)
   const [undoStack, setUndoStack] = useState<HistoryEntry[]>([])
   const [redoStack, setRedoStack] = useState<HistoryEntry[]>([])
@@ -223,8 +222,7 @@ export function CircuitWorkspaceEditor({
   const palette = workspaceColorsForTool(tool, paperTheme)
   const paperPattern = localWorkspace.paperPattern ?? "ruled"
   const paperSizeId = localWorkspace.paperSize ?? "notebook"
-  const paperDimensions = getWorkspacePaperDimensions(localWorkspace)
-  const activePaperSize = getWorkspacePaperSize(paperSizeId)
+  const paperDimensions = useMemo(() => getWorkspacePaperDimensions({ paperSize: paperSizeId }), [paperSizeId])
 
   const PAPER_PATTERN_ICONS = {
     ruled: AlignJustify,
@@ -294,7 +292,7 @@ export function CircuitWorkspaceEditor({
     })
     ro.observe(host)
     return () => ro.disconnect()
-  }, [activePage.id, paperDimensions.width, paperDimensions.height])
+  }, [activePage.id, paperDimensions])
 
   useEffect(() => {
     const host = canvasHostRef.current
@@ -303,27 +301,28 @@ export function CircuitWorkspaceEditor({
     if (rect.width > 0 && rect.height > 0) {
       setViewport(fitWorkspaceViewport(rect.width, rect.height, paperDimensions))
     }
-  }, [paperSizeId, paperDimensions.width, paperDimensions.height])
+  }, [paperSizeId, paperDimensions])
 
   useEffect(() => {
     if (!workspaceToolUsesColor(tool)) return
     const colors = workspaceColorsForTool(tool, paperTheme)
     if (colors.some((c) => c.value.toLowerCase() === color.toLowerCase())) return
     const remembered = localRef.current.colorsByTool?.[tool]
-    if (remembered && colors.some((c) => c.value.toLowerCase() === remembered.toLowerCase())) {
-      applyWorkspace({ color: remembered })
-      return
-    }
-    applyWorkspace({
-      color:
-        tool === "pen" || tool === "line" || tool === "rect" || tool === "ellipse"
+    const nextColor =
+      remembered && colors.some((c) => c.value.toLowerCase() === remembered.toLowerCase())
+        ? remembered
+        : tool === "pen" || tool === "line" || tool === "rect" || tool === "ellipse"
           ? mapInkColorToPaperTheme(color, paperTheme)
-          : defaultWorkspaceColorForTool(tool, paperTheme),
-    })
-  }, [paperTheme, tool, color, applyWorkspace])
+          : defaultWorkspaceColorForTool(tool, paperTheme)
+    if (nextColor.toLowerCase() === color.toLowerCase()) return
+    // Adapting the pen to a theme is a display change, not a student edit.
+    const current = localRef.current
+    localRef.current = { ...current, color: nextColor, colorsByTool: { ...current.colorsByTool, [tool]: nextColor } }
+    setLocalWorkspace(localRef.current)
+  }, [paperTheme, tool, color])
 
   const setStrokes = useCallback(
-    (strokes: typeof activePage.strokes, prevCount?: number) => {
+    (strokes: WorkspaceStroke[], prevCount?: number) => {
       const w = localRef.current
       const pageIndex = w.activePageIndex
       if (replayRecorderRef) {
@@ -344,9 +343,19 @@ export function CircuitWorkspaceEditor({
     [commitWorkspace, replayRecorderRef],
   )
 
+  const dismissSelection = useCallback(() => {
+    setSelectedStrokes([])
+    clearSelectionOverlayRef.current?.()
+  }, [])
+
+  useEffect(() => {
+    dismissSelection()
+  }, [activePage.id, dismissSelection])
+
   const undo = () => {
     const prev = undoStack[undoStack.length - 1]
     if (!prev) return
+    dismissSelection()
     setRedoStack((r) => [
       ...r,
       {
@@ -361,6 +370,7 @@ export function CircuitWorkspaceEditor({
   const redo = () => {
     const next = redoStack[redoStack.length - 1]
     if (!next) return
+    dismissSelection()
     setUndoStack((s) => [
       ...s,
       {
@@ -375,6 +385,7 @@ export function CircuitWorkspaceEditor({
   const clearPage = () => {
     if (activePage.strokes.length === 0) return
     pushHistory()
+    dismissSelection()
     setStrokes([])
   }
 
@@ -438,11 +449,6 @@ export function CircuitWorkspaceEditor({
     applyWorkspace(scaleWorkspaceToPaperSize(localRef.current, nextId), true)
   }
 
-  const dismissSelection = useCallback(() => {
-    setSelectedStrokes([])
-    clearSelectionOverlayRef.current?.()
-  }, [])
-
   const setTool = (t: WorkspaceTool) => {
     const current = localRef.current
     const toolColors = workspaceToolUsesColor(tool)
@@ -495,8 +501,17 @@ export function CircuitWorkspaceEditor({
   }
 
   const handleAttachLink = async () => {
-    const dataUrl = await workspaceAttachUrlToDataUrl(linkUrl)
-    await insertAttachment(dataUrl, "Linked image")
+    if (!linkUrl.trim() || attachLoading || disabled) return
+    setLinkError("")
+    setAttachLoading(true)
+    try {
+      const dataUrl = await workspaceAttachUrlToDataUrl(linkUrl)
+      await insertAttachment(dataUrl, "Linked image or PDF")
+    } catch (error) {
+      setLinkError(error instanceof Error ? error.message : "Could not load this attachment.")
+    } finally {
+      setAttachLoading(false)
+    }
   }
 
   const openPhotoPicker = () => {
@@ -705,12 +720,13 @@ export function CircuitWorkspaceEditor({
                   <div className="px-1 py-1">
                     <p className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5 px-1.5">
                       <Link2 className="h-3.5 w-3.5" />
-                      Add link
+                      Image or PDF link
                     </p>
                     <div className="flex gap-1">
                       <Input
                         value={linkUrl}
-                        onChange={(e) => setLinkUrl(e.target.value)}
+                        aria-label="Image or PDF link"
+                        onChange={(e) => { setLinkUrl(e.target.value); setLinkError("") }}
                         placeholder="https://…"
                         className="h-8 text-xs"
                         disabled={disabled || attachLoading}
@@ -728,9 +744,10 @@ export function CircuitWorkspaceEditor({
                         disabled={disabled || attachLoading || !linkUrl.trim()}
                         onClick={() => void handleAttachLink()}
                       >
-                        Add
+                        {attachLoading ? "Loading…" : "Add"}
                       </Button>
                     </div>
+                    {linkError && <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-300">{linkError}</p>}
                   </div>
                 </div>
               </PopoverContent>

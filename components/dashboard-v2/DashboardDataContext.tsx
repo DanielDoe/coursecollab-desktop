@@ -2,10 +2,11 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { buildAdminApiHeaders } from "@/lib/admin-api-headers"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { useQuery } from "@tanstack/react-query"
+import { facultyStatsQuery } from "@/lib/dashboard-v2/faculty-queries"
 import { getStudentData } from "@/lib/auth"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
-import { fetchStudentDashboardStats, mapCamperHubToStats } from "@/lib/dashboard-v2/student-stats-client"
+import { fetchCurrentStudentDashboard, mapCamperHubToStats } from "@/lib/dashboard-v2/student-stats-client"
 import type {
   AdminDashboardStats,
   CamperDashboardStats,
@@ -19,6 +20,9 @@ type CamperHubData = Record<string, unknown>
 
 type DashboardDataContextValue = {
   loading: boolean
+  retryStats?: () => void
+  needsCourse?: boolean
+  statsError?: boolean
   adminStats: AdminDashboardStats | null
   facultyStats: FacultyDashboardStats | null
   studentStats: StudentDashboardStats | null
@@ -46,7 +50,36 @@ function getStudentSessionIds() {
   return { dbId, displayId, section }
 }
 
-export function DashboardDataProvider({
+function FacultyData({ children }: { children: ReactNode }) {
+  const options = facultyStatsQuery()
+  const query = useQuery(options)
+  const payload = query.data
+  const facultyStats = payload ? {
+    ...payload.stats,
+    scopeTermLabel: payload.scope?.termLabel ?? null,
+    scopeSessionCode: payload.scope?.sessionCode ?? null,
+  } : null
+
+  return (
+    <DashboardDataContext.Provider value={{
+      loading: query.isLoading, facultyStats, portal: "faculty",
+      needsCourse: !options.enabled,
+      statsError: query.isError,
+      retryStats: () => void query.refetch(),
+      studentStats: null, adminStats: null, camperHub: null, camperStats: null, recentActivity: [],
+    }}>
+      {children}
+    </DashboardDataContext.Provider>
+  )
+}
+
+export function DashboardDataProvider({ portal, children }: { portal: DashboardPortal; children: ReactNode }) {
+  const { courseScopeVersion } = useInstructorDashboardV2()
+  if (portal === "faculty") return <FacultyData key={courseScopeVersion}>{children}</FacultyData>
+  return <OtherDashboardData portal={portal}>{children}</OtherDashboardData>
+}
+
+function OtherDashboardData({
   portal,
   children,
 }: {
@@ -56,13 +89,28 @@ export function DashboardDataProvider({
   const instructorCtx = useInstructorDashboardV2()
   const courseScopeVersion =
     portal === "admin" || portal === "faculty" ? instructorCtx.courseScopeVersion : 0
+  const [revision, setRevision] = useState(0)
   const [loading, setLoading] = useState(true)
   const [adminStats, setAdminStats] = useState<AdminDashboardStats | null>(null)
-  const [facultyStats, setFacultyStats] = useState<FacultyDashboardStats | null>(null)
   const [studentStats, setStudentStats] = useState<StudentDashboardStats | null>(null)
   const [camperStats, setCamperStats] = useState<CamperDashboardStats | null>(null)
   const [camperHub, setCamperHub] = useState<CamperHubData | null>(null)
   const [recentActivity, setRecentActivity] = useState<DashboardActivityItem[]>([])
+
+  useEffect(() => {
+    if (portal !== "student") return
+    const refresh = () => {
+      setStudentStats(null)
+      setLoading(true)
+      setRevision(value => value + 1)
+    }
+    window.addEventListener("cc-course-switched", refresh)
+    window.addEventListener("student-data-refresh", refresh)
+    return () => {
+      window.removeEventListener("cc-course-switched", refresh)
+      window.removeEventListener("student-data-refresh", refresh)
+    }
+  }, [portal])
 
   useEffect(() => {
     let cancelled = false
@@ -83,44 +131,14 @@ export function DashboardDataProvider({
             const data = await activityRes.json()
             setRecentActivity(data.recentActivity ?? data.activities ?? [])
           }
-          setFacultyStats(null)
-          setStudentStats(null)
-          setCamperStats(null)
-          setCamperHub(null)
-        } else if (portal === "faculty") {
-          const [statsRes, activityRes] = await Promise.all([
-            instructorApiFetch("/api/instructor/dashboard/stats", { headers: buildInstructorApiHeaders() }),
-            instructorApiFetch("/api/instructor/recent-activity", { headers: buildInstructorApiHeaders() }),
-          ])
-          if (cancelled) return
-          if (statsRes.ok) {
-            const payload = await statsRes.json()
-            const stats = payload.stats as FacultyDashboardStats
-            if (payload.scope) {
-              stats.scopeTermLabel = payload.scope.termLabel ?? null
-              stats.scopeSessionCode = payload.scope.sessionCode ?? null
-            }
-            setFacultyStats(stats)
-          }
-          if (activityRes.ok) {
-            const data = await activityRes.json()
-            setRecentActivity(data.recentActivity ?? [])
-          }
-          setAdminStats(null)
           setStudentStats(null)
           setCamperStats(null)
           setCamperHub(null)
         } else if (portal === "student") {
-          const { dbId, displayId, section } = getStudentSessionIds()
-          if (!dbId) {
-            setStudentStats(null)
-          } else {
-            const stats = await fetchStudentDashboardStats(dbId, displayId ?? dbId, section ?? "ALL")
-            if (!cancelled) setStudentStats(stats)
-          }
+          const stats = await fetchCurrentStudentDashboard()
           if (!cancelled) {
+            setStudentStats(stats)
             setAdminStats(null)
-            setFacultyStats(null)
             setCamperStats(null)
             setCamperHub(null)
             setRecentActivity([])
@@ -145,7 +163,6 @@ export function DashboardDataProvider({
           }
           if (!cancelled) {
             setAdminStats(null)
-            setFacultyStats(null)
             setStudentStats(null)
             setRecentActivity([])
           }
@@ -153,7 +170,6 @@ export function DashboardDataProvider({
       } catch {
         if (!cancelled) {
           setAdminStats(null)
-          setFacultyStats(null)
           setStudentStats(null)
           setCamperStats(null)
           setCamperHub(null)
@@ -167,20 +183,20 @@ export function DashboardDataProvider({
     return () => {
       cancelled = true
     }
-  }, [portal, courseScopeVersion])
+  }, [portal, courseScopeVersion, revision])
 
   const value = useMemo(
     () => ({
       loading,
       adminStats,
-      facultyStats,
+      facultyStats: null,
       studentStats,
       camperStats,
       camperHub,
       recentActivity,
       portal,
     }),
-    [loading, adminStats, facultyStats, studentStats, camperStats, camperHub, recentActivity, portal],
+    [loading, adminStats, studentStats, camperStats, camperHub, recentActivity, portal],
   )
 
   return <DashboardDataContext.Provider value={value}>{children}</DashboardDataContext.Provider>

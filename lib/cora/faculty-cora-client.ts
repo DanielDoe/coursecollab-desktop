@@ -1,5 +1,6 @@
 "use client"
 
+import { cachedFacultyRead, facultyCoraScope, invalidateFacultyReads } from "./faculty-cora-cache"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import type { FacultyCoraCapabilityId } from "@/lib/cora/faculty-capabilities"
 import type { FacultyCoraChatThread } from "@/lib/cora/faculty-cora-thread-types"
@@ -53,12 +54,18 @@ export type FacultyCoraChatMessage = {
 export type { FacultyCoraChatThread }
 
 async function facultyCoraFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!init?.method && /\/(context|capabilities|threads|question-import)(\?|$)/.test(path)) {
+    return cachedFacultyRead(path, () => facultyCoraFetch<T>(path, {
+      method: "GET", cache: "no-store", signal: AbortSignal.timeout(45_000),
+    }))
+  }
+  const scope = facultyCoraScope()
   const headers = buildInstructorApiHeaders({
     "Content-Type": "application/json",
     ...(init?.headers as Record<string, string> | undefined),
   })
   const res = await fetch(path, { ...init, headers, credentials: "include" })
-  const data = await res.json().catch(() => ({}))
+  const data = await res.json().catch(() => { throw new Error("Invalid response. Please try again.") })
   if (!res.ok) {
     throw new Error(
       typeof data?.error === "string"
@@ -68,7 +75,12 @@ async function facultyCoraFetch<T>(path: string, init?: RequestInit): Promise<T>
           : `Request failed (${res.status})`,
     )
   }
+  if (init?.method === "PUT" || init?.method === "DELETE") invalidateFacultyReads(scope, ["threads"])
   return data as T
+}
+
+export function listFacultyTeachingTools() {
+  return facultyCoraFetch<{ tools: { id: string; label: string; actions: string[] }[] }>("/api/instructor/cora/capabilities?view=tools")
 }
 
 export async function fetchFacultyCoraContext() {
@@ -113,6 +125,7 @@ export async function sendFacultyCoraChat(input: {
   confirmExpensiveTask?: boolean
   preferences?: import("@/lib/cora/faculty-preferences-storage").FacultyCoraPreferences
 }) {
+  const scope = facultyCoraScope()
   const headers = buildInstructorApiHeaders({ "Content-Type": "application/json" })
   const res = await instructorApiFetch("/api/instructor/cora/chat", {
     method: "POST",
@@ -120,14 +133,13 @@ export async function sendFacultyCoraChat(input: {
     credentials: "include",
     body: JSON.stringify(input),
   })
-  const data = (await res.json().catch(() => ({}))) as {
+  const data = (await res.json().catch(() => { throw new Error("Invalid reply from Copilot.") })) as {
     reply?: string
     error?: string
     message?: string
     actions?: FacultyCoraChatAction[]
     proposals?: import("@/lib/cora/confirmations/action-proposals").CoraActionProposal[]
     plans?: import("@/lib/cora/confirmations/transaction-plans").CoraTransactionPlan[]
-    ui?: import("@/lib/cora/models/ui-payloads").CoraUiPayload
     restricted?: boolean
     needsConfirmation?: boolean
     estimateLow?: number
@@ -136,12 +148,14 @@ export async function sendFacultyCoraChat(input: {
     creditsRemaining?: number
   }
 
+  if (res.ok) invalidateFacultyReads(scope, ["context", "question-import"])
   if (res.status === 409 && data.needsConfirmation) {
     return {
       reply: data.reply || data.message || "Large Cora task — confirm to continue.",
       actions: data.actions,
       proposals: data.proposals,
       plans: data.plans,
+      ui: undefined,
       needsConfirmation: true,
       estimateLow: data.estimateLow,
       estimateHigh: data.estimateHigh,
@@ -218,7 +232,7 @@ export async function ingestFacultyCoraDocument(input: {
     credentials: "include",
     body: form,
   })
-  const data = await res.json().catch(() => ({}))
+  const data = await res.json().catch(() => { throw new Error("Invalid response. Please try again.") })
   if (!res.ok) {
     throw new Error(
       typeof data?.error === "string" ? data.error : `Ingest failed (${res.status})`,

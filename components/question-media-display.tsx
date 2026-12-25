@@ -1,13 +1,8 @@
 "use client"
 
-import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { ZoomIn, X, ImageOff, Loader2 } from "lucide-react"
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { useMemo, useState, type ReactNode } from "react"
+import { ZoomIn, X, ImageOff } from "lucide-react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import {
   hasActiveQuestionMedia,
@@ -40,10 +35,6 @@ function MediaAsset({
     return `${base}${sep}_r=${retryKey}`
   }, [rawUrl, retryKey])
 
-  useEffect(() => {
-    setStatus("loading")
-  }, [displayUrl])
-
   if (!isPublicMediaUrl(rawUrl)) {
     return (
       <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -57,7 +48,10 @@ function MediaAsset({
       <iframe
         src={`${displayUrl}#toolbar=0`}
         title={alt}
-        className={cn("w-full min-h-[280px] max-h-[min(420px,55vh)] rounded-lg border-0 bg-white dark:bg-slate-900", className)}
+        className={cn(
+          "w-full min-h-[280px] max-h-[min(420px,55vh)] rounded-lg border-0 bg-white dark:bg-slate-900",
+          className,
+        )}
         onLoad={() => setStatus("loaded")}
         onError={() => setStatus("error")}
       />
@@ -67,8 +61,10 @@ function MediaAsset({
   return (
     <div className="relative w-full flex justify-center">
       {status === "loading" ? (
-        <div className={cn("flex items-center justify-center text-slate-400", className, "min-h-[120px] w-full")}>
-          <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
+        <div
+          className={cn("flex items-center justify-center text-slate-400", className, "min-h-[120px] w-full")}
+        >
+          <span aria-hidden className="h-28 w-full rounded-xl bg-[var(--muted)] motion-safe:animate-pulse" />
           <span className="sr-only">Loading diagram…</span>
         </div>
       ) : null}
@@ -81,6 +77,7 @@ function MediaAsset({
             "min-h-[120px] w-full",
           )}
           onClick={() => {
+            setStatus("loading")
             setRetryKey((k) => k + 1)
             setStatus("loading")
           }}
@@ -168,13 +165,9 @@ export function QuestionMediaDisplay({
           className,
         )}
       >
-        <div
-          className={cn(
-            "relative flex justify-center bg-white/60 dark:bg-slate-900/40",
-            styles.padding,
-          )}
-        >
+        <div className={cn("relative flex justify-center bg-white/60 dark:bg-slate-900/40", styles.padding)}>
           <MediaAsset
+            key={media.media_url}
             media={media}
             className={styles.image}
             onZoom={canZoom ? () => setZoomOpen(true) : undefined}

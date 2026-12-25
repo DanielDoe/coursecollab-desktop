@@ -109,7 +109,12 @@ function inferRootCauseHints(input: SystemLogInput): string[] {
   if (msg.includes("hydration")) {
     hints.push("React hydration mismatch — server/client HTML differs")
   }
-  if (stack.includes("chunkloaderror") || msg.includes("loading chunk")) {
+  if (
+    stack.includes("chunkloaderror") ||
+    msg.includes("loading chunk") ||
+    msg.includes("failed to fetch dynamically imported module") ||
+    msg.includes("importing a module script failed")
+  ) {
     hints.push("Stale deployment — user may need hard refresh after deploy")
   }
   if (input.category === "storage") {
@@ -564,7 +569,12 @@ export async function logAuthError(
 export async function logFrontendError(input: SystemLogInput): Promise<string | null> {
   const msg = (input.errorMessage ?? "").toLowerCase()
   const stack = (input.stackTrace ?? "").toLowerCase()
-  if (msg.includes("loading chunk") || stack.includes("chunkloaderror")) {
+  if (
+    msg.includes("loading chunk") ||
+    stack.includes("chunkloaderror") ||
+    msg.includes("failed to fetch dynamically imported module") ||
+    msg.includes("importing a module script failed")
+  ) {
     return null
   }
 

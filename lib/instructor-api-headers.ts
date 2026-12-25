@@ -36,6 +36,7 @@ export function buildInstructorApiHeaders(base?: HeadersInit): Record<string, st
       const s = JSON.parse(raw) as {
         selectedCourseId?: number
         selectedSessionId?: number
+        selectedSessionCode?: string
         selectedAcademicTermId?: number
         selectedUniversityId?: number
         id?: number | string
@@ -48,6 +49,9 @@ export function buildInstructorApiHeaders(base?: HeadersInit): Record<string, st
       }
       if (s?.selectedSessionId != null) {
         out["x-session-id"] = String(s.selectedSessionId)
+      }
+      if (s?.selectedSessionCode != null && String(s.selectedSessionCode).trim() !== "") {
+        out["x-session-code"] = String(s.selectedSessionCode).trim()
       }
       if (s?.selectedAcademicTermId != null) {
         out["x-academic-term-id"] = String(s.selectedAcademicTermId)

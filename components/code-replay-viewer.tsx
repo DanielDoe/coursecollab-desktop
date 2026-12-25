@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useMemo } from "react"
 import {
   Dialog,
   DialogContent,
@@ -46,12 +46,12 @@ export function CodeReplayViewer({
   const [speedIndex, setSpeedIndex] = useState(1) // 1x default
 
   const hasReplay = replay?.events?.length
-  const totalMs = hasReplay
-    ? Math.max(...replay!.events.map((e) => e.t), 0) + 500
-    : 0
-  const suspicion = analyzeReplayForSuspicion(replay)
-  const timeSpentMs = getTimeSpentMs(replay)
-  const finalLen = getFinalDocumentLength(replay)
+  const { totalMs, suspicion, timeSpentMs, finalLen } = useMemo(() => ({
+    totalMs: replay?.events?.length ? replay.events.reduce((end, e) => Math.max(end, e.t), 0) + 500 : 0,
+    suspicion: analyzeReplayForSuspicion(replay),
+    timeSpentMs: getTimeSpentMs(replay),
+    finalLen: getFinalDocumentLength(replay),
+  }), [replay])
 
   const doc = getDocumentAtTime(replay, currentMs)
 
@@ -63,23 +63,27 @@ export function CodeReplayViewer({
     return s > 0 ? `${min}m ${s}s` : `${min}m`
   }
 
-  const tick = useCallback(() => {
-    setCurrentMs((prev) => {
-      const next = prev + 50 * SPEEDS[speedIndex]
-      if (next >= totalMs) {
-        setIsPlaying(false)
-        return totalMs
-      }
-      return next
-    })
-  }, [speedIndex, totalMs])
+  useEffect(() => {
+    setIsPlaying(false)
+    setCurrentMs(0)
+    setSpeedIndex(1)
+  }, [open, replay])
 
   useEffect(() => {
-    if (!isPlaying || !hasReplay) return
-    const id = setInterval(tick, 50)
+    if (!open || !isPlaying || !hasReplay) return
+    let last = performance.now()
+    const id = setInterval(() => {
+      const now = performance.now()
+      const delta = (now - last) * SPEEDS[speedIndex]
+      last = now
+      setCurrentMs(prev => Math.min(totalMs, prev + delta))
+    }, 50)
     return () => clearInterval(id)
-  }, [isPlaying, hasReplay, tick])
+  }, [open, isPlaying, hasReplay, speedIndex, totalMs])
 
+  useEffect(() => {
+    if (currentMs >= totalMs) setIsPlaying(false)
+  }, [currentMs, totalMs])
 
   const handlePlayPause = () => {
     if (currentMs >= totalMs) setCurrentMs(0)
@@ -112,13 +116,13 @@ export function CodeReplayViewer({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[90vh] flex flex-col gap-4">
+      <DialogContent className="max-w-3xl max-h-[90dvh] overflow-y-auto flex flex-col gap-4">
         <DialogHeader className="flex flex-row items-center justify-between gap-2">
           <div className="flex flex-col gap-0.5">
             <DialogTitle className="text-lg">Typing Replay</DialogTitle>
             {hasReplay && (
               <p className="text-xs text-muted-foreground font-normal">
-                Time spent: {formatDuration(timeSpentMs)} · {finalLen} chars
+                {replay?.events.length === 1 ? "Single change · duration unknown" : "Recorded span: "+formatDuration(timeSpentMs)} · {finalLen} chars
               </p>
             )}
           </div>
@@ -128,7 +132,7 @@ export function CodeReplayViewer({
               className="flex items-center gap-1"
             >
               <AlertTriangle className="h-3.5 w-3.5" />
-              Flagged
+              Review
             </Badge>
           )}
         </DialogHeader>
@@ -142,7 +146,7 @@ export function CodeReplayViewer({
             {suspicion.flagged && suspicion.suspicionReasons.length > 0 && (
               <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 p-3 text-sm">
                 <p className="font-medium text-amber-800 dark:text-amber-200 mb-1">
-                  Suspicious pattern detected
+                  {replay?.events.length === 1 ? "One change recorded. The input method cannot be determined." : "Pattern to review"}
                 </p>
                 <ul className="list-disc list-inside text-amber-700 dark:text-amber-300 space-y-0.5">
                   {suspicion.suspicionReasons.map((r, i) => (
@@ -164,7 +168,7 @@ export function CodeReplayViewer({
               <div className="flex flex-col gap-2">
                 <div className="flex items-center gap-2">
                   <Slider
-                    value={[currentMs]}
+                    aria-label="Replay position" value={[currentMs]}
                     max={totalMs}
                     step={100}
                     onValueChange={handleSliderChange}
@@ -179,7 +183,7 @@ export function CodeReplayViewer({
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={handlePlayPause}
+                    aria-label={isPlaying ? "Pause" : "Play"} onClick={handlePlayPause}
                   >
                     {isPlaying ? (
                       <Pause className="h-4 w-4" />
@@ -187,13 +191,13 @@ export function CodeReplayViewer({
                       <Play className="h-4 w-4" />
                     )}
                   </Button>
-                  <Button variant="outline" size="sm" onClick={handleReset}>
+                  <Button variant="outline" size="sm" aria-label="Restart" onClick={handleReset}>
                     <RotateCcw className="h-4 w-4" />
                   </Button>
-                  <Button variant="outline" size="sm" onClick={stepBack}>
+                  <Button variant="outline" size="sm" aria-label="Step back" onClick={stepBack}>
                     <ChevronLeft className="h-4 w-4" />
                   </Button>
-                  <Button variant="outline" size="sm" onClick={stepForward}>
+                  <Button variant="outline" size="sm" aria-label="Step forward" onClick={stepForward}>
                     <ChevronRight className="h-4 w-4" />
                   </Button>
                   <div className="flex gap-1">

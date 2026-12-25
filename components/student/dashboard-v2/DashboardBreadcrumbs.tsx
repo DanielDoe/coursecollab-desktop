@@ -195,7 +195,9 @@ function getBreadcrumbParts(
     const prev = i > 0 ? segments[i - 1] : ""
     let label = SEGMENT_LABELS[seg]
 
-    if (prev === "module" && /^\d+$/.test(seg)) {
+    if (prev === "quiz-history") {
+      label = seg === "reports" ? "Quiz reports" : "Result"
+    } else if (prev === "module" && /^\d+$/.test(seg)) {
       label = campModuleDetailLabel?.trim() || "Lesson"
     } else if (!label) {
       if (prev === "ai-notetaker" && seg !== "new") {
@@ -264,7 +266,7 @@ function BreadcrumbChip({
   const GroupIcon = part.groupId ? GROUP_ICONS[part.groupId] : null
 
   const chipClass = cn(
-    "inline-flex max-w-[10rem] sm:max-w-[14rem] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium transition-all duration-200",
+    "inline-flex max-w-[min(12rem,60vw)] sm:max-w-[14rem] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium transition-all duration-200",
     isCollapsed && "text-[var(--cc-text-muted)]",
     isLast && studentModuleBreadcrumbClass(pathname),
     !isLast &&
@@ -285,7 +287,7 @@ function BreadcrumbChip({
       ) : GroupIcon ? (
         <GroupIcon className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
       ) : null}
-      <span className="truncate">{part.label}</span>
+      <span className={cn("truncate", isFirst && !isLast && "max-sm:sr-only")}>{part.label}</span>
     </>
   )
 
@@ -319,7 +321,7 @@ export function DashboardBreadcrumbs({ compact }: { compact?: boolean }) {
 
   if (parts.length <= 1) return null
 
-  const mobileVisible = getVisibleParts(parts)
+  const mobileVisible = getVisibleParts(parts).filter(({ index, part }) => parts.length !== 3 || index !== 1 || !part.groupId && part.href !== "#")
   const desktopVisible = parts.map((part, index) => ({ part, index, collapsed: false }))
 
   return (
@@ -327,7 +329,7 @@ export function DashboardBreadcrumbs({ compact }: { compact?: boolean }) {
       <nav
         aria-label="Breadcrumb"
         data-native-hide
-        className={cn("mb-3 shrink-0 sm:mb-5", compact && "mb-3")}
+        className={cn("shrink-0", compact ? "mb-3" : "mb-3 sm:mb-5")}
       >
         <div
           className={cn(
@@ -338,15 +340,6 @@ export function DashboardBreadcrumbs({ compact }: { compact?: boolean }) {
             "px-2.5 py-2 sm:px-3 sm:py-2.5",
           )}
         >
-          <div
-            className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-[var(--card)] to-transparent sm:hidden"
-            aria-hidden
-          />
-          <div
-            className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--card)] to-transparent sm:hidden"
-            aria-hidden
-          />
-
           {/* Mobile: collapsed trail */}
           <ol className="flex sm:hidden items-center gap-1 overflow-x-auto scrollbar-none [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {mobileVisible.map(({ part, index, collapsed }, i) => {
@@ -356,7 +349,7 @@ export function DashboardBreadcrumbs({ compact }: { compact?: boolean }) {
                 (part.href === "#" && part.label !== "…" && !part.nonNavigable) || part.groupId != null
 
               return (
-                <li key={`m-${part.href}-${index}-${i}`} className="flex shrink-0 items-center gap-1">
+                <li key={`m-${part.href}-${index}-${i}`} className={cn("flex items-center gap-1", isFirst || isLast ? "shrink-0" : "min-w-0", isGroup && "max-sm:hidden")}>
                   {i > 0 && (
                     <ChevronRight
                       className="h-3.5 w-3.5 shrink-0 text-[var(--cc-text-muted)]"

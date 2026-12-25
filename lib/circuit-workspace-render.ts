@@ -180,7 +180,7 @@ function drawImageStroke(ctx: CanvasRenderingContext2D, stroke: WorkspaceStroke)
   const img = getImageElement(stroke.imageDataUrl)
   if (!img) return
   const a = stroke.points[0]!
-  const b = stroke.points[1] ?? { x: a.x + img.naturalWidth, y: a.y + img.naturalHeight }
+  const b = stroke.points[1] ?? { x: a.x + ("naturalWidth" in img ? img.naturalWidth : "width" in img ? Number(img.width) : 0), y: a.y + ("naturalHeight" in img ? img.naturalHeight : "height" in img ? Number(img.height) : 0) }
   const w = b.x - a.x
   const h = b.y - a.y
   if (w === 0 || h === 0) return

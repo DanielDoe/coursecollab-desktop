@@ -51,9 +51,19 @@ interface QuizInstructionsProps {
   /** Sections where students pick N questions for grading (from assessment config API) */
   studentPickSections?: StudentPickSectionSummary[]
   sectionPoolSizes?: Record<number, number>
+  /** Exam-wide shared timer in seconds, when the assessment is not per-question. */
+  examSharedTimerSeconds?: number | null
 }
 
-export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired, isResuming, enableSuperpowers = false, allowedSuperpowers = [], assessmentType = "quiz", configLoaded = true, membershipTier: membershipTierProp, studentPickSections = [], sectionPoolSizes = {} }: QuizInstructionsProps) {
+export function assessmentNoun(assessmentType?: string) {
+  const t = String(assessmentType ?? "").toLowerCase()
+  if (t === "final" || t === "finals") return "Final"
+  if (t === "homework" || t === "homeworks") return "Homework"
+  if (t === "mid_semester" || t === "midsem" || t === "midsemester") return "Exam"
+  return "Quiz"
+}
+
+export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired, isResuming, enableSuperpowers = false, allowedSuperpowers = [], assessmentType = "quiz", configLoaded = true, membershipTier: membershipTierProp, studentPickSections = [], sectionPoolSizes = {}, examSharedTimerSeconds = null }: QuizInstructionsProps) {
   const router = useRouter()
   const isNativeApp = useNativeApp()
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -68,6 +78,11 @@ export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired
   const [verifiedLocation, setVerifiedLocation] = useState<{ lat: number; lng: number } | null>(null)
   const [locationError, setLocationError] = useState<string | null>(null)
   const [isVerifyingLocation, setIsVerifyingLocation] = useState(false)
+  const noun = assessmentNoun(assessmentType)
+  const startLabel = isResuming ? `Continue ${noun}` : `Start ${noun}`
+  const isExamAssessment = noun === "Final" || noun === "Exam"
+  const hasSharedTimer = examSharedTimerSeconds != null && examSharedTimerSeconds > 0
+  const sharedTimerMinutes = hasSharedTimer ? Math.round(examSharedTimerSeconds / 60) : 0
 
   // Stable callback to prevent infinite loops
   const handleGeminiDetected = useCallback((reason: string) => {
@@ -131,7 +146,7 @@ export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired
           const infoRes = await studentApiFetch(`/api/student/info?student_id=${studentId}`)
           const infoData = await infoRes.json()
           if (infoRes.ok && infoData.student?.id) {
-            studentDbId = infoData.student.id.toString()
+            studentDbId = String(infoData.student.id)
             sessionStorage.setItem("studentDatabaseId", studentDbId)
             const tier = (infoData.student.membership_tier || "Scholar") as MembershipTier
             if (["Explorer", "Trailblazer"].includes(tier)) {
@@ -299,9 +314,15 @@ export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired
               <div className={cn("flex items-start gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600", isNativeApp ? "p-2.5" : "p-3.5 sm:p-4")}>
                 <Clock className="h-4 w-4 text-[#582c83] dark:text-purple-400 flex-shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="font-semibold text-xs sm:text-sm text-slate-800 dark:text-slate-200 mb-1">Timed Questions</h4>
+                  <h4 className="font-semibold text-xs sm:text-sm text-slate-800 dark:text-slate-200 mb-1">
+                    {hasSharedTimer || isExamAssessment ? "Exam Timer" : "Timed Questions"}
+                  </h4>
                   <p className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                    Each question has a time limit. Answers auto-save when time expires.
+                    {hasSharedTimer
+                      ? `All questions share one ${sharedTimerMinutes}-minute timer. Submit before time runs out.`
+                      : isExamAssessment
+                        ? "All questions share one exam timer. Submit before time runs out."
+                        : "Each question has a time limit. Answers auto-save when time expires."}
                   </p>
                 </div>
               </div>
@@ -321,7 +342,7 @@ export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired
                 <div>
                   <h4 className="font-semibold text-xs sm:text-sm text-slate-800 dark:text-slate-200 mb-1">Auto-Save</h4>
                   <p className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                    Answers save automatically. Leaving the page ends the quiz.
+                    Answers save as you select them and when you move between questions.
                   </p>
                 </div>
               </div>
@@ -530,7 +551,7 @@ export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired
             <div className={cn("border-t border-slate-200/60 dark:border-slate-700/60", isNativeApp ? "pt-3 mt-2" : "pt-6 mt-6")}>
               {!isNativeApp ? (
                 <p className="text-center text-xs text-slate-600 dark:text-slate-200 mb-5">
-                  By clicking {isResuming ? '"Continue Quiz"' : '"Start Quiz"'}, you agree to these rules and confirm you&apos;re ready.
+                  By clicking "{startLabel}", you agree to these rules and confirm you&apos;re ready.
                 </p>
               ) : null}
               <Button
@@ -548,14 +569,14 @@ export function QuizInstructions({ quizId, onStart, antiCheatConfig, geoRequired
                 {!configLoaded
                   ? "⏳ Loading instructions..."
                   : isStarting
-                  ? (isResuming ? "⏳ Continuing..." : "⏳ Starting Quiz...")
+                  ? (isResuming ? "⏳ Continuing..." : `⏳ Starting ${noun}...`)
                   : requireFullscreen && !isFullscreen
                   ? "⚠️ Enable Fullscreen First"
                   : geminiDetected
                   ? "⚠️ Close AI Tools First"
                   : geoRequired && !locationVerified
                   ? "📍 Verify Location First"
-                  : (isResuming ? "▶️ Continue Quiz" : "🚀 Start Quiz")}
+                  : `🚀 ${startLabel}`}
               </Button>
             </div>
           </CardContent>

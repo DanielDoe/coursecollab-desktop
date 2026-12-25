@@ -42,7 +42,7 @@ export function createEmptyProjectAssignment(
     grading_components: defaultGradingComponentsForMode(grading_mode, max_points),
     rubric: parseRubric({}),
     peer_voting: parsePeerVoting({ enabled: false }, grading_mode),
-    submission: parseSubmission({ require_instructor_approval: true }),
+    submission: parseSubmission({ require_instructor_approval: true, proposal_mode: "named_template" }),
     presentation: parsePresentation({}),
     integrity_settings: DEFAULT_PROJECT_INTEGRITY_SETTINGS(),
     ai_grading_settings: DEFAULT_AI_GRADING_SETTINGS(),

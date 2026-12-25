@@ -152,7 +152,7 @@ export function IssueDetailModal({
                       key={comment.id}
                       className={`p-2 sm:p-3 rounded-lg shadow-sm transition-all ${
                         comment.commenter_role === "admin"
-                          ? "bg-blue-50 dark:bg-blue-900/30 border-l-4 border-blue-400 dark:border-blue-500"
+                          ? "bg-blue-50 dark:bg-blue-900/30"
                           : "bg-muted/50 dark:bg-slate-700/50"
                       }`}
                     >

@@ -1,4 +1,7 @@
 "use client"
+import { appendStudentCatalogScopeToUrl } from "@/lib/student-catalog-scope-client"
+import { useRef as useQuizRef } from "react"
+import { ensureUtcDate } from "@/lib/timezone"
 
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { useRouter } from "next/navigation"
@@ -64,8 +67,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { studentResultsPdfGateSatisfied } from "@/lib/student-results-pdf-gate"
-import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
+import { useAssessmentCache } from "@/components/student/dashboard-v2/assessment-cache"
+import { studentApiFetch } from "@/lib/auth"
 
 function quizDisplayPercent(quiz: {
   display_percentage?: number
@@ -111,7 +114,6 @@ function quizTimerLabel(quiz: Quiz) {
 interface Quiz {
   id: number
   title: string
-  description: string
   is_active: boolean
   time_per_question: number
   question_count: number
@@ -164,7 +166,7 @@ interface Quiz {
 function formatPostedOrDue(value: string | null | undefined): string {
   if (!value) return "—"
   try {
-    return formatCentralDateTime(value, "MMM d, h:mm a")
+    return formatCentralDateTime(value, "MMM d, h:mm a z")
   } catch {
     return "—"
   }
@@ -173,7 +175,7 @@ function formatPostedOrDue(value: string | null | undefined): string {
 /** True when the quiz's due date has passed (matches server calendar window end). */
 function isPastCalendarDeadline(quiz: Quiz): boolean {
   if (!quiz.available_until) return false
-  return new Date(quiz.available_until).getTime() < Date.now()
+  return ensureUtcDate(quiz.available_until).getTime() < Date.now()
 }
 
 /** Past due, still inside the one-month window, and the semester has not closed quizzes. */
@@ -199,7 +201,7 @@ function isAssessmentClosedForDisplay(quiz: Quiz): boolean {
 /** True when the quiz is not yet open (before available_from). */
 function isBeforeOpenWindow(quiz: Quiz): boolean {
   if (!quiz.available_from) return false
-  return new Date(quiz.available_from).getTime() > Date.now()
+  return ensureUtcDate(quiz.available_from).getTime() > Date.now()
 }
 
 /**
@@ -234,6 +236,8 @@ function buildQuizActionConfig(
     handleRetakeClick: (quizId: number) => void
     handleStartQuiz: (quizId: number) => void
     handleApplyRollover: (quiz: Quiz) => void
+    requestContinue: (quiz: Quiz) => void
+    requestingQuizId: number | null
     setFinalAllowlistModalOpen: (open: boolean) => void
     applyingRollover: number | null
   },
@@ -264,6 +268,8 @@ function buildQuizActionConfig(
         ? () => handlers.handleRetakeClick(quiz.id)
         : undefined,
     onContinue: savedForLater ? () => handlers.handleStartQuiz(quiz.id) : undefined,
+    onRequestContinue: hasReport && !savedForLater ? () => handlers.requestContinue(quiz) : undefined,
+    requestingContinue: handlers.requestingQuizId === quiz.id,
     onExtend: canExtend ? () => handlers.handleApplyRollover(quiz) : undefined,
     extending: handlers.applyingRollover === quiz.id,
     extendLabel: quiz.can_apply_rollover
@@ -297,6 +303,7 @@ function buildQuizActionConfig(
         !quiz.final_access_pending_allowlist &&
         !quiz.calendar_retake_perks_expired,
       continue: savedForLater,
+      requestContinue: hasReport && !savedForLater,
       extend: !hasReport && !savedForLater && canExtend,
       start: !hasReport && !savedForLater && !canExtend && canStart,
       closed: closedByDeadline,
@@ -335,8 +342,9 @@ export function QuizList({
   const [showUpgradeModal, setShowUpgradeModal] = useState(false)
   const [showForfeitAlert, setShowForfeitAlert] = useState(false)
   const [showRolloverUpgradeModal, setShowRolloverUpgradeModal] = useState(false)
-  const [retakeAccess, setRetakeAccess] = useState<{ hasAccess: boolean } | null>(null)
+
   const [applyingRollover, setApplyingRollover] = useState<number | null>(null)
+  const [requestingQuizId, setRequestingQuizId] = useState<number | null>(null)
   const [rolloverPolicy, setRolloverPolicy] = useState<RolloverPolicyForModal | null>(null)
   const [rolloverConfirmQuiz, setRolloverConfirmQuiz] = useState<Quiz | null>(null)
   const [finalAllowlistModalOpen, setFinalAllowlistModalOpen] = useState(false)
@@ -359,63 +367,70 @@ export function QuizList({
   // Restore scroll position
   useScrollRestoration("student-quiz-list")
 
+  const cache = useAssessmentCache()
+  const [catalogError, setCatalogError] = useState(false)
+  const request = useQuizRef<{ url: string; controller: AbortController; refreshed: number } | null>(null)
   const fetchQuizzes = useCallback(
-    async (studentIdOrDbId: string, useDatabaseId = false) => {
-      const param = useDatabaseId ? `studentDatabaseId=${studentIdOrDbId}` : `studentId=${studentIdOrDbId}`
-      const url = `/api/student/quizzes?${param}&type=${assessmentType}`
-      // Retry once: long-running `next dev --turbo` often restarts on memory pressure and
-      // drops in-flight fetches with TypeError: Failed to fetch.
-      const maxAttempts = 2
+    async (id: string, database = false, force = false) => {
+      const param = database ? "studentDatabaseId" : "studentId"
+      const url = appendStudentCatalogScopeToUrl(`/api/student/quizzes?${param}=${encodeURIComponent(id)}&type=${assessmentType}`)
+      const prev = request.current
+      if (!prev && !force) {
+        const hit = cache?.read<{rows: Quiz[]; policy: RolloverPolicyForModal | null}>(url)
+        if (hit) {
+          setQuizzes(hit.rows)
+          setRolloverPolicy(hit.policy)
+          setLoading(false)
+        }
+      }
+      if (!force && prev?.url === url && Date.now() - prev.refreshed < 10000) return
+      prev?.controller.abort()
+      const controller = new AbortController()
+      const entry = { url, controller, refreshed: Infinity }
+      request.current = entry
+      setCatalogError(false)
       try {
-        let lastError: unknown = null
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            if (attempt > 0) {
-              await new Promise((r) => setTimeout(r, 600))
-            }
-            const response = await studentApiFetch(url)
-            if (!response.ok) {
-              console.error(`[QuizList] API error: ${response.status} ${response.statusText}`)
-              setQuizzes([])
-              return
-            }
+            const response = cache
+              ? await cache.fetchCatalog(url,force || attempt > 0)
+              : await studentApiFetch(url, {
+                  cache: "no-store",
+                  signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+                })
+            if (controller.signal.aborted) return
+            if (response.status >= 500 && !attempt) continue
+            if (!response.ok) throw new Error("Catalog unavailable")
             const data = await response.json()
-            if (data.error) {
-              console.error(`[QuizList] API returned error:`, data.error)
-              setQuizzes([])
-              return
-            }
-            if (Array.isArray(data.quizzes)) {
-              setQuizzes(data.quizzes)
-            } else if (Array.isArray(data.assessments)) {
-              setQuizzes(data.assessments)
-            } else {
-              setQuizzes([])
-            }
-            if (data.rollover_policy && typeof data.rollover_policy === "object") {
-              setRolloverPolicy(data.rollover_policy as RolloverPolicyForModal)
-            }
+            const rows = data.quizzes ?? data.assessments
+            if (data.error || !Array.isArray(rows)) throw new Error("Invalid catalog")
+            if (request.current !== entry) return
+            cache?.write(url,{rows,policy:data.rollover_policy ?? null})
+            setQuizzes(rows)
+            setRolloverPolicy(data.rollover_policy ?? null)
+            entry.refreshed = Date.now()
             return
-          } catch (error) {
-            lastError = error
-            const isNetwork =
-              error instanceof TypeError &&
-              (String(error.message).includes("Failed to fetch") ||
-                String(error.message).includes("NetworkError") ||
-                String(error.message).includes("fetch"))
-            if (!isNetwork || attempt === maxAttempts - 1) throw error
+          } catch (err) {
+            if (controller.signal.aborted) return
+            if (attempt || !(err instanceof TypeError || (err instanceof DOMException && err.name === "TimeoutError"))) throw err
+            await new Promise(resolve => setTimeout(resolve, 450))
           }
         }
-        if (lastError) throw lastError
-      } catch (error) {
-        console.error("[QuizList] Failed to fetch quizzes:", error)
-        setQuizzes([])
+      } catch {
+        if (request.current === entry) {
+          cache?.remove(url)
+          entry.refreshed = 0
+          setCatalogError(true)
+        }
       } finally {
-        setLoading(false)
+        if (request.current === entry) setLoading(false)
       }
-    },
-    [assessmentType]
+    }, [assessmentType, cache],
   )
+  useEffect(() => () => {
+    request.current?.controller.abort()
+    request.current = null
+  }, [assessmentType])
 
   useEffect(() => {
     const name = sessionStorage.getItem("studentName")
@@ -441,12 +456,6 @@ export function QuizList({
       fetchQuizzes(studentId, false)
     }
 
-    if (studentDatabaseId) {
-      studentApiFetch(`/api/student/retake-access?studentId=${studentDatabaseId}`)
-        .then((res) => res.json())
-        .then((data) => setRetakeAccess(data))
-        .catch(() => {})
-    }
   }, [router, fetchQuizzes])
 
   // Refetch when tab becomes visible or when rollover is granted from Trade Center
@@ -466,9 +475,9 @@ export function QuizList({
       const studentDatabaseId = sessionStorage.getItem("studentDatabaseId")
       const studentId = sessionStorage.getItem("studentId")
       if (studentDatabaseId) {
-        fetchQuizzes(studentDatabaseId, true)
+        fetchQuizzes(studentDatabaseId, true, true)
       } else if (studentId) {
-        fetchQuizzes(studentId, false)
+        fetchQuizzes(studentId, false, true)
       }
     }
     document.addEventListener("visibilitychange", onVisibilityChange)
@@ -487,12 +496,57 @@ export function QuizList({
     }
     const path = assessmentType === "homework"
       ? `/student/homework/${quizId}`
-      : assessmentType === "midsem"
-      ? `/student/mid-semester/${quizId}`
+      : assessmentType === "mid_semester"
+      ? `/student/mid-semester-exams/take/${quizId}`
       : assessmentType === "final"
-      ? `/student/final/${quizId}`
+      ? `/student/exams/final/${quizId}`
       : `/student/quiz/${quizId}`
     router.push(path)
+  }
+
+  const requestContinue = async (quiz: Quiz) => {
+    const studentId = sessionStorage.getItem("studentDatabaseId")
+    if (!studentId) return
+    const reason = window.prompt(
+      "What happened? A short note lets your instructor reopen this same attempt.",
+    )
+    if (!reason || reason.trim().length < 3) return
+    setRequestingQuizId(quiz.id)
+    try {
+      const res = await studentApiFetch("/api/student/reopen-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentId: Number(studentId),
+          quizId: quiz.id,
+          reason: reason.trim(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast({
+          title: "Could not request a reopen",
+          description: typeof data.error === "string" ? data.error : "Try again.",
+          variant: "destructive",
+        })
+        return
+      }
+      toast({
+        title: data.status === "reopened" || data.status === "already_open" ? "You can continue" : "Request sent",
+        description: typeof data.message === "string" ? data.message : "Your instructor can approve this from Results.",
+      })
+      if (data.status === "reopened" || data.status === "already_open") {
+        handleStartQuiz(quiz.id)
+      }
+    } catch {
+      toast({
+        title: "Could not request a reopen",
+        description: "Try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setRequestingQuizId(null)
+    }
   }
 
   const executeApplyRollover = async (quiz: Quiz): Promise<boolean> => {
@@ -520,8 +574,8 @@ export function QuizList({
         })
         const studentDatabaseIdForRefresh = sessionStorage.getItem("studentDatabaseId")
         const studentIdForRefresh = sessionStorage.getItem("studentId")
-        if (studentDatabaseIdForRefresh) fetchQuizzes(studentDatabaseIdForRefresh, true)
-        else if (studentIdForRefresh) fetchQuizzes(studentIdForRefresh, false)
+        if (studentDatabaseIdForRefresh) fetchQuizzes(studentDatabaseIdForRefresh, true, true)
+        else if (studentIdForRefresh) fetchQuizzes(studentIdForRefresh, false, true)
         return true
       }
       if (res.status === 403 && data.upgradeRequired) {
@@ -580,41 +634,12 @@ export function QuizList({
     if (ok) setRolloverConfirmQuiz(null)
   }
   
-  const handleViewReport = async (attemptId: number) => {
-    if (!attemptId || isNaN(attemptId)) {
-      return
-    }
-    const typeParam = assessmentType === "mid_semester" || assessmentType === "final" || assessmentType === "homework" ? `?type=${assessmentType}` : ""
-    const navPath = `/student/results/${attemptId}${typeParam}`
-    // Check PDF download status before navigating
-    try {
-      const response = await studentApiFetch(`/api/student/results/${attemptId}`, {
-        headers: getStudentAuthHeaders(),
-      })
-      
-      if (response.ok) {
-        const data = await response.json()
-        const hasDownloaded = studentResultsPdfGateSatisfied(data)
-        
-        if (!hasDownloaded) {
-          sessionStorage.setItem('pendingReportNavigation', navPath)
-          sessionStorage.setItem('pendingReportAttemptId', attemptId.toString())
-        } else {
-          sessionStorage.removeItem('pendingReportNavigation')
-          sessionStorage.removeItem('pendingReportAttemptId')
-        }
-      } else {
-        sessionStorage.setItem('pendingReportNavigation', navPath)
-        sessionStorage.setItem('pendingReportAttemptId', attemptId.toString())
-      }
-    } catch (error) {
-      sessionStorage.setItem('pendingReportNavigation', navPath)
-      sessionStorage.setItem('pendingReportAttemptId', attemptId.toString())
-    }
-    
-    router.push(navPath)
+  const handleViewReport = (attemptId: number) => {
+    if (!Number.isSafeInteger(Number(attemptId)) || attemptId <= 0) return
+    // QuizResults reads the PDF status and enforces review and exit rules on the destination.
+    router.push("/student/dashboard-v2/quiz-history/"+attemptId+"?type="+assessmentType)
   }
-  
+
   const handleRetakeClick = async (quizId: number) => {
     // Check per-quiz retake access
     try {
@@ -640,7 +665,7 @@ export function QuizList({
 
           // Update missing value
           if (infoData.student?.id) {
-            studentDatabaseId = infoData.student.id.toString()
+            studentDatabaseId = String(infoData.student.id)
             sessionStorage.setItem("studentDatabaseId", studentDatabaseId)
           }
 
@@ -722,8 +747,8 @@ export function QuizList({
     // Finals (and mid-semester) list only "admin" rows from the API — Official vs Practice does not apply.
     const effectiveFilterType = assessmentType === "final" || assessmentType === "mid_semester" ? "all" : filterType
     if (effectiveFilterType !== "all") list = list.filter((q) => q.quiz_type === effectiveFilterType)
-    if (filterStatus === "active") list = list.filter((q) => q.is_active || quizCanOfferRollover(q))
-    else if (filterStatus === "completed") list = list.filter((q) => q.attempted)
+    if (filterStatus === "active") list = list.filter((q) => !q.completed && !q.final_access_pending_allowlist && (q.rollover_active || (q.is_active && !isBeforeOpenWindow(q) && (!isAssessmentClosedForDisplay(q) || q.calendar_open))))
+    else if (filterStatus === "completed") list = list.filter((q) => q.completed)
     else if (filterStatus === "locked") list = list.filter((q) => !q.is_active && !q.attempted)
 
     if (searchQuery.trim() !== "")
@@ -740,15 +765,32 @@ export function QuizList({
     return list
   }, [quizzes, searchQuery, filterType, filterStatus, effectiveSortBy])
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <div className={cn(embedInDashboard ? "text-[var(--cc-text-muted)]" : "text-slate-600 dark:text-slate-400")}>
-          Loading {assessmentConfig.pluralName.toLowerCase()}...
-        </div>
-      </div>
-    )
-  }
+  // Warm only the shared taker shell. Never start a sitting or prefetch answers.
+  const candidateId = assessmentType === "quiz" && !loading && !catalogError
+    ? filteredQuizzes.find(q => q.is_active && !isBeforeOpenWindow(q) && !isAssessmentClosedForDisplay(q))?.id
+    : undefined
+  useEffect(() => {
+    if (!candidateId || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+    const id = window.setTimeout(() => router.prefetch(`/student/quiz/${candidateId}`), 350)
+    return () => window.clearTimeout(id)
+  }, [candidateId, router])
+
+  if (loading) return (
+    <div role="status" className="space-y-3 p-4 motion-safe:animate-pulse">
+      <span className="sr-only">Loading {assessmentConfig.pluralName}</span>
+      {[44,118,118,118].map((height,i) => <div key={i} style={{height}} className="rounded-xl bg-[var(--muted)]" />)}
+    </div>
+  )
+  if (catalogError) return (
+    <div role="alert" className="space-y-3 rounded-2xl border border-[var(--border)] p-5">
+      <p>We couldn’t refresh your {assessmentConfig.pluralName.toLowerCase()}. Check your connection and try again.</p>
+      <Button onClick={() => {
+        const db = sessionStorage.getItem("studentDatabaseId")
+        setLoading(true)
+        void fetchQuizzes(db || sessionStorage.getItem("studentId") || "", !!db, true)
+      }}>Try again</Button>
+    </div>
+  )
 
   return (
     <div className={cn(
@@ -777,16 +819,17 @@ export function QuizList({
       <div
         className={cn(
           embedInDashboard
-            ? "flex items-center gap-2 overflow-x-auto border-b border-[var(--border)] px-3 py-3 sm:px-4"
+            ? "flex flex-wrap items-center gap-2 border-b border-[var(--border)] p-3 sm:p-4"
             : "flex items-center gap-2 flex-nowrap overflow-x-auto p-3 sm:p-4 rounded-2xl mb-4 sm:mb-6 bg-slate-50/80 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60 sm:rounded-2xl md:p-6",
         )}
       >
-        <div className={cn(embedInDashboard ? "flex min-w-0 flex-1 items-center gap-2" : "contents")}>
+        <div className="contents">
           {embedInDashboard ? (
-            <div className="relative min-w-[10rem] flex-1">
+            <div className="relative min-w-0 grow basis-52">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
               <Input
                 placeholder={`Search ${assessmentConfig.pluralName.toLowerCase()}...`}
+                aria-label={`Search ${assessmentConfig.pluralName}`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="h-10 rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 pl-9 pr-9 shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/30"
@@ -808,6 +851,7 @@ export function QuizList({
               <Input
                 autoFocus
                 placeholder={`Search ${assessmentConfig.pluralName.toLowerCase()}...`}
+                aria-label={`Search ${assessmentConfig.pluralName}`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -844,7 +888,7 @@ export function QuizList({
             </Button>
           )}
 
-          <div className={cn("flex shrink-0 items-center gap-1.5", embedInDashboard && "ml-auto")}>
+          <div className={embedInDashboard ? "contents" : "flex shrink-0 items-center gap-1.5"}>
         {assessmentType === "quiz" ? (
         <TouchFriendlySelect
           value={filterType}
@@ -858,7 +902,7 @@ export function QuizList({
           triggerClassName={cn(
             "w-[108px] sm:w-[120px] shrink-0 h-9 sm:h-10 min-h-[36px] text-xs sm:text-sm touch-manipulation text-foreground dark:text-slate-100",
             embedInDashboard
-              ? "rounded-xl border-[var(--border)] bg-[var(--muted)]/40"
+              ? "!w-auto !min-w-28 !flex-auto dark:!text-slate-100 rounded-xl border-[var(--border)] bg-[var(--card)]"
               : "rounded-full bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60",
           )}
           contentClassName="dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700"
@@ -879,7 +923,7 @@ export function QuizList({
           triggerClassName={cn(
             "w-[96px] sm:w-[112px] shrink-0 h-9 sm:h-10 min-h-[36px] text-xs sm:text-sm touch-manipulation text-foreground dark:text-slate-100",
             embedInDashboard
-              ? "rounded-xl border-[var(--border)] bg-[var(--muted)]/40"
+              ? "!w-auto !min-w-28 !flex-auto dark:!text-slate-100 rounded-xl border-[var(--border)] bg-[var(--card)]"
               : "rounded-full bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60",
           )}
           contentClassName="dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700"
@@ -899,7 +943,7 @@ export function QuizList({
             triggerClassName={cn(
               "w-[96px] sm:w-[112px] shrink-0 h-9 sm:h-10 min-h-[36px] text-xs sm:text-sm touch-manipulation text-foreground dark:text-slate-100",
               embedInDashboard
-                ? "rounded-xl border-[var(--border)] bg-[var(--muted)]/40"
+                ? "!w-auto !min-w-28 !flex-auto dark:!text-slate-100 rounded-xl border-[var(--border)] bg-[var(--card)]"
                 : "rounded-full bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60",
             )}
             contentClassName="dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700"
@@ -911,7 +955,7 @@ export function QuizList({
           className={cn(
             "shrink-0",
             embedInDashboard
-              ? portalViewOrganizerContainerClass()
+              ? cn(portalViewOrganizerContainerClass(), "ml-auto dark:[&_button]:!text-slate-200 dark:[&_button[aria-pressed=true]]:!bg-indigo-600 dark:[&_button[aria-pressed=true]]:!text-white")
               : "flex items-center gap-1 p-1 rounded-full bg-white/80 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60 ml-auto",
           )}
           role="group"
@@ -1029,7 +1073,7 @@ export function QuizList({
                 ? cn(
                     "px-3 py-3 sm:px-4",
                     viewMode === "grid"
-                      ? "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3"
+                      ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3"
                       : "space-y-3",
                   )
                 : cn(
@@ -1047,6 +1091,8 @@ export function QuizList({
               handleRetakeClick,
               handleStartQuiz,
               handleApplyRollover,
+              requestContinue,
+              requestingQuizId,
               setFinalAllowlistModalOpen,
               applyingRollover,
             })
@@ -1343,6 +1389,8 @@ export function QuizList({
                                   : undefined
                               }
                               onContinue={savedForLater ? () => handleStartQuiz(quiz.id) : undefined}
+                              onRequestContinue={hasReport && !savedForLater ? () => requestContinue(quiz) : undefined}
+                              requestingContinue={requestingQuizId === quiz.id}
                               onExtend={canExtend ? () => handleApplyRollover(quiz) : undefined}
                               extending={applyingRollover === quiz.id}
                               extendLabel={
@@ -1380,6 +1428,7 @@ export function QuizList({
                                   !!(quiz.is_active || quiz.rollover_active) &&
                                   !quiz.final_access_pending_allowlist,
                                 continue: savedForLater,
+                                requestContinue: hasReport && !savedForLater,
                                 extend: !hasReport && !savedForLater && canExtend,
                                 start: !hasReport && !savedForLater && !canExtend && canStart,
                                 closed: closedByDeadline,
@@ -1572,7 +1621,7 @@ export function QuizList({
                       align="right"
                       assessmentLabel={assessmentConfig.displayName}
                       startGradient={assessmentConfig.colors.gradient}
-                      onViewReport={quiz.attempt_id ? () => handleViewReport(quiz.attempt_id) : undefined}
+                      onViewReport={quiz.attempt_id ? () => handleViewReport(quiz.attempt_id!) : undefined}
                       onRetake={
                         hasReport &&
                         (quiz.is_active || quiz.rollover_active) &&
@@ -1581,6 +1630,8 @@ export function QuizList({
                           : undefined
                       }
                       onContinue={savedForLater ? () => handleStartQuiz(quiz.id) : undefined}
+                      onRequestContinue={hasReport && !savedForLater ? () => requestContinue(quiz) : undefined}
+                      requestingContinue={requestingQuizId === quiz.id}
                       onExtend={canExtend ? () => handleApplyRollover(quiz) : undefined}
                       extending={applyingRollover === quiz.id}
                       extendLabel={
@@ -1618,6 +1669,7 @@ export function QuizList({
                           !!(quiz.is_active || quiz.rollover_active) &&
                           !quiz.final_access_pending_allowlist,
                         continue: savedForLater,
+                        requestContinue: hasReport && !savedForLater,
                         extend: !hasReport && !savedForLater && canExtend,
                         start: !hasReport && !savedForLater && !canExtend && canStart,
                         closed: closedByDeadline,

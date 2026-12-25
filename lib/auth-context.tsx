@@ -30,6 +30,8 @@ import {
   readRememberedUniversity,
 } from "@/lib/remembered-auth"
 import { tryRestoreStudentSessionFromRefresh } from "@/lib/student-session-restore-client"
+import { usePathname } from "next/navigation"
+import { portalPath } from "./portal-session"
 import { shouldBlockSessionRestore } from "@/lib/session-restore-guard"
 import { bindStudentActiveEnrollment } from "@/lib/student-course-switch-client"
 
@@ -73,24 +75,30 @@ function readStoredUniversityId(): number | null {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const portal = portalPath(usePathname() ?? "")
   const [isLoading, setIsLoading] = useState(true)
   const [tick, setTick] = useState(0)
   const [university, setUniversity] = useState<UniversityRecord | null>(() => readStoredUniversity())
   const [selectedUniversityId, setSelectedUniversityId] = useState<number | null>(() => readStoredUniversityId())
 
   const refreshSession = useCallback(async () => {
+    if (portal === "instructor") {
+      // Faculty layouts own faculty restore and course selection.
+      setTick(t => t + 1)
+      return
+    }
     const restored = await tryRestoreStudentSessionFromRefresh()
     if (restored) {
       setTick((t) => t + 1)
     }
-  }, [])
+  }, [portal])
 
   useEffect(() => {
     hydrateSessionUniversityFromRemembered()
     setUniversity(readStoredUniversity())
     setSelectedUniversityId(readStoredUniversityId())
     const path = window.location.pathname
-    const skipRestore = path === "/" || path.startsWith("/auth") || shouldBlockSessionRestore()
+    const skipRestore = path === "/" || path === "/faculty/login" || path.startsWith("/auth") || shouldBlockSessionRestore()
     if (skipRestore) {
       setIsLoading(false)
       return
@@ -100,11 +108,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const role: AuthRole = useMemo(() => {
     void tick
+    if (portal === "instructor") return getInstructorData() ? "instructor" : null
+    if (portal === "student") return isStudentAuthenticated() ? "student" : null
     if (isStudentAuthenticated()) return "student"
     if (getInstructorData()) return "instructor"
     if (isAdminAuthenticated()) return "admin"
     return null
-  }, [tick])
+  }, [tick, portal])
 
   const user = useMemo(() => {
     void tick

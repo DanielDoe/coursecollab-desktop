@@ -99,22 +99,24 @@ export function AnnouncementAttachmentActions({
           <Button
             variant="outline"
             size="sm"
-            className={compact ? "h-8 px-2" : "gap-1.5"}
+            className={compact ? "size-11 px-2" : "h-11 rounded-xl gap-1.5"}
+            aria-label={"Preview " + attachment.name}
             onClick={handlePreview}
           >
             <Eye className="h-4 w-4" />
-            {!compact && <span className="hidden sm:inline text-xs">Preview</span>}
+            {!compact && <span className="text-xs">Preview</span>}
           </Button>
         )}
         <Button
           variant="outline"
           size="sm"
-          className={compact ? "h-8 px-2" : "gap-1.5"}
+          className={compact ? "size-11 px-2" : "h-11 rounded-xl gap-1.5"}
           disabled={downloading}
+          aria-label={"Download " + attachment.name}
           onClick={handleDownload}
         >
           <Download className="h-4 w-4" />
-          {!compact && <span className="hidden sm:inline text-xs">Download</span>}
+          {!compact && <span className="text-xs">Download</span>}
         </Button>
       </div>
 

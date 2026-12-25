@@ -1,15 +1,16 @@
 "use client"
+import { letterTemplate } from "@/lib/recommendation-letterhead-types"
+import { LetterJourney } from "@/components/recommendation-letter/LetterJourney"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { FileText, Loader2, Mail, Maximize2, Minimize2, Sparkles, SplitSquareHorizontal } from "lucide-react"
-import { LetterheadLetterPreview } from "@/components/recommendation-letter/LetterheadLetterPreview"
+import { Loader2, Mail, Maximize2, Minimize2, Sparkles, SplitSquareHorizontal } from "lucide-react"
+import { ScaledLetter } from "@/components/recommendation-letter/LetterheadLetterPreview"
 import { buildLetterheadPreviewContentForStudentDraft } from "@/lib/recommendation-draft-letter-preview"
 import { formatLetterSalutationPreview } from "@/lib/recommendation-letter-salutation-preview"
 import { getInstructorData } from "@/lib/auth"
 import { purposeLabel, formatRecommendationReLine } from "@/lib/recommendation-letters-shared"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -24,13 +25,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { StudentRequestDetailsEditor } from "@/components/student/recommendations/student-request-details-editor"
 import { RecommendationPurposeSelect } from "@/components/student/recommendations/recommendation-purpose-select"
 import { InstructorRecommendationBriefDelivery } from "@/components/instructor/recommendations/InstructorRecommendationBriefDelivery"
@@ -51,9 +46,14 @@ export type InstructorRequestBundle = {
 
 function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return "—"
-  const d = new Date(iso)
+  const d = new Date(iso.slice(0, 10) + "T12:00:00Z")
   if (Number.isNaN(d.getTime())) return String(iso)
-  return d.toLocaleDateString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", year: "numeric" })
+  return d.toLocaleDateString("en-US", {
+    timeZone: "America/Chicago",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  })
 }
 
 function profileField(label: string, value: unknown) {
@@ -61,7 +61,9 @@ function profileField(label: string, value: unknown) {
   if (!v) return null
   return (
     <div className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.03] px-3 py-2.5">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        {label}
+      </p>
       <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 mt-1 whitespace-pre-wrap">{v}</p>
     </div>
   )
@@ -89,10 +91,11 @@ export function InstructorRequestWorkspace({
   onRequestDeleted?: () => void
   className?: string
 }) {
-  const { courseScopeVersion } = useInstructorDashboardV2()
   const { toast } = useToast()
   const req = bundle.request as Record<string, string | boolean | null>
   const status = String(req.status ?? "")
+  const reviewing = status === "student_selected" || status === "instructor_review_pending"
+  const downloadable = normalizeDeliveryMethod(req.delivery_method) === "student_download"
   const earlyInfoEligible =
     status === "requested" ||
     status === "approved" ||
@@ -122,6 +125,27 @@ export function InstructorRequestWorkspace({
   const [revisionNote, setRevisionNote] = useState("")
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  async function download(url: string, name: string) {
+    if (downloading) return
+    setDownloading(true)
+    setErr(null)
+    try {
+      const res = await instructorApiFetch(url, { cache: "no-store" })
+      if (!res.ok || res.headers.get("content-type")?.includes("text/html"))
+        throw Error("Download unavailable. Refresh the request and try again.")
+      const href = URL.createObjectURL(await res.blob())
+      const link = document.createElement("a")
+      link.href = href
+      link.download = name
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(href), 30000)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Unable to download file.")
+    } finally {
+      setDownloading(false)
+    }
+  }
   const [previewExpanded, setPreviewExpanded] = useState(false)
 
   const requestUpdatedAt = typeof req.updated_at === "string" ? req.updated_at : ""
@@ -165,7 +189,7 @@ export function InstructorRequestWorkspace({
       await onAfterMutation?.()
       return j as Record<string, unknown>
     },
-    [onAfterMutation, requestId, courseScopeVersion],
+    [onAfterMutation, requestId],
   )
 
   const persistLetterHeading = useCallback(async () => {
@@ -205,13 +229,13 @@ export function InstructorRequestWorkspace({
     letterPurpose,
     letterPurposeOther,
     requestId,
-    courseScopeVersion,
   ])
 
   function emailSkipReasonLabel(reason: string | null | undefined): string {
     const r = String(reason ?? "").trim()
     if (!r) return "Email could not be sent."
-    if (r === "no_student_email" || r === "empty_student_email") return "No valid email address on file for this student."
+    if (r === "no_student_email" || r === "empty_student_email")
+      return "No valid email address on file for this student."
     if (r === "no_row") return "Student record was not found."
     if (r === "invalid_student_email") return "The student email on file is not valid."
     return r.replace(/_/g, " ")
@@ -372,40 +396,16 @@ export function InstructorRequestWorkspace({
     <div className={cn("space-y-5 sm:space-y-6 min-w-0", className)}>
       {!embedInModal && (
         <>
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="flex min-w-0 gap-3">
-              <div
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 dark:border-emerald-400/20 bg-emerald-500/10"
-                aria-hidden
-              >
-                <FileText className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2 gap-y-1">
-                  <h2 className="min-w-0 flex-1 break-words text-lg font-bold text-slate-900 dark:text-white sm:text-xl">
-                    {String(req.student_name ?? "Student")}
-                  </h2>
-                  <span className="text-[10px] uppercase tracking-wide text-slate-600 dark:text-slate-300 sm:text-xs rounded-full border border-slate-200/70 bg-slate-100 px-2 py-0.5 dark:border-white/10 dark:bg-white/10">
-                    {status.replace(/_/g, " ")}
-                  </span>
-                </div>
-                <p className="break-words text-xs text-slate-600 dark:text-slate-400 sm:text-sm">
-                  {String(req.course_code ?? "")}
-                  {req.course_description ? (
-                    <span className="text-slate-500 dark:text-slate-500"> · {String(req.course_description)}</span>
-                  ) : null}
-                </p>
-                {showDetailLink ? (
-                  <Link
-                    href={`/instructor/dashboard-v2/recommendations/${requestId}`}
-                    className="mt-1 inline-block text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-400"
-                  >
-                    Open full-page workspace
-                  </Link>
-                ) : null}
-              </div>
+          <LetterJourney instructor title={String(req.student_name ?? "Student")} status={status}>
+            <div className="text-sm text-slate-200">
+              {String(req.course_code ?? "")} · #{requestId}
+              {showDetailLink && (
+                <Link className="ml-3 underline" href={`/faculty/dashboard/recommendations/${requestId}`}>
+                  Open workspace
+                </Link>
+              )}
             </div>
-          </div>
+          </LetterJourney>
 
           {status === "requested" && !hidePendingDecision && (
             <section
@@ -421,8 +421,8 @@ export function InstructorRequestWorkspace({
                     Initial decision
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Approve so the student can complete their questionnaire and either generate AI drafts (if enabled) or
-                    compose their letter for your final sign-off. Decline to turn down the request.
+                    Approve so the student can complete their questionnaire and either generate AI drafts (if
+                    enabled) or compose their letter for your final sign-off. Decline to turn down the request.
                   </p>
                 </div>
 
@@ -448,7 +448,9 @@ export function InstructorRequestWorkspace({
                         }}
                       >
                         <span className="inline-flex items-center justify-center gap-2">
-                          {busy === "approve" ? <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden /> : null}
+                          {busy === "approve" ? (
+                            <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden />
+                          ) : null}
                           Approve request
                         </span>
                       </Button>
@@ -494,7 +496,9 @@ export function InstructorRequestWorkspace({
                         }}
                       >
                         <span className="inline-flex items-center justify-center gap-2">
-                          {busy === "reject" ? <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden /> : null}
+                          {busy === "reject" ? (
+                            <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden />
+                          ) : null}
                           Decline request
                         </span>
                       </Button>
@@ -512,7 +516,9 @@ export function InstructorRequestWorkspace({
             <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3 sm:gap-3 sm:text-sm">
               <div className="rounded-xl border border-slate-200/80 bg-white/60 px-3 py-2.5 dark:border-white/[0.08] dark:bg-slate-950/25">
                 <span className="text-slate-500 dark:text-slate-400">Purpose</span>
-                <p className="mt-0.5 font-medium text-slate-900 dark:text-white">{purposeLabel(String(req.purpose ?? ""))}</p>
+                <p className="mt-0.5 font-medium text-slate-900 dark:text-white">
+                  {purposeLabel(String(req.purpose ?? ""))}
+                </p>
               </div>
               <div className="rounded-xl border border-slate-200/80 bg-white/60 px-3 py-2.5 dark:border-white/[0.08] dark:bg-slate-950/25">
                 <span className="text-slate-500 dark:text-slate-400">Deadline</span>
@@ -525,7 +531,9 @@ export function InstructorRequestWorkspace({
                 <p className="mt-0.5 font-medium text-slate-900 dark:text-white break-words">
                   {letterSpecific ? (
                     <span className="block">
-                      <span className="block">{[req.recipient_name, req.recipient_organization].filter(Boolean).join(" · ") || "—"}</span>
+                      <span className="block">
+                        {[req.recipient_name, req.recipient_organization].filter(Boolean).join(" · ") || "—"}
+                      </span>
                       {String(req.recipient_address ?? "").trim() ? (
                         <span className="mt-1 block whitespace-pre-wrap text-[13px] font-normal leading-snug text-slate-800 dark:text-slate-100">
                           {String(req.recipient_address).trim()}
@@ -556,29 +564,32 @@ export function InstructorRequestWorkspace({
         </p>
       )}
 
-      <StudentRequestDetailsEditor
-        actor="instructor"
-        requestId={requestId}
-        req={
-          bundle.request as Record<string, string | boolean | null | undefined> & {
-            updated_at?: string
+      <details className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4">
+        <summary className="cursor-pointer text-sm font-semibold">Request details and deadlines</summary>
+        <StudentRequestDetailsEditor
+          actor="instructor"
+          requestId={requestId}
+          req={
+            bundle.request as Record<string, string | boolean | null | undefined> & {
+              updated_at?: string
+            }
           }
-        }
-        settings={bundle.settings as Record<string, string | number | boolean | null> | undefined}
-        onSaved={async () => {
-          letterHeadingDirtyRef.current = false
-          await onAfterMutation?.()
-        }}
-        hideLetterHeadingFields
-      />
+          settings={bundle.settings as Record<string, string | number | boolean | null> | undefined}
+          onSaved={async () => {
+            letterHeadingDirtyRef.current = false
+            await onAfterMutation?.()
+          }}
+          hideLetterHeadingFields
+        />
+      </details>
 
       {(status === "student_selected" || status === "instructor_review_pending") && (
-        <section className="rounded-xl border border-rose-200/75 dark:border-rose-900/40 bg-rose-50/50 dark:bg-rose-950/25 p-4 sm:p-5 space-y-3">
+        <details className="rounded-xl border border-rose-200/75 dark:border-rose-900/40 bg-rose-50/50 dark:bg-rose-950/25 p-4 sm:p-5 space-y-3">
+          <summary className="cursor-pointer text-sm font-semibold">Request edits from student</summary>
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Send back for edits</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-              The student can update their letter and request metadata, then submit again for your review. They receive an
-              in-app notification at the same time.
+              The student can update their letter and request metadata, then submit again for your review. They
+              receive an in-app notification at the same time.
             </p>
           </div>
           <Textarea
@@ -607,7 +618,7 @@ export function InstructorRequestWorkspace({
             {busy === "revision" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
             Request student revisions
           </Button>
-        </section>
+        </details>
       )}
 
       {status === "revision_requested" && String(req.info_request_note ?? "").trim() ? (
@@ -624,7 +635,9 @@ export function InstructorRequestWorkspace({
       {earlyInfoEligible ? (
         <section className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/40 dark:bg-white/[0.02] p-4 sm:p-5 space-y-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Ask the student for more detail</h3>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Ask the student for more detail
+            </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Sends a note and sets the request to &quot;information requested&quot; so they can reply.
             </p>
@@ -657,422 +670,495 @@ export function InstructorRequestWorkspace({
       ) : null}
 
       <section className="rounded-2xl border border-slate-200/80 bg-white/50 shadow-sm dark:border-white/[0.08] dark:bg-slate-950/30 p-4 sm:p-5 space-y-4">
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Draft and questionnaire</h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Compose the letter, pull from AI or student drafts, and review questionnaire answers below.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-lg font-semibold tracking-tight">Letter workspace</h3>
+          <Link
+            href="/faculty/dashboard/recommendations/settings"
+            className="flex flex-wrap items-center gap-2 text-xs font-medium"
+          >
+            <span className="rounded-full bg-[var(--muted)] px-3 py-2">
+              {letterheadSettings?.letterhead_logo_url
+                ? "Custom logo"
+                : letterTemplate(letterheadSettings?.letterhead_template).kind === "pvamu"
+                  ? "PVAMU seal"
+                  : "No logo"}
+            </span>
+            <span className="rounded-full bg-[var(--muted)] px-3 py-2">
+              {letterheadSettings?.letterhead_signature_image_url ? "Signature attached" : "No signature"}
+            </span>
+            <span className="underline underline-offset-4">Letterhead settings</span>
+          </Link>
         </div>
         <Tabs defaultValue="letter" className="w-full min-w-0">
-        <TabsList className="w-full h-auto grid grid-cols-2 sm:inline-flex sm:w-auto gap-1 rounded-xl p-1 border border-slate-200/70 dark:border-white/[0.08] bg-slate-100/80 dark:bg-white/[0.04]">
-          <TabsTrigger value="letter" className="rounded-lg text-xs sm:text-sm px-3 py-2">
-            Letter
-          </TabsTrigger>
-          <TabsTrigger value="student" className="rounded-lg text-xs sm:text-sm px-3 py-2">
-            Student questionnaire
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="letter" className="mt-4 space-y-3 min-w-0 outline-none">
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-            Edit the greeting, Re: line, and letter body before you approve. The preview uses your letterhead — same
-            layout as the student&apos;s PDF download.
-          </p>
-          <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-900/35 bg-emerald-50/45 dark:bg-emerald-950/20 p-3 sm:p-4 space-y-4">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-slate-900 dark:text-white">PDF greeting (salutation)</p>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                If the student forgot a custom greeting, set it here — e.g. enter{" "}
-                <span className="font-medium text-slate-800 dark:text-slate-200">Selection Committee</span> for{" "}
-                <span className="font-medium text-slate-800 dark:text-slate-200">Dear Selection Committee:</span>. Leave
-                all fields empty for &quot;To Whom It May Concern&quot;.
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5 min-w-0 sm:col-span-2">
-                <Label htmlFor="instructor-greeting-recipient" className="text-xs">
-                  Greeting addressee
-                </Label>
-                <Input
-                  id="instructor-greeting-recipient"
-                  className="rounded-xl h-10 text-sm bg-white dark:bg-slate-950/45"
-                  value={greetingRecipientName}
-                  onChange={(e) => {
-                    letterHeadingDirtyRef.current = true
-                    setGreetingRecipientName(e.target.value)
-                  }}
-                  placeholder="e.g., Selection Committee"
-                  maxLength={500}
-                  disabled={!!busy}
-                />
-              </div>
-              <div className="space-y-1.5 min-w-0">
-                <Label htmlFor="instructor-greeting-org" className="text-xs">
-                  Organization <span className="font-normal text-slate-500">(optional)</span>
-                </Label>
-                <Input
-                  id="instructor-greeting-org"
-                  className="rounded-xl h-10 text-sm bg-white dark:bg-slate-950/45"
-                  value={greetingRecipientOrg}
-                  onChange={(e) => {
-                    letterHeadingDirtyRef.current = true
-                    setGreetingRecipientOrg(e.target.value)
-                  }}
-                  maxLength={500}
-                  disabled={!!busy}
-                />
-              </div>
-              <div className="space-y-1.5 min-w-0">
-                <Label htmlFor="instructor-greeting-preview" className="text-xs">
-                  Preview line
-                </Label>
-                <p
-                  id="instructor-greeting-preview"
-                  className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-slate-950/40 px-3 py-2.5 text-sm font-serif text-slate-900 dark:text-slate-100"
-                >
-                  {greetingPreviewLine}
-                </p>
-              </div>
-              <div className="space-y-1.5 min-w-0 sm:col-span-2">
-                <Label htmlFor="instructor-greeting-address" className="text-xs">
-                  Mailing address <span className="font-normal text-slate-500">(optional)</span>
-                </Label>
-                <Textarea
-                  id="instructor-greeting-address"
-                  className="rounded-xl min-h-[4rem] text-sm bg-white dark:bg-slate-950/45 resize-y"
-                  value={greetingRecipientAddress}
-                  onChange={(e) => {
-                    letterHeadingDirtyRef.current = true
-                    setGreetingRecipientAddress(e.target.value.slice(0, 2000))
-                  }}
-                  placeholder={"Street\nCity, ST ZIP"}
-                  maxLength={2000}
-                  disabled={!!busy}
-                />
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-xl h-8 text-xs"
-                disabled={!!busy}
-                onClick={() => {
-                  letterHeadingDirtyRef.current = true
-                  setGreetingRecipientName("Selection Committee")
-                  setGreetingRecipientOrg("")
-                }}
-              >
-                Use &quot;Dear Selection Committee&quot;
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-xl h-8 text-xs"
-                disabled={!!busy}
-                onClick={() => {
-                  letterHeadingDirtyRef.current = true
-                  setGreetingRecipientName("")
-                  setGreetingRecipientOrg("")
-                  setGreetingRecipientAddress("")
-                }}
-              >
-                Reset to general letter
-              </Button>
-            </div>
-
-            <div className="border-t border-emerald-200/60 dark:border-emerald-900/30 pt-4 space-y-3">
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-slate-900 dark:text-white">Re: line (letter purpose)</p>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                  For standard purposes, the line is{" "}
-                  <span className="font-medium text-slate-800 dark:text-slate-200">
-                    Re: Recommendation — Student (purpose)
-                  </span>
-                  . When you choose <span className="font-medium">Other</span>, your custom phrase is the entire Re:
-                  line (we only add &quot;Re:&quot; if you omit it).
-                </p>
-              </div>
+          <TabsList className="w-full h-auto grid grid-cols-2 sm:inline-flex sm:w-auto gap-1 rounded-xl p-1 border border-slate-200/70 dark:border-white/[0.08] bg-slate-100/80 dark:bg-white/[0.04]">
+            <TabsTrigger value="letter" className="rounded-lg text-xs sm:text-sm px-3 py-2">
+              Letter
+            </TabsTrigger>
+            <TabsTrigger value="student" className="rounded-lg text-xs sm:text-sm px-3 py-2">
+              Student questionnaire
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="letter" className="mt-4 space-y-3 min-w-0 outline-none">
+            <details className="rounded-xl bg-[var(--muted)] p-4 space-y-4">
+              <summary className="cursor-pointer text-sm font-medium break-words">
+                Greeting and subject · {greetingPreviewLine}
+              </summary>
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5 min-w-0">
-                  <Label htmlFor="instructor-letter-purpose" className="text-xs">
-                    Purpose
+                <div className="space-y-1.5 min-w-0 sm:col-span-2">
+                  <Label htmlFor="instructor-greeting-recipient" className="text-xs">
+                    Greeting addressee
                   </Label>
-                  <RecommendationPurposeSelect
-                    id="instructor-letter-purpose"
-                    value={letterPurpose}
-                    onChange={(v) => {
+                  <Input
+                    id="instructor-greeting-recipient"
+                    className="rounded-xl h-10 text-sm bg-white dark:bg-slate-950/45"
+                    value={greetingRecipientName}
+                    onChange={(e) => {
                       letterHeadingDirtyRef.current = true
-                      setLetterPurpose(v)
-                      if (v !== "other") setLetterPurposeOther("")
+                      setGreetingRecipientName(e.target.value)
                     }}
+                    placeholder="e.g., Selection Committee"
+                    maxLength={500}
                     disabled={!!busy}
                   />
                 </div>
                 <div className="space-y-1.5 min-w-0">
-                  <Label htmlFor="instructor-re-line-preview" className="text-xs">
+                  <Label htmlFor="instructor-greeting-org" className="text-xs">
+                    Organization <span className="font-normal text-slate-500">(optional)</span>
+                  </Label>
+                  <Input
+                    id="instructor-greeting-org"
+                    className="rounded-xl h-10 text-sm bg-white dark:bg-slate-950/45"
+                    value={greetingRecipientOrg}
+                    onChange={(e) => {
+                      letterHeadingDirtyRef.current = true
+                      setGreetingRecipientOrg(e.target.value)
+                    }}
+                    maxLength={500}
+                    disabled={!!busy}
+                  />
+                </div>
+                <div className="space-y-1.5 min-w-0">
+                  <Label htmlFor="instructor-greeting-preview" className="text-xs">
                     Preview line
                   </Label>
                   <p
-                    id="instructor-re-line-preview"
-                    className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-slate-950/40 px-3 py-2.5 text-[13px] font-serif text-slate-900 dark:text-slate-100 leading-snug"
+                    id="instructor-greeting-preview"
+                    className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-slate-950/40 px-3 py-2.5 text-sm font-serif text-slate-900 dark:text-slate-100"
                   >
-                    {reLinePreview}
+                    {greetingPreviewLine}
                   </p>
                 </div>
-                {letterPurpose === "other" ? (
-                  <div className="space-y-1.5 min-w-0 sm:col-span-2">
-                    <Label htmlFor="instructor-letter-purpose-other" className="text-xs">
-                      Full Re: line (custom)
+                <div className="space-y-1.5 min-w-0 sm:col-span-2">
+                  <Label htmlFor="instructor-greeting-address" className="text-xs">
+                    Mailing address <span className="font-normal text-slate-500">(optional)</span>
+                  </Label>
+                  <Textarea
+                    id="instructor-greeting-address"
+                    className="rounded-xl min-h-[4rem] text-sm bg-white dark:bg-slate-950/45 resize-y"
+                    value={greetingRecipientAddress}
+                    onChange={(e) => {
+                      letterHeadingDirtyRef.current = true
+                      setGreetingRecipientAddress(e.target.value.slice(0, 2000))
+                    }}
+                    placeholder={"Street\nCity, ST ZIP"}
+                    maxLength={2000}
+                    disabled={!!busy}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-xl h-8 text-xs"
+                  disabled={!!busy}
+                  onClick={() => {
+                    letterHeadingDirtyRef.current = true
+                    setGreetingRecipientName("Selection Committee")
+                    setGreetingRecipientOrg("")
+                  }}
+                >
+                  Use &quot;Dear Selection Committee&quot;
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-xl h-8 text-xs"
+                  disabled={!!busy}
+                  onClick={() => {
+                    letterHeadingDirtyRef.current = true
+                    setGreetingRecipientName("")
+                    setGreetingRecipientOrg("")
+                    setGreetingRecipientAddress("")
+                  }}
+                >
+                  Reset to general letter
+                </Button>
+              </div>
+
+              <div className="border-t border-emerald-200/60 dark:border-emerald-900/30 pt-4 space-y-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">Re: line (letter purpose)</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                    For standard purposes, the line is{" "}
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      Re: Recommendation — Student (purpose)
+                    </span>
+                    . When you choose <span className="font-medium">Other</span>, your custom phrase is the entire
+                    Re: line (we only add &quot;Re:&quot; if you omit it).
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5 min-w-0">
+                    <Label htmlFor="instructor-letter-purpose" className="text-xs">
+                      Purpose
                     </Label>
-                    <Input
-                      id="instructor-letter-purpose-other"
-                      className="rounded-xl h-10 text-sm bg-white dark:bg-slate-950/45"
-                      value={letterPurposeOther}
-                      onChange={(e) => {
+                    <RecommendationPurposeSelect
+                      id="instructor-letter-purpose"
+                      value={letterPurpose}
+                      onChange={(v) => {
                         letterHeadingDirtyRef.current = true
-                        setLetterPurposeOther(e.target.value)
+                        setLetterPurpose(v)
+                        if (v !== "other") setLetterPurposeOther("")
                       }}
-                      placeholder="e.g., Recommendation in Support of Angel Tillery's Application"
-                      maxLength={500}
                       disabled={!!busy}
                     />
                   </div>
-                ) : null}
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-col xl:flex-row xl:gap-5 xl:items-stretch xl:min-h-[min(520px,calc(100vh-14rem))] rounded-2xl border border-slate-200/75 dark:border-white/[0.08] overflow-hidden bg-slate-50/50 dark:bg-slate-950/20">
-            <div className="flex flex-col gap-3 min-w-0 p-4 sm:p-5 xl:flex-1 xl:max-w-[min(100%,38rem)] border-b xl:border-b-0 xl:border-r border-slate-200/75 dark:border-white/[0.08] bg-white/70 dark:bg-slate-950/35">
-              <InstructorRecommendationBriefDelivery
-                requestId={requestId}
-                deliveryMethod={normalizeDeliveryMethod(req.delivery_method)}
-                designatedRecipientEmail={
-                  typeof req.designated_recipient_email === "string"
-                    ? req.designated_recipient_email
-                    : null
-                }
-                briefMarkdown={
-                  typeof bundle.brief?.brief_markdown === "string"
-                    ? bundle.brief.brief_markdown
-                    : null
-                }
-                onUpdated={onAfterMutation}
-              />
-              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="rounded-xl gap-2 w-full sm:w-auto"
-                  disabled={!!busy || !p}
-                  onClick={() => void runAiSuggest()}
-                >
-                  {busy === "ai" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                  Cora — prepare draft
-                </Button>
-                {!p ? (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Available after the student submits their questionnaire.
-                  </p>
-                ) : null}
-              </div>
-              <Textarea
-                className="rounded-xl flex-1 min-h-[240px] sm:min-h-[300px] text-sm font-serif leading-relaxed xl:min-h-[min(360px,calc(100vh-24rem))]"
-                value={finalText}
-                onChange={(e) => {
-                  letterTextDirtyRef.current = true
-                  setFinalText(e.target.value)
-                }}
-                placeholder="Edit the letter body here. Greeting and sign-off come from the letterhead — use the fields above for the salutation."
-                spellCheck
-              />
-              <div className="flex flex-wrap gap-2 pt-1">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="rounded-xl"
-                  disabled={!!busy}
-                  onClick={() => void saveLetterDraft(false)}
-                >
-                  {busy === "save" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Save letter
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rounded-xl gap-1.5 border-[#582c83]/30 text-[#582c83] hover:bg-[#582c83]/5 dark:border-[#7a4eba]/45 dark:text-[#d4c4f0] dark:hover:bg-[#582c83]/15"
-                  disabled={!!busy || !finalText.trim()}
-                  onClick={() => void notifyStudentLetterReady()}
-                >
-                  {busy === "notify" ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Mail className="h-4 w-4 shrink-0" aria-hidden />
-                  )}
-                  Notify student — review &amp; download
-                </Button>
-                {(status === "student_selected" || status === "instructor_review_pending") && (
-                  <Button
-                    size="sm"
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-700"
-                    disabled={!!busy}
-                    onClick={() => void saveLetterDraft(true)}
-                  >
-                    {busy === "finalize" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                    Approve &amp; finalize for download
-                  </Button>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                Save keeps your edits private. Notify saves, unlocks the PDF for the student, and emails them to log in
-                and download — or ask you for changes.
-              </p>
-            </div>
-            <div
-              className="flex flex-col min-h-[min(480px,55vh)] xl:min-h-0 xl:flex-1 xl:min-w-0 bg-gradient-to-br from-stone-100/90 via-stone-50 to-slate-100/70 dark:from-slate-900 dark:via-slate-950 dark:to-black/40"
-              aria-labelledby="instructor-letter-preview-heading"
-            >
-              <div className="flex items-center gap-2 px-4 sm:px-5 pt-4 pb-3 border-b border-stone-200/80 dark:border-white/[0.07] shrink-0">
-                <SplitSquareHorizontal className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p
-                    id="instructor-letter-preview-heading"
-                    className="text-sm font-semibold text-slate-900 dark:text-white"
-                  >
-                    Live PDF-style preview
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    Student content with your department letterhead — scroll when needed
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="rounded-lg h-8 shrink-0 gap-1.5 text-xs"
-                  onClick={() => setPreviewExpanded(true)}
-                  aria-label="Expand letter preview"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" aria-hidden />
-                  Expand
-                </Button>
-              </div>
-              <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6 min-h-[min(440px,50vh)]">
-                <LetterheadLetterPreview
-                  content={letterheadPreview}
-                  className={cn(
-                    "mx-auto w-full shadow-xl shadow-black/10 dark:shadow-black/60",
-                    "xl:origin-top xl:scale-[0.92] xl:max-h-none",
-                  )}
-                />
-              </div>
-            </div>
-          </div>
-          <Dialog open={previewExpanded} onOpenChange={setPreviewExpanded}>
-            <DialogContent
-              className="flex max-h-[min(96vh,920px)] w-[min(96vw,52rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
-              aria-describedby="instructor-letter-preview-dialog-desc"
-            >
-              <DialogHeader className="shrink-0 border-b border-stone-200/80 px-4 py-3 sm:px-5 dark:border-white/[0.08]">
-                <div className="flex items-start gap-3 pr-8">
-                  <div className="min-w-0 flex-1">
-                    <DialogTitle className="text-base">Live PDF-style preview</DialogTitle>
-                    <DialogDescription id="instructor-letter-preview-dialog-desc" className="text-xs">
-                      Full-size letterhead preview — same layout as the student&apos;s PDF download
-                    </DialogDescription>
+                  <div className="space-y-1.5 min-w-0">
+                    <Label htmlFor="instructor-re-line-preview" className="text-xs">
+                      Preview line
+                    </Label>
+                    <p
+                      id="instructor-re-line-preview"
+                      className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-slate-950/40 px-3 py-2.5 text-[13px] font-serif text-slate-900 dark:text-slate-100 leading-snug"
+                    >
+                      {reLinePreview}
+                    </p>
                   </div>
+                  {letterPurpose === "other" ? (
+                    <div className="space-y-1.5 min-w-0 sm:col-span-2">
+                      <Label htmlFor="instructor-letter-purpose-other" className="text-xs">
+                        Full Re: line (custom)
+                      </Label>
+                      <Input
+                        id="instructor-letter-purpose-other"
+                        className="rounded-xl h-10 text-sm bg-white dark:bg-slate-950/45"
+                        value={letterPurposeOther}
+                        onChange={(e) => {
+                          letterHeadingDirtyRef.current = true
+                          setLetterPurposeOther(e.target.value)
+                        }}
+                        placeholder="e.g., Recommendation in Support of Angel Tillery's Application"
+                        maxLength={500}
+                        disabled={!!busy}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </details>
+            <div className="flex flex-col xl:flex-row xl:gap-5 xl:items-stretch xl:min-h-[min(520px,calc(100vh-14rem))] rounded-2xl border border-slate-200/75 dark:border-white/[0.08] overflow-hidden bg-slate-50/50 dark:bg-slate-950/20">
+              <div className="flex flex-col gap-3 min-w-0 p-4 sm:p-5 xl:flex-1 xl:max-w-[min(100%,38rem)] border-b xl:border-b-0 xl:border-r border-slate-200/75 dark:border-white/[0.08] bg-white/70 dark:bg-slate-950/35">
+                <InstructorRecommendationBriefDelivery
+                  requestId={requestId}
+                  deliveryMethod={normalizeDeliveryMethod(req.delivery_method)}
+                  designatedRecipientEmail={
+                    typeof req.designated_recipient_email === "string" ? req.designated_recipient_email : null
+                  }
+                  briefMarkdown={
+                    typeof bundle.brief?.brief_markdown === "string" ? bundle.brief.brief_markdown : null
+                  }
+                  onUpdated={onAfterMutation}
+                />
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 shrink-0 rounded-lg"
-                    onClick={() => setPreviewExpanded(false)}
-                    aria-label="Close expanded preview"
+                    variant="secondary"
+                    className="rounded-xl gap-2 w-full sm:w-auto"
+                    disabled={!!busy || !p}
+                    onClick={() => void runAiSuggest()}
                   >
-                    <Minimize2 className="h-4 w-4" aria-hidden />
+                    {busy === "ai" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-4 w-4" />
+                    )}
+                    Cora — prepare draft
                   </Button>
+                  {!p ? (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Available after the student submits their questionnaire.
+                    </p>
+                  ) : null}
                 </div>
-              </DialogHeader>
-              <div className="min-h-0 flex-1 overflow-y-auto bg-gradient-to-br from-stone-100/90 via-stone-50 to-slate-100/70 px-4 py-5 sm:px-6 dark:from-slate-900 dark:via-slate-950 dark:to-black/40">
-                <LetterheadLetterPreview
-                  content={letterheadPreview}
-                  className="mx-auto w-full max-w-[8.5in] shadow-2xl shadow-black/15 dark:shadow-black/50"
+                <Textarea
+                  className="rounded-xl flex-1 min-h-[240px] sm:min-h-[300px] text-sm font-serif leading-relaxed xl:min-h-[min(360px,calc(100vh-24rem))]"
+                  value={finalText}
+                  onChange={(e) => {
+                    letterTextDirtyRef.current = true
+                    setFinalText(e.target.value)
+                  }}
+                  placeholder="Edit the letter body here. Greeting and sign-off come from the letterhead — use the fields above for the salutation."
+                  spellCheck
                 />
-              </div>
-            </DialogContent>
-          </Dialog>
-          {bundle.drafts.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Student AI drafts</h3>
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                {bundle.drafts.map((d) => (
-                  <div
-                    key={String(d.id)}
-                    className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/70 dark:bg-slate-950/30 p-3 text-xs flex flex-col max-h-56"
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="rounded-xl"
+                    disabled={!!busy}
+                    onClick={() => void saveLetterDraft(false)}
                   >
-                    <p className="font-medium text-emerald-700 dark:text-emerald-400 mb-1">{String(d.version_label)}</p>
-                    <p className="flex-1 overflow-y-auto whitespace-pre-wrap">{String(d.letter_text ?? "")}</p>
+                    {busy === "save" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    Save letter
+                  </Button>
+                  {!downloadable && status === "finalized" && (
+                    <details className="space-y-2 rounded-xl border border-[var(--border)] p-3 text-sm">
+                      <summary className="cursor-pointer font-medium">Record external delivery</summary>
+                      <p>
+                        Confirm only after sending the letter yourself. This updates the status and notifies the
+                        student.
+                      </p>
+                      <Button
+                        type="button"
+                        disabled={!!busy}
+                        onClick={async () => {
+                          setBusy("deliver")
+                          try {
+                            await patch("mark_delivered")
+                          } catch (e) {
+                            setErr(e instanceof Error ? e.message : "Could not record delivery")
+                          } finally {
+                            setBusy(null)
+                          }
+                        }}
+                      >
+                        I sent the letter
+                      </Button>
+                    </details>
+                  )}
+                  {!reviewing && downloadable && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="rounded-xl gap-1.5 border-[#582c83]/30 text-[#582c83] hover:bg-[#582c83]/5 dark:border-[#7a4eba]/45 dark:text-[#d4c4f0] dark:hover:bg-[#582c83]/15"
+                      disabled={!!busy || !finalText.trim()}
+                      onClick={() => void notifyStudentLetterReady()}
+                    >
+                      {busy === "notify" ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Mail className="h-4 w-4 shrink-0" aria-hidden />
+                      )}
+                      Notify student — review &amp; download
+                    </Button>
+                  )}
+                  {reviewing && (
+                    <Button
+                      size="sm"
+                      className="rounded-xl bg-emerald-600 hover:bg-emerald-700"
+                      disabled={!!busy || !finalText.trim()}
+                      onClick={() => void saveLetterDraft(true)}
+                    >
+                      {busy === "finalize" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      {normalizeDeliveryMethod(req.delivery_method) === "student_download"
+                        ? "Approve & finalize for download"
+                        : "Approve letter"}
+                    </Button>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {reviewing
+                    ? "Save to keep working. Approve when the preview is ready."
+                    : downloadable
+                      ? "Notify releases the PDF and emails the student."
+                      : "This delivery method keeps the letter private."}
+                </p>
+              </div>
+              <div
+                className="flex flex-col min-h-[min(480px,55vh)] xl:min-h-0 xl:flex-1 xl:min-w-0 bg-gradient-to-br from-stone-100/90 via-stone-50 to-slate-100/70 dark:from-slate-900 dark:via-slate-950 dark:to-black/40"
+                aria-labelledby="instructor-letter-preview-heading"
+              >
+                <div className="flex flex-wrap items-center gap-2 px-4 sm:px-5 pt-4 pb-3 border-b border-stone-200/80 dark:border-white/[0.07] shrink-0">
+                  <SplitSquareHorizontal
+                    className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0"
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p
+                      id="instructor-letter-preview-heading"
+                      className="text-sm font-semibold text-slate-900 dark:text-white"
+                    >
+                      Live PDF-style preview
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Student content with your department letterhead — scroll when needed
+                    </p>
+                  </div>
+                  {String(req.final_letter_text ?? "").trim() && (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="mt-2 rounded-lg h-8 text-[11px] w-full shrink-0"
-                      disabled={!!busy}
-                      onClick={() => {
-                        letterTextDirtyRef.current = true
-                        setFinalText(String(d.letter_text ?? ""))
-                      }}
+                      disabled={downloading}
+                      onClick={() =>
+                        void download(
+                          "/api/instructor/recommendations/" + requestId + "/pdf",
+                          "letter-" + requestId + ".pdf",
+                        )
+                      }
                     >
-                      Load into editor
+                      Saved PDF
                     </Button>
-                  </div>
-                ))}
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="rounded-lg h-8 shrink-0 gap-1.5 text-xs"
+                    onClick={() => setPreviewExpanded(true)}
+                    aria-label="Expand letter preview"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden />
+                    Expand
+                  </Button>
+                </div>
+                <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6 min-h-[min(440px,50vh)]">
+                  <ScaledLetter
+                    content={letterheadPreview}
+                    className={cn("mx-auto w-full shadow-xl shadow-black/10 dark:shadow-black/60")}
+                  />
+                </div>
               </div>
             </div>
-          )}
-        </TabsContent>
-        <TabsContent value="student" className="mt-4 outline-none">
-          {p ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {profileField("Academic strengths", p.student_strengths)}
-              {profileField("Achievements", p.achievements)}
-              {profileField("Projects", p.projects)}
-              {profileField("Skills", p.skills)}
-              {profileField("Leadership", p.leadership_examples)}
-              {profileField("Goals", p.goals)}
-              {profileField("Class experience", p.class_experience)}
-              {profileField("Personal qualities", p.personal_qualities)}
-              {profileField("Letter emphasis", p.letter_for)}
-              {profileField("Special instructions", p.special_instructions)}
-              {profileField("Content mode", p.content_mode)}
-            </div>
-          ) : (
-            <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center rounded-xl border border-dashed border-slate-200 dark:border-white/15">
-              No questionnaire submitted yet.
-            </p>
-          )}
-          {bundle.attachments && bundle.attachments.length > 0 && (
-            <div className="mt-4 space-y-2">
-              <h3 className="text-sm font-semibold">Attachments</h3>
-              <ul className="text-xs space-y-1">
-                {bundle.attachments.map((a, i) => (
-                  <li key={String((a as { id?: number }).id ?? i)} className="text-slate-600 dark:text-slate-400">
-                    <span className="font-medium capitalize">{(a as { file_type?: string }).file_type}</span>
-                    {(a as { file_name?: string }).file_name ? ` — ${(a as { file_name?: string }).file_name}` : null}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
+            <Dialog open={previewExpanded} onOpenChange={setPreviewExpanded}>
+              <DialogContent
+                className="flex max-h-[min(96vh,920px)] w-[min(96vw,52rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
+                aria-describedby="instructor-letter-preview-dialog-desc"
+              >
+                <DialogHeader className="shrink-0 border-b border-stone-200/80 px-4 py-3 sm:px-5 dark:border-white/[0.08]">
+                  <div className="flex items-start gap-3 pr-8">
+                    <div className="min-w-0 flex-1">
+                      <DialogTitle className="text-base">Live PDF-style preview</DialogTitle>
+                      <DialogDescription id="instructor-letter-preview-dialog-desc" className="text-xs">
+                        Full-size letterhead preview — same layout as the student&apos;s PDF download
+                      </DialogDescription>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 shrink-0 rounded-lg"
+                      onClick={() => setPreviewExpanded(false)}
+                      aria-label="Close expanded preview"
+                    >
+                      <Minimize2 className="h-4 w-4" aria-hidden />
+                    </Button>
+                  </div>
+                </DialogHeader>
+                <div className="min-h-0 flex-1 overflow-y-auto bg-gradient-to-br from-stone-100/90 via-stone-50 to-slate-100/70 px-4 py-5 sm:px-6 dark:from-slate-900 dark:via-slate-950 dark:to-black/40">
+                  <ScaledLetter
+                    content={letterheadPreview}
+                    className="mx-auto w-full max-w-[8.5in] shadow-2xl shadow-black/15 dark:shadow-black/50"
+                  />
+                </div>
+              </DialogContent>
+            </Dialog>
+            {bundle.drafts.length > 0 && (
+              <details className="space-y-3 rounded-xl border border-[var(--border)] p-4">
+                <summary className="cursor-pointer text-sm font-semibold">
+                  Compare earlier drafts ({bundle.drafts.length})
+                </summary>
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {bundle.drafts.map((d) => (
+                    <div
+                      key={String(d.id)}
+                      className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/70 dark:bg-slate-950/30 p-3 text-xs flex flex-col max-h-56"
+                    >
+                      <p className="font-medium text-emerald-700 dark:text-emerald-400 mb-1">
+                        {String(d.version_label)}
+                      </p>
+                      <p className="flex-1 overflow-y-auto whitespace-pre-wrap">{String(d.letter_text ?? "")}</p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mt-2 rounded-lg h-8 text-[11px] w-full shrink-0"
+                        disabled={!!busy}
+                        onClick={() => {
+                          letterTextDirtyRef.current = true
+                          setFinalText(String(d.letter_text ?? ""))
+                        }}
+                      >
+                        Load into editor
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+          </TabsContent>
+          <TabsContent value="student" className="mt-4 outline-none">
+            {p ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {profileField("Academic strengths", p.student_strengths)}
+                {profileField("Achievements", p.achievements)}
+                {profileField("Projects", p.projects)}
+                {profileField("Skills", p.skills)}
+                {profileField("Leadership", p.leadership_examples)}
+                {profileField("Goals", p.goals)}
+                {profileField("Class experience", p.class_experience)}
+                {profileField("Personal qualities", p.personal_qualities)}
+                {profileField("Letter emphasis", p.letter_for)}
+                {profileField("Special instructions", p.special_instructions)}
+                {profileField("Content mode", p.content_mode)}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center rounded-xl border border-dashed border-slate-200 dark:border-white/15">
+                No questionnaire submitted yet.
+              </p>
+            )}
+            {bundle.attachments && bundle.attachments.length > 0 && (
+              <div className="mt-4 space-y-2">
+                <h3 className="text-sm font-semibold">Attachments</h3>
+                <ul className="text-xs space-y-1">
+                  {bundle.attachments.map((a, i) => (
+                    <li
+                      key={String((a as { id?: number }).id ?? i)}
+                      className="text-slate-600 dark:text-slate-400"
+                    >
+                      <span className="font-medium capitalize">{(a as { file_type?: string }).file_type}</span>
+                      {(a as { file_name?: string }).file_name
+                        ? ` — ${(a as { file_name?: string }).file_name}`
+                        : null}
+                      {typeof a.file_url === "string" && /^\/api\/files\/[1-9]\d*$/.test(a.file_url) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="ml-2"
+                          disabled={downloading}
+                          onClick={() => void download(String(a.file_url), String(a.file_name || "attachment"))}
+                        >
+                          Download
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
       </section>
 
-      <div className="rounded-xl border border-red-200/70 bg-red-50/40 p-4 dark:border-red-900/45 dark:bg-red-950/20 space-y-2">
-        <p className="text-sm font-medium text-red-900 dark:text-red-100">Danger zone</p>
+      <details className="space-y-3 rounded-xl border border-[var(--border)] p-4">
+        <summary className="cursor-pointer text-sm font-medium">Manage request</summary>
         <p className="text-xs text-red-800/90 dark:text-red-200/85 leading-relaxed">
-          Permanently remove this request and all related questionnaire data, drafts, and files. This cannot be undone.
+          Permanently remove this request and all related questionnaire data, drafts, and files. This cannot be
+          undone.
         </p>
         <Button
           type="button"
@@ -1083,7 +1169,7 @@ export function InstructorRequestWorkspace({
         >
           Delete request
         </Button>
-      </div>
+      </details>
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent className="rounded-2xl">
@@ -1136,10 +1222,17 @@ export function InstructorRequestWorkspace({
 
       {bundle.audit && bundle.audit.length > 0 && (
         <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1 max-h-36 overflow-y-auto rounded-lg border border-slate-200/60 dark:border-white/[0.06] bg-slate-50/40 dark:bg-slate-950/20 p-3">
-          <h3 className="font-medium text-slate-700 dark:text-slate-300 sticky top-0 bg-inherit">Recent activity</h3>
+          <h3 className="font-medium text-slate-700 dark:text-slate-300 sticky top-0 bg-inherit">
+            Recent activity
+          </h3>
           {(bundle.audit as { action: string; created_at: string }[]).slice(0, 12).map((a) => (
             <div key={`${a.created_at}-${a.action}`}>
-              {String(a.created_at)}: {a.action}
+              {new Date(a.created_at).toLocaleString("en-US", {
+                timeZone: "America/Chicago",
+                dateStyle: "medium",
+                timeStyle: "short",
+              })}{" "}
+              CT · {a.action.replace(/_/g, " ")}
             </div>
           ))}
         </div>

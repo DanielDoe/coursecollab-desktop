@@ -64,6 +64,8 @@ interface EmbeddedAssessmentCardProps {
   onViewReport?: () => void
   onRetake?: () => void
   onContinue?: () => void
+  onRequestContinue?: () => void
+  requestingContinue?: boolean
   onExtend?: () => void
   extending?: boolean
   extendLabel?: string
@@ -75,6 +77,7 @@ interface EmbeddedAssessmentCardProps {
     report?: boolean
     retake?: boolean
     continue?: boolean
+    requestContinue?: boolean
     extend?: boolean
     start?: boolean
     closed?: boolean
@@ -82,18 +85,34 @@ interface EmbeddedAssessmentCardProps {
   }
 }
 
-function statusMeta(quiz: EmbeddedAssessmentQuiz, isClosed: boolean, isBeforeOpen: boolean) {
+function statusMeta(
+  quiz: EmbeddedAssessmentQuiz,
+  isClosed: boolean,
+  isBeforeOpen: boolean,
+) {
   if (quiz.saved_for_later) {
     return { label: "In progress", color: "var(--cc-accent)", icon: Clock }
   }
   if (quiz.attempted && quiz.completed) {
-    return { label: "Completed", color: "var(--cc-success)", icon: CheckCircle2 }
+    return {
+      label: "Completed",
+      color: "var(--cc-success)",
+      icon: CheckCircle2,
+    }
   }
   if (quiz.rollover_active) {
-    return { label: "Extension active", color: "var(--cc-warning)", icon: Timer }
+    return {
+      label: "Extension active",
+      color: "var(--cc-warning)",
+      icon: Timer,
+    }
   }
   if (quiz.final_access_pending_allowlist && quiz.is_active) {
-    return { label: "Access pending", color: "var(--cc-warning)", icon: AlertCircle }
+    return {
+      label: "Access pending",
+      color: "var(--cc-warning)",
+      icon: AlertCircle,
+    }
   }
   if (quiz.is_active) {
     return { label: "Active", color: "var(--cc-accent)", icon: Zap }
@@ -108,7 +127,11 @@ function statusMeta(quiz: EmbeddedAssessmentQuiz, isClosed: boolean, isBeforeOpe
     return { label: "Inactive", color: "var(--cc-text-muted)", icon: Pause }
   }
   if (isBeforeOpen) {
-    return { label: "Opens soon", color: "var(--cc-text-muted)", icon: Calendar }
+    return {
+      label: "Opens soon",
+      color: "var(--cc-text-muted)",
+      icon: Calendar,
+    }
   }
   return { label: "Inactive", color: "var(--cc-text-muted)", icon: Pause }
 }
@@ -139,6 +162,8 @@ export function EmbeddedAssessmentCard({
   onViewReport,
   onRetake,
   onContinue,
+  onRequestContinue,
+  requestingContinue,
   onExtend,
   extending,
   extendLabel,
@@ -151,7 +176,9 @@ export function EmbeddedAssessmentCard({
   const status = statusMeta(quiz, isClosed, isBeforeOpen)
   const StatusIcon = status.icon
   const TypeIcon = typeIcon(assessmentType)
-  const dueLabel = quiz.available_until ? formatDate(quiz.available_until) : null
+  const dueLabel = quiz.available_until
+    ? formatDate(quiz.available_until)
+    : null
   const instructionSnippet = stripAssessmentInstructions(quiz.description)
   const hasScore = quiz.attempted && quiz.completed && displayPercent != null
   const isSingleSitting = isSingleSittingExamAssessmentDbType(assessmentType)
@@ -168,6 +195,7 @@ export function EmbeddedAssessmentCard({
 
   const actionCount = [
     show.continue,
+    show.requestContinue,
     show.report,
     show.retake,
     show.extend,
@@ -176,103 +204,120 @@ export function EmbeddedAssessmentCard({
     show.locked,
   ].filter(Boolean).length
 
-  const actions = actionCount > 0 ? (
-    <AssessmentActionButtons
-      layout="horizontal"
-      align="right"
-      compact
-      retakeAppearance="neutral"
-      assessmentLabel={assessmentLabel}
-      startGradient={startGradient}
-      onViewReport={onViewReport}
-      onRetake={onRetake}
-      onContinue={onContinue}
-      onExtend={onExtend}
-      extending={extending}
-      extendLabel={extendLabel}
-      onStart={onStart}
-      startLabel={startLabel}
-      onLockedInfo={onLockedInfo}
-      lockedLabel={lockedLabel}
-      show={show}
-      fullWidthMobile={false}
-    />
-  ) : null
-
-  const score =
-    hasScore && displayPercent != null ? (
-      <span
-        className="shrink-0 text-base font-semibold tabular-nums sm:text-lg"
-        style={{ color: scoreColor(displayPercent) }}
-      >
-        {displayPercent}%
-      </span>
+  const actions =
+    actionCount > 0 ? (
+      <AssessmentActionButtons
+        layout="horizontal"
+        align="right"
+        compact
+        retakeAppearance="neutral"
+        assessmentLabel={assessmentLabel}
+        startGradient={startGradient}
+        onViewReport={onViewReport}
+        onRetake={onRetake}
+        onContinue={onContinue}
+        onRequestContinue={onRequestContinue}
+        requestingContinue={requestingContinue}
+        onExtend={onExtend}
+        extending={extending}
+        extendLabel={extendLabel}
+        onStart={onStart}
+        startLabel={startLabel}
+        onLockedInfo={onLockedInfo}
+        lockedLabel={lockedLabel}
+        show={show}
+        fullWidthMobile={false}
+      />
     ) : null
 
   return (
-    <article
-      className={cn(
-        "rounded-xl border border-[var(--border)] bg-[var(--card)]",
-        viewMode === "list" ? "min-h-[88px] px-3 py-2.5 sm:px-4" : "flex h-full flex-col p-4",
-      )}
-    >
-      <div className={cn("flex min-w-0 gap-3", viewMode === "list" ? "items-center" : "items-start")}>
-        <span
-          className="flex size-14 shrink-0 items-center justify-center rounded-[14px]"
-          style={{ backgroundColor: "var(--cc-accent)", color: "#FFFFFF" }}
-        >
-          <TypeIcon className="h-6 w-6" aria-hidden />
+    <article className="flex h-full min-w-0 flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-[var(--cc-text)] shadow-sm transition-colors hover:border-indigo-400">
+      <div className="flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-200">
+          <TypeIcon className="size-5" aria-hidden />
         </span>
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--cc-text)]">
-              {quiz.title}
-            </h3>
-            {viewMode === "grid" ? score : null}
-          </div>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--cc-text-muted)]">
-            {quiz.quiz_type === "admin" ? (
-              <span className="inline-flex items-center gap-1">
-                <ShieldCheck className="h-3 w-3" />
-                Official
-              </span>
-            ) : null}
-            <span className="inline-flex items-center gap-1" style={{ color: status.color }}>
-              <StatusIcon className="h-3 w-3" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--muted)] px-2 py-1">
+              <StatusIcon
+                className="size-3.5"
+                style={{ color: status.color }}
+              />
               {status.label}
             </span>
-            <span>
-              {quiz.question_count} Q · {quiz.timer_display_label ?? `${quiz.time_per_question}s`}
-              {dueLabel ? ` · Due ${dueLabel}` : ""}
-            </span>
-          </p>
-          {instructionSnippet && viewMode === "grid" ? (
-            <p className="line-clamp-2 text-xs text-[var(--cc-text-muted)]">{instructionSnippet}</p>
-          ) : null}
-          {retakeNote ? (
-            <p
-              className="text-[11px] font-medium"
-              style={{
-                color: quiz.calendar_retake_perks_expired ? "var(--cc-warning)" : "var(--cc-success)",
-              }}
-            >
-              {retakeNote}
-            </p>
-          ) : null}
-        </div>
-        {viewMode === "list" ? (
-          <div className="flex shrink-0 flex-col items-end justify-center gap-2">
-            {score}
-            {actions ? (
-              <div className="[&>div]:flex [&>div]:flex-wrap [&>div]:justify-end [&>div]:gap-1.5 [&_button]:h-8 [&_button]:rounded-lg [&_button]:px-3 [&_button]:text-xs">
-                {actions}
-              </div>
-            ) : null}
+            {quiz.quiz_type === "admin" && (
+              <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                <ShieldCheck className="size-3.5" />
+                Official
+              </span>
+            )}
           </div>
-        ) : null}
+          <h3 className="mt-1 text-base font-semibold leading-snug [overflow-wrap:anywhere]">
+            {quiz.title}
+          </h3>
+        </div>
+        {hasScore && displayPercent != null && (
+          <div className="relative grid size-14 shrink-0 place-items-center text-xs font-bold tabular-nums">
+            <svg
+              className="absolute inset-0 -rotate-90"
+              viewBox="0 0 56 56"
+              aria-hidden="true"
+            >
+              <circle
+                cx="28"
+                cy="28"
+                r="25"
+                fill="none"
+                strokeWidth="4"
+                stroke="currentColor"
+                opacity=".09"
+              />
+              <circle
+                cx="28"
+                cy="28"
+                r="25"
+                fill="none"
+                strokeWidth="4"
+                stroke={scoreColor(displayPercent)}
+                pathLength="100"
+                strokeDasharray={
+                  Math.min(100, Math.max(0, Number(displayPercent))) + " 100"
+                }
+              />
+            </svg>
+            {displayPercent}%
+          </div>
+        )}
       </div>
-      {viewMode === "grid" && actions ? (
-        <div className="mt-auto border-t border-[var(--border)] pt-3 [&>div]:flex [&>div]:w-full [&>div]:flex-wrap [&>div]:gap-1.5 [&_button]:h-9 [&_button]:min-w-0 [&_button]:flex-1 [&_button]:rounded-lg [&_button]:text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-1.5">
+        <span>
+          <ClipboardList className="size-4" />
+          {quiz.question_count}{" "}
+          {quiz.question_count === 1 ? "question" : "questions"}
+        </span>
+        <span>
+          <Timer className="size-4" />
+          {quiz.timer_display_label ?? quiz.time_per_question + "s"}
+        </span>
+        {dueLabel && (
+          <span>
+            <Calendar className="size-4" />
+            Due {dueLabel}
+          </span>
+        )}
+      </div>
+      {instructionSnippet && viewMode === "grid" && (
+        <p className="line-clamp-2 text-sm text-slate-600 dark:text-slate-300">
+          {instructionSnippet}
+        </p>
+      )}
+      {retakeNote && (
+        <p className="rounded-lg bg-[var(--muted)] px-3 py-2 text-xs font-medium">
+          {retakeNote}
+        </p>
+      )}
+      {actions ? (
+        <div className="mt-auto border-t border-[var(--border)] pt-3 dark:[&_button]:!bg-slate-800 dark:[&_button]:!text-indigo-100 dark:[&_button]:!bg-none dark:[&_button:hover]:!bg-indigo-800 [&>div]:flex [&>div]:w-full [&>div]:flex-wrap [&>div]:gap-1.5 [&_button]:min-h-10 [&_button]:grow [&_button]:basis-auto [&_button]:whitespace-normal [&_button]:rounded-lg [&_button]:text-xs">
           {actions}
         </div>
       ) : null}

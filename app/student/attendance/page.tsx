@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Calendar } from "lucide-react";
-import { getStudentData, logoutStudent } from "@/lib/auth";
+import { getStudentData } from "@/lib/auth";
 import { StudentHeader } from "@/components/student-header";
 import { StudentAttendanceContent } from "@/components/attendance/student-attendance-content";
 
@@ -25,13 +25,10 @@ export default function StudentAttendancePage() {
     return null;
   }
 
-  const handleLogout = () => {
-    logoutStudent();
-  };
 
   return (
     <>
-      <StudentHeader onLogout={handleLogout} />
+      <StudentHeader />
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-purple-50 dark:from-slate-950 dark:via-blue-950 dark:to-purple-950 px-4 py-4 sm:p-6">
         <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6">
           <motion.div

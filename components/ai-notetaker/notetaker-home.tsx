@@ -1,6 +1,8 @@
 "use client"
+import { StudioWave, AudioFileArt } from "./capture-studio"
+import { formatCentralDateTime } from "@/lib/timezone"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import {
   Archive,
@@ -13,7 +15,8 @@ import {
   Pencil,
   Trash2,
   AlertCircle,
-  Sparkles,
+  AudioLines,
+  Search,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,20 +38,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  FacultyIntegratedToolbar,
-  facultyToolbarSelectTriggerClass,
-} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
-import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { SolidListThumbTile } from "@/components/student/dashboard-v2/SignatureListCard"
-import {
-  MaterialInteractiveSurface,
-  materialSurfaceClass,
-} from "@/components/ui/material-interactive-surface"
 import { useNotetakerStudent } from "@/hooks/use-notetaker-student"
-import { useNotetakerChrome } from "@/hooks/use-notetaker-chrome"
-import { notetakerAuthHeaders, notetakerListUrl } from "@/lib/notetaker-client"
+import { useLibrary, useRefreshLibrary } from "./use-library"
 import {
   archiveNotetakerNote,
   loadArchivedNoteIds,
@@ -56,48 +47,24 @@ import {
   restoreNotetakerNote,
 } from "@/lib/notetaker-archive-storage"
 import { NotetakerNativeHome } from "@/components/ai-notetaker/notetaker-native-home"
-import {
-  notetakerListThumbAt,
-  notetakerStatusThumb,
-} from "@/lib/notetaker-list-theme"
 import { notetakerTextMuted } from "@/lib/ai-notetaker-ui-theme"
-import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
-import { PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { toast } from "@/lib/app-toast"
 
-type NoteRow = {
-  id: number
-  slug?: string
-  title: string
-  course_name: string | null
-  lecture_date: string | null
-  processing_status: string
-  duration_seconds: number | null
-  created_at: string
-}
-
-type LimitsPayload = {
-  tier: string
-  maxNoteDurationMinutes: number
-  transcriptionMinutes: number
-  maxNotesPerMonth: number
-  chatEnabled: boolean
-  maxChatMessagesPerMonth: number
-}
-
+import type { NoteRow } from "./use-library"
 type BrowseFilter = "all" | "ready" | "processing" | "archived"
 type NoteSort = "recent" | "title"
 
-const MODULE_ID = "ai-notetaker"
-
+export function LibrarySkeleton() {
+  return (
+    <div role="status" aria-label="Loading lectures" className="space-y-3 p-4 motion-safe:animate-pulse">
+      {[1, 2, 3].map((i) => (
+        <div key={i} className="h-16 rounded-xl bg-[var(--muted)]" />
+      ))}
+    </div>
+  )
+}
 function statusIsReady(status: string) {
   const s = status.toLowerCase()
   return s.includes("ready") || s.includes("complete") || s === "done"
@@ -124,18 +91,23 @@ function noteListIcon(status: string) {
 
 export function NotetakerHome() {
   const { studentDbId, isNativeApp, navPath, goTo } = useNotetakerStudent()
-  const chrome = useNotetakerChrome()
-  const { roles: ROLES } = chrome
   const [q, setQ] = useState("")
   const [debouncedQ, setDebouncedQ] = useState("")
-  const [notes, setNotes] = useState<NoteRow[]>([])
-  const [limits, setLimits] = useState<LimitsPayload | null>(null)
-  const [usage, setUsage] = useState<{ notesThisMonth: number; transcriptionMinutesUsed: number } | null>(null)
-  const [notesLoading, setNotesLoading] = useState(true)
-  const hasLoadedOnceRef = useRef(false)
+  const library = useLibrary(studentDbId, debouncedQ)
+  const load = useRefreshLibrary(studentDbId)
+  const first = library.data?.pages[0]
+  const notes = library.data?.pages.flatMap((page) => page.notes) ?? []
+  const { usage = null, limits = null, tierBlockedMessage = null } = first ?? {}
+  const notesLoading = library.isPending
+  useEffect(() => {
+    if (isNativeApp && first) {
+      ;(
+        window as Window & { ReactNativeWebView?: { postMessage: (msg: string) => void } }
+      ).ReactNativeWebView?.postMessage(JSON.stringify({ type: "NOTETAKER_READY" }))
+    }
+  }, [first, isNativeApp])
   const [creatingMode, setCreatingMode] = useState<"record" | "upload" | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
-  const [tierBlockedMessage, setTierBlockedMessage] = useState<string | null>(null)
   const [notePendingDelete, setNotePendingDelete] = useState<NoteRow | null>(null)
   const [errorDialog, setErrorDialog] = useState<string | null>(null)
   const [archivedIds, setArchivedIds] = useState<Set<number>>(new Set())
@@ -157,49 +129,6 @@ export function NotetakerHome() {
     }
     setArchivedIds(loadArchivedNoteIds(studentDbId))
   }, [studentDbId])
-
-  const load = useCallback(async () => {
-    if (!studentDbId) {
-      setNotesLoading(false)
-      return
-    }
-    if (!hasLoadedOnceRef.current) setNotesLoading(true)
-    try {
-      const res = await fetch(
-        notetakerListUrl(studentDbId, debouncedQ, { limit: isNativeApp ? 15 : 30 }),
-        { headers: notetakerAuthHeaders(studentDbId) },
-      )
-      const data = await res.json()
-      if (res.status === 403 && data.code === "NOTETAKER_TIER") {
-        setTierBlockedMessage(data.error || "This feature requires Explorer or Trailblazer.")
-        setNotes([])
-        setLimits(null)
-        setUsage(null)
-        return
-      }
-      if (!res.ok) throw new Error(data.error || "Failed to load")
-      setTierBlockedMessage(null)
-      setNotes(data.notes || [])
-      setLimits(data.limits)
-      setUsage(data.usage)
-      hasLoadedOnceRef.current = true
-      if (isNativeApp && typeof window !== "undefined") {
-        const bridge = (window as Window & { ReactNativeWebView?: { postMessage: (msg: string) => void } })
-          .ReactNativeWebView
-        bridge?.postMessage(JSON.stringify({ type: "NOTETAKER_READY" }))
-      }
-    } catch (e) {
-      console.error(e)
-      if (!hasLoadedOnceRef.current) setNotes([])
-      setErrorDialog("Could not load your notes. Try again in a moment.")
-    } finally {
-      setNotesLoading(false)
-    }
-  }, [studentDbId, debouncedQ, isNativeApp])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   const goToNewLecture = (mode: "record" | "upload") => {
     goTo(`/student/dashboard-v2/ai-notetaker/new?mode=${mode}`)
@@ -287,7 +216,7 @@ export function NotetakerHome() {
   }
 
   const saveRename = async () => {
-    if (!renameNote || !studentDbId) return
+    if (renaming || !renameTitle.trim() || !renameNote || !studentDbId) return
     const nextTitle = renameTitle.trim() || "Untitled lecture"
     setRenaming(true)
     try {
@@ -343,7 +272,7 @@ export function NotetakerHome() {
       </AlertDialog>
 
       <Dialog open={!!renameNote} onOpenChange={(open) => !open && setRenameNote(null)}>
-        <DialogContent className="rounded-xl sm:max-w-md" showCloseButton>
+        <DialogContent className="rounded-2xl sm:max-w-md" showCloseButton>
           <DialogHeader>
             <DialogTitle>Edit title</DialogTitle>
             <DialogDescription className={notetakerTextMuted}>
@@ -351,6 +280,8 @@ export function NotetakerHome() {
             </DialogDescription>
           </DialogHeader>
           <Input
+            aria-label="Lecture title"
+            maxLength={200}
             value={renameTitle}
             onChange={(e) => setRenameTitle(e.target.value)}
             className="rounded-lg"
@@ -363,10 +294,20 @@ export function NotetakerHome() {
             }}
           />
           <DialogFooter>
-            <Button type="button" variant="outline" className="rounded-full" onClick={() => setRenameNote(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-full"
+              onClick={() => setRenameNote(null)}
+            >
               Cancel
             </Button>
-            <Button type="button" className="rounded-full" disabled={renaming} onClick={() => void saveRename()}>
+            <Button
+              type="button"
+              className="rounded-full"
+              disabled={renaming || !renameTitle.trim()}
+              onClick={() => void saveRename()}
+            >
               {renaming ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save"}
             </Button>
           </DialogFooter>
@@ -374,7 +315,7 @@ export function NotetakerHome() {
       </Dialog>
 
       <Dialog open={!!errorDialog} onOpenChange={(open) => !open && setErrorDialog(null)}>
-        <DialogContent className="rounded-xl sm:max-w-md" showCloseButton>
+        <DialogContent className="rounded-2xl sm:max-w-md" showCloseButton>
           <DialogHeader>
             <DialogTitle>Something went wrong</DialogTitle>
             <DialogDescription className={notetakerTextMuted}>{errorDialog}</DialogDescription>
@@ -419,11 +360,7 @@ export function NotetakerHome() {
       )
     }
 
-    return (
-      <div className="flex min-h-[240px] items-center justify-center">
-        <Loader2 className={cn("h-8 w-8 animate-spin", facultyModuleSpinnerClass(MODULE_ID))} />
-      </div>
-    )
+    return <LibrarySkeleton />
   }
 
   if (isNativeApp) {
@@ -438,16 +375,14 @@ export function NotetakerHome() {
           tierBlockedMessage={tierBlockedMessage}
           notes={visibleNotes}
           notesLoading={notesLoading}
-          hasLoadedOnce={hasLoadedOnceRef.current}
+          hasLoadedOnce={!!first}
           creatingMode={creatingMode}
           deletingId={deletingId}
           navPath={navPath}
           noteHref={noteHref}
           showArchived={showArchived}
           archivedCount={archivedCount}
-          onToggleArchived={() =>
-            setBrowseFilter((prev) => (prev === "archived" ? "all" : "archived"))
-          }
+          onToggleArchived={() => setBrowseFilter((prev) => (prev === "archived" ? "all" : "archived"))}
           onRecord={() => {
             setCreatingMode("record")
             goToNewLecture("record")
@@ -475,317 +410,216 @@ export function NotetakerHome() {
   ]
 
   return (
-    <div data-notetaker-native-root className="space-y-3 min-w-0">
-      <div className="flex flex-col gap-2 sm:gap-3 min-w-0">
-        <FacultyIntegratedToolbar
-          embedded
-          moduleId={MODULE_ID}
-          search={q}
-          onSearchChange={setQ}
-          onSearchClear={() => setQ("")}
-          searchPlaceholder="Search lecture notes…"
-          filters={
-            <Select value={sort} onValueChange={(value) => setSort(value as NoteSort)}>
-              <SelectTrigger className={facultyToolbarSelectTriggerClass(sort !== "recent")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="recent">Recent</SelectItem>
-                <SelectItem value="title">Title A–Z</SelectItem>
-              </SelectContent>
-            </Select>
-          }
-          meta={
-            <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-              {tierBlockedMessage
-                ? "Membership required for AI Notetaker"
-                : `${visibleNotes.length} shown · ${activeCount} active · ${archivedCount} archived`}
-              {limits && usage
-                ? ` · ${usage.transcriptionMinutesUsed}/${limits.transcriptionMinutes} min used`
-                : ""}
-            </p>
-          }
-          trailing={
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="gap-1.5 rounded-full border shadow-none hover:opacity-90"
-                style={{
-                  backgroundColor: ROLES.upload.fill,
-                  color: ROLES.upload.icon,
-                  borderColor: ROLES.upload.border,
-                }}
-                disabled={creatingMode !== null || !!tierBlockedMessage}
-                onClick={() => {
-                  setCreatingMode("upload")
-                  goToNewLecture("upload")
-                }}
-              >
-                {creatingMode === "upload" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Upload className="h-4 w-4" />
-                )}
-                <span className="hidden sm:inline">Upload</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="gap-1.5 rounded-full border-0 text-white shadow-sm hover:opacity-90"
-                style={{ backgroundColor: ROLES.record.fill, color: ROLES.record.icon }}
-                disabled={creatingMode !== null || !!tierBlockedMessage}
-                onClick={() => {
-                  setCreatingMode("record")
-                  goToNewLecture("record")
-                }}
-              >
-                {creatingMode === "record" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Mic className="h-4 w-4" fill="currentColor" />
-                )}
-                <span className="hidden sm:inline">Record</span>
-              </Button>
-            </div>
-          }
-        />
-
-        <FacultyModuleSplitLayout
-          className="gap-2 border-t border-[var(--border)] pt-2 sm:gap-3 sm:pt-3 lg:gap-4"
-          menuWidthClass="lg:w-56"
-          menu={
-            <div className="space-y-3 lg:border-r lg:border-[var(--border)] lg:pr-4">
-              <FacultyModuleSideMenu
-                embedded
-                moduleId={MODULE_ID}
-                accent={{ soft: ROLES.browse.soft, ink: ROLES.browse.ink }}
-                title="Browse"
-                activeId={browseFilter}
-                onSelect={(id) => setBrowseFilter(id as BrowseFilter)}
-                items={browseItems}
-              />
-
-              {limits && usage && !tierBlockedMessage ? (
+    <section className="min-w-0 space-y-5 text-[var(--cc-text)]">
+      <header className="relative isolate overflow-hidden rounded-2xl bg-[#191938] p-5 text-white shadow-sm sm:p-7">
+        <div className="absolute inset-y-6 right-4 -z-10 hidden w-[38%] lg:block">
+          <StudioWave />
+        </div>
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.15em] text-[#83e2d1]">
+          <AudioLines size={17} />
+          Lecture studio
+        </div>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight">AI Notetaker</h1>
+        <p className="mt-2 max-w-md text-sm leading-relaxed text-[#d1d1e7]">
+          Turn class audio into a transcript and study guide.
+        </p>
+        {!tierBlockedMessage && (
+          <div className="mt-5 flex flex-wrap gap-2 sm:gap-3">
+            <button
+              onClick={() => goToNewLecture("record")}
+              className="inline-flex h-11 flex-auto items-center justify-center gap-2 rounded-xl bg-[#f9f9ff] px-3 text-sm font-semibold text-[#191938] hover:bg-indigo-100 sm:flex-none sm:px-5"
+            >
+              <Mic size={17} />
+              Record lecture
+            </button>
+            <button
+              onClick={() => goToNewLecture("upload")}
+              className="inline-flex h-11 flex-auto items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-3 text-sm font-semibold text-white hover:bg-white/20 sm:flex-none sm:px-5"
+            >
+              <Upload size={17} />
+              Upload audio
+            </button>
+          </div>
+        )}
+      </header>
+      {tierBlockedMessage ? (
+        <div className="space-y-3 rounded-2xl border p-6">
+          {tierBlockedMessage}
+          <Link className="block underline" href={navPath("/student/dashboard-v2/membership")}>
+            View membership options
+          </Link>
+        </div>
+      ) : (
+        <>
+          <div className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
+            <div className="space-y-4 p-3 sm:p-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="mr-auto text-lg font-semibold tracking-tight">Lecture library</h2>
+                <div className="flex w-full min-w-0 gap-2 sm:w-auto">
+                  <label className="relative min-w-0 flex-1">
+                    <Search className="absolute left-3 top-3 size-4 opacity-60" />
+                    <Input
+                      type="search"
+                      aria-label="Search lectures"
+                      value={q}
+                      onChange={(e) => setQ(e.target.value)}
+                      placeholder="Search lectures"
+                      className="h-10 rounded-xl bg-transparent pl-9 text-base sm:text-sm"
+                    />
+                  </label>
+                  <Select value={sort} onValueChange={(v) => setSort(v as NoteSort)}>
+                    <SelectTrigger
+                      aria-label="Sort lectures"
+                      className="!h-10 w-24 shrink-0 rounded-xl bg-transparent sm:w-28"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="recent">Recent</SelectItem>
+                      <SelectItem value="title">A–Z</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <div
-                  className="rounded-2xl p-3"
-                  style={{ backgroundColor: ROLES.browse.soft, color: ROLES.browse.ink }}
+                  className="flex flex-wrap gap-1.5 max-sm:w-full"
+                  role="group"
+                  aria-label="Filter lectures"
                 >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="flex size-8 items-center justify-center rounded-xl"
-                      style={{ backgroundColor: ROLES.record.fill, color: ROLES.record.icon }}
+                  {browseItems.map(({ id, label, badge }) => (
+                    <button
+                      key={id}
+                      aria-pressed={browseFilter === id}
+                      onClick={() => setBrowseFilter(id)}
+                      className={cn(
+                        "flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 text-sm font-medium transition max-sm:basis-[48%]",
+                        browseFilter === id
+                          ? "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                          : "hover:bg-[var(--muted)]",
+                      )}
                     >
-                      <Sparkles className="size-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold uppercase tracking-wide opacity-80">Plan</p>
-                      <p className="truncate text-sm font-semibold">{limits.tier}</p>
-                    </div>
-                  </div>
-                  <div className="mt-3 space-y-1.5">
-                    <div className="flex justify-between text-[11px] opacity-80">
-                      <span>Transcription</span>
-                      <span>
-                        {usage.transcriptionMinutesUsed}/{limits.transcriptionMinutes} min
-                      </span>
-                    </div>
-                    <Progress value={pctUsed} className="h-1.5 bg-black/10 dark:bg-white/15" />
-                    <p className="text-[11px] opacity-75">
-                      {usage.notesThisMonth}/{limits.maxNotesPerMonth} notes · up to{" "}
-                      {limits.maxNoteDurationMinutes} min each
-                    </p>
-                    {!limits.chatEnabled ? (
-                      <Link
-                        href={navPath("/student/dashboard-v2/membership")}
-                        className="inline-block text-[11px] font-semibold underline underline-offset-2"
-                        style={{ color: ROLES.link }}
-                      >
-                        Upgrade for AI chat
-                      </Link>
-                    ) : null}
-                  </div>
+                      {label}
+                      <span className="text-xs tabular-nums opacity-80">{badge}</span>
+                    </button>
+                  ))}
                 </div>
-              ) : null}
+                {limits && usage && (
+                  <div className="w-full text-xs font-medium tabular-nums sm:w-auto">
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <span className="capitalize text-indigo-700 dark:text-indigo-300">{limits.tier}</span>
+                      {usage.transcriptionMinutesUsed} / {limits.transcriptionMinutes} min this month
+                    </div>
+                    <Progress value={pctUsed} aria-label="Monthly transcription usage" className="h-1.5" />
+                  </div>
+                )}
+              </div>
             </div>
-          }
-        >
-          <div className="min-w-0 space-y-3">
-            {tierBlockedMessage ? (
-              <div
-                className="rounded-2xl p-6 text-center"
-                style={{ backgroundColor: ROLES.empty.fill, color: ROLES.empty.icon }}
-              >
-                <h2 className="text-base font-semibold text-[var(--cc-text)]">Membership required</h2>
-                <p className={cn("mt-1 text-sm", PORTAL_TEXT_MUTED)}>{tierBlockedMessage}</p>
-                <Button
-                  asChild
-                  className="mt-4 rounded-full border-0 text-white hover:opacity-90"
-                  style={{ backgroundColor: ROLES.record.fill }}
-                >
-                  <Link href={navPath("/student/dashboard-v2/membership")}>View membership options</Link>
-                </Button>
+            {library.isError && (
+              <div role="alert" className="p-4">
+                Couldn’t refresh lectures.{" "}
+                <button className="underline" onClick={() => void load()}>
+                  Retry
+                </button>
               </div>
-            ) : notesLoading && !hasLoadedOnceRef.current ? (
-              <div className="flex min-h-[220px] items-center justify-center">
-                <Loader2 className={cn("h-8 w-8 animate-spin", facultyModuleSpinnerClass(MODULE_ID))} />
-              </div>
-            ) : visibleNotes.length === 0 ? (
-              <div
-                className="flex flex-col items-center gap-4 rounded-2xl px-4 py-12 text-center"
-                style={{ backgroundColor: ROLES.empty.fill }}
-              >
-                <span
-                  className="flex size-14 items-center justify-center rounded-2xl"
-                  style={{ backgroundColor: ROLES.record.fill, color: ROLES.record.icon }}
-                >
-                  <Mic className="h-7 w-7" />
-                </span>
-                <div className="max-w-sm space-y-1.5">
-                  <p className="text-base font-semibold text-[var(--cc-text)]">
-                    {showArchived ? "No archived lectures" : "Capture your next lecture"}
-                  </p>
-                  <p className={cn("text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>
-                    {showArchived
-                      ? "Archived notes stay on this browser until you restore or delete them."
-                      : "Record live or upload audio — we transcribe and summarize into a study-ready note."}
-                  </p>
-                </div>
-                {!showArchived ? (
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <Button
-                      type="button"
-                      className="gap-2 rounded-full border-0 text-white hover:opacity-90"
-                      style={{ backgroundColor: ROLES.record.fill, color: ROLES.record.icon }}
-                      onClick={() => goToNewLecture("record")}
-                    >
-                      <Mic className="h-4 w-4" />
-                      Record
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="gap-2 rounded-full border"
-                      style={{
-                        backgroundColor: ROLES.upload.fill,
-                        color: ROLES.upload.icon,
-                        borderColor: ROLES.upload.border,
-                      }}
-                      onClick={() => goToNewLecture("upload")}
-                    >
-                      <Upload className="h-4 w-4" />
-                      Upload
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <ul className="flex flex-col gap-2">
-                {notesLoading && hasLoadedOnceRef.current ? (
-                  <li className={cn("flex items-center gap-2 px-1 text-xs", PORTAL_TEXT_MUTED)}>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: ROLES.link }} />
-                    Updating…
-                  </li>
-                ) : null}
-                {visibleNotes.map((n, index) => {
-                  const statusThumb = notetakerStatusThumb(chrome, n.processing_status)
-                  const thumb =
-                    browseFilter === "archived"
-                      ? ROLES.archived
-                      : notetakerListThumbAt(chrome, index)
-                  const Icon = noteListIcon(n.processing_status)
+            )}
+            {notesLoading || q.trim() !== debouncedQ ? (
+              <LibrarySkeleton />
+            ) : visibleNotes.length ? (
+              <ul>
+                {visibleNotes.map((n) => {
+                  const Status = noteListIcon(n.processing_status),
+                    Toggle = showArchived ? ArchiveRestore : Archive
                   return (
-                    <li key={n.id}>
-                      <MaterialInteractiveSurface
-                        className={cn(
-                          materialSurfaceClass,
-                          "flex items-center gap-2 rounded-2xl bg-[var(--cc-surface,#F4F6F8)] px-2.5 py-2.5 shadow-sm dark:bg-white/[0.09] dark:shadow-none sm:gap-3 sm:px-3",
-                        )}
-                        style={{ ["--material-ink" as string]: thumb.fill }}
+                    <li
+                      key={n.id}
+                      className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] px-4 py-3 hover:bg-[var(--muted)] sm:px-5"
+                    >
+                      <Link
+                        prefetch={false}
+                        className="flex min-w-0 flex-[1_1_14rem] items-center gap-3 rounded-xl py-1 hover:underline"
+                        href={noteHref(n)}
                       >
-                        <Link href={noteHref(n)} className="flex min-w-0 flex-1 items-center gap-3">
-                          <SolidListThumbTile thumb={thumb} icon={Icon} size="list" />
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className="truncate text-sm font-semibold text-[var(--cc-text)]">{n.title}</p>
-                            <p className={cn("truncate text-xs", PORTAL_TEXT_MUTED)}>
-                              {[n.course_name, n.lecture_date].filter(Boolean).join(" · ") || "No course set"}
-                            </p>
-                            <div className="flex items-center gap-1.5 pt-0.5">
-                              <span
-                                className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize"
-                                style={{
-                                  backgroundColor: statusThumb.fill,
-                                  color: statusThumb.icon,
-                                }}
-                              >
-                                {n.processing_status.replace(/_/g, " ")}
-                              </span>
-                            </div>
-                          </div>
-                        </Link>
-                        <div className="flex shrink-0 items-center gap-0.5">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-9 w-9 rounded-full"
-                            title="Rename"
-                            onClick={(e) => openRename(n, e)}
+                        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                          <AudioLines />
+                        </span>
+                        <span className="min-w-0">
+                          <strong className="block truncate">{n.title}</strong>
+                          <span className="mt-1 flex flex-wrap items-center gap-2 text-xs opacity-80">
+                            <Status className="size-4" />
+                            {statusIsReady(n.processing_status) ? "Ready" : n.processing_status} ·{" "}
+                            {formatCentralDateTime(n.created_at, "MMM d, yyyy")} {n.course_name}
+                          </span>
+                        </span>
+                      </Link>
+                      <div className="ml-auto flex">
+                        {[
+                          { label: "Rename", action: openRename, Icon: Pencil },
+                          {
+                            label: showArchived ? "Restore" : "Archive",
+                            action: showArchived ? restoreNote : archiveNote,
+                            Icon: Toggle,
+                          },
+                          { label: "Delete", action: openDeleteConfirm, Icon: Trash2 },
+                        ].map(({ label, action, Icon }) => (
+                          <button
+                            key={label}
+                            aria-label={label + " " + n.title}
+                            title={label}
+                            onClick={(e) => action(n, e)}
+                            className="grid size-11 place-items-center rounded-xl hover:bg-[var(--muted)]"
                           >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                          {showArchived ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-9 w-9 rounded-full"
-                              title="Restore"
-                              onClick={(e) => restoreNote(n, e)}
-                            >
-                              <ArchiveRestore className="h-4 w-4" />
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-9 w-9 rounded-full"
-                              title="Archive on this device"
-                              onClick={(e) => archiveNote(n, e)}
-                            >
-                              <Archive className="h-4 w-4" />
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-9 w-9 rounded-full text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
-                            title="Delete note"
-                            disabled={deletingId === n.id}
-                            onClick={(e) => openDeleteConfirm(n, e)}
-                          >
-                            {deletingId === n.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <Trash2 className="h-4 w-4" />
-                            )}
-                          </Button>
-                        </div>
-                      </MaterialInteractiveSurface>
+                            <Icon className="size-4" />
+                          </button>
+                        ))}
+                      </div>
                     </li>
                   )
                 })}
               </ul>
+            ) : (
+              !library.isError && (
+                <div
+                  role="status"
+                  className="border-t border-[var(--border)] px-4 py-10 text-center sm:py-14"
+                >
+                  <div className="mb-3">
+                    <AudioFileArt />
+                  </div>
+                  <h3 className="font-semibold">
+                    {q
+                      ? "No matching lectures"
+                      : showArchived
+                        ? "No archived lectures"
+                        : browseFilter === "all"
+                          ? "Your first lecture starts here"
+                          : "No lectures in this view"}
+                  </h3>
+                  <p className="mt-1 text-sm opacity-75">
+                    {q
+                      ? "Try a different word or clear your search."
+                      : showArchived
+                        ? "Lectures archived on this device appear here."
+                        : browseFilter === "all"
+                          ? "Record or upload audio above to create a study guide."
+                          : "Choose All lectures to see your library."}
+                  </p>
+                </div>
+              )
+            )}
+            {library.hasNextPage && (
+              <button
+                className="w-full p-4 font-medium"
+                disabled={library.isFetching}
+                onClick={() => void library.fetchNextPage()}
+              >
+                {library.isFetching ? "Loading…" : "Load more lectures"}
+              </button>
             )}
           </div>
-        </FacultyModuleSplitLayout>
-      </div>
-
+        </>
+      )}
       {listDialogs}
-    </div>
+    </section>
   )
 }
-

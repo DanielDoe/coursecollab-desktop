@@ -116,7 +116,7 @@ export function PaymentsOverviewChart() {
                   padding: "12px 16px",
                 }}
                 labelStyle={{ color: "rgba(255,255,255,0.9)" }}
-                formatter={(value: number) => [`${value}%`, ""]}
+                formatter={(value) => [`${value ?? 0}%`, ""]}
               />
               <Area
                 type="monotone"

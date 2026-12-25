@@ -1,12 +1,15 @@
 "use client"
 
+import { useQueryClient } from "@tanstack/react-query"
+import { facultyOfferingsQuery } from "@/lib/data/faculty-offerings"
+
 import { useEffect, useState, type ReactNode } from "react"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import {
-  fetchFacultyCourseOptions,
   isFacultyCourseScopeSkipped,
   reconcileFacultySelectedCourse,
 } from "@/lib/faculty-course-session-sync"
+import { DashboardSkeleton } from "@/components/student/dashboard-v2/ModulePageSkeleton"
 import { PortalWorkspaceLoading } from "@/components/dashboard-v2/PortalWorkspaceLoading"
 
 /**
@@ -14,7 +17,9 @@ import { PortalWorkspaceLoading } from "@/components/dashboard-v2/PortalWorkspac
  * avoiding `400`/`x-course-id` races on first paint vs parent layout redirects.
  */
 export function InstructorV2CourseScopeGate({ children }: { children: ReactNode }) {
+  const client = useQueryClient()
   const router = useRouter()
+  const pathname = usePathname()
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
@@ -36,7 +41,7 @@ export function InstructorV2CourseScopeGate({ children }: { children: ReactNode 
 
       try {
         const courses = await Promise.race([
-          fetchFacultyCourseOptions("faculty"),
+          client.fetchQuery(facultyOfferingsQuery()).then(data => data.offerings),
           new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error("course-scope-timeout")), 12000),
           ),
@@ -83,7 +88,11 @@ export function InstructorV2CourseScopeGate({ children }: { children: ReactNode 
       cancelled = true
       clearTimeout(safetyTimer)
     }
-  }, [router])
+  }, [router, client])
+
+  if (!ready && (pathname === "/faculty/dashboard" || pathname === "/instructor/dashboard-v2")) {
+    return <div className="mx-auto max-w-7xl p-5"><DashboardSkeleton /></div>
+  }
 
   if (!ready) {
     return (

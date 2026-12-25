@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation"
+import { Navigate } from "react-router-dom"
 
 export default function LegacyStudentAttendanceAnalyticsPage() {
-  redirect("/student/dashboard-v2/attendance/analytics")
+  return <Navigate replace to={"/student/dashboard-v2/attendance/analytics"} />
 }

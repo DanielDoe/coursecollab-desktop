@@ -1,5 +1,6 @@
 "use client"
 
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { motion } from "@/components/student/dashboard-v2/light-motion"
@@ -22,11 +23,7 @@ export default function DashboardV2CalendarPage() {
   }, [router])
 
   if (!mounted || !studentId) {
-    return (
-      <div className="flex items-center justify-center min-h-[300px]">
-        <div className="animate-spin rounded-full h-10 w-10 border-2 border-[var(--border)] border-t-[var(--cc-accent)]" />
-      </div>
-    )
+    return <ModuleListSkeleton rows={5} />
   }
 
   return (

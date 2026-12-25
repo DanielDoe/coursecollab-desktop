@@ -43,7 +43,7 @@ export function formatInstructorSidebarPlanLabel(tier: string | null | undefined
   return `${clean} Plan`
 }
 
-let inflightSync: Promise<string | null> | null = null
+const pending = new Map<string, Promise<string | null>>()
 
 /** Fetch instructor membership tier from API and cache for sidebar / Cora. */
 export async function syncInstructorMembershipTierCache(
@@ -57,9 +57,10 @@ export async function syncInstructorMembershipTierCache(
         : ""
   if (!id) return readCachedInstructorMembershipTier()
 
-  if (inflightSync) return inflightSync
+  const existing = pending.get(id)
+  if (existing) return existing
 
-  inflightSync = (async () => {
+  const request = (async () => {
     try {
       const res = await instructorApiFetch(
         `/api/instructor/membership?instructorId=${encodeURIComponent(id)}`,
@@ -71,6 +72,7 @@ export async function syncInstructorMembershipTierCache(
         data.membership?.effectiveFeatureTier?.trim() ||
         data.membership?.tier?.trim() ||
         null
+      if (String(localStorage.getItem("instructorId")) !== id) return null
       if (tier) {
         persistInstructorMembershipTier(tier)
         return tier
@@ -78,10 +80,8 @@ export async function syncInstructorMembershipTierCache(
       return readCachedInstructorMembershipTier()
     } catch {
       return readCachedInstructorMembershipTier()
-    } finally {
-      inflightSync = null
     }
-  })()
-
-  return inflightSync
+  })().finally(() => pending.delete(id))
+  pending.set(id, request)
+  return request
 }

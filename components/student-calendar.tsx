@@ -1,7 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { useRouter } from "next/navigation"
+import { useState, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import {
   Calendar as CalendarIcon,
@@ -18,7 +17,6 @@ import {
   Sparkles,
   Target,
   Brain,
-  ArrowLeft,
   Loader2,
   AlertCircle,
   TrendingUp,
@@ -47,8 +45,11 @@ import {
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
 import { Switch } from "@/components/ui/switch"
-import { Progress } from "@/components/ui/progress"
-import { getStudentAuthHeaders } from "@/lib/auth"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { calendarQueries } from "@/lib/data/student-calendar"
+import { scopeToken, useClientScope } from "@/lib/data/scope"
+import { centralDateISO, centralTime24, scheduleInstant, ensureUtcDate, CENTRAL_TIMEZONE } from "@/lib/timezone"
+import { studentApiFetch } from "@/lib/auth"
 import { PORTAL_CTA, PORTAL_OUTLINE_BTN } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 import { CalendarFeedSettingsCard } from "@/components/calendar/CalendarFeedSettingsCard"
@@ -60,6 +61,7 @@ import type {
 } from "@/lib/syllabus/calendar-export"
 
 interface CalendarEvent {
+  related_type?: string | null
   id: number
   title: string
   description?: string
@@ -134,14 +136,13 @@ const EVENT_CONFIG = {
 }
 
 const THEMED_EVENT_ROW =
-  "rounded-lg border border-[var(--border)] border-l-[3px] border-l-[var(--cc-accent)] bg-[var(--muted)]/40 hover:bg-[var(--cc-accent-soft)]/50 transition-colors cursor-pointer"
+  "rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 hover:bg-[var(--cc-accent-soft)]/50 transition-colors cursor-pointer"
 const THEMED_EVENT_PILL =
   "bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]"
 const THEMED_EVENT_ICON_WRAP = "p-1.5 rounded-lg shrink-0 bg-[var(--cc-accent-soft)]"
 const THEMED_EVENT_ICON = "w-4 h-4 text-[var(--cc-accent-dark)]"
 const THEMED_EVENT_TYPE_BADGE =
   "text-xs font-medium border-[var(--cc-accent-border)] text-[var(--cc-accent-dark)] bg-[var(--cc-accent-soft)]"
-const THEMED_PANEL_SUBTEXT = "text-sm text-white/85"
 
 function isClassMeetingEvent(event: CalendarEvent): boolean {
   return event.isClassMeeting === true || event.event_type === "class_meeting"
@@ -151,33 +152,72 @@ function isScheduleLockedEvent(event: CalendarEvent): boolean {
   return isClassMeetingEvent(event) || event.scheduleLocked === true
 }
 
+const courseDate = new Intl.DateTimeFormat("en-CA", { timeZone: CENTRAL_TIMEZONE, year:"numeric", month:"2-digit",day:"2-digit" })
+const dayKey = (date: Date) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-")
+const centralToday = () => new Date(centralDateISO(Date.now())+"T12:00")
+const inputTime = (date: Date | string) => centralDateISO(date)+"T"+centralTime24(date)
+
 export function StudentCalendar({ studentId, embedInDashboard = false }: StudentCalendarProps) {
-  const router = useRouter()
   const { toast } = useToast()
-  const [currentDate, setCurrentDate] = useState(new Date())
-  const [events, setEvents] = useState<CalendarEvent[]>([])
-  const [studyGoals, setStudyGoals] = useState<StudyGoal[]>([])
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null)
+  const [currentDate, setCurrentDate] = useState(centralToday)
+  const [selected, setSelected] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [planning, setPlanning] = useState(false)
+  const [examDate, setExamDate] = useState("")
+  const [hours, setHours] = useState(2)
   const [showEventDialog, setShowEventDialog] = useState(false)
   const [showGoalDialog, setShowGoalDialog] = useState(false)
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null)
-  const [loading, setLoading] = useState(true)
   const [generatingPlan, setGeneratingPlan] = useState(false)
   const [importingSyllabusDeadlines, setImportingSyllabusDeadlines] = useState(false)
-  const [classMeetings, setClassMeetings] = useState<CalendarEvent[]>([])
-  const [classScheduleInfo, setClassScheduleInfo] = useState<{
-    hasSchedule: boolean
-    scheduleText: string
-    location: string
-    schedule: ParsedClassSchedule | null
-    context: SyllabusCalendarContext | null
-  }>({
-    hasSchedule: false,
-    scheduleText: "",
-    location: "",
-    schedule: null,
-    context: null,
-  })
+  const scope = scopeToken(useClientScope())
+  const client = useQueryClient()
+  const month = dayKey(currentDate).slice(0,7)
+  const queries = useMemo(() => calendarQueries(scope,studentId,month), [scope,studentId,month])
+  const { base, from, to } = queries
+  const eventsQuery = useQuery(queries.events)
+  const classes = useQuery(queries.classes)
+  const goals = useQuery(queries.goals)
+  const loading = eventsQuery.isPending && classes.isPending
+  const partial = eventsQuery.isPending || classes.isPending
+  const hasError = eventsQuery.isError || classes.isError || goals.isError
+  const fetchEvents = () => client.invalidateQueries({queryKey:[...base,"events"]})
+  // Apply confirmed rows immediately. Other cached months may overlap this range.
+  const syncEvent = async (id: number, event?: CalendarEvent) => syncEvents([id],event ? [event] : [])
+  const syncEvents = async (ids: number[], events: CalendarEvent[]) => {
+    const key = queries.events.queryKey
+    await client.cancelQueries({queryKey:key})
+    client.setQueryData(key, (old: {events: CalendarEvent[]} | undefined) => {
+      if (!old) return old
+      const replaced = new Set(ids.map(String))
+      const rows = old.events.filter(row => !replaced.has(String(row.id)))
+      for (const event of events) {
+        const date = centralDateISO(event.start_time)
+        if (date >= from && date <= to) rows.push(event)
+      }
+      return {...old,events:rows}
+    })
+    void client.invalidateQueries({
+      queryKey:[...base,"events"],
+      predicate: query => query.queryKey[3] !== key[3] || !query.state.data,
+    })
+  }
+  const syncGoal = async (goal: StudyGoal) => {
+    const key = queries.goals.queryKey
+    await client.cancelQueries({queryKey:key})
+    client.setQueryData(key, (old: {goals: StudyGoal[]} | undefined) =>
+      old && {...old, goals:[goal,...old.goals.filter(row => String(row.id)!==String(goal.id))]})
+    if (!client.getQueryData(key)) void client.invalidateQueries({queryKey:key})
+  }
+  const studyGoals: StudyGoal[] = goals.data?.goals ?? []
+  const classScheduleInfo: {
+    hasSchedule?: boolean
+    scheduleText?: string
+    location?: string
+    schedule?: ParsedClassSchedule
+    context?: SyllabusCalendarContext
+  } = classes.data ?? {}
   const [showClassMeetingDialog, setShowClassMeetingDialog] = useState(false)
   const [viewingClassMeeting, setViewingClassMeeting] = useState<CalendarEvent | null>(null)
 
@@ -199,101 +239,8 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
     priority: 'medium'
   })
 
-  useEffect(() => {
-    if (studentId) {
-      void fetchEventsAndClassSchedule()
-      fetchStudyGoals()
-    }
-  }, [currentDate, studentId])
-
-  useEffect(() => {
-    if (!studentId) return
-    const refresh = () => {
-      void fetchEventsAndClassSchedule()
-    }
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") refresh()
-    }
-    window.addEventListener("focus", refresh)
-    document.addEventListener("visibilitychange", onVisibility)
-    return () => {
-      window.removeEventListener("focus", refresh)
-      document.removeEventListener("visibilitychange", onVisibility)
-    }
-  }, [studentId])
-
-  const fetchEventsAndClassSchedule = async () => {
-    setLoading(true)
-    try {
-      const startOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1)
-      const endDate = new Date(currentDate.getFullYear(), currentDate.getMonth() + 3, 0)
-
-      const response = await fetch(
-        `/api/calendar/events?studentId=${studentId}&startDate=${startOfMonth.toISOString()}&endDate=${endDate.toISOString()}`
-      )
-      const data = await response.json()
-
-      const loadedEvents = data.success ? (data.events || []) : []
-      setEvents(loadedEvents)
-      await fetchClassSchedule(startOfMonth, endDate)
-    } catch (error) {
-      console.error("Failed to fetch calendar:", error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const fetchClassSchedule = async (startOfMonth: Date, endDate: Date) => {
-    try {
-      const response = await fetch(
-        `/api/calendar/class-schedule?studentId=${studentId}&startDate=${startOfMonth.toISOString()}&endDate=${endDate.toISOString()}`,
-        { headers: getStudentAuthHeaders() },
-      )
-      const data = await response.json()
-
-      if (data.success) {
-        setClassMeetings([
-          ...(data.events || []).map((e: CalendarEvent) => ({ ...e, isClassMeeting: true })),
-          ...(Array.isArray(data.officeHoursEvents)
-            ? data.officeHoursEvents.map((e: CalendarEvent) => ({
-                ...e,
-                isClassMeeting: false,
-                scheduleLocked: true,
-              }))
-            : []),
-        ])
-        setClassScheduleInfo({
-          hasSchedule: Boolean(data.hasSchedule),
-          scheduleText: data.scheduleText || "",
-          location: data.location || "",
-          schedule: data.schedule || null,
-          context: data.context || null,
-        })
-      }
-    } catch (error) {
-      console.error("Failed to fetch class schedule:", error)
-    }
-  }
-
-  const fetchEvents = async () => {
-    await fetchEventsAndClassSchedule()
-  }
-
-  const fetchStudyGoals = async () => {
-    try {
-      const response = await fetch(`/api/calendar/goals?studentId=${studentId}`)
-      const data = await response.json()
-
-      if (data.success) {
-        setStudyGoals(data.goals || [])
-      }
-    } catch (error) {
-      console.error('Failed to fetch study goals:', error)
-    }
-  }
-
   const createEvent = async () => {
-    if (!formData.title || !formData.start_time) {
+    if (!formData.title.trim() || !formData.start_time) {
       toast({
         title: "Missing Information",
         description: "Please provide a title and start time",
@@ -302,66 +249,64 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
       return
     }
 
+    if (saving) return
+    setSaving(true)
     try {
-      const response = await fetch('/api/calendar/events', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const start = scheduleInstant(formData.all_day ? formData.start_time.slice(0,10) : formData.start_time,"open")
+      const end = scheduleInstant(formData.all_day ? (formData.end_time || formData.start_time).slice(0,10) : formData.end_time,"close")
+      if (!start || (end && end <= start)) throw new Error("Choose an end after the start.")
+      const response = await studentApiFetch("/api/calendar/events", {
+        method: editingEvent ? "PUT" : "POST",
+        headers: { "Content-Type":"application/json" },
         body: JSON.stringify({
-          studentId,
-          ...formData,
-          color: EVENT_CONFIG[formData.event_type as keyof typeof EVENT_CONFIG].color
+          studentId, ...formData, title: formData.title.trim(),
+          start_time:start, end_time:end,
+          ...(editingEvent && { eventId:editingEvent.id, startTime:start, endTime:end }),
+          color: EVENT_CONFIG[formData.event_type as keyof typeof EVENT_CONFIG]?.color ?? "#635bff"
         })
       })
-
       const data = await response.json()
-
-      if (data.success) {
-        toast({
-          title: "✅ Event Created!",
-          description: formData.title
-        })
-        
-        setEvents(prev => [...prev, data.event])
-        setShowEventDialog(false)
-        resetForm()
-        setTimeout(() => fetchEvents(), 500)
-      } else {
-        toast({
-          title: "Error",
-          description: data.error || "Failed to create event",
-          variant: "destructive"
-        })
-      }
+      if (!response.ok || !data.success) throw new Error(data.error || "Could not save your event.")
+      toast({title:editingEvent ? "Event updated" : "Event created",description:formData.title})
+      setSelected(formData.start_time.slice(0,10))
+      setCurrentDate(new Date(formData.start_time.slice(0,10)+"T12:00"))
+      setShowEventDialog(false)
+      resetForm()
+      await syncEvent(data.event.id, data.event)
     } catch (error) {
-      toast({
-        title: "Error",
-        description: "Failed to create event",
-        variant: "destructive"
-      })
+      toast({title:"Event not saved",description:error instanceof Error ? error.message : "Please try again.",variant:"destructive"})
+    } finally {
+      setSaving(false)
     }
   }
 
   const toggleEventComplete = async (eventId: number, isCompleted: boolean) => {
     try {
-      await fetch('/api/calendar/events', {
+      const result = await studentApiFetch('/api/calendar/events', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventId, isCompleted: !isCompleted })
       })
-      fetchEvents()
-    } catch (error) {
+      const data = await result.json()
+      if (!result.ok || !data.success) throw new Error()
+      await syncEvent(eventId, data.event)
+    } catch {
       toast({ title: "Error", description: "Failed to update event", variant: "destructive" })
     }
   }
 
   const deleteEvent = async (eventId: number) => {
     try {
-      await fetch(`/api/calendar/events?eventId=${eventId}`, { method: 'DELETE' })
+      setSaving(true)
+      const result = await studentApiFetch(`/api/calendar/events?eventId=${eventId}`, { method: 'DELETE' })
+      if (!result.ok || !(await result.json()).success) throw new Error()
+      setShowEventDialog(false)
+      resetForm()
       toast({ title: "Event deleted" })
-      fetchEvents()
-    } catch (error) {
+      await syncEvent(eventId)
+    } catch {
       toast({ title: "Error", description: "Failed to delete event", variant: "destructive" })
-    }
+    } finally { setSaving(false) }
   }
 
   const importSyllabusDeadlines = async () => {
@@ -384,40 +329,60 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
         description: result.message,
       })
       if (result.imported) fetchEvents()
+    } catch {
+      toast({title:"Could not import syllabus dates", variant:"destructive"})
     } finally {
       setImportingSyllabusDeadlines(false)
     }
   }
 
+  const openStudyPlanner = () => {
+    setPlanning(true)
+    // Compile the local POST handler while choosing a date, without running it.
+    if (process.env.NODE_ENV === "development") {
+      void fetch("/api/calendar/study-plan", {method:"OPTIONS",credentials:"omit"}).catch(() => undefined)
+    }
+  }
+
   const generateStudyPlan = async () => {
+    if (generatingPlan || examDate <= centralDateISO(Date.now())) return
     setGeneratingPlan(true)
     try {
-      const response = await fetch('/api/calendar/study-plan', {
+      const response = await studentApiFetch('/api/calendar/study-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentId,
-          examDate: '2025-11-15',
-          availableHoursPerDay: 2
+          examDate,
+          availableHoursPerDay: hours
         })
       })
 
       const data = await response.json()
 
       if (data.success) {
+        setPlanning(false)
         toast({
-          title: "🎉 Study Plan Generated!",
-          description: `${data.eventsCreated} study sessions added to your calendar`
+          title: "Study plan created",
+          description: `${data.eventsCreated} study session${data.eventsCreated === 1 ? "" : "s"} added to your calendar`
         })
-        fetchEvents()
+        const added: CalendarEvent[] = data.events
+        if (Array.isArray(added) && added.length) {
+          await syncEvents(added.map(event=>event.id),added)
+          const day = centralDateISO(added[0].start_time)
+          setSelected(day)
+          setCurrentDate(new Date(day+"T12:00"))
+        } else {
+          void fetchEvents()
+        }
       } else {
         toast({
-          title: "Generation Complete",
-          description: data.error || "Study plan created",
-          variant: "default"
+          title: "Plan not created",
+          description: data.error || "Please try again.",
+          variant: "destructive"
         })
       }
-    } catch (error) {
+    } catch {
       toast({
         title: "Error",
         description: "Failed to generate study plan",
@@ -429,16 +394,17 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
   }
 
   const createGoal = async () => {
-    if (!goalFormData.title) {
+    if (!goalFormData.title.trim()) {
       toast({ title: "Missing Information", description: "Please provide a goal title", variant: "destructive" })
       return
     }
 
     try {
-      const response = await fetch('/api/calendar/goals', {
+      setSaving(true)
+      const response = await studentApiFetch('/api/calendar/goals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentId, ...goalFormData, goal_type: 'custom' })
+        body: JSON.stringify({ studentId, ...goalFormData, goalType: 'custom', targetDate: goalFormData.target_date })
       })
 
       const data = await response.json()
@@ -447,22 +413,24 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
         toast({ title: "🎯 Goal Created!", description: goalFormData.title })
         setShowGoalDialog(false)
         setGoalFormData({ title: '', description: '', target_date: '', priority: 'medium' })
-        fetchStudyGoals()
-      }
-    } catch (error) {
+        await syncGoal(data.goal)
+      } else throw new Error()
+    } catch {
       toast({ title: "Error", description: "Failed to create goal", variant: "destructive" })
-    }
+    } finally { setSaving(false) }
   }
 
   const toggleGoalComplete = async (goalId: number, isCompleted: boolean) => {
     try {
-      await fetch('/api/calendar/goals', {
+      const result = await studentApiFetch('/api/calendar/goals', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goalId, isCompleted: !isCompleted, progress: !isCompleted ? 100 : 0 })
       })
-      fetchStudyGoals()
-    } catch (error) {
+      const data = await result.json()
+      if (!result.ok || !data.success) throw new Error()
+      await syncGoal(data.goal)
+    } catch {
       toast({ title: "Error", description: "Failed to update goal", variant: "destructive" })
     }
   }
@@ -478,6 +446,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
       location: '',
       reminder_minutes: 30
     })
+    setConfirmDelete(false)
     setEditingEvent(null)
   }
 
@@ -508,52 +477,40 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
     return days
   }
 
-  const getEventsForDate = (date: Date) => {
-    return allEvents.filter(event => {
-      const eventDate = new Date(event.start_time)
-      return (
-        eventDate.getDate() === date.getDate() &&
-        eventDate.getMonth() === date.getMonth() &&
-        eventDate.getFullYear() === date.getFullYear()
-      )
-    })
-  }
-
-  const isToday = (date: Date) => {
-    const today = new Date()
-    return (
-      date.getDate() === today.getDate() &&
-      date.getMonth() === today.getMonth() &&
-      date.getFullYear() === today.getFullYear()
-    )
-  }
-
   const calendarDays = getDaysInMonth(currentDate)
-  const monthNames = ["January", "February", "March", "April", "May", "June", 
+  const monthNames = ["January", "February", "March", "April", "May", "June",
                       "July", "August", "September", "October", "November", "December"]
-
-  const allEvents = [
-    ...events.filter(
-      (e) => e.event_type !== "class_meeting" && e.related_type !== "class_meeting",
-    ),
-    ...classMeetings,
-  ].sort(
-    (a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime(),
-  )
-
-  const todayEvents = allEvents.filter(e => {
-    const eventDate = new Date(e.start_time)
-    return isToday(eventDate) && !e.is_completed
-  }).sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
-
-  const upcomingEvents = allEvents.filter(e => {
-    const eventDate = new Date(e.start_time)
-    const now = new Date()
-    return eventDate > now && !e.is_completed
-  }).sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
-
+  const todayKey = centralDateISO(Date.now())
+  const isToday = (date: Date) => centralDateISO(date) === todayKey
+  const {allEvents,byDay} = useMemo(() => {
+    // Recurring meetings use Central wall clocks. Bookings already include an offset.
+    const meeting = (e: CalendarEvent): CalendarEvent => ({
+      ...e, scheduleLocked:true,
+      start_time: scheduleInstant(e.start_time,"open")!,
+      end_time: scheduleInstant(e.end_time,"close") ?? undefined,
+    })
+    const allEvents: CalendarEvent[] = [
+      ...(eventsQuery.data?.events ?? []).filter((e: CalendarEvent) => e.event_type !== "class_meeting" && e.related_type !== "class_meeting"),
+      ...(classes.data?.events ?? []).map((e: CalendarEvent) => meeting({...e,isClassMeeting:true})),
+      ...(classes.data?.officeHoursEvents ?? []).map((e: CalendarEvent) => meeting(e)),
+    ].sort((a,b) => +ensureUtcDate(a.start_time) - +ensureUtcDate(b.start_time))
+    const byDay = new Map<string, CalendarEvent[]>()
+    for (const event of allEvents) {
+      const parts = courseDate.formatToParts(ensureUtcDate(event.start_time))
+      const key = ["year","month","day"].map(type => parts.find(part => part.type === type)?.value).join("-")
+      if (!byDay.has(key)) byDay.set(key,[])
+      byDay.get(key)!.push(event)
+    }
+    return {allEvents,byDay}
+  },[eventsQuery.data,classes.data])
+  const getEventsForDate = (date: Date) => byDay.get(dayKey(date)) ?? []
+  const todayEvents = (byDay.get(todayKey) ?? []).filter(e => !e.is_completed)
+  const upcomingEvents = useMemo(() => [...byDay].filter(([date]) => date > todayKey).flatMap(([,rows]) => rows.filter(e => !e.is_completed)),[byDay,todayKey])
+  const agendaKey = selected || (todayKey.startsWith(from.slice(0,7)) ? todayKey : from)
+  const agendaEvents = byDay.get(agendaKey) ?? []
+  const afterDay = [...byDay].filter(([key]) => key > agendaKey).flatMap(([,rows]) => rows).slice(0,5)
   const activeGoals = studyGoals.filter(g => !g.is_completed)
-  const completedToday = allEvents.filter(e => isToday(new Date(e.start_time)) && e.is_completed).length
+  const completedToday = (byDay.get(todayKey) ?? []).filter(e => e.is_completed).length
   const totalEvents = allEvents.filter(e => !e.is_completed).length
 
   const openEventEditor = (event: CalendarEvent) => {
@@ -567,8 +524,8 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
       title: event.title,
       description: event.description || "",
       event_type: event.event_type,
-      start_time: new Date(event.start_time).toISOString().slice(0, 16),
-      end_time: event.end_time ? new Date(event.end_time).toISOString().slice(0, 16) : "",
+      start_time: inputTime(event.start_time),
+      end_time: event.end_time ? inputTime(event.end_time) : "",
       all_day: event.all_day,
       location: event.location || "",
       reminder_minutes: event.reminder_minutes,
@@ -581,8 +538,11 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
   const renderCalendarGrid = (compact = false) => {
     if (loading) {
       return (
-        <div className="flex min-h-[320px] items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-[var(--cc-accent)]" />
+        <div role="status" className="grid min-h-[320px] grid-cols-7 gap-1">
+          <span className="sr-only">Loading calendar</span>
+          {Array.from({ length: 35 }, (_, i) => (
+            <span key={i} className="rounded-lg bg-[var(--muted)] motion-safe:animate-pulse" />
+          ))}
         </div>
       )
     }
@@ -598,25 +558,19 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
         <div className="grid grid-cols-7 gap-1">
           {calendarDays.map((day, index) => {
             const dayEvents = getEventsForDate(day.date)
-            const isTodayDate = isToday(day.date)
+            const isTodayDate = dayKey(day.date) === todayKey
             return (
               <button
                 key={index}
                 type="button"
                 disabled={!day.isCurrentMonth}
-                onClick={() => {
-                  if (!day.isCurrentMonth) return
-                  setSelectedDate(day.date)
-                  setFormData({
-                    ...formData,
-                    start_time: new Date(day.date.setHours(14, 0)).toISOString().slice(0, 16),
-                  })
-                  setShowEventDialog(true)
-                }}
+                aria-label={dayKey(day.date)+" · "+dayEvents.length+" events"}
+                aria-pressed={dayKey(day.date) === agendaKey}
+                onClick={() => setSelected(dayKey(day.date))}
                 className={cn(
                   "min-h-[52px] rounded-lg p-1 text-left transition-colors sm:min-h-[58px] sm:p-1.5",
                   !day.isCurrentMonth && "cursor-default opacity-35",
-                  isTodayDate
+                  dayKey(day.date) === agendaKey
                     ? "bg-[var(--cc-accent-soft)] ring-1 ring-[var(--cc-accent-border)]"
                     : "hover:bg-[var(--muted)]/80",
                 )}
@@ -629,7 +583,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 >
                   {day.date.getDate()}
                 </div>
-                <div className="flex flex-wrap items-center gap-0.5">
+                <div className="flex flex-wrap justify-center gap-0.5">
                   {dayEvents.slice(0, compact ? 3 : 4).map((event) => {
                     const tone =
                       EVENT_CONFIG[event.event_type as keyof typeof EVENT_CONFIG]?.color ??
@@ -640,10 +594,6 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                         className="size-1.5 rounded-full"
                         style={{ backgroundColor: tone }}
                         title={event.title}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openEventEditor(event)
-                        }}
                       />
                     )
                   })}
@@ -664,14 +614,15 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
   const renderAgendaItem = (event: CalendarEvent) => {
     const config = EVENT_CONFIG[event.event_type as keyof typeof EVENT_CONFIG]
     const IconComponent = config?.icon || Clock
-    const start = new Date(event.start_time)
+    const start = ensureUtcDate(event.start_time)
     const isTodayEvent = isToday(start)
     return (
+      <div className="flex items-center border-b border-[var(--border)]" key={event.event_type+":"+event.id}>
+        {!isScheduleLockedEvent(event) && <button className="grid size-11 shrink-0 place-items-center" aria-label={(event.is_completed ? "Reopen " : "Complete ")+event.title} onClick={()=>void toggleEventComplete(event.id,event.is_completed)}>{event.is_completed ? <CheckCircle className="size-5 text-teal-500" /> : <Circle className="size-5" />}</button>}
       <button
-        key={event.id}
         type="button"
         onClick={() => openEventEditor(event)}
-        className="flex w-full items-center gap-3 border-b border-[var(--border)] px-4 py-3 text-left last:border-b-0 hover:bg-[var(--muted)]/40"
+        className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 text-left hover:bg-[var(--muted)]/40"
       >
         <span
           className="flex size-9 shrink-0 items-center justify-center rounded-xl"
@@ -687,85 +638,39 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
           <p className="mt-0.5 text-xs text-[var(--cc-text-muted)]">
             {config?.label ?? "Event"}
             {" · "}
-            {isTodayEvent ? "Today" : start.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+            {isTodayEvent ? "Today" : start.toLocaleDateString("en-US", { timeZone: CENTRAL_TIMEZONE, weekday: "short", month: "short", day: "numeric" })}
             {" · "}
-            {start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+            {event.all_day ? "All day" : start.toLocaleTimeString("en-US", { timeZone: CENTRAL_TIMEZONE, hour: "numeric", minute: "2-digit" })}
           </p>
         </div>
-      </button>
+      </button></div>
     )
   }
 
   return (
-    <div className={cn(embedInDashboard ? "space-y-3" : "space-y-6 sm:space-y-8")}>
+    <div className={cn(embedInDashboard ? "min-w-0 space-y-4 rounded-2xl bg-[var(--card)] p-3 sm:p-5" : "space-y-6 sm:space-y-8")}>
       {embedInDashboard ? (
         <>
-          <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4">
-            <div className="flex min-w-0 items-end justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-                  Calendar
-                </p>
-                <p className="mt-0.5 truncate text-sm text-[var(--cc-text)]">
-                  {todayEvents.length} today
-                  <span className="text-[var(--cc-text-muted)]">
-                    {" "}
-                    · {upcomingEvents.length} upcoming
-                    {classScheduleInfo.hasSchedule ? ` · ${classScheduleInfo.scheduleText}` : ""}
-                  </span>
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="h-9 rounded-xl px-2.5 text-[var(--cc-text)]"
-                  onClick={generateStudyPlan}
-                  disabled={generatingPlan}
-                >
-                  {generatingPlan ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Brain className="h-4 w-4" />
-                  )}
-                  <span className="ml-1.5 hidden sm:inline">Study plan</span>
-                </Button>
-                <Button
-                  type="button"
-                  className="h-9 rounded-xl border-0 px-3 shadow-none hover:opacity-90"
-                  style={{ backgroundColor: "var(--cc-accent)", color: "#FFFFFF" }}
-                  onClick={() => {
-                    setFormData({ ...formData, start_time: new Date().toISOString().slice(0, 16) })
-                    setShowEventDialog(true)
-                  }}
-                >
-                  <Plus className="h-4 w-4" />
-                  <span className="ml-1.5 hidden sm:inline">Add event</span>
-                </Button>
+          <header className="flex flex-wrap items-center gap-4 rounded-2xl bg-[#191b39] p-4 text-white sm:p-6">
+            <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-3">
+              <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-white/10"><CalendarIcon className="size-6 text-teal-200" /></div>
+              <div>
+                <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Calendar</h1>
+                <p className="mt-1 text-sm text-slate-300">Central Time{!partial && !hasError && todayKey >= from && todayKey <= to ? ` · ${todayEvents.length} today` : ""}</p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setShowGoalDialog(true)}
-                className="rounded-full px-3 py-1 text-xs font-medium"
-                style={{ backgroundColor: "var(--muted)", color: "var(--cc-text-muted)" }}
-              >
-                New goal
-              </button>
-              <button
-                type="button"
-                disabled={importingSyllabusDeadlines}
-                onClick={() => void importSyllabusDeadlines()}
-                className="rounded-full px-3 py-1 text-xs font-medium disabled:opacity-50"
-                style={{ backgroundColor: "var(--muted)", color: "var(--cc-text-muted)" }}
-              >
-                {importingSyllabusDeadlines ? "Importing…" : "Import syllabus dates"}
-              </button>
-            </div>
+            <Button className="h-11 grow rounded-xl sm:grow-0 bg-indigo-600 text-white hover:bg-indigo-500" onClick={() => {
+              setFormData({...formData,start_time:agendaKey===todayKey ? inputTime(new Date()) : agendaKey+"T14:00"})
+              setShowEventDialog(true)
+            }}><Plus className="size-4"/> Add event</Button>
+          </header>
+          <div className="flex flex-wrap gap-2 [&>button]:inline-flex [&>button]:min-h-11 [&>button]:items-center [&>button]:justify-center [&>button]:gap-2 [&>button]:rounded-xl [&>button]:border [&>button]:border-[var(--border)] [&>button]:bg-[var(--card)] [&>button]:px-3 [&>button]:text-sm [&>button]:font-medium">
+            <button onClick={() => setShowGoalDialog(true)}><Target className="size-4 text-teal-600 dark:text-teal-300"/>New goal</button>
+            <button onClick={openStudyPlanner}><Brain className="size-4 text-[var(--cc-accent)]"/>Study plan</button>
+            <button disabled={importingSyllabusDeadlines} onClick={() => void importSyllabusDeadlines()}><GraduationCap className="size-4"/>{importingSyllabusDeadlines ? "Importing…" : "Import syllabus dates"}</button>
           </div>
-
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)] xl:items-start">
+          {hasError && <div role="alert" className="rounded-xl bg-[var(--muted)] p-3 text-sm">Some calendar data is unavailable. <button className="font-semibold underline" onClick={() => void client.invalidateQueries({queryKey:base})}>Retry</button></div>}
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)] xl:items-stretch">
             <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
                 <h3 className="text-sm font-semibold text-[var(--cc-text)]">{monthLabel}</h3>
@@ -773,24 +678,24 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8"
-                    onClick={() => setCurrentDate((p) => new Date(p.getFullYear(), p.getMonth() - 1))}
+                    className="size-10"
+                    aria-label="Previous month" onClick={() => { setSelected(""); setCurrentDate(p => new Date(p.getFullYear(), p.getMonth() - 1)) }}
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 px-2 text-xs"
-                    onClick={() => setCurrentDate(new Date())}
+                    className="h-10 px-2 text-xs"
+                    onClick={() => {setSelected(""); setCurrentDate(centralToday())}}
                   >
                     Today
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8"
-                    onClick={() => setCurrentDate((p) => new Date(p.getFullYear(), p.getMonth() + 1))}
+                    className="size-10"
+                    aria-label="Next month" onClick={() => { setSelected(""); setCurrentDate(p => new Date(p.getFullYear(), p.getMonth() + 1)) }}
                   >
                     <ChevronRight className="h-4 w-4" />
                   </Button>
@@ -801,26 +706,18 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
 
             <section className="flex min-h-[360px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)]">
               <div className="border-b border-[var(--border)] px-4 py-3">
-                <h3 className="text-sm font-semibold text-[var(--cc-text)]">Agenda</h3>
-                <p className="text-xs text-[var(--cc-text-muted)]">Today, then what’s next</p>
+                <h3 className="text-base font-semibold" aria-live="polite">{new Date(agendaKey+"T12:00").toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"})}</h3>
+                <p className="text-xs text-[var(--cc-text-muted)]">Select a day to see its events</p>
               </div>
-              <ScrollArea className="flex-1">
-                <p className="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-                  Today
-                </p>
-                {todayEvents.length === 0 ? (
-                  <p className="px-4 py-3 text-sm text-[var(--cc-text-muted)]">Nothing scheduled today.</p>
-                ) : (
-                  todayEvents.map(renderAgendaItem)
-                )}
-                <p className="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-                  Coming up
-                </p>
-                {upcomingEvents.length === 0 ? (
-                  <p className="px-4 py-3 text-sm text-[var(--cc-text-muted)]">No upcoming events.</p>
-                ) : (
-                  upcomingEvents.slice(0, 10).map(renderAgendaItem)
-                )}
+              <div className="max-h-[26rem] flex-1 overflow-y-auto">
+                {partial && !loading && <p role="status" className="px-4 py-2 text-xs text-[var(--cc-text-muted)]">{classes.isPending ? "Loading class schedule…" : "Loading personal events…"}</p>}
+                {partial && !agendaEvents.length ? <div className="m-4 h-24 rounded-xl bg-[var(--muted)] motion-safe:animate-pulse" /> :
+                  agendaEvents.length ? agendaEvents.map(renderAgendaItem) :
+                  <p className="px-4 py-5 text-sm text-[var(--cc-text-muted)]">{hasError ? "Schedule incomplete" : "Nothing scheduled for this day."}</p>}
+                {!loading && afterDay.length > 0 && <>
+                  <p className="bg-[var(--muted)]/50 px-4 py-2 text-xs font-semibold">After this day</p>
+                  {afterDay.map(renderAgendaItem)}
+                </>}
                 <div className="border-t border-[var(--border)] px-4 py-3">
                   <div className="mb-2 flex items-center justify-between">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
@@ -835,25 +732,25 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                     </button>
                   </div>
                   {activeGoals.length === 0 ? (
-                    <p className="text-sm text-[var(--cc-text-muted)]">No active goals.</p>
+                    <p className="text-sm text-[var(--cc-text-muted)]">{goals.isPending ? "Loading goals…" : goals.isError ? "Goals unavailable" : "No active goals."}</p>
                   ) : (
                     <ul className="space-y-2">
-                      {activeGoals.slice(0, 4).map((goal) => (
-                        <li key={goal.id} className="flex items-start gap-2 text-sm">
+                      {activeGoals.map((goal) => (
+                        <li key={goal.id} className="flex items-center gap-2 text-sm">
                           <button
                             type="button"
-                            className="mt-0.5 shrink-0"
+                            aria-label={"Complete "+goal.title} className="grid size-10 shrink-0 place-items-center"
                             onClick={() => toggleGoalComplete(goal.id, goal.is_completed)}
                           >
                             <Circle className="h-4 w-4 text-[var(--cc-accent)]" />
                           </button>
-                          <span className="line-clamp-2 text-[var(--cc-text)]">{goal.title}</span>
+                          <span className="line-clamp-2 text-[var(--cc-text)]">{goal.title}{goal.target_date && <small className="block">{String(goal.target_date).slice(0,10)}</small>}</span>
                         </li>
                       ))}
                     </ul>
                   )}
                 </div>
-              </ScrollArea>
+              </div>
             </section>
           </div>
         </>
@@ -874,7 +771,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 <p className="text-xs sm:text-sm text-[var(--cc-text-muted)] mb-1">Today</p>
                 <p className="text-2xl sm:text-3xl font-bold text-[var(--cc-accent-dark)] tabular-nums">{todayEvents.length}</p>
               </div>
-              <Clock className="w-8 h-8 text-[var(--cc-accent)]/30 shrink-0" />
+              <Clock className="w-8 h-8 text-[var(--cc-accent-dark)] shrink-0" />
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5 shadow-sm hover:shadow-md transition-all">
@@ -883,7 +780,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 <p className="text-xs sm:text-sm text-[var(--cc-text-muted)] mb-1">Upcoming</p>
                 <p className="text-2xl sm:text-3xl font-bold text-[var(--cc-accent-dark)] tabular-nums">{upcomingEvents.length}</p>
               </div>
-              <Bell className="w-8 h-8 text-[var(--cc-accent)]/30 shrink-0" />
+              <Bell className="w-8 h-8 text-[var(--cc-accent-dark)] shrink-0" />
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5 shadow-sm hover:shadow-md transition-all">
@@ -892,7 +789,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 <p className="text-xs sm:text-sm text-[var(--cc-text-muted)] mb-1">Completed</p>
                 <p className="text-2xl sm:text-3xl font-bold text-[var(--cc-accent-dark)] tabular-nums">{completedToday}</p>
               </div>
-              <CheckCircle className="w-8 h-8 text-[var(--cc-accent)]/30 shrink-0" />
+              <CheckCircle className="w-8 h-8 text-[var(--cc-accent-dark)] shrink-0" />
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5 shadow-sm hover:shadow-md transition-all">
@@ -901,7 +798,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 <p className="text-xs sm:text-sm text-[var(--cc-text-muted)] mb-1">Goals</p>
                 <p className="text-2xl sm:text-3xl font-bold text-[var(--cc-accent-dark)] tabular-nums">{activeGoals.length}</p>
               </div>
-              <Target className="w-8 h-8 text-[var(--cc-accent)]/30 shrink-0" />
+              <Target className="w-8 h-8 text-[var(--cc-accent-dark)] shrink-0" />
             </div>
           </div>
         </motion.div>
@@ -916,7 +813,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
             className="lg:col-span-2"
           >
             <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm overflow-hidden min-h-[480px] sm:min-h-[600px] lg:h-[780px] max-h-[calc(100dvh-10rem)] flex flex-col">
-              <div className="border-b border-[var(--border)] sticky top-0 z-10 bg-[var(--cc-accent)] text-white p-4 sm:p-6">
+              <div className="sticky top-0 z-10 bg-[var(--cc-accent)] text-white p-4 sm:p-6">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3">
                     <div className="p-2 bg-white/20 rounded-xl">
@@ -926,7 +823,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                       <h3 className="text-xl sm:text-2xl font-bold">
                         {monthNames[currentDate.getMonth()]} {currentDate.getFullYear()}
                       </h3>
-                      <p className="text-sm text-white/85 mt-0.5">{totalEvents} active events</p>
+                      <p className="text-sm text-white mt-0.5">{totalEvents} active events</p>
                     </div>
                   </div>
 
@@ -942,7 +839,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => setCurrentDate(new Date())}
+                      onClick={() => {setSelected(""); setCurrentDate(centralToday())}}
                       className="text-white hover:bg-white/20 px-4 rounded-xl"
                     >
                       Today
@@ -959,7 +856,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                     <Button
                       size="sm"
                       onClick={() => {
-                        setFormData({ ...formData, start_time: new Date().toISOString().slice(0, 16) })
+                        setFormData({ ...formData, start_time: inputTime(new Date()) })
                         setShowEventDialog(true)
                       }}
                       className="bg-white/95 text-[var(--cc-accent-dark)] hover:bg-white rounded-xl font-semibold"
@@ -995,7 +892,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                     <div className="grid grid-cols-7 gap-1 sm:gap-2">
                       {calendarDays.map((day, index) => {
                         const dayEvents = getEventsForDate(day.date)
-                        const isTodayDate = isToday(day.date)
+                        const isTodayDate = dayKey(day.date) === todayKey
                         const hasEvents = dayEvents.length > 0
 
                         return (
@@ -1015,10 +912,9 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                             `}
                             onClick={() => {
                               if (day.isCurrentMonth) {
-                                setSelectedDate(day.date)
                                 setFormData({
                                   ...formData,
-                                  start_time: new Date(day.date.setHours(14, 0)).toISOString().slice(0, 16)
+                                  start_time: dayKey(day.date)+"T14:00"
                                 })
                                 setShowEventDialog(true)
                               }
@@ -1084,7 +980,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                   <GraduationCap className="w-5 h-5" />
                   <h3 className="text-lg font-bold">Class Schedule</h3>
                 </div>
-                <p className="text-sm text-white/85">
+                <p className="text-sm text-white">
                   {classScheduleInfo.hasSchedule
                     ? "Synced from your course syllabus"
                     : "No published class schedule found"}
@@ -1094,7 +990,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 {classScheduleInfo.hasSchedule ? (
                   <>
                     <div className="rounded-xl border border-[var(--cc-accent-border)] bg-[var(--cc-accent-soft)] p-3 space-y-2">
-                      <div className="flex items-start gap-2 text-sm">
+                      <div className="flex items-center gap-2 text-sm">
                         <Clock className="w-4 h-4 text-[var(--cc-accent-dark)] mt-0.5 shrink-0" />
                         <p className="text-[var(--cc-text)] font-medium leading-snug">
                           {classScheduleInfo.scheduleText}
@@ -1107,15 +1003,10 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                         </div>
                       )}
                       <p className="text-xs text-[var(--cc-text-muted)]">
-                        {classMeetings.length} class meeting{classMeetings.length !== 1 ? "s" : ""} shown on your calendar
+                        {(classes.data?.events?.length ?? 0)} class meeting{(classes.data?.events?.length ?? 0) !== 1 ? "s" : ""} shown on your calendar
                       </p>
                     </div>
-                    {viewingClassMeeting.description && (
-                <p className="whitespace-pre-wrap text-sm text-[var(--cc-text)]">
-                  {viewingClassMeeting.description}
-                </p>
-              )}
-              {viewingClassMeeting.event_type !== "office_hours" && classScheduleInfo.schedule && classScheduleInfo.context && (
+                    {classScheduleInfo.schedule && classScheduleInfo.context && (
                       <SyllabusAddToCalendarMenu
                         mode="class-schedule"
                         schedule={classScheduleInfo.schedule}
@@ -1136,7 +1027,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
             </div>
 
             {/* AI Study Assistant */}
-            <div className="rounded-xl border border-[var(--border)] overflow-hidden bg-[var(--cc-accent)] shadow-sm">
+            <div className="rounded-xl overflow-hidden bg-[var(--cc-accent)] text-white shadow-sm">
               <div className="p-5 sm:p-6 space-y-4">
                 <div className="text-white">
                   <div className="flex items-center gap-2 mb-2">
@@ -1145,12 +1036,12 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                     </div>
                     <h3 className="text-lg font-bold">AI Study Assistant</h3>
                   </div>
-                  <p className="text-sm text-white/85">Powered by GPT-4 • Personalized for you</p>
+                  <p className="text-sm text-white">Powered by GPT-4 • Personalized for you</p>
                 </div>
                 <div className="space-y-3">
                   <Button
                     className="w-full bg-white/95 text-[var(--cc-accent-dark)] hover:bg-white font-semibold rounded-xl"
-                    onClick={generateStudyPlan}
+                    onClick={openStudyPlanner}
                     disabled={generatingPlan}
                     size="lg"
                   >
@@ -1179,7 +1070,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 </div>
                 
                 <div className="pt-3 border-t border-white/20">
-                  <p className="text-xs text-white/90 text-center">
+                  <p className="text-xs text-white text-center">
                     ✨ AI analyzes your progress to create the perfect study schedule
                   </p>
                 </div>
@@ -1191,10 +1082,10 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
               <div className="bg-[var(--cc-accent)] text-white p-5">
                 <div className="flex items-center gap-2 mb-1">
                   <Clock className="w-5 h-5" />
-                  <h3 className="text-lg font-bold">Today's Schedule</h3>
+                  <h3 className="text-lg font-bold">Today&apos;s Schedule</h3>
                 </div>
                 {todayEvents.length > 0 && (
-                  <p className="text-sm text-white/85">{todayEvents.length} event{todayEvents.length > 1 ? 's' : ''} planned</p>
+                  <p className="text-sm text-white">{todayEvents.length} event{todayEvents.length > 1 ? 's' : ''} planned</p>
                 )}
               </div>
               <div className="p-4">
@@ -1256,8 +1147,8 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                               <div className="space-y-1 ml-9">
                                 <div className="flex items-center gap-2 text-xs font-medium text-[var(--cc-accent-dark)]">
                                   <Clock className="w-3 h-3" />
-                                  {new Date(event.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                  {event.end_time && ` - ${new Date(event.end_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+                                  {new Date(event.start_time).toLocaleTimeString("en-US", { timeZone: CENTRAL_TIMEZONE, hour: '2-digit', minute: '2-digit' })}
+                                  {event.end_time && ` - ${new Date(event.end_time).toLocaleTimeString("en-US", { timeZone: CENTRAL_TIMEZONE, hour: '2-digit', minute: '2-digit' })}`}
                                 </div>
                                 {event.location && (
                                   <div className="flex items-center gap-2 text-xs text-[var(--cc-text-muted)]">
@@ -1289,7 +1180,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                   <h3 className="text-lg font-bold">Study Goals</h3>
                 </div>
                 {activeGoals.length > 0 && (
-                  <p className="text-sm text-white/85">{activeGoals.length} active goal{activeGoals.length > 1 ? 's' : ''}</p>
+                  <p className="text-sm text-white">{activeGoals.length} active goal{activeGoals.length > 1 ? 's' : ''}</p>
                 )}
               </div>
               <div className="p-4">
@@ -1373,7 +1264,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                       <Bell className="w-5 h-5" />
                       <h3 className="text-lg font-bold">Coming Up</h3>
                     </div>
-                    <p className="text-sm text-white/85">{upcomingEvents.length} upcoming event{upcomingEvents.length !== 1 ? 's' : ''}</p>
+                    <p className="text-sm text-white">{upcomingEvents.length} upcoming event{upcomingEvents.length !== 1 ? 's' : ''}</p>
                   </div>
                   {upcomingEvents.length > 0 && (
                     <div className="p-2 bg-white/20 rounded-xl backdrop-blur-sm">
@@ -1437,7 +1328,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                                   </span>
                                   <span className="flex items-center gap-1">
                                     <Clock className="w-3 h-3" />
-                                    {new Date(event.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    {new Date(event.start_time).toLocaleTimeString("en-US", { timeZone: CENTRAL_TIMEZONE, hour: '2-digit', minute: '2-digit' })}
                                   </span>
                                 </div>
                               </div>
@@ -1472,7 +1363,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
           if (!open) setViewingClassMeeting(null)
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-xl flex items-center gap-2">
               <GraduationCap className="w-5 h-5 text-[var(--cc-accent-dark)]" />
@@ -1489,7 +1380,7 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
               <div>
                 <p className="font-semibold text-lg">{viewingClassMeeting.title}</p>
                 <p className="text-sm text-muted-foreground mt-1">
-                  {new Date(viewingClassMeeting.start_time).toLocaleDateString(undefined, {
+                  {ensureUtcDate(viewingClassMeeting.start_time).toLocaleDateString("en-US", { timeZone: CENTRAL_TIMEZONE,
                     weekday: "long",
                     month: "long",
                     day: "numeric",
@@ -1498,9 +1389,10 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
               </div>
               <div className="flex items-center gap-2 text-sm">
                 <Clock className="w-4 h-4 text-[var(--cc-accent-dark)]" />
-                {new Date(viewingClassMeeting.start_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                {ensureUtcDate(viewingClassMeeting.start_time).toLocaleTimeString("en-US", { timeZone: CENTRAL_TIMEZONE, hour: "2-digit", minute: "2-digit" })}
                 {viewingClassMeeting.end_time &&
-                  ` – ${new Date(viewingClassMeeting.end_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+                  ` – ${ensureUtcDate(viewingClassMeeting.end_time).toLocaleTimeString("en-US", { timeZone: CENTRAL_TIMEZONE, hour: "2-digit", minute: "2-digit" })}`}
+                {" CT"}
               </div>
               {viewingClassMeeting.location && (
                 <div className="flex items-center gap-2 text-sm">
@@ -1508,7 +1400,12 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                   {viewingClassMeeting.location}
                 </div>
               )}
-              {classScheduleInfo.schedule && classScheduleInfo.context && (
+              {viewingClassMeeting.description && (
+                <p className="whitespace-pre-wrap text-sm text-[var(--cc-text)]">
+                  {viewingClassMeeting.description}
+                </p>
+              )}
+              {viewingClassMeeting.event_type !== "office_hours" && classScheduleInfo.schedule && classScheduleInfo.context && (
                 <SyllabusAddToCalendarMenu
                   mode="class-schedule"
                   schedule={classScheduleInfo.schedule}
@@ -1521,14 +1418,27 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
         </DialogContent>
       </Dialog>
 
+      <Dialog open={planning} onOpenChange={open => { if (!generatingPlan) setPlanning(open) }}>
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Plan your study sessions</DialogTitle>
+            <DialogDescription>Cora schedules one-hour blocks in free time between 8 a.m. and 9 p.m. Central. Choose an exam within the next year.</DialogDescription>
+          </DialogHeader>
+          <Label htmlFor="exam-date">Exam date</Label>
+          <Input id="exam-date" type="date" min={dayKey(new Date(new Date(todayKey+"T12:00").getTime()+86400000))} value={examDate} onChange={e=>setExamDate(e.target.value)} />
+          <Label htmlFor="study-hours">Maximum hours per day</Label>
+          <Input id="study-hours" type="number" min={1} max={8} value={hours || ""} onChange={e=>setHours(Number(e.target.value))} />
+          <Button disabled={generatingPlan || examDate <= todayKey || !Number.isInteger(hours) || hours<1 || hours>8} onClick={generateStudyPlan}>{generatingPlan?"Planning…":"Generate and add sessions"}</Button>
+        </DialogContent>
+      </Dialog>
       {/* Enhanced Event Dialog */}
       <Dialog open={showEventDialog} onOpenChange={(open) => {
         setShowEventDialog(open)
         if (!open) resetForm()
       }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-6">
           <DialogHeader>
-            <DialogTitle className="text-2xl flex items-center gap-2">
+            <DialogTitle className="text-xl flex items-center gap-2">
               {editingEvent ? (
                 <>
                   <div className="p-2 bg-[var(--cc-accent-soft)] rounded-lg">
@@ -1546,14 +1456,14 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
               )}
             </DialogTitle>
             <DialogDescription className="text-base">
-              {editingEvent ? 'Update your event details below' : 'Add a new event to stay organized'}
+              Times are shown in Central Time.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-5 py-4">
+          <div className="space-y-3">
             <div className="space-y-2">
-              <Label className="text-sm font-semibold">Event Title *</Label>
-              <Input
+              <Label htmlFor="calendar-field-1" className="text-sm font-semibold">Event Title *</Label>
+              <Input id="calendar-field-1"
                 value={formData.title}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                 placeholder="e.g., Study Session: Pointers"
@@ -1567,31 +1477,31 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 value={formData.event_type}
                 onValueChange={(value) => setFormData({ ...formData, event_type: value })}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Event type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="study_session">📚 Study Session</SelectItem>
-                  <SelectItem value="assignment">✍️ Assignment</SelectItem>
-                  <SelectItem value="group_study">👥 Group Study</SelectItem>
+                  <SelectItem value="study_session">Study Session</SelectItem>
+                  <SelectItem value="assignment">Assignment</SelectItem>
+                  <SelectItem value="group_study">Group Study</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label className="text-sm font-semibold">Start Time *</Label>
-                <Input
-                  type="datetime-local"
+                <Label htmlFor="calendar-field-2" className="text-sm font-semibold">Start Time *</Label>
+                <Input id="calendar-field-2"
+                  type="datetime-local" className="min-w-0 w-full"
                   value={formData.start_time}
                   onChange={(e) => setFormData({ ...formData, start_time: e.target.value })}
                 />
               </div>
 
               <div className="space-y-2">
-                <Label className="text-sm font-semibold">End Time</Label>
-                <Input
-                  type="datetime-local"
+                <Label htmlFor="calendar-field-3" className="text-sm font-semibold">End Time</Label>
+                <Input id="calendar-field-3"
+                  type="datetime-local" className="min-w-0 w-full"
                   value={formData.end_time}
                   onChange={(e) => setFormData({ ...formData, end_time: e.target.value })}
                 />
@@ -1599,8 +1509,8 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
             </div>
 
             <div className="space-y-2">
-              <Label className="text-sm font-semibold">Description</Label>
-              <Textarea
+              <Label htmlFor="calendar-field-4" className="text-sm font-semibold">Description</Label>
+              <Textarea id="calendar-field-4"
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                 placeholder="What will you work on?"
@@ -1609,8 +1519,8 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
             </div>
 
             <div className="space-y-2">
-              <Label className="text-sm font-semibold">Location</Label>
-              <Input
+              <Label htmlFor="calendar-field-5" className="text-sm font-semibold">Location</Label>
+              <Input id="calendar-field-5"
                 value={formData.location}
                 onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                 placeholder="Library, Online, Room 301..."
@@ -1623,33 +1533,30 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                 <p className="text-xs text-[var(--cc-text-muted)] mt-0.5">No specific time required</p>
               </div>
               <Switch
-                checked={formData.all_day}
+                aria-label="All day event" checked={formData.all_day}
                 onCheckedChange={(checked) => setFormData({ ...formData, all_day: checked })}
               />
             </div>
 
-            <div className="flex gap-3 pt-4">
+            <div className="flex flex-wrap gap-3 pt-4">
               {editingEvent && (
                 <Button 
                   variant="destructive" 
-                  onClick={() => {
-                      if (editingEvent) deleteEvent(editingEvent.id)
-                    setShowEventDialog(false)
-                    resetForm()
-                  }}
+                  disabled={saving}
+                  onClick={() => confirmDelete ? void deleteEvent(editingEvent.id) : setConfirmDelete(true)}
                   size="lg"
                 >
                   <Trash2 className="w-4 h-4 mr-2" />
-                  Delete
+                  {confirmDelete ? "Confirm delete" : "Delete"}
                 </Button>
               )}
               <Button
-                onClick={createEvent}
+                disabled={saving} onClick={confirmDelete ? () => setConfirmDelete(false) : createEvent}
                 className="flex-1 bg-[var(--cc-accent)] hover:bg-[var(--cc-accent-hover)] text-white"
                 size="lg"
               >
                 <Sparkles className="w-4 h-4 mr-2" />
-                {editingEvent ? 'Update Event' : 'Create Event'}
+                {confirmDelete ? 'Cancel' : editingEvent ? 'Update Event' : 'Create Event'}
               </Button>
             </div>
           </div>
@@ -1658,9 +1565,9 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
 
       {/* Enhanced Goal Dialog */}
       <Dialog open={showGoalDialog} onOpenChange={setShowGoalDialog}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-6">
           <DialogHeader>
-            <DialogTitle className="text-2xl flex items-center gap-2">
+            <DialogTitle className="text-xl flex items-center gap-2">
               <div className="p-2 bg-[var(--cc-accent-soft)] rounded-lg">
                 <Target className="w-5 h-5 text-[var(--cc-accent-dark)]" />
               </div>
@@ -1671,10 +1578,10 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-5 py-4">
+          <div className="space-y-3">
             <div className="space-y-2">
-              <Label className="text-sm font-semibold">Goal Title *</Label>
-              <Input
+              <Label htmlFor="calendar-field-6" className="text-sm font-semibold">Goal Title *</Label>
+              <Input id="calendar-field-6"
                 value={goalFormData.title}
                 onChange={(e) => setGoalFormData({ ...goalFormData, title: e.target.value })}
                 placeholder="e.g., Master pointers and references"
@@ -1683,8 +1590,8 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
             </div>
 
             <div className="space-y-2">
-              <Label className="text-sm font-semibold">Description</Label>
-              <Textarea
+              <Label htmlFor="calendar-field-7" className="text-sm font-semibold">Description</Label>
+              <Textarea id="calendar-field-7"
                 value={goalFormData.description}
                 onChange={(e) => setGoalFormData({ ...goalFormData, description: e.target.value })}
                 placeholder="What do you want to achieve?"
@@ -1692,10 +1599,10 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label className="text-sm font-semibold">Target Date</Label>
-                <Input
+                <Label htmlFor="calendar-field-8" className="text-sm font-semibold">Target Date</Label>
+                <Input id="calendar-field-8"
                   type="date"
                   value={goalFormData.target_date}
                   onChange={(e) => setGoalFormData({ ...goalFormData, target_date: e.target.value })}
@@ -1708,21 +1615,21 @@ export function StudentCalendar({ studentId, embedInDashboard = false }: Student
                   value={goalFormData.priority}
                   onValueChange={(value) => setGoalFormData({ ...goalFormData, priority: value })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Priority">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="low">🟢 Low</SelectItem>
-                    <SelectItem value="medium">🟡 Medium</SelectItem>
-                    <SelectItem value="high">🟠 High</SelectItem>
-                    <SelectItem value="urgent">🔴 Urgent</SelectItem>
+                    <SelectItem value="low">Low</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="urgent">Urgent</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
 
             <Button
-              onClick={createGoal}
+              disabled={saving} onClick={createGoal}
               className="w-full bg-[var(--cc-accent)] hover:bg-[var(--cc-accent-hover)] text-white"
               size="lg"
             >

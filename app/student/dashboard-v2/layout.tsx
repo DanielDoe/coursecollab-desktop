@@ -1,15 +1,18 @@
 "use client"
 
+import { AssessmentCache } from "@/components/student/dashboard-v2/assessment-cache"
 import dynamic from "next/dynamic"
 import { useEffect, useState, useRef } from "react"
 import { useRouter, usePathname } from "next/navigation"
-import { getStudentData, patchStudentSessionSection, patchStudentSessionPasswordChanged, studentApiFetch, studentSessionReportsPasswordChanged, wasSessionExpired } from "@/lib/auth"
+import { getStudentData, patchStudentSessionSection, studentApiFetch, studentSessionReportsPasswordChanged, wasSessionExpired } from "@/lib/auth"
 import { setDashboardV2Preference } from "@/lib/student-dashboard-paths"
 import { DashboardV2Provider, useDashboardV2 } from "@/components/student/dashboard-v2/DashboardV2Context"
 import { useNativeApp, detectNativeAppClient } from "@/hooks/use-native-app"
 import { appendNativeAppQuery } from "@/lib/mobile-native-app"
 import { StudentTopbarV2 } from "@/components/student/dashboard-v2/Topbar"
 import { StudentSidebarV2 } from "@/components/student/dashboard-v2/Sidebar"
+import { DashboardBreadcrumbs } from "@/components/student/dashboard-v2/DashboardBreadcrumbs"
+import { useDesktopAppChrome } from "@/hooks/use-desktop-app-chrome"
 import {
   DashboardChromeTitleProvider,
   DashboardChromeTitleSlots,
@@ -29,13 +32,15 @@ import { dashboardV2ShellMainClass, isStudentLectureViewerPath } from "@/lib/das
 import { SUMMER_CAMP_DASHBOARD_BASE } from "@/lib/summer-camp/camper-nav"
 import { isSummerProgramRole } from "@/lib/summer-camp/program-roles"
 import { PlatformActivityTracker } from "@/components/platform-activity-tracker"
+import { EcoursesConnectPrompt } from "@/components/canvas/EcoursesConnectPrompt"
 import { PresenceSelfProvider } from "@/components/presence/PresenceSelfProvider"
 import { getRememberedStudentLoginPath } from "@/lib/remembered-auth"
 import { hasStudentExplicitSignOut } from "@/lib/student-session-restore-client"
-import { clearLeftoverClientSessions, clearAllClientSessionsIncludingRefresh } from "@/lib/session-restore-guard"
+import { clearAllClientSessionsIncludingRefresh } from "@/lib/session-restore-guard"
 import { restoreStudentSessionWithRetry } from "@/lib/student-session-restore-retry"
 import { syncAppearanceSetupFromServer } from "@/lib/appearance/appearance-setup"
-import { CcBookLoader } from "@/components/ui/cc-book-loader"
+import { DashboardSkeleton } from "@/components/student/dashboard-v2/ModulePageSkeleton"
+import { DocumentTitle } from "@/components/a11y/document-title"
 
 /** Close mobile drawer on route change; desktop rail stays as the user left it. */
 function MobileSidebarCloseOnNavigate() {
@@ -96,12 +101,21 @@ function DashboardContent({
   children: React.ReactNode
   merged?: boolean
 }) {
-  const { coraImmersive } = useDashboardV2()
+  const { coraImmersive, sidebarCollapsed } = useDashboardV2()
+  const desktopChrome = useDesktopAppChrome()
   const pathname = usePathname()
   /** IDE route only — hub (`/codebench`) keeps normal dashboard chrome */
   const isCodebenchIde = isCodebenchWorkspacePath(pathname)
   const isLectureViewer = isStudentLectureViewerPath(pathname)
   const isPracticeQuiz = Boolean(pathname?.includes("/practice/quiz"))
+  const showWebBreadcrumbs =
+    !desktopChrome && !isCodebenchIde && !coraImmersive && !isLectureViewer && !isPracticeQuiz
+  const sidebarOffset =
+    desktopChrome || isCodebenchIde || coraImmersive
+      ? ""
+      : sidebarCollapsed
+        ? "lg:ml-20"
+        : "lg:ml-72"
   const contentPadding =
     isCodebenchIde || isLectureViewer || coraImmersive
       ? "p-0"
@@ -115,16 +129,17 @@ function DashboardContent({
       ? "flex-1 flex min-h-0 flex-col overflow-x-hidden overflow-y-hidden"
       : isPracticeQuiz
         ? "flex-1 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain"
-        : merged
-          ? "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain has-[_[data-scroll-mode=panel]]:overflow-y-hidden"
-          : "flex-1 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto has-[_[data-scroll-mode=panel]]:overflow-y-hidden"
+        : "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain has-[_[data-scroll-mode=panel]]:overflow-y-hidden"
   return (
     <main
+      id="main-content"
+      tabIndex={-1}
       data-tour="main-content"
       data-practice-quiz={isPracticeQuiz ? "true" : undefined}
-      className={cn(mainLayoutClass, contentPadding)}
+      className={cn(mainLayoutClass, contentPadding, sidebarOffset)}
     >
-      {!isCodebenchIde && !coraImmersive ? <DashboardChromeTitleSlots /> : null}
+      {showWebBreadcrumbs ? <DashboardBreadcrumbs /> : null}
+      {desktopChrome && !isCodebenchIde && !coraImmersive ? <DashboardChromeTitleSlots /> : null}
       {children}
     </main>
   )
@@ -137,11 +152,33 @@ function TourWrapper() {
 }
 
 function DashboardShellBody({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <DocumentTitle />
+      <DashboardShellInner>{children}</DashboardShellInner>
+    </>
+  )
+}
+
+function DashboardShellInner({ children }: { children: React.ReactNode }) {
   const { coraImmersive } = useDashboardV2()
   const pathname = usePathname()
+  const desktopChrome = useDesktopAppChrome()
   const isCodebenchIde = isCodebenchWorkspacePath(pathname)
   const isLectureViewer = isStudentLectureViewerPath(pathname)
-  const useMergedCard = !coraImmersive && !isCodebenchIde && !isLectureViewer
+  const useMergedCard = desktopChrome && !coraImmersive && !isCodebenchIde && !isLectureViewer
+
+  if (!desktopChrome) {
+    return (
+      <>
+        {!coraImmersive ? <StudentTopbarV2 /> : null}
+        <div className="flex min-h-0 flex-1 overflow-hidden pt-16">
+          {!coraImmersive ? <StudentSidebarV2 /> : null}
+          <DashboardContent>{children}</DashboardContent>
+        </div>
+      </>
+    )
+  }
 
   return (
     <DashboardChromeTitleProvider>
@@ -221,11 +258,8 @@ export default function DashboardV2Layout({ children }: { children: React.ReactN
     if (!authReady) return
 
     void (async () => {
-      let data = getStudentData()
-      if (!data) {
-        const restored = await restoreStudentSessionWithRetry({ maxAttempts: 2 })
-        if (restored) data = getStudentData()
-      }
+      // The initial session gate already awaited restoreStudentSessionWithRetry.
+      const data = getStudentData()
       if (!data) {
         setSessionValid(false)
         const loginPath = pathname?.includes("/summer-camp")
@@ -301,8 +335,8 @@ export default function DashboardV2Layout({ children }: { children: React.ReactN
 
   if (!authReady || !sessionValid) {
     return (
-      <div className="flex h-[100dvh] items-center justify-center bg-[var(--cc-background)] text-[var(--cc-text-muted)]">
-        <CcBookLoader size="md" label="Loading session" />
+      <div className="min-h-dvh bg-[var(--cc-background)] p-4 sm:p-8">
+        <DashboardSkeleton />
       </div>
     )
   }
@@ -332,7 +366,8 @@ export default function DashboardV2Layout({ children }: { children: React.ReactN
           <LectureViewerSidebarEffect />
           <CoraImmersiveSidebarEffect />
           <MobileSidebarCloseOnNavigate />
-          <DashboardShellBody>{children}</DashboardShellBody>
+          <AssessmentCache><DashboardShellBody>{children}</DashboardShellBody></AssessmentCache>
+          <EcoursesConnectPrompt role="student" />
           <PlatformActivityTracker />
         </div>
       </div>

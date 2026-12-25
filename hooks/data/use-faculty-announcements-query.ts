@@ -1,95 +1,85 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { instructorApiFetch } from "@/lib/instructor-api-headers"
-import { refetchOnFocusFor, staleMsFor } from "@/lib/data/cache-times"
-import { readJson } from "@/lib/data/fetch-json"
-import { beginOptimistic, rollbackOptimistic } from "@/lib/data/mutation"
-import { removeById } from "@/lib/data/optimistic"
+import { queryOptions, useQuery, useQueryClient, useMutation } from "@tanstack/react-query"
+import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import { queryKeys } from "@/lib/data/query-keys"
-import {
-  fetchFacultyAnnouncements,
-  type FacultyAnnouncement,
-} from "@/lib/data/resources/faculty-reads"
-import { getInstructorData } from "@/lib/auth"
-import { useClientScope } from "@/lib/data/scope"
+import { facultyOfferingsQuery } from "@/lib/data/faculty-offerings"
+import { readJson } from "@/lib/data/fetch-json"
+import { fetchFacultyAnnouncements, type FacultyAnnouncement } from "@/lib/data/resources/faculty-reads"
 
-export function useFacultyAnnouncementsQuery(instructorId: string, courseId?: string | number | null) {
-  const scope = useClientScope()
-  const instructor = getInstructorData()
-  const queryClient = useQueryClient()
-  const facultyScope = {
-    role: "faculty" as const,
-    userId: instructorId || scope.userId,
-    courseId: instructor?.selectedCourseId ?? courseId ?? scope.courseId,
-    section: instructor?.selectedSessionCode ?? scope.section,
-  }
-  const key = queryKeys.faculty.announcements(facultyScope, instructorId)
-
-  const query = useQuery({
-    queryKey: key,
-    queryFn: () => fetchFacultyAnnouncements(instructorId, facultyScope.courseId),
-    staleTime: staleMsFor("dynamic"),
-    refetchOnWindowFocus: refetchOnFocusFor("dynamic"),
-    enabled: Boolean(instructorId),
-    retry: 2,
+export function announcementScope() {
+  const h = buildInstructorApiHeaders()
+  const userId = h["x-instructor-id"],
+    courseId = h["x-course-id"],
+    section = h["x-session-code"] || null
+  const key = [
+    ...queryKeys.faculty.announcements({ role: "faculty", userId, courseId: Number(courseId), section }, userId),
+    ...facultyOfferingsQuery().queryKey.slice(2),
+    h["x-academic-term-id"],
+    h["x-session-id"],
+  ]
+  return { userId, courseId, section, key }
+}
+export type Scope = ReturnType<typeof announcementScope>
+export function feedOptions(scope = announcementScope()) {
+  return queryOptions({
+    queryKey: [...scope.key, "feed"],
+    queryFn: ({ signal }) => fetchFacultyAnnouncements(scope.userId, scope.courseId, signal),
+    enabled: Boolean(scope.userId && scope.courseId),
+    staleTime: 90000,
+    gcTime: 600000,
+    retry: false,
+    refetchOnWindowFocus: true,
   })
-
-  const deleteAnnouncement = useMutation({
-    mutationFn: async (id: number) => {
-      const res = await instructorApiFetch(`/api/announcements/${id}`, {
-        method: "DELETE",
-        headers: { "x-instructor-id": instructorId },
-      })
-      await readJson(res)
-      return id
+}
+type Change = { id: number; patch?: { pinned: boolean } | { student_content_locked: boolean } }
+export function useFacultyAnnouncementsQuery(scope: Scope, selected?: FacultyAnnouncement) {
+  const client = useQueryClient()
+  const options = feedOptions(scope)
+  const list = useQuery(options)
+  const detail = useQuery({
+    queryKey: [...scope.key, "post", selected?.id, selected?.updated_at],
+    enabled: !!selected,
+    staleTime: 90000,
+    gcTime: 300000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const res = await instructorApiFetch("/api/announcements?postId=" + selected!.id, { signal, cache: "no-store" })
+      const { announcement } = await readJson<{ announcement: FacultyAnnouncement }>(res)
+      if (!announcement || Number(announcement.course_id) !== Number(scope.courseId))
+        throw Error("This announcement is unavailable.")
+      return announcement
     },
-    onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: key })
-      return beginOptimistic<FacultyAnnouncement[]>(queryClient, key, (current = []) =>
-        removeById(current, id),
+  })
+  const invalidate = () => client.invalidateQueries({ queryKey: scope.key })
+  const change = useMutation({
+    mutationFn: async ({ id, patch }: Change) => {
+      if (JSON.stringify(scope.key) !== JSON.stringify(announcementScope().key))
+        throw Error("Course changed. Reopen this announcement.")
+      const res = await instructorApiFetch(
+        "/api/announcements/" + id,
+        patch
+          ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }
+          : { method: "DELETE" },
       )
+      return readJson(res)
     },
-    onError: (_err, _id, ctx) => {
-      if (ctx) rollbackOptimistic(queryClient, ctx)
-    },
-  })
-
-  const pinAnnouncement = useMutation({
-    mutationFn: async (announcement: FacultyAnnouncement) => {
-      const res = await instructorApiFetch(`/api/announcements/${announcement.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "x-instructor-id": instructorId },
-        body: JSON.stringify({ pinned: !announcement.pinned }),
-      })
-      await readJson(res)
-      return announcement.id
-    },
-    onMutate: async (announcement) => {
-      await queryClient.cancelQueries({ queryKey: key })
-      return beginOptimistic<FacultyAnnouncement[]>(queryClient, key, (current = []) =>
-        current.map((row) =>
-          row.id === announcement.id ? { ...row, pinned: !row.pinned } : row,
-        ),
+    onMutate: async ({ id, patch }) => {
+      await client.cancelQueries({ queryKey: options.queryKey })
+      const previous = client.getQueryData(options.queryKey)
+      client.setQueryData(
+        options.queryKey,
+        previous?.flatMap((row) => (row.id !== id ? [row] : patch ? [{ ...row, ...patch }] : [])),
       )
+      return { previous }
     },
-    onError: (_err, _ann, ctx) => {
-      if (ctx) rollbackOptimistic(queryClient, ctx)
+    onError: (_error, _change, context) => {
+      if (context?.previous) client.setQueryData(options.queryKey, context.previous)
+    },
+    onSuccess: () => {
+      void invalidate()
     },
   })
-
-  const setAnnouncements = (next: FacultyAnnouncement[]) => {
-    queryClient.setQueryData(key, next)
-  }
-
-  return {
-    announcements: query.data ?? [],
-    isLoading: query.isLoading && !query.data,
-    isRefreshing: query.isFetching,
-    refreshFailed: query.isError && Boolean(query.data),
-    refetch: query.refetch,
-    deleteAnnouncement,
-    pinAnnouncement,
-    setAnnouncements,
-  }
+  return { list, detail, change, invalidate }
 }

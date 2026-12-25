@@ -1,17 +1,12 @@
 "use client"
-
-import { motion } from "framer-motion"
-import { InstructorOfficeHoursPanel } from "@/components/instructor/office-hours/instructor-office-hours-panel"
-
-export default function LearningCenterOfficeHoursPage() {
+import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+import { OfficeWorkspace } from "@/components/instructor/office-hours/OfficeWorkspace"
+export default function OfficePage() {
+  const { courseScopeVersion } = useInstructorDashboardV2()
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className="w-full min-w-0 overflow-x-hidden"
-    >
-      <InstructorOfficeHoursPanel embedInDashboard />
-    </motion.div>
+    <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-4">
+      <OfficeWorkspace key={courseScopeVersion} />
+    </EmbedModuleCard>
   )
 }

@@ -13,8 +13,6 @@ const UH_LOGO_HEIGHT = 544
 
 /** PVAMU PVM monogram (official mark). */
 export const PVAMU_LOGO_PATH = "/universities/pvamu-pvm-mark.png"
-const PVAMU_LOGO_WIDTH = 512
-const PVAMU_LOGO_HEIGHT = 512
 
 /** PVAMU PVM monogram mark — readable on dark backgrounds at small sizes. */
 export const PVAMU_MARK_PATH = "/universities/pvamu-pvm-mark.png"
@@ -111,7 +109,7 @@ function PvamuCompactLogo({
       alt={university.name}
       width={px}
       height={px}
-      className={cn("shrink-0 rounded-full", className)}
+      className={cn("shrink-0 object-contain", className)}
       style={{ width: px, height: px }}
     />
   )
@@ -145,7 +143,7 @@ function PvamuFullLogo({
           alt={university.name}
           width={markPx}
           height={markPx}
-          className="rounded-full"
+          className="object-contain"
           style={{ width: markPx, height: markPx }}
         />
         <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-slate-400">Prairie View</p>

@@ -15,12 +15,27 @@ function reviveStoredConversation(raw: StoredCoraConversation) {
   }
 }
 
+// Only retry reads and idempotent, timestamp-guarded upserts. Never replay a deletion.
+async function requestHistory(init: RequestInit) {
+  const dbId = sessionStorage.getItem("studentDatabaseId")
+  const request = () =>
+    fetch("/api/cora/workspace-conversations", {
+      ...init,
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    })
+  const first = await request()
+  if (![500, 502, 503, 504].includes(first.status)) return first
+  await new Promise((resolve) => window.setTimeout(resolve, 850))
+  if (!dbId || sessionStorage.getItem("studentDatabaseId") !== dbId) return first
+  return request()
+}
 export async function fetchCoraWorkspaceConversationsFromApi(): Promise<StoredCoraConversation[]> {
-  const res = await fetch("/api/cora/workspace-conversations", {
+  const res = await requestHistory({
     headers: getStudentAuthHeaders(),
     credentials: "include",
   })
-  if (res.status === 401) return []
+  if (res.status === 401) throw new Error("Sign in to load history")
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error ?? "Failed to load Cora conversations")
@@ -32,7 +47,7 @@ export async function fetchCoraWorkspaceConversationsFromApi(): Promise<StoredCo
 export async function syncCoraWorkspaceConversationToApi(
   conversation: StoredCoraConversation,
 ): Promise<void> {
-  const res = await fetch("/api/cora/workspace-conversations", {
+  const res = await requestHistory({
     method: "PUT",
     headers: {
       ...getStudentAuthHeaders(),
@@ -41,7 +56,7 @@ export async function syncCoraWorkspaceConversationToApi(
     credentials: "include",
     body: JSON.stringify({ conversation: reviveStoredConversation(conversation) }),
   })
-  if (res.status === 401) return
+  if (res.status === 401) throw new Error("Sign in to sync history")
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error ?? "Failed to save Cora conversation")
@@ -52,7 +67,7 @@ export async function syncCoraWorkspaceConversationsToApi(
   conversations: StoredCoraConversation[],
 ): Promise<void> {
   if (conversations.length === 0) return
-  const res = await fetch("/api/cora/workspace-conversations", {
+  const res = await requestHistory({
     method: "PUT",
     headers: {
       ...getStudentAuthHeaders(),
@@ -63,7 +78,7 @@ export async function syncCoraWorkspaceConversationsToApi(
       conversations: conversations.map(reviveStoredConversation),
     }),
   })
-  if (res.status === 401) return
+  if (res.status === 401) throw new Error("Sign in to sync history")
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error ?? "Failed to sync Cora conversations")
@@ -76,7 +91,7 @@ export async function deleteCoraWorkspaceConversationFromApi(threadId: string): 
     headers: getStudentAuthHeaders(),
     credentials: "include",
   })
-  if (res.status === 401) return
+  if (res.status === 401) throw new Error("Sign in to sync history")
   if (!res.ok && res.status !== 404) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error ?? "Failed to delete Cora conversation")

@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils"
 export type AnalyticsHubSection =
   | "reports"
   | "results"
+  | "class-grades"
   | "progress-reviews"
   | "student-progress"
 

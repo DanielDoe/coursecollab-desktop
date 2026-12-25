@@ -8,10 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
-import {
-  createAllSessionAccess,
-  type SessionAccessState,
-} from "@/lib/instructor-section-presets"
+import { createAllSessionAccess, type SessionAccessState } from "@/lib/instructor-section-presets"
 import { cn } from "@/lib/utils"
 
 type CreateMethod = "manual" | "deck" | "json"
@@ -74,7 +71,6 @@ function LectureFileDropzone({
   onFileChange,
   multiple,
   chrome,
-  fp,
   icon: Icon = Upload,
 }: {
   id: string
@@ -161,7 +157,7 @@ function LectureFileDropzone({
           className="sr-only"
           onChange={(e) => pickFiles(e.target.files)}
         />
-        <div className={cn("mx-auto mb-3 flex h-10 w-10 items-center justify-center", chrome.p.softBg)}>
+        <div className={cn("mx-auto mb-3 flex h-10 w-10 rounded-xl items-center justify-center", chrome.p.softBg)}>
           <Icon className={cn("h-5 w-5", chrome.p.iconText)} />
         </div>
         <p className={cn("text-sm font-medium", PORTAL_TEXT)}>
@@ -237,18 +233,16 @@ export function LectureCreatePanel({
   const [method, setMethod] = useState<CreateMethod>(showDeckUpload ? "deck" : "manual")
 
   return (
-    <div className="space-y-5">
+    <div className="@container/create space-y-4">
       <header className="space-y-1">
-        <h2 className={cn("text-lg font-semibold tracking-tight", PORTAL_TEXT)}>New lecture</h2>
-        <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
-          Choose how to start — you can edit details, add slides, and publish anytime after.
-        </p>
+        <h2 className={cn("text-[22px] font-semibold tracking-tight", PORTAL_TEXT)}>New lecture</h2>
+        <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Choose a starting point for your lecture.</p>
       </header>
 
       <div
         className={cn(
-          "grid gap-2.5",
-          visibleMethods.length === 3 ? "sm:grid-cols-3" : visibleMethods.length === 2 ? "sm:grid-cols-2" : "",
+          "grid gap-1 rounded-2xl bg-muted/70 p-1",
+          visibleMethods.length === 3 ? "grid-cols-3" : visibleMethods.length === 2 ? "sm:grid-cols-2" : "",
         )}
         role="tablist"
         aria-label="Lecture creation method"
@@ -261,37 +255,52 @@ export function LectureCreatePanel({
               key={option.id}
               type="button"
               role="tab"
+              aria-label={option.title}
               aria-selected={selected}
               onClick={() => setMethod(option.id)}
+              onKeyDown={(e) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return
+                e.preventDefault()
+                const n = visibleMethods.length
+                const idx =
+                  e.key === "Home"
+                    ? 0
+                    : e.key === "End"
+                      ? n - 1
+                      : (visibleMethods.indexOf(option) + (e.key === "ArrowLeft" ? -1 : 1) + n) % n
+                setMethod(visibleMethods[idx].id)
+                e.currentTarget.parentElement?.querySelectorAll("button")[idx]?.focus()
+              }}
+              tabIndex={selected ? 0 : -1}
               className={cn(
-                "rounded-xl border p-3.5 text-left transition-colors",
+                "flex flex-col @[490px]/create:flex-row items-center justify-center gap-1 @[490px]/create:gap-2 rounded-xl border p-2 text-xs @[490px]/create:text-sm font-medium transition-colors",
                 selected
-                  ? "border-[var(--cc-accent)] bg-[var(--cc-accent-soft)]/40 shadow-sm"
-                  : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--muted)]/40",
+                  ? "border-[var(--border)] bg-[var(--card)] text-[var(--cc-accent-dark)] dark:text-violet-200"
+                  : "border-transparent text-slate-600 hover:bg-[var(--card)] dark:text-slate-300",
               )}
             >
-              <div
-                className={cn(
-                  "mb-2.5 flex h-9 w-9 items-center justify-center rounded-lg",
-                  selected ? chrome.p.softBg : "bg-[var(--muted)]",
-                )}
-              >
-                <Icon className={cn("h-4 w-4", selected ? chrome.p.iconText : "text-[var(--cc-text-muted)]")} />
-              </div>
-              <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>{option.title}</p>
-              <p className={cn("mt-0.5 text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>{option.description}</p>
+              <Icon size={16} />
+              <span className="hidden @[490px]/create:inline">{option.title}</span>
+              <span className="@[490px]/create:hidden">
+                {option.id === "deck" ? "Deck" : option.id === "manual" ? "Blank" : "JSON"}
+              </span>
             </button>
           )
         })}
       </div>
 
-      <section className={cn(PORTAL_CARD, "p-4 sm:p-5")} role="tabpanel">
+      <section className={cn(PORTAL_CARD, "p-4 sm:p-5 shadow-none")} role="tabpanel">
+        {method !== "manual" && (
+          <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">
+            {visibleMethods.find((m) => m.id === method)?.description}
+          </p>
+        )}
         {method === "manual" ? (
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <p className={cn("text-sm font-medium", PORTAL_TEXT)}>Create an empty lecture shell</p>
+              <p className={cn("text-sm font-medium", PORTAL_TEXT)}>Lecture details</p>
               <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>
-                Opens a short form for week, title, sessions, and optional deck upload.
+                Set the title, week and sections. You can attach a deck later.
               </p>
             </div>
             <Button type="button" onClick={onManualCreate} className={cn("shrink-0 gap-2", fp.cta)}>
@@ -310,7 +319,7 @@ export function LectureCreatePanel({
                   id="deck-quick-week"
                   type="number"
                   min={1}
-                  max={16}
+
                   value={deckForm.week}
                   onChange={(e) => setDeckForm((f) => ({ ...f, week: e.target.value }))}
                   placeholder="1"
@@ -378,9 +387,7 @@ export function LectureCreatePanel({
                     checked={sessionAccess.all}
                     onCheckedChange={(checked) => {
                       setSessionAccess(
-                        codes.length
-                          ? createAllSessionAccess(codes, checked === true)
-                          : { all: checked === true },
+                        codes.length ? createAllSessionAccess(codes, checked === true) : { all: checked === true },
                       )
                     }}
                   />
@@ -462,7 +469,7 @@ export function LectureCreatePanel({
                 JSON format example
               </summary>
               <pre className="mt-2 overflow-x-auto pb-1 text-[11px] leading-relaxed text-[var(--cc-text-muted)]">
-{`{
+                {`{
   "title": "Week 1: Introduction",
   "week": 1,
   "description": "Course introduction",

@@ -9,6 +9,7 @@ import { toast } from "@/hooks/use-toast"
 import { GamifiedLeaderboard } from "@/components/gamified-leaderboard"
 
 export default function PracticeLeaderboardPage() {
+  const [revision, refresh] = useState(0)
   const router = useRouter()
   const [studentId, setStudentId] = useState<string>("")
   const [loading, setLoading] = useState(true)
@@ -50,7 +51,7 @@ export default function PracticeLeaderboardPage() {
           
           <Button
             variant="outline"
-            onClick={fetchLeaderboard}
+            onClick={() => refresh(n => n + 1)}
             className="flex items-center gap-2"
           >
             <RefreshCw className="h-4 w-4" />
@@ -78,7 +79,7 @@ export default function PracticeLeaderboardPage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
         >
-          <GamifiedLeaderboard studentId={studentId} />
+          <GamifiedLeaderboard key={revision} studentId={studentId} />
         </motion.div>
       </div>
     </div>

@@ -55,6 +55,8 @@ export function StudentQuizQuestionNavigator({
       <button
         key={q.id}
         type="button"
+        aria-current={isCurrent ? "step" : undefined}
+        aria-label={`Question ${idx + 1}, ${isCurrent ? "current, " : ""}${isAnswered ? "answered" : "unanswered"}${isFlagged ? ", flagged" : ""}`}
         onClick={() => onNavigate(idx)}
         className={cn(
           "relative flex aspect-square min-w-[36px] items-center justify-center rounded-lg text-sm font-semibold transition-all",

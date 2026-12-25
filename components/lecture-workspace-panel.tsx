@@ -1,6 +1,5 @@
 "use client"
 
-
 import { studentApiFetch } from "@/lib/auth"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
@@ -36,10 +35,7 @@ import {
   type LectureWorkspaceQuestion,
 } from "@/lib/lecture-workspace"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import {
-  LectureWorkspaceConfigFields,
-  useLectureWorkspaceConfig,
-} from "@/components/lecture-workspace-editor"
+import { LectureWorkspaceConfigFields, useLectureWorkspaceConfig } from "@/components/lecture-workspace-editor"
 import { cn } from "@/lib/utils"
 import { useDebouncedCallback } from "@/lib/use-debounced-callback"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
@@ -254,10 +250,7 @@ function WorkspaceQuestionCard({
 
       {expanded ? (
         <div className="space-y-4 border-t border-[var(--border)] px-4 py-4">
-          <QuestionMediaDisplay
-            question={{ question_media: question.question_media }}
-            size="medium"
-          />
+          <QuestionMediaDisplay question={{ question_media: question.question_media }} size="medium" />
 
           <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 p-4">
             <QuestionTextRenderer
@@ -274,9 +267,7 @@ function WorkspaceQuestionCard({
                 size="sm"
                 className={cn(
                   "gap-1.5 rounded-full",
-                  coraDrawerOpen
-                    ? "border-0 bg-[var(--cc-accent)] text-white hover:opacity-90"
-                    : "",
+                  coraDrawerOpen ? "border-0 bg-[var(--cc-accent)] text-white hover:opacity-90" : "",
                 )}
                 onClick={() => setCoraDrawerOpen((open) => !open)}
               >
@@ -313,21 +304,21 @@ function WorkspaceQuestionCard({
             <div className="space-y-2">
               <p className="text-xs font-medium text-[var(--cc-text-muted)]">Your notes (autosave)</p>
               <CircuitSubmissionFields
-            question={{
-              id: numericQuestionId,
-              question_text: question.question_text,
-              question_type: "circuit_submission",
-              question_media: question.question_media,
-              solution_upload_config: question.solution_upload_config,
-            }}
-            selectedAnswer={answer}
-            onAnswerChange={handleAnswerChange}
-            attemptId={lectureId}
-            questionId={numericQuestionId}
-            requireStudentDatabaseId={false}
-            hideQuestionHeader
-            workspaceOnly
-          />
+                question={{
+                  id: numericQuestionId,
+                  question_text: question.question_text,
+                  question_type: "circuit_submission",
+                  question_media: question.question_media,
+                  solution_upload_config: question.solution_upload_config,
+                }}
+                selectedAnswer={answer}
+                onAnswerChange={handleAnswerChange}
+                attemptId={lectureId}
+                questionId={numericQuestionId}
+                requireStudentDatabaseId={false}
+                hideQuestionHeader
+                workspaceOnly
+              />
             </div>
           ) : (
             <CircuitSubmissionFields
@@ -413,8 +404,8 @@ function WorkspaceQuestionCard({
                     Step-by-step solution locked
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-amber-900/80 dark:text-amber-100/80">
-                    Work through the problem in the workspace first. Your instructor will unlock the
-                    worked solution when the class is ready.
+                    Work through the problem in the workspace first. Your instructor will unlock the worked
+                    solution when the class is ready.
                   </p>
                 </div>
               </div>
@@ -480,7 +471,9 @@ export function LectureWorkspaceContent({
     saving: configSaving,
     save: saveInstructorConfig,
     load: reloadInstructorConfig,
-  } = useLectureWorkspaceConfig(lectureId, active && isInstructorPreview)
+  } = useLectureWorkspaceConfig(lectureId, false)
+  // Configuration and preview share a single read, including effect replays.
+  const pendingConfig = useRef<{ id: number; request: ReturnType<typeof reloadInstructorConfig> } | null>(null)
   const [loading, setLoading] = useState(false)
   const [title, setTitle] = useState(workspaceTitle ?? "In-Class Workspace")
   const [questions, setQuestions] = useState<LectureWorkspaceQuestion[]>([])
@@ -532,9 +525,7 @@ export function LectureWorkspaceContent({
 
   const setQuestionSolutionUnlock = useCallback(
     async (questionId: string, unlocked: boolean) => {
-      const next = questions.map((q) =>
-        q.id === questionId ? { ...q, solution_unlocked: unlocked } : q,
-      )
+      const next = questions.map((q) => (q.id === questionId ? { ...q, solution_unlocked: unlocked } : q))
       setQuestions(next)
       await persistInstructorWorkspace(next)
     },
@@ -560,20 +551,12 @@ export function LectureWorkspaceContent({
     setError(null)
     try {
       if (isInstructorPreview) {
-        const res = await instructorApiFetch(`/api/instructor/lectures/${lectureId}/workspace`, {
-          headers: buildInstructorApiHeaders(),
-          cache: "no-store",
-        })
-        const data = (await res.json()) as {
-          config?: {
-            enabled?: boolean
-            title?: string
-            questions?: LectureWorkspaceQuestion[]
-          }
-          error?: string
+        if (pendingConfig.current?.id !== lectureId) {
+          pendingConfig.current = { id: lectureId, request: reloadInstructorConfig() }
         }
-        if (!res.ok) throw new Error(data.error || "Failed to load workspace")
-        const config = data.config ?? defaultLectureWorkspaceConfig()
+        const current = pendingConfig.current
+        const config = await current.request
+        if (pendingConfig.current === current) pendingConfig.current = null
         const qs = config.questions ?? []
         setInstructorFullConfig(config)
         setTitle(config.title?.trim() || workspaceTitle || "In-Class Workspace")
@@ -612,7 +595,7 @@ export function LectureWorkspaceContent({
     } finally {
       setLoading(false)
     }
-  }, [active, isInstructorPreview, lectureId, studentRosterId, workspaceTitle])
+  }, [active, isInstructorPreview, lectureId, studentRosterId, workspaceTitle, reloadInstructorConfig])
 
   useEffect(() => {
     void loadWorkspace()
@@ -627,7 +610,6 @@ export function LectureWorkspaceContent({
     const saved = await saveInstructorConfig()
     if (!saved) return
     onConfigSaved?.()
-    await reloadInstructorConfig()
     await loadWorkspace()
     if (saved.questions.length > 0) {
       setInstructorTab("preview")
@@ -645,6 +627,7 @@ export function LectureWorkspaceContent({
       className={cn(
         "shrink-0 border-b border-[var(--border)] px-4 py-4 sm:px-6",
         embedded && "bg-[var(--card)]/95",
+        !embedded && isInstructorPreview && "pr-12 sm:pr-14",
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -661,13 +644,16 @@ export function LectureWorkspaceContent({
         </div>
       </div>
       {isInstructorPreview ? (
-        <div className={cn("mt-3 flex gap-1 rounded-lg p-1", CC_TABS.list, "bg-[var(--sidebar-accent)]/50")}>
+        <div className={cn("mt-3 flex gap-1 rounded-xl p-1", CC_TABS.list, "bg-[var(--sidebar-accent)]/50")}>
           <button
             type="button"
+            aria-pressed={instructorTab === "preview"}
             onClick={() => setInstructorTab("preview")}
             className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm",
-              instructorTab === "preview" ? CC_TABS.trigger : "text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]",
+              "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm",
+              instructorTab === "preview"
+                ? CC_TABS.trigger
+                : "text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]",
             )}
           >
             <BookOpenCheck className="h-3.5 w-3.5" />
@@ -675,9 +661,10 @@ export function LectureWorkspaceContent({
           </button>
           <button
             type="button"
+            aria-pressed={instructorTab === "configure"}
             onClick={() => setInstructorTab("configure")}
             className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm",
+              "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm",
               instructorTab === "configure"
                 ? CC_TABS.trigger
                 : "text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]",
@@ -692,11 +679,7 @@ export function LectureWorkspaceContent({
   )
 
   const prepareTexts = useMemo(
-    () =>
-      questions.flatMap((q) => [
-        q.question_text,
-        ...q.step_by_step_solution.content,
-      ]),
+    () => questions.flatMap((q) => [q.question_text, ...q.step_by_step_solution.content]),
     [questions],
   )
 
@@ -714,140 +697,141 @@ export function LectureWorkspaceContent({
           embedded && "bg-[var(--muted)]/30",
         )}
       >
-      {isInstructorPreview && instructorTab === "configure" ? (
-        configLoading ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-16 text-[var(--cc-text-muted)]">
-            <Loader2 className={cn("h-8 w-8 animate-spin", facultyModuleSpinnerClass("lectures"))} />
-            <p className="text-sm">Loading configuration…</p>
+        {isInstructorPreview && instructorTab === "configure" ? (
+          configLoading ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-16 text-[var(--cc-text-muted)]">
+              <Loader2 className={cn("h-8 w-8 animate-spin", facultyModuleSpinnerClass("lectures"))} />
+              <p className="text-sm">Loading configuration…</p>
+            </div>
+          ) : (
+            <LectureWorkspaceConfigFields config={instructorConfig} setConfig={setInstructorConfig} />
+          )
+        ) : loading ? (
+          <div className="flex items-center justify-center gap-2 py-16 text-sm text-[var(--cc-text-muted)]">
+            <Loader2 className={cn("h-5 w-5 animate-spin", facultyModuleSpinnerClass("lectures"))} />
+            Loading workspace…
           </div>
-        ) : (
-          <LectureWorkspaceConfigFields config={instructorConfig} setConfig={setInstructorConfig} />
-        )
-      ) : loading ? (
-        <div className="flex items-center justify-center gap-2 py-16 text-sm text-[var(--cc-text-muted)]">
-          <Loader2 className={cn("h-5 w-5 animate-spin", facultyModuleSpinnerClass("lectures"))} />
-          Loading workspace…
-        </div>
-      ) : error ? (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
-          {error}
-        </p>
-      ) : showFreeformOnly ? (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--cc-surface)] px-4 py-5 text-center sm:px-6">
-            <PenLine className={cn("mx-auto mb-3 h-8 w-8", fp.iconText)} />
-            <h3 className="text-base font-semibold text-[var(--cc-text)]">No workspace questions yet</h3>
-            <p className="mt-2 text-sm text-[var(--cc-text-secondary)]">
-              {isInstructorPreview
-                ? "This lecture does not have structured in-class problems configured. Students can still use a freeform scratch workspace during class, or you can add problems under Configure."
-                : "This lecture does not have structured workspace problems. Use the scratch area below for in-class notes and sketches."}
-            </p>
-            {isInstructorPreview ? (
-              <button
-                type="button"
-                onClick={() => setInstructorTab("configure")}
-                className={cn(
-                  "mt-4 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium",
-                  fp.softBg,
-                  fp.border,
-                  fp.iconText,
-                  "border",
-                )}
-              >
-                <Settings2 className="h-4 w-4" />
-                Set up workspace questions
-              </button>
-            ) : null}
-          </div>
-          <WorkspaceQuestionCard
-            question={freeformQuestion}
-            index={0}
-            lectureId={lectureId}
-            expanded
-            onToggleExpand={() => {}}
-            studentRosterId={studentRosterId}
-            studentDatabaseId={studentDatabaseId}
-            isInstructorPreview={isInstructorPreview}
-            savedAnswer={draftsByQuestion[freeformQuestion.id]?.student_answer}
-            allowSave
-          />
-        </div>
-      ) : questions.length === 0 ? null : (
-        <div className="space-y-6">
-          {sectionGroups.map(({ label, items }) => {
-            const sectionHasSolutions = items.some(workspaceQuestionHasAuthoredSolution)
-            const allSectionUnlocked = sectionAllSolutionsUnlocked(items)
-            return (
-            <section key={label || "all"} className="space-y-3">
-              {label ? (
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-wide text-[var(--cc-text-muted)]">
-                    <Sparkles className="h-4 w-4 shrink-0" />
-                    {label}
-                  </h3>
-                  {sectionHasSolutions ? (
-                    isInstructorPreview ? (
-                      <div className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5">
-                        <Label
-                          htmlFor={`unlock-section-${label}`}
-                          className="text-xs font-medium text-[var(--cc-text-secondary)]"
-                        >
-                          Unlock all
-                        </Label>
-                        <Switch
-                          id={`unlock-section-${label}`}
-                          checked={allSectionUnlocked}
-                          disabled={lockSaving}
-                          onCheckedChange={(checked) => void setSectionSolutionUnlockAll(label, checked)}
-                        />
-                      </div>
-                    ) : (
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          "shrink-0 text-[10px] uppercase tracking-wide",
-                          allSectionUnlocked
-                            ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200"
-                            : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200",
-                        )}
-                      >
-                        {allSectionUnlocked ? "Solutions unlocked" : "Solutions locked"}
-                      </Badge>
-                    )
-                  ) : null}
-                </div>
+        ) : error ? (
+          <p className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+            {error}
+          </p>
+        ) : showFreeformOnly ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--cc-surface)] px-4 py-5 text-center sm:px-6">
+              <PenLine className={cn("mx-auto mb-3 h-8 w-8", fp.iconText)} />
+              <h3 className="text-base font-semibold text-[var(--cc-text)]">No workspace questions yet</h3>
+              <p className="mt-2 text-sm text-[var(--cc-text-secondary)]">
+                {isInstructorPreview
+                  ? "This lecture does not have structured in-class problems configured. Students can still use a freeform scratch workspace during class, or you can add problems under Configure."
+                  : "This lecture does not have structured workspace problems. Use the scratch area below for in-class notes and sketches."}
+              </p>
+              {isInstructorPreview ? (
+                <button
+                  type="button"
+                  aria-pressed={instructorTab === "configure"}
+                  onClick={() => setInstructorTab("configure")}
+                  className={cn(
+                    "mt-4 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium",
+                    fp.softBg,
+                    fp.border,
+                    fp.iconText,
+                    "border",
+                  )}
+                >
+                  <Settings2 className="h-4 w-4" />
+                  Set up workspace questions
+                </button>
               ) : null}
-              <div className="space-y-3">
-                {items.map((q) => {
-                  const idx = globalIndex++
-                  return (
-                    <WorkspaceQuestionCard
-                      key={q.id}
-                      question={q}
-                      index={idx}
-                      lectureId={lectureId}
-                      expanded={expandedId === q.id}
-                      onToggleExpand={() => setExpandedId((prev) => (prev === q.id ? null : q.id))}
-                      studentRosterId={studentRosterId}
-                      studentDatabaseId={studentDatabaseId}
-                      isInstructorPreview={isInstructorPreview}
-                      savedAnswer={draftsByQuestion[q.id]?.student_answer}
-                      allowSave
-                      onToggleSolutionUnlock={
-                        isInstructorPreview
-                          ? (unlocked) => void setQuestionSolutionUnlock(q.id, unlocked)
-                          : undefined
-                      }
-                      solutionLockSaving={lockSaving}
-                    />
-                  )
-                })}
-              </div>
-            </section>
-            )
-          })}
-        </div>
-      )}
+            </div>
+            <WorkspaceQuestionCard
+              question={freeformQuestion}
+              index={0}
+              lectureId={lectureId}
+              expanded
+              onToggleExpand={() => {}}
+              studentRosterId={studentRosterId}
+              studentDatabaseId={studentDatabaseId}
+              isInstructorPreview={isInstructorPreview}
+              savedAnswer={draftsByQuestion[freeformQuestion.id]?.student_answer}
+              allowSave
+            />
+          </div>
+        ) : questions.length === 0 ? null : (
+          <div className="space-y-6">
+            {sectionGroups.map(({ label, items }) => {
+              const sectionHasSolutions = items.some(workspaceQuestionHasAuthoredSolution)
+              const allSectionUnlocked = sectionAllSolutionsUnlocked(items)
+              return (
+                <section key={label || "all"} className="space-y-3">
+                  {label ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-wide text-[var(--cc-text-muted)]">
+                        <Sparkles className="h-4 w-4 shrink-0" />
+                        {label}
+                      </h3>
+                      {sectionHasSolutions ? (
+                        isInstructorPreview ? (
+                          <div className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5">
+                            <Label
+                              htmlFor={`unlock-section-${label}`}
+                              className="text-xs font-medium text-[var(--cc-text-secondary)]"
+                            >
+                              Unlock all
+                            </Label>
+                            <Switch
+                              id={`unlock-section-${label}`}
+                              checked={allSectionUnlocked}
+                              disabled={lockSaving}
+                              onCheckedChange={(checked) => void setSectionSolutionUnlockAll(label, checked)}
+                            />
+                          </div>
+                        ) : (
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "shrink-0 text-[10px] uppercase tracking-wide",
+                              allSectionUnlocked
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200"
+                                : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200",
+                            )}
+                          >
+                            {allSectionUnlocked ? "Solutions unlocked" : "Solutions locked"}
+                          </Badge>
+                        )
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div className="space-y-3">
+                    {items.map((q) => {
+                      const idx = globalIndex++
+                      return (
+                        <WorkspaceQuestionCard
+                          key={q.id}
+                          question={q}
+                          index={idx}
+                          lectureId={lectureId}
+                          expanded={expandedId === q.id}
+                          onToggleExpand={() => setExpandedId((prev) => (prev === q.id ? null : q.id))}
+                          studentRosterId={studentRosterId}
+                          studentDatabaseId={studentDatabaseId}
+                          isInstructorPreview={isInstructorPreview}
+                          savedAnswer={draftsByQuestion[q.id]?.student_answer}
+                          allowSave
+                          onToggleSolutionUnlock={
+                            isInstructorPreview
+                              ? (unlocked) => void setQuestionSolutionUnlock(q.id, unlocked)
+                              : undefined
+                          }
+                          solutionLockSaving={lockSaving}
+                        />
+                      )
+                    })}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
+        )}
       </div>
     </QuestionPrepareGate>
   )
@@ -901,12 +885,7 @@ type PanelProps = ContentProps & {
   buttonLabel?: string
 }
 
-export function LectureWorkspacePanel({
-  open,
-  onOpenChange,
-  buttonLabel: _buttonLabel,
-  ...contentProps
-}: PanelProps) {
+export function LectureWorkspacePanel({ open, onOpenChange, buttonLabel, ...contentProps }: PanelProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -914,7 +893,7 @@ export function LectureWorkspacePanel({
         className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl md:max-w-2xl lg:max-w-3xl"
       >
         <SheetHeader className="sr-only">
-          <SheetTitle>Workspace</SheetTitle>
+          <SheetTitle>{buttonLabel || "Workspace"}</SheetTitle>
           <SheetDescription>In-class circuit workspace</SheetDescription>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -924,4 +903,3 @@ export function LectureWorkspacePanel({
     </Sheet>
   )
 }
-

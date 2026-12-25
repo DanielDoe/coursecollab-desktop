@@ -1,5 +1,6 @@
 "use client"
 
+import { toast } from "sonner"
 import { useCallback, useState } from "react"
 import { useRouter } from "next/navigation"
 import { FolderKanban, Loader2, Pencil } from "lucide-react"
@@ -10,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { CampStatusBadge } from "@/components/summer-camp/CampPublishControls"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { portalThemeStripe } from "@/lib/portal-module-themes"
+
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
@@ -78,7 +79,7 @@ export function FacultyTrainingProjectsPanel({
           headers: jsonHeaders,
           body: JSON.stringify({ project_id: project.id }),
         })
-        if (!res.ok) return
+        if (!res.ok) throw Error((await res.json()).error || "Could not update project")
         const data = (await res.json()) as { module?: { id?: number } }
         moduleId = data.module?.id ?? moduleId
         await onRefresh()
@@ -87,6 +88,8 @@ export function FacultyTrainingProjectsPanel({
       if (moduleId) {
         router.push(`${editBasePath}/${moduleId}/edit`)
       }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Project update failed")
     } finally {
       setOpeningContentId(null)
     }
@@ -110,9 +113,11 @@ export function FacultyTrainingProjectsPanel({
           learning_outcomes: draft.learning_outcomes,
         }),
       })
-      if (!res.ok) return
+      if (!res.ok) throw Error((await res.json()).error || "Could not update project")
       setEditingId(null)
       await onRefresh()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Project update failed")
     } finally {
       setSavingId(null)
     }
@@ -130,7 +135,8 @@ export function FacultyTrainingProjectsPanel({
       <div className={cn(card, "p-8 text-center")}>
         <FolderKanban className={cn("mx-auto mb-3 h-8 w-8", PORTAL_TEXT_MUTED)} />
         <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
-          No capstone projects for this training yet. Run the project seed script or add capstone projects in admin.
+          No capstone projects for this training yet. Capstone projects will appear here when added by an
+          administrator.
         </p>
       </div>
     )
@@ -139,28 +145,22 @@ export function FacultyTrainingProjectsPanel({
   return (
     <div className="space-y-4">
       <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
-        Advanced research and capstone projects campers unlock after completing core training modules. Use{" "}
-        <strong>Quick edit</strong> for project info (title, badge, overview). Use <strong>Edit content</strong> to
-        edit the full lesson — markdown, code labs, checkpoints, and placeholders — the same way as training modules.
+        Campers unlock these projects after completing the core modules.
       </p>
 
       {projects.map((project, index) => {
-        const module = project.modules[0]
+        const primaryModule = project.modules[0]
         const draft = getDraft(project)
         const isEditing = editingId === project.id
-        const kindLabel =
-          project.kind === "team_capstone"
-            ? "Team capstone"
-            : `Research · Project ${index + 1}`
+        const kindLabel = project.kind === "team_capstone" ? "Team capstone" : `Research · Project ${index + 1}`
 
         return (
-          <article
-            key={project.id}
-            className={cn("space-y-4 rounded-2xl border p-4", portalThemeStripe(index).row, portalThemeStripe(index).border)}
-          >
+          <article key={project.id} className={cn("space-y-4 rounded-2xl border p-4", "border-[var(--border)]")}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <p className={cn("text-[10px] font-semibold uppercase tracking-wider", portalThemeStripe(index).iconText)}>{kindLabel}</p>
+                <p className={cn("text-[10px] font-semibold uppercase tracking-wider", "text-[var(--cc-accent)]")}>
+                  {kindLabel}
+                </p>
                 <h3 className={cn("mt-1 text-lg font-semibold", PORTAL_TEXT)}>{project.title}</h3>
                 <p className={cn("mt-1 line-clamp-2 text-sm", PORTAL_TEXT_MUTED)}>
                   {project.overview || project.description}
@@ -191,7 +191,7 @@ export function FacultyTrainingProjectsPanel({
                 </div>
               </div>
               <div className="flex flex-wrap gap-2 shrink-0">
-                {module ? <CampStatusBadge status={module.status} /> : null}
+                {primaryModule ? <CampStatusBadge status={primaryModule.status} /> : null}
                 <Button
                   size="sm"
                   className={cn("rounded-lg", quiet)}
@@ -215,9 +215,9 @@ export function FacultyTrainingProjectsPanel({
               </div>
             </div>
 
-            {module ? (
+            {primaryModule ? (
               <p className="text-xs text-dashboard-v2-muted">
-                Content workspace: {module.title} · {project.block_count} content block
+                Workspace · {primaryModule.title} · {project.block_count} content block
                 {project.block_count === 1 ? "" : "s"}
                 {project.block_count === 0 ? " (curriculum will load when you open Edit content)" : ""}
               </p>

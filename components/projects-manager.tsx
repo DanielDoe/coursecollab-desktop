@@ -1,8 +1,10 @@
 "use client"
 
+import { formatCentralDate } from "@/lib/timezone"
+import {ideaKey,readIdea} from "@/lib/team-idea"
 import Link from "next/link"
-
-import { useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
+import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -41,13 +43,6 @@ import {
   AlertCircle,
   X,
   Rocket,
-  Users,
-  Target,
-  Calendar,
-  Sparkles,
-  Zap,
-  Star,
-  Shield,
   ExternalLink,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
@@ -56,8 +51,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import type { Project } from "@/lib/types/project"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
-import { getFacultyModuleTheme } from "@/lib/faculty-module-themes"
-import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+
+import { PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { ProjectsManagerPanelSkeleton } from "@/components/student/dashboard-v2/ProjectsPageSkeleton"
 
@@ -82,6 +77,12 @@ interface Group {
   members: Array<{ id: number; student_id: string; full_name: string }>
 }
 
+function sameStudent(a: unknown, b: unknown) {
+  const left = Number(a)
+  const right = Number(b)
+  return Number.isFinite(left) && left > 0 && left === right
+}
+
 interface ProjectReport {
   id: number
   project_id: number
@@ -96,11 +97,17 @@ interface ProjectReport {
 }
 
 interface ProjectsManagerProps {
+  presentationProjectId?: number
   studentId: string
   studentSection: string
   studentDatabaseId: number
   embedInDashboard?: boolean
-  instructorProposed?: { assignmentId: number; title: string; description?: string | null } | null
+  instructorProposed?: {
+    assignmentId: number
+    title: string
+    description?: string | null
+    studentTitles?: boolean
+  } | null
   sharedSectionData?: {
     allProjects: Project[]
     groups: Group[]
@@ -109,8 +116,15 @@ interface ProjectsManagerProps {
   onSectionDataChange?: () => void
 }
 
+function courseProposalKind(section: string, templateTitle?: string | null) {
+  const hay = `${section} ${templateTitle || ""}`.toUpperCase()
+  if (hay.includes("4325") || hay.includes("EMBEDDED") || hay.includes("ARM")) return "embedded" as const
+  if (hay.includes("1301") || hay.includes("1304") || hay.includes("APPLICATION")) return "application" as const
+  return "general" as const
+}
+
 export function ProjectsManager({
-  studentId,
+  presentationProjectId,
   studentSection,
   studentDatabaseId,
   embedInDashboard = false,
@@ -118,10 +132,10 @@ export function ProjectsManager({
   sharedSectionData,
   onSectionDataChange,
 }: ProjectsManagerProps) {
-  const fp = getFacultyModuleTheme("projects").page
-  const cardBase = PORTAL_CARD
+
 
   const { toast } = useToast()
+  const router = useRouter()
   const [projects, setProjects] = useState<Project[]>([])
   const [groups, setGroups] = useState<Group[]>([])
   const [loading, setLoading] = useState(true)
@@ -152,29 +166,6 @@ export function ProjectsManager({
   const [reportChallenges, setReportChallenges] = useState("")
   const [reportDeliverables, setReportDeliverables] = useState("")
 
-  useEffect(() => {
-    if (sharedSectionData) {
-      if (sharedSectionData.loading) {
-        setLoading(true)
-        return
-      }
-      const myProjects = sharedSectionData.allProjects.filter((p: Project) =>
-        p.members?.some((m) => m.id === studentDatabaseId),
-      )
-      setProjects(myProjects)
-      setGroups(sharedSectionData.groups)
-      setLoading(false)
-      return
-    }
-    fetchProjects()
-    fetchGroups()
-  }, [
-    studentSection,
-    studentDatabaseId,
-    sharedSectionData?.loading,
-    sharedSectionData?.allProjects,
-    sharedSectionData?.groups,
-  ])
 
   const refreshProjects = async () => {
     if (sharedSectionData && onSectionDataChange) {
@@ -184,14 +175,16 @@ export function ProjectsManager({
     await fetchProjects()
   }
 
-  const fetchProjects = async () => {
+  const fetchProjects = useCallback(async () => {
     try {
       const params = buildStudentScopedSearchParams({ session: studentSection })
       const response = await studentApiFetch(`/api/projects/list?${params}`)
       if (!response.ok) throw new Error("Failed to fetch projects")
       const data = await response.json()
       const allProjects = data.projects || []
-      const myProjects = allProjects.filter((p: Project) => p.members?.some((m) => m.id === studentDatabaseId))
+      const myProjects = allProjects.filter((p: Project) =>
+        p.members?.some((m) => sameStudent(m.id, studentDatabaseId)),
+      )
       setProjects(myProjects)
     } catch {
       toast({ title: "Error", description: "Failed to load projects", variant: "destructive" })
@@ -199,9 +192,9 @@ export function ProjectsManager({
     } finally {
       setLoading(false)
     }
-  }
+  }, [studentSection, studentDatabaseId, toast])
 
-  const fetchGroups = async () => {
+  const fetchGroups = useCallback(async () => {
     try {
       const groupParams = buildStudentScopedSearchParams({ session: studentSection })
       const response = await studentApiFetch(`/api/groups?${groupParams}`)
@@ -210,7 +203,25 @@ export function ProjectsManager({
     } catch {
       toast({ title: "Error", description: "Failed to load groups", variant: "destructive" })
     }
-  }
+  }, [studentSection, toast])
+
+  useEffect(() => {
+    if (sharedSectionData) {
+      if (sharedSectionData.loading) {
+        setLoading(true)
+        return
+      }
+      const myProjects = sharedSectionData.allProjects.filter((p: Project) =>
+        p.members?.some((m) => sameStudent(m.id, studentDatabaseId)),
+      )
+      setProjects(myProjects)
+      setGroups(sharedSectionData.groups)
+      setLoading(false)
+      return
+    }
+    fetchProjects()
+    fetchGroups()
+  }, [sharedSectionData, fetchProjects, fetchGroups, studentDatabaseId])
 
   const fetchProjectReports = async (projectId: number) => {
     try {
@@ -241,20 +252,78 @@ export function ProjectsManager({
   }
 
   const getMyApprovedGroups = () =>
-    groups.filter((g) => g.members?.some((m) => m.id === studentDatabaseId) && g.status === "approved")
+    groups.filter((g) => g.status === "approved" && g.members?.some((m) => sameStudent(m.id, studentDatabaseId)))
 
   const getMyLeaderGroups = () =>
-    groups.filter(
-      (g) =>
-        g.members?.some((m) => m.id === studentDatabaseId) &&
-        g.status === "approved" &&
-        g.created_by === studentDatabaseId,
-    )
+    getMyApprovedGroups().filter((g) => sameStudent(g.created_by, studentDatabaseId))
 
-  const isLeaderOfAnyApprovedGroup = () => getMyApprovedGroups().some((g) => g.created_by === studentDatabaseId)
+  const getEligibleCreateGroups = () =>
+    instructorProposed && !instructorProposed.studentTitles ? getMyApprovedGroups() : getMyLeaderGroups()
 
-  const handleCreateProject = async () => {
-    if (!isLeaderOfAnyApprovedGroup()) {
+  const isLeaderOfAnyApprovedGroup = () => getMyLeaderGroups().length > 0
+
+  const canStartSharedReport = () => getEligibleCreateGroups().length > 0
+  const studentsNameProjects = !instructorProposed || Boolean(instructorProposed.studentTitles)
+  const proposalKind = courseProposalKind(studentSection, instructorProposed?.title)
+
+  function fillIdea(id:string){
+    setSelectedGroupId(id)
+    if(studentsNameProjects){
+      const draft=readIdea(Number(studentDatabaseId),Number(id))
+      setTitle(draft?.title??"")
+      setSummary(draft?.summary??"")
+    }
+  }
+  const draftGroup=groups.find(g=>sameStudent(g.created_by,studentDatabaseId)&&!projects.some(p=>Number(p.group_id)===Number(g.id))&&readIdea(Number(studentDatabaseId),Number(g.id)))
+  const draft=draftGroup&&readIdea(Number(studentDatabaseId),Number(draftGroup.id))
+  const openCreateFlow = () => {
+    if (instructorProposed?.studentTitles) {
+      const mine = projects.find((project) => {
+        const group = groups.find((item) => Number(item.id) === Number(project.group_id))
+        return (
+          project.status === "approved" &&
+          group?.members?.some((member) => sameStudent(member.id, studentDatabaseId))
+        )
+      })
+      if (mine?.id) {
+        router.push(`/student/dashboard-v2/projects/workspace/${mine.id}`)
+        return
+      }
+    }
+    if (instructorProposed && !instructorProposed.studentTitles) setTitle(instructorProposed.title)
+    else setTitle("")
+    const eligible = getEligibleCreateGroups()
+    if (eligible.length === 1) {
+      fillIdea(String(eligible[0].id))
+    }
+    if (instructorProposed && !instructorProposed.studentTitles && eligible.length === 1) {
+      void handleCreateProject(String(eligible[0].id))
+      return
+    }
+    setCreateDialogOpen(true)
+  }
+
+  const handleCreateProject = async (groupIdOverride?: string) => {
+    const groupId = groupIdOverride || selectedGroupId
+    if (instructorProposed?.studentTitles) {
+      if (!isLeaderOfAnyApprovedGroup()) {
+        toast({
+          title: "Permission Denied",
+          description: "Only the group leader can name the project. Other members open the report after the leader starts it.",
+          variant: "destructive",
+        })
+        return
+      }
+    } else if (instructorProposed) {
+      if (!canStartSharedReport()) {
+        toast({
+          title: "Approved group required",
+          description: "Join or form an approved group first, then start the shared report.",
+          variant: "destructive",
+        })
+        return
+      }
+    } else if (!isLeaderOfAnyApprovedGroup()) {
       toast({
         title: "Permission Denied",
         description: "Only group leaders can create projects",
@@ -262,26 +331,36 @@ export function ProjectsManager({
       })
       return
     }
-    if (!selectedGroupId || !(instructorProposed?.title || title).trim()) {
+    const ownTitle = title.trim()
+    if (!groupId || !(instructorProposed && !instructorProposed.studentTitles ? instructorProposed.title : ownTitle)) {
       toast({
         title: "Error",
-        description: "Please select a group and enter a project title",
+        description:
+          instructorProposed && !instructorProposed.studentTitles
+            ? "Please select your group"
+            : "Please select a group and enter a project title",
         variant: "destructive",
       })
       return
     }
+    const existing = projects.find((p) => Number(p.group_id) === Number(groupId))
+    if (instructorProposed && existing?.id) {
+      setCreateDialogOpen(false)
+      router.push(`/student/dashboard-v2/projects/workspace/${existing.id}`)
+      return
+    }
     setIsSubmitting(true)
     try {
-      const response = await fetch("/api/projects/create", {
+      const response = await studentApiFetch("/api/projects/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          groupId: Number(selectedGroupId),
-          title: instructorProposed?.title || title,
+          groupId: Number(groupId),
+          title: instructorProposed && !instructorProposed.studentTitles ? instructorProposed.title : ownTitle,
           assignmentId: instructorProposed?.assignmentId,
-          summary: summary || instructorProposed?.description || null,
-          deliverables: deliverables || null,
-          targetPlatform: targetPlatform || null,
+          summary: summary || (instructorProposed?.studentTitles ? null : instructorProposed?.description) || null,
+          deliverables: instructorProposed && !instructorProposed.studentTitles ? null : deliverables || null,
+          targetPlatform: instructorProposed && !instructorProposed.studentTitles ? null : targetPlatform || null,
           studentId: studentDatabaseId,
         }),
       })
@@ -292,27 +371,36 @@ export function ProjectsManager({
         try {
           const errorData = await response.json()
           errorMessage = errorData.error || errorData.details || errorMessage
-        } catch (e) {
+        } catch {
           // If response is not JSON, use status text
           errorMessage = response.statusText || errorMessage
         }
         throw new Error(errorMessage)
       }
       
+      const created = (await response.json()) as { project?: { id?: number } }
+      if(studentsNameProjects){try{localStorage.removeItem(ideaKey(Number(studentDatabaseId),Number(groupId)))}catch{}}
+      const createdId = Number(created.project?.id)
       toast({
         title: "Success",
         description: instructorProposed
-          ? "Report workspace is ready for your group"
+          ? instructorProposed.studentTitles
+            ? "Your project is ready. The report uses the instructor template."
+            : "Report workspace is ready for your group"
           : "Project proposal submitted for approval",
       })
       resetForm()
       setCreateDialogOpen(false)
+      if (instructorProposed && Number.isFinite(createdId) && createdId > 0) {
+        router.push(`/student/dashboard-v2/projects/workspace/${createdId}`)
+        return
+      }
       await refreshProjects()
-    } catch (error: any) {
+    } catch (error) {
       console.error("[Projects Manager] Error creating project:", error)
       toast({ 
         title: "Error", 
-        description: error.message || "Failed to create project. Please try again.", 
+        description: error instanceof Error ? error.message : "Failed to create project. Please try again.",
         variant: "destructive" 
       })
     } finally {
@@ -345,8 +433,8 @@ export function ProjectsManager({
       setEditDialogOpen(false)
       setSelectedProject(null)
       await refreshProjects()
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" })
+    } catch (error) {
+      toast({ title: "Error", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" })
     } finally {
       setIsSubmitting(false)
     }
@@ -374,7 +462,7 @@ export function ProjectsManager({
       setDeleteDialogOpen(false)
       setSelectedProject(null)
       await refreshProjects()
-    } catch (error: any) {
+    } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error)
       toast({ title: "Error", description: errorMessage || "Failed to delete project", variant: "destructive" })
     } finally {
@@ -408,8 +496,8 @@ export function ProjectsManager({
       resetReportForm()
       setAddReportDialogOpen(false)
       fetchProjectReports(selectedProject.id)
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" })
+    } catch (error) {
+      toast({ title: "Error", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" })
     } finally {
       setIsSubmitting(false)
     }
@@ -482,9 +570,9 @@ export function ProjectsManager({
     setAddReportDialogOpen(true)
   }
 
-  const canEditProject = (project: Project) => project.group.created_by === studentDatabaseId
+  const canEditProject = (project: Project) => sameStudent(project.group.created_by, studentDatabaseId)
   const isProjectMember = (project: Project) =>
-    groups.find((g) => g.id === project.group_id)?.members?.some((m) => m.id === studentDatabaseId)
+    groups.find((g) => Number(g.id) === Number(project.group_id))?.members?.some((m) => sameStudent(m.id, studentDatabaseId))
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -569,7 +657,7 @@ export function ProjectsManager({
   }
 
   return (
-    <div className={cn(embedInDashboard ? "flex h-full min-h-0 flex-col space-y-3 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4" : "max-w-5xl mx-auto space-y-6 sm:space-y-8 md:space-y-10 p-2")}>
+    <div className={cn(embedInDashboard ? "flex h-full min-w-0 min-h-0 flex-col space-y-3 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4" : "max-w-5xl mx-auto space-y-6 sm:space-y-8 md:space-y-10 p-2")}>
       {!embedInDashboard ? (
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -583,7 +671,7 @@ export function ProjectsManager({
             <h2 className="text-lg sm:text-xl md:text-2xl lg:text-3xl font-bold tracking-tight text-slate-800 dark:text-slate-200">My Projects</h2>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1 sm:mt-1.5">
               <span className="sm:hidden">Create & manage</span>
-              <span className="hidden sm:inline">{instructorProposed ? "Form a group, then open the shared report" : "Propose and manage projects for your approved groups"}</span>
+              <span className="hidden sm:inline">{instructorProposed ? (instructorProposed.studentTitles ? "Name the project, add a short summary, then write the report" : "Form a group, then open the shared report") : "Propose and manage projects for your approved groups"}</span>
             </p>
             {instructorProposed && projects.some((project) => project.status === "approved") ? (
               <Link
@@ -596,49 +684,51 @@ export function ProjectsManager({
           </div>
         </div>
         <Button
-          onClick={() => {
-            if (instructorProposed) setTitle(instructorProposed.title)
-            setCreateDialogOpen(true)
-          }}
-          disabled={getMyApprovedGroups().length === 0}
+          onClick={openCreateFlow}
+          disabled={getEligibleCreateGroups().length === 0 || isSubmitting}
           className={cn(
             "text-white rounded-lg sm:rounded-xl transition-all duration-300 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 font-semibold gap-1.5 sm:gap-2 text-xs sm:text-sm md:text-base w-full sm:w-auto shrink-0",
             projectsTheme.page.cta
           )}
         >
           <Plus className="h-4 w-4 sm:h-5 sm:w-5" />
-          <span className="hidden sm:inline">{instructorProposed ? "Open report" : "Propose Project"}</span>
-          <span className="sm:hidden">{instructorProposed ? "Report" : "Propose"}</span>
+          <span className="hidden sm:inline">{instructorProposed && !instructorProposed.studentTitles ? "Open report" : "Propose Project"}</span>
+          <span className="sm:hidden">{instructorProposed && !instructorProposed.studentTitles ? "Report" : "Propose"}</span>
         </Button>
       </div>
       ) : (
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-[var(--cc-text)]">{instructorProposed ? "Shared report" : "My projects"}</p>
+          <p className="text-sm font-semibold text-[var(--cc-text)]">{instructorProposed && !instructorProposed.studentTitles ? "Shared report" : "My projects"}</p>
           <p className="text-xs text-[var(--cc-text-muted)]">
-            {instructorProposed
-              ? "Every team uses the same title. Open the report and complete each section."
-              : "Propose after your group is approved"}
+            {projects.length ? "Review your team, project details and report." : instructorProposed?.studentTitles
+              ? "Name the project and add a short summary. The report cover carries the course, semester, instructor, and group."
+              : instructorProposed
+                ? "Every team uses the same title. Open the report and complete each section."
+                : "Propose after your group is approved"}
           </p>
         </div>
         {!(instructorProposed && projects.some((project) => project.status === "approved" && isProjectMember(project))) ? (
         <Button
-          onClick={() => {
-            if (instructorProposed) setTitle(instructorProposed.title)
-            setCreateDialogOpen(true)
-          }}
-          disabled={getMyApprovedGroups().length === 0}
-          className="h-9 rounded-xl border-0 px-3 text-sm font-medium shadow-none hover:opacity-90 disabled:opacity-50"
+          onClick={openCreateFlow}
+          disabled={getEligibleCreateGroups().length === 0 || isSubmitting}
+          className="h-11 rounded-xl border-0 px-3 text-sm font-medium shadow-none hover:opacity-90 disabled:opacity-50"
           style={{ backgroundColor: "var(--cc-accent)", color: "#FFFFFF" }}
         >
           <Plus className="h-4 w-4" />
-          {instructorProposed ? "Start report" : "Propose"}
+          {instructorProposed && !instructorProposed.studentTitles ? "Start report" : "Propose"}
         </Button>
         ) : null}
       </div>
       )}
 
-      <div className={cn(embedInDashboard && "min-h-0 flex-1 space-y-3 overflow-y-auto pr-1")}>
+      <div className={cn(embedInDashboard && "flex min-h-0 min-w-0 flex-1 flex-col gap-3")}>
+      {draftGroup && draft && <section className="rounded-2xl border bg-indigo-500/5 p-4 [overflow-wrap:anywhere]">
+       <div className="text-xs font-medium text-[var(--cc-accent)]">Private draft · {draftGroup.name}</div>
+       <h3 className="mt-1 text-lg font-semibold">{draft.title}</h3>
+       <p className="my-2 text-sm">{draft.summary}</p>
+       {studentsNameProjects && draftGroup.status==="approved"?<Button onClick={()=>{fillIdea(String(draftGroup.id));setCreateDialogOpen(true)}}>Review proposal</Button>:<p className="text-xs">{studentsNameProjects?"Available to submit after team approval.":"Use this idea in the assigned report."}</p>}
+      </section>}
       {/* Status Alerts */}
       {getMyApprovedGroups().length === 0 && (
         <motion.div
@@ -668,7 +758,7 @@ export function ProjectsManager({
         </motion.div>
       )}
 
-      {getMyApprovedGroups().length > 0 && !isLeaderOfAnyApprovedGroup() && (
+      {getMyApprovedGroups().length > 0 && !isLeaderOfAnyApprovedGroup() && (!instructorProposed || instructorProposed.studentTitles) && (
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -692,7 +782,7 @@ export function ProjectsManager({
       )}
 
       {/* Projects Section */}
-      <div className="grid gap-6">
+      <div className="grid min-w-0 flex-1 grid-cols-1 gap-4">
         {projects.length === 0 ? (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -723,11 +813,8 @@ export function ProjectsManager({
                   <span className="hidden sm:inline">No projects in your section yet. Propose a project to get started!</span>
                 </p>
                 <Button 
-                  onClick={() => {
-            if (instructorProposed) setTitle(instructorProposed.title)
-            setCreateDialogOpen(true)
-          }}
-                  disabled={getMyApprovedGroups().length === 0}
+                  onClick={openCreateFlow}
+                  disabled={getEligibleCreateGroups().length === 0 || isSubmitting}
                   className={cn(
                     "text-white rounded-lg sm:rounded-xl transition-all duration-300 px-6 sm:px-8 py-2.5 sm:py-3 font-semibold gap-2 text-sm sm:text-base w-full sm:w-auto",
                     embedInDashboard
@@ -746,18 +833,14 @@ export function ProjectsManager({
           projects.map((project, index) => (
             <motion.div
               key={project.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: index * 0.1 }}
+              className="flex min-w-0 flex-1 flex-col"
+              initial={{opacity:0}} animate={{opacity:1}} transition={{duration:0.15,delay:Math.min(index,3)*0.03}}
             >
-              <Card className="border border-slate-200/60 dark:border-slate-700/60 bg-white/85 dark:bg-slate-800/85 backdrop-blur-sm shadow-[0_8px_32px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.3)] hover:shadow-[0_12px_40px_rgba(0,0,0,0.15)] dark:hover:shadow-[0_12px_40px_rgba(0,0,0,0.4)] transition-all duration-300 rounded-2xl overflow-hidden group">
+              <Card className="group min-w-0 flex-1 gap-4 rounded-2xl border border-[var(--border)] bg-[var(--muted)]/30 py-0 shadow-none [overflow-wrap:anywhere]">
                 <CardHeader className="pb-3 sm:pb-4 p-4 sm:p-6">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
                     <div className="flex-1 min-w-0 space-y-1">
-                      <CardTitle className={cn(
-                        "text-lg sm:text-xl md:text-2xl font-bold tracking-tight transition-colors duration-300 break-words dark:text-slate-200",
-                        embedInDashboard ? "group-hover:text-amber-600 dark:group-hover:text-amber-400" : "group-hover:text-purple-600 dark:group-hover:text-purple-400"
-                      )}>
+                      <CardTitle className="break-words text-lg font-bold tracking-tight text-[var(--cc-text)] sm:text-xl md:text-2xl">
                         {project.title}
                       </CardTitle>
                       <CardDescription className="text-xs sm:text-sm md:text-base text-slate-600 dark:text-slate-400 break-words">
@@ -781,7 +864,7 @@ export function ProjectsManager({
                   </div>
                 </CardHeader>
 
-                <CardContent className="space-y-3 sm:space-y-4 text-xs sm:text-sm px-4 sm:px-6 pb-4">
+                <CardContent className="flex-1 space-y-4 text-xs sm:text-sm px-4 sm:px-6 pb-2">
                   {project.rejection_reason && (
                     <Alert variant="destructive" className="rounded-lg sm:rounded-xl border-red-200/60 dark:border-red-700/60 bg-red-50/80 dark:bg-red-900/30">
                       <AlertCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4 dark:text-red-400" />
@@ -804,7 +887,7 @@ export function ProjectsManager({
                   {project.summary && (
                     <div>
                       <p className="font-semibold mb-1.5 sm:mb-2 text-xs sm:text-sm text-slate-800 dark:text-slate-200">Summary</p>
-                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed break-words">{project.summary}</p>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed break-words">{project.summary}</p>
                     </div>
                   )}
                   {project.deliverables && (
@@ -844,7 +927,7 @@ export function ProjectsManager({
                             className="bg-purple-100 dark:bg-purple-900/50 text-purple-800 dark:text-purple-300 border-0 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm"
                           >
                             {member.full_name}
-                            {member.id === project.group.created_by && (
+                            {sameStudent(member.id, project.group.created_by) && (
                               <Crown className="h-2.5 w-2.5 sm:h-3 sm:w-3 ml-1 inline text-amber-500 dark:text-amber-400" />
                             )}
                           </Badge>
@@ -888,13 +971,19 @@ export function ProjectsManager({
                     </div>
                   )}
 
-                  <div className="text-xs text-slate-500 dark:text-slate-500 pt-1">
-                    <span className="sm:hidden">Updated: {new Date(project.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
-                    <span className="hidden sm:inline">Last updated: {new Date(project.updated_at).toLocaleDateString()}</span>
-                  </div>
+                  <dl className="grid grid-cols-2 gap-3 rounded-xl bg-[var(--card)] p-3 text-xs sm:grid-cols-3">
+                    {[["Section",studentSection],["Created",formatCentralDate(project.created_at)],["Updated",formatCentralDate(project.updated_at)]].map(([label,value])=>
+                      <div key={label}><dt className="text-[var(--cc-text-secondary)]">{label}</dt><dd className="mt-1 font-semibold text-[var(--cc-text)]">{value}</dd></div>
+                    )}
+                  </dl>
+                  {project.id === presentationProjectId && (
+                    <a href="#presentation-schedule" className="flex min-h-11 items-center justify-between gap-2 rounded-xl bg-indigo-50 px-3 font-medium text-indigo-700 hover:underline dark:bg-indigo-400/10 dark:text-indigo-200">
+                      Presentation schedule <span aria-hidden="true">↓</span>
+                    </a>
+                  )}
                 </CardContent>
 
-                <CardFooter className="flex flex-wrap gap-2 sm:gap-3 pt-4 px-4 sm:px-6 pb-4 sm:pb-6">
+                <CardFooter className="mt-auto flex flex-wrap gap-2 border-t border-[var(--border)] p-4 sm:px-6 [&_button]:!h-11 [&_a]:!h-11">
                   {isProjectMember(project) && project.status === "approved" && (
                     <Button
                       variant="default"
@@ -926,7 +1015,7 @@ export function ProjectsManager({
                     <span className="sm:hidden">Reports</span>
                   </Button>
 
-                  {canEditProject(project) && project.status !== "pending_delete" && !instructorProposed && (
+                  {canEditProject(project) && project.status !== "pending_delete" && studentsNameProjects && (
                     <>
                       <Button
                         variant="outline"
@@ -940,7 +1029,7 @@ export function ProjectsManager({
                       <Button
                         variant="outline"
                         onClick={() => handleDeleteProject(project)}
-                        disabled={project.status === "pending" || project.status === "pending_delete"}
+                        disabled={project.status === "pending"}
                         className="rounded-lg sm:rounded-xl hover:bg-red-50 dark:hover:bg-red-900/30 hover:text-red-600 dark:hover:text-red-400 dark:border-slate-700 dark:text-slate-300 transition-all duration-200 text-xs sm:text-sm px-2 sm:px-3 md:px-4 h-8 sm:h-9 md:h-10 flex-1 sm:flex-initial"
                       >
                         <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
@@ -971,11 +1060,11 @@ export function ProjectsManager({
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm dark:text-slate-400">
               <span className="sm:hidden">Create project proposal</span>
-              <span className="hidden sm:inline">{instructorProposed ? `Every team uses “${instructorProposed.title}”. Open the report workspace for your group.` : "Propose a project for your group. Your proposal will be reviewed by the admin."}</span>
+              <span className="hidden sm:inline">{instructorProposed?.studentTitles ? "Give the project a name and a short summary. Classmates see the name. Course, semester, instructor, and members are written on the report cover." : instructorProposed ? `Every team uses “${instructorProposed.title}”. Open the report workspace for your group.` : "Propose a project for your group. Your proposal will be reviewed by the admin."}</span>
             </DialogDescription>
           </DialogHeader>
 
-          {!isLeaderOfAnyApprovedGroup() && (
+          {(!instructorProposed || instructorProposed.studentTitles) && !isLeaderOfAnyApprovedGroup() && (
             <Alert variant="destructive" className="mb-3 sm:mb-4 mx-4 sm:mx-6 rounded-lg sm:rounded-xl dark:bg-red-900/30 dark:border-red-700/60">
               <AlertCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4 dark:text-red-400" />
               <AlertDescription className="text-xs sm:text-sm dark:text-red-300">
@@ -993,8 +1082,8 @@ export function ProjectsManager({
               </Label>
               <Select
                 value={selectedGroupId}
-                onValueChange={setSelectedGroupId}
-                disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                onValueChange={fillIdea}
+                disabled={isSubmitting || !canStartSharedReport()}
               >
                 <SelectTrigger className={cn(
                   "rounded-lg sm:rounded-full h-9 sm:h-10 dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200",
@@ -1003,30 +1092,35 @@ export function ProjectsManager({
                   <SelectValue placeholder="Select a group" />
                 </SelectTrigger>
                 <SelectContent className="dark:bg-slate-800 dark:border-slate-700">
-                  {getMyLeaderGroups().map((group) => (
-                    <SelectItem key={group.id} value={group.id.toString()} className="dark:text-slate-200">
-                      {group.name} <Crown className="h-3 w-3 ml-1 inline" />
+                  {getEligibleCreateGroups().map((group) => (
+                    <SelectItem key={group.id} value={String(group.id)} className="dark:text-slate-200">
+                      {group.name} {sameStudent(group.created_by, studentDatabaseId) ? <Crown className="h-3 w-3 ml-1 inline" /> : null}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground dark:text-slate-500">
-                <span className="sm:hidden">Leader groups only</span>
-                <span className="hidden sm:inline">Only groups where you are the leader are shown</span>
+                {instructorProposed?.studentTitles
+                  ? "The group leader enters the project name and a short summary. The report follows the instructor template."
+                  : instructorProposed
+                    ? "Your approved group. The instructor’s report template opens for the whole team."
+                    : "Only groups where you are the leader are shown"}
               </p>
             </div>
 
+            {studentsNameProjects ? (
+            <>
             <div className="space-y-2">
               <Label htmlFor="title" className="text-sm sm:text-base dark:text-slate-300">
                 <span className="sm:hidden">Title *</span>
-                <span className="hidden sm:inline">Project Title *</span>
+                <span className="hidden sm:inline">{proposalKind === "general" ? "Project Title *" : "Project name *"}</span>
               </Label>
               <Input
                 id="title"
-                placeholder="Enter project title"
+                placeholder="Name this group's project"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                disabled={isSubmitting || !isLeaderOfAnyApprovedGroup() || Boolean(instructorProposed)}
+                disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                 className={cn(
                   "rounded-lg sm:rounded-full h-9 sm:h-10 dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-sm sm:text-base",
                   embedInDashboard && "focus-visible:ring-2 focus-visible:ring-amber-500/30",
@@ -1034,6 +1128,23 @@ export function ProjectsManager({
               />
             </div>
 
+            {proposalKind !== "general" ? (
+              <div className="space-y-2">
+                <Label htmlFor="summary" className="text-sm sm:text-base dark:text-slate-300">Short summary</Label>
+                <Textarea
+                  id="summary"
+                  placeholder="A few sentences on what the project is and who it is for."
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  disabled={isSubmitting || !canStartSharedReport()}
+                  rows={3}
+                  className="rounded-lg sm:rounded-xl dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-sm sm:text-base"
+                />
+              </div>
+            ) : null}
+
+            {proposalKind === "general" ? (
+            <>
             <div className="space-y-2">
               <Label htmlFor="summary" className="text-sm sm:text-base dark:text-slate-300">Summary</Label>
               <Textarea
@@ -1041,7 +1152,7 @@ export function ProjectsManager({
                 placeholder="Brief description..."
                 value={summary}
                 onChange={(e) => setSummary(e.target.value)}
-                disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                 rows={3}
                 className="rounded-lg sm:rounded-xl dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-sm sm:text-base"
               />
@@ -1054,7 +1165,7 @@ export function ProjectsManager({
                 placeholder="List deliverables..."
                 value={deliverables}
                 onChange={(e) => setDeliverables(e.target.value)}
-                disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                 rows={4}
                 className="rounded-lg sm:rounded-xl dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-sm sm:text-base"
               />
@@ -1070,7 +1181,7 @@ export function ProjectsManager({
                 placeholder="e.g., Web, Mobile..."
                 value={targetPlatform}
                 onChange={(e) => setTargetPlatform(e.target.value)}
-                disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                 className={cn(
                   "rounded-lg sm:rounded-full h-9 sm:h-10 dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-sm sm:text-base",
                   embedInDashboard && "focus-visible:ring-2 focus-visible:ring-amber-500/30",
@@ -1089,7 +1200,7 @@ export function ProjectsManager({
                     placeholder="Milestone title"
                     value={newMilestoneTitle}
                     onChange={(e) => setNewMilestoneTitle(e.target.value)}
-                    disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                    disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                     className={cn(
                   "rounded-lg sm:rounded-full h-9 sm:h-10 dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-sm sm:text-base",
                   embedInDashboard && "focus-visible:ring-2 focus-visible:ring-amber-500/30",
@@ -1099,7 +1210,7 @@ export function ProjectsManager({
                     type="date"
                     value={newMilestoneDeadline}
                     onChange={(e) => setNewMilestoneDeadline(e.target.value)}
-                    disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                    disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                     className="w-full sm:w-40 rounded-lg sm:rounded-full h-9 sm:h-10 dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-xs sm:text-sm"
                   />
                   <Button
@@ -1107,7 +1218,7 @@ export function ProjectsManager({
                     variant="outline"
                     size="sm"
                     onClick={addMilestone}
-                    disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                    disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                     className="rounded-lg sm:rounded-full bg-transparent h-9 sm:h-10 w-full sm:w-auto dark:border-slate-700 dark:text-slate-300"
                   >
                     <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -1129,7 +1240,7 @@ export function ProjectsManager({
                           variant="ghost"
                           size="sm"
                           onClick={() => removeMilestone(milestone.id)}
-                          disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+                          disabled={isSubmitting || (instructorProposed ? !canStartSharedReport() : !isLeaderOfAnyApprovedGroup())}
                           className="rounded-full"
                         >
                           <X className="h-4 w-4" />
@@ -1140,6 +1251,10 @@ export function ProjectsManager({
                 )}
               </div>
             </div>
+            </>
+            ) : null}
+            </>
+            ) : null}
           </div>
           <DialogFooter className="gap-2 sm:gap-3 px-4 sm:px-6 pb-4 sm:pb-6 flex-col sm:flex-row">
             <Button
@@ -1151,8 +1266,8 @@ export function ProjectsManager({
               Cancel
             </Button>
             <Button
-              onClick={handleCreateProject}
-              disabled={isSubmitting || !isLeaderOfAnyApprovedGroup()}
+              onClick={() => void handleCreateProject()}
+              disabled={isSubmitting || !canStartSharedReport() || !selectedGroupId}
               className={cn(
                 "rounded-lg sm:rounded-full w-full sm:w-auto text-xs sm:text-sm",
                 embedInDashboard
@@ -1167,7 +1282,7 @@ export function ProjectsManager({
                 </>
               ) : (
                 <>
-                  <span className="hidden sm:inline">{instructorProposed ? "Start shared report" : "Submit Proposal"}</span>
+                  <span className="hidden sm:inline">{instructorProposed?.studentTitles ? "Save title and open report" : instructorProposed ? "Start shared report" : "Submit Proposal"}</span>
                   <span className="sm:hidden">Submit</span>
                 </>
               )}
@@ -1206,6 +1321,22 @@ export function ProjectsManager({
               />
             </div>
 
+            {proposalKind !== "general" ? (
+              <div className="space-y-2">
+                <Label htmlFor="edit-summary" className="text-sm sm:text-base dark:text-slate-300">Short summary</Label>
+                <Textarea
+                  id="edit-summary"
+                  placeholder="A few sentences on what the project is and who it is for."
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  disabled={isSubmitting}
+                  rows={3}
+                  className="rounded-lg sm:rounded-xl dark:bg-slate-900/80 dark:border-slate-700 dark:text-slate-200 text-sm sm:text-base"
+                />
+              </div>
+            ) : null}
+            {proposalKind === "general" ? (
+            <>
             <div className="space-y-2">
               <Label htmlFor="edit-summary" className="text-sm sm:text-base dark:text-slate-300">Summary</Label>
               <Textarea
@@ -1338,6 +1469,8 @@ export function ProjectsManager({
                 )}
               </div>
             </div>
+            </>
+            ) : null}
           </div>
 
           <DialogFooter className="gap-2 sm:gap-3 px-4 sm:px-6 pb-4 sm:pb-6 flex-col sm:flex-row">
@@ -1604,10 +1737,10 @@ export function ProjectsManager({
             <AlertDialogTitle className="text-lg sm:text-xl dark:text-slate-200">Delete Project</AlertDialogTitle>
             <AlertDialogDescription className="text-xs sm:text-sm dark:text-slate-400 break-words">
               <span className="sm:hidden">
-                Delete "{selectedProject?.title}"? This cannot be undone.
+                Delete “{selectedProject?.title}”? This cannot be undone.
               </span>
               <span className="hidden sm:inline">
-                Are you sure you want to delete "{selectedProject?.title}"? This action cannot be undone and will remove all associated reports and data.
+                Are you sure you want to delete “{selectedProject?.title}”? This action cannot be undone and will remove all associated reports and data.
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>

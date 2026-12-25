@@ -1,4 +1,6 @@
 "use client"
+import { LetterJourney } from "@/components/recommendation-letter/LetterJourney"
+
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import Link from "next/link"
@@ -24,7 +26,6 @@ import {
 } from "lucide-react"
 import { getStudentData, studentApiFetch } from "@/lib/auth"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -168,7 +169,7 @@ function RecommendationInstructorLaneHero({
             </motion.div>
           </div>
           <div className="min-w-0 flex-1 space-y-4">
-            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--cc-accent-dark)]/90 dark:text-[var(--cc-accent-dark)]/95">
+            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--cc-accent-dark)]">
               {copy.eyebrow}
             </p>
             <h2
@@ -188,7 +189,7 @@ function RecommendationInstructorLaneHero({
         </div>
 
         <div className="flex w-full min-w-0 flex-col gap-5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--cc-accent-dark)]/90 dark:text-[var(--cc-accent-dark)]/95">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--cc-accent-dark)]">
             What happens next
           </p>
           <div className="flex flex-col gap-5 lg:flex-row lg:items-stretch lg:gap-4">
@@ -198,7 +199,7 @@ function RecommendationInstructorLaneHero({
                   {copy.activeLabel}
                 </span>
                 <motion.span
-                  className="inline-flex shrink-0 items-center rounded-full bg-[var(--cc-accent-soft)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-accent-dark)] shadow-sm dark:bg-[var(--cc-accent-soft)] dark:text-[var(--cc-accent)]"
+                  className="inline-flex shrink-0 items-center rounded-full bg-[var(--cc-accent-soft)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-accent-dark)] shadow-sm"
                   animate={{ opacity: [1, 0.78, 1] }}
                   transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
                 >
@@ -222,7 +223,7 @@ function RecommendationInstructorLaneHero({
               className="flex shrink-0 items-center justify-center py-1 lg:flex-col lg:justify-center lg:px-0.5 lg:py-0"
               aria-hidden
             >
-              <ChevronRight className="h-6 w-6 rotate-90 text-[var(--cc-accent-dark)]/75 lg:rotate-0 dark:text-[var(--cc-accent-dark)]" />
+              <ChevronRight className="h-6 w-6 rotate-90 text-[var(--cc-accent-dark)] lg:rotate-0" />
             </div>
 
             <div className="flex min-w-0 flex-1 flex-col gap-3 rounded-2xl border border-dashed border-[var(--cc-accent-border)] bg-[var(--cc-accent-soft)] px-5 py-5 opacity-[0.95] backdrop-blur-sm dark:border-[var(--cc-accent-border)] dark:bg-black/25">
@@ -327,7 +328,6 @@ function RecommendationRequestProgress({
   tierNote,
   listKey,
   runwayCaption,
-  runwayDots,
   hideRunwayStripe,
   pdfReadyBanner,
 }: {
@@ -336,7 +336,6 @@ function RecommendationRequestProgress({
   listKey: string
   /** Mirrors the header badge (“Step N of 12 …”) under the roadmap title */
   runwayCaption?: string | null
-  runwayDots?: string | null
   /** When the main workspace shows the instructor lane hero, omit this to avoid repeating the runway copy */
   hideRunwayStripe?: boolean
   /** Instructor released the PDF — show a clear message; optional primary download action (replaces jump link) */
@@ -348,19 +347,19 @@ function RecommendationRequestProgress({
 }) {
   return (
     <CardWrapper delay={0.03} hover={false} className="p-4 sm:p-5 scroll-mt-24" id="rec-progress">
-      <h3 className="font-semibold text-sm sm:text-base text-[var(--cc-text)]">Progress</h3>
+      <h3 className="font-semibold text-sm sm:text-base text-[var(--cc-text)]">{pdfReadyBanner ? "Your letter" : "Progress"}</h3>
       <p className="text-[11px] text-[var(--cc-text-muted)] mt-1 leading-snug">
-        Jump to the step you need — links scroll the page to the matching section.
+        {pdfReadyBanner ? "Keep a copy for your records." : "Choose a step to continue."}
       </p>
       {pdfReadyBanner ? (
         <div className="mt-3 rounded-xl border border-emerald-300/70 bg-emerald-50/80 px-3 py-3 space-y-3 shadow-sm shadow-emerald-900/10 dark:border-emerald-800/55 dark:bg-emerald-950/40">
           <p className="text-xs font-semibold text-emerald-950 dark:text-white/85 leading-snug">
-            {pdfReadyBanner.downloadedOnce ? "Official PDF unlocked" : "Official PDF ready to download"}
+            {pdfReadyBanner.downloadedOnce ? "Approved PDF" : "Official PDF ready to download"}
           </p>
           <p className="text-[11px] leading-relaxed text-emerald-900/92 dark:text-emerald-200/88">
             {pdfReadyBanner.downloadedOnce ? (
               <>
-                You&apos;ve saved a copy — use the button anytime you need another download for applications or backups.
+                You can download another copy at any time.
               </>
             ) : (
               <>Your instructor signed off — grab the official letter below.</>
@@ -382,29 +381,11 @@ function RecommendationRequestProgress({
           )}
         </div>
       ) : null}
-      {!hideRunwayStripe && (runwayCaption || runwayDots) && (
-        <div className="mt-3 rounded-xl border border-[var(--cc-accent-border)] dark:border-[var(--cc-accent-border)] bg-[var(--cc-accent-soft)]/[0.04] dark:bg-[var(--cc-accent-soft)] px-3 py-2.5 space-y-2">
-          {runwayCaption ? (
-            <p className="text-[11px] sm:text-xs text-[var(--cc-text)] leading-snug font-medium">{runwayCaption}</p>
-          ) : null}
-          {runwayDots ? (
-            <div
-              className="-mx-1 px-1 max-w-full overflow-x-auto overscroll-x-contain [scrollbar-width:thin]"
-              role="presentation"
-            >
-              <p
-                className="font-mono text-[9px] sm:text-[10px] tracking-[0.13em] text-[var(--cc-text-muted)] whitespace-nowrap leading-none select-none w-max"
-                aria-hidden
-              >
-                {runwayDots}
-              </p>
-            </div>
-          ) : null}
-          <p className="text-[10px] text-[var(--cc-text-muted)] leading-snug">
-            The four checkpoints below summarize your work; numbered dots are the finer runway (instructor rounds can revisit the violet / rose stretches).
-          </p>
-        </div>
+      {!hideRunwayStripe && runwayCaption && !pdfReadyBanner && (
+        <p className="mt-3 rounded-xl bg-[var(--muted)] p-3 text-sm text-[var(--cc-text)]">{runwayCaption}</p>
       )}
+      <details open={!pdfReadyBanner} className="mt-3">
+        <summary className="cursor-pointer text-sm font-medium">Request history</summary>
       <motion.ol
         key={listKey}
         className="mt-4 space-y-1 relative"
@@ -437,9 +418,10 @@ function RecommendationRequestProgress({
           </motion.li>
         ))}
       </motion.ol>
-      <p className="mt-5 pt-4 border-t border-[var(--border)] text-[11px] sm:text-xs text-[var(--cc-text-muted)] leading-relaxed">
+      </details>
+      {!pdfReadyBanner && <p className="mt-5 pt-4 border-t border-[var(--border)] text-[11px] sm:text-xs text-[var(--cc-text-muted)] leading-relaxed">
         {tierNote}
-      </p>
+      </p>}
     </CardWrapper>
   )
 }
@@ -506,8 +488,8 @@ export default function DashboardRecommendationDetailPage() {
   /** After manual letter submit API succeeds: which confirmation dialog to show. */
   const [manualLetterSentKind, setManualLetterSentKind] = useState<null | "awaiting_instructor" | "finalized">(null)
 
-  const load = async (sid: string) => {
-    const res = await fetch(
+  const load = useCallback(async (sid: string) => {
+    const res = await studentApiFetch(
       `/api/student/recommendations/${requestId}?studentDatabaseId=${encodeURIComponent(sid)}`,
       { cache: "no-store" },
     )
@@ -531,19 +513,21 @@ export default function DashboardRecommendationDetailPage() {
         personalQualities: String(p.personal_qualities || ""),
       })
     }
-  }
+  }, [requestId])
 
   const refreshTemplateSettings = useCallback(
-    async (sid: string) => {
+    async (sid: string, expected: string) => {
       try {
-        const res = await fetch(
-          `/api/student/recommendations/${requestId}?studentDatabaseId=${encodeURIComponent(sid)}`,
+        const res = await studentApiFetch(
+          `/api/student/recommendations/${requestId}?studentDatabaseId=${encodeURIComponent(sid)}&watch=${encodeURIComponent(expected)}`,
           { cache: "no-store" },
         )
-        const j = (await res.json()) as { settings?: Record<string, unknown> }
+        if (res.status === 204) return
+        const j = (await res.json()) as { settings?: Record<string, unknown>; request?: { status?: string } }
         if (!res.ok) return
         setData((prev) => {
-          if (!prev || j.settings == null) return prev
+          if (!prev || !j.request || (prev.request as { status: string }).status !== expected) return prev
+          if (j.request.status !== expected) return j
           return { ...prev, settings: j.settings }
         })
       } catch {
@@ -558,31 +542,32 @@ export default function DashboardRecommendationDetailPage() {
     const sid = d?.databaseId ?? d?.id ?? null
     setStudentKey(sid)
     if (!sid || !d) return
+    void load(sid).catch(e => setErr(e instanceof Error ? e.message : "Failed"))
     ;(async () => {
       try {
         const info = await studentApiFetch(`/api/student/info?student_id=${encodeURIComponent(d.id)}`)
         const ij = await info.json()
         if (info.ok && ij.student?.membership_tier) setTier(ij.student.membership_tier)
-        await load(sid)
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : "Failed")
+      } catch {
+        // Tier lookup is optional.
       }
     })()
-  }, [requestId])
+  }, [load])
 
+  const watchStatus = String((data?.request as { status?: string } | undefined)?.status ?? "")
   useEffect(() => {
-    if (!studentKey) return
+    if (!studentKey || !watchStatus || busy || intakeBusy) return
     const onVisible = () => {
       if (document.visibilityState !== "visible") return
-      void refreshTemplateSettings(studentKey)
+      void refreshTemplateSettings(studentKey, watchStatus)
     }
     document.addEventListener("visibilitychange", onVisible)
-    const pollId = window.setInterval(() => void refreshTemplateSettings(studentKey), 60_000)
+    const pollId = window.setInterval(onVisible, ["student_selected", "instructor_review_pending"].includes(watchStatus) ? 12_000 : 60_000)
     return () => {
       document.removeEventListener("visibilitychange", onVisible)
       window.clearInterval(pollId)
     }
-  }, [studentKey, refreshTemplateSettings])
+  }, [studentKey, refreshTemplateSettings, watchStatus, busy, intakeBusy])
 
   useEffect(() => {
     const r = data?.request as Record<string, unknown> | undefined
@@ -617,6 +602,7 @@ export default function DashboardRecommendationDetailPage() {
 
   const req = data?.request as Record<string, string | boolean | null> | undefined
   const settings = data?.settings as Record<string, boolean | number | string | null> | undefined
+  const [draftIndex, setDraftIndex] = useState(0)
   const drafts = (data?.drafts as Record<string, unknown>[]) || []
 
   const runwayJourney = useMemo(() => {
@@ -658,7 +644,7 @@ export default function DashboardRecommendationDetailPage() {
       hasProfile &&
       (settings?.allow_ai_generation === false || letterIntakeRaw === "bring_own_draft")
     const showCompareLocal = st === "ai_generated"
-    const showDownloadLocal = st === "finalized" || st === "downloaded"
+    const showDownloadLocal = studentCanDownloadPdf(normalizeDeliveryMethod(req?.delivery_method), st)
     const allowAi = settings?.allow_ai_generation !== false
     const created = formatUsDate(req.created_at != null ? String(req.created_at) : null)
     const instructorWaitingLocal = st === "requested"
@@ -674,7 +660,7 @@ export default function DashboardRecommendationDetailPage() {
       (st === "instructor_review_pending" && !canProfileLocal)
 
     const step1: ProgressStepDef = {
-      title: "① Gate 1 · Request submitted",
+      title: "Request submitted",
       detail: created ? `Logged on ${created}.` : "Your request is on file.",
       state: "done",
       href: "#rec-summary",
@@ -682,7 +668,7 @@ export default function DashboardRecommendationDetailPage() {
     }
 
     const step2: ProgressStepDef = {
-      title: "② Gate 2 · Instructor checkpoint",
+      title: "Instructor decision",
       detail: isRejectedLocal
         ? "This request was closed."
         : instructorWaitingLocal
@@ -694,7 +680,7 @@ export default function DashboardRecommendationDetailPage() {
     }
 
     const step3: ProgressStepDef = {
-      title: awaitingIntakeChoice ? "③ Gate 3 · Set up workspace" : "③ Gate 3 · Questionnaire & intake",
+      title: awaitingIntakeChoice ? "Set up workspace" : "Questionnaire & intake",
       detail: questionnaireDoneLocal
         ? settings?.allow_ai_generation === false
           ? "Saved. Draft your letter next — your instructor only steps in again to approve the final PDF."
@@ -749,7 +735,7 @@ export default function DashboardRecommendationDetailPage() {
     }
 
     const step4: ProgressStepDef = {
-      title: "④ Gate 4 · Letter, approvals & PDF",
+      title: "Review and delivery",
       detail: !allowAi
         ? draftsPhaseDoneLocal
           ? "Your letter is ready — download the official PDF when you need it."
@@ -916,9 +902,6 @@ export default function DashboardRecommendationDetailPage() {
       const allow = settings?.allow_ai_generation !== false
       if (allow) {
         setWorkspacePreparing(true)
-        await new Promise((r) => setTimeout(r, 450))
-      }
-      if (allow) {
         await fetchGenerateAiDraftsCore()
       }
     } catch (e) {
@@ -992,7 +975,7 @@ export default function DashboardRecommendationDetailPage() {
       const res = await studentApiFetch(`/api/student/recommendations/${requestId}/polish`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studentDatabaseId: studentKey, instruction: polishNote }),
+        body: JSON.stringify({ studentDatabaseId: studentKey, draftId: drafts[Math.min(draftIndex, drafts.length - 1)]?.id, instruction: polishNote }),
       })
       const j = await res.json()
       if (!res.ok) throw new Error(j.error || "Polish failed")
@@ -1040,7 +1023,7 @@ export default function DashboardRecommendationDetailPage() {
     setBusy(true)
     setErr(null)
     try {
-      const res = await fetch(
+      const res = await studentApiFetch(
         `/api/student/recommendations/${requestId}/pdf?studentDatabaseId=${encodeURIComponent(studentKey)}`,
         { cache: "no-store" },
       )
@@ -1061,13 +1044,16 @@ export default function DashboardRecommendationDetailPage() {
       const a = document.createElement("a")
       a.href = url
       a.download = `recommendation-${requestId}.pdf`
+      document.body.appendChild(a)
       a.click()
-      URL.revokeObjectURL(url)
-      await studentApiFetch(`/api/student/recommendations/${requestId}/mark-downloaded`, {
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      const receipt = await studentApiFetch(`/api/student/recommendations/${requestId}/mark-downloaded`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ studentDatabaseId: studentKey }),
       })
+      if (!receipt.ok) throw new Error("Download started, but the receipt could not be recorded.")
       await load(studentKey)
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed")
@@ -1130,7 +1116,6 @@ export default function DashboardRecommendationDetailPage() {
     tierNote,
     listKey: status,
     runwayCaption: runwayJourney?.subline ?? null,
-    runwayDots: runwayJourney?.runway ?? null,
     hideRunwayStripe: showInstructorLaneWorkspace,
     pdfReadyBanner: showDownload
       ? {
@@ -1159,34 +1144,8 @@ export default function DashboardRecommendationDetailPage() {
           : "max-w-[min(100%,88rem)] overflow-x-hidden",
       )}
     >
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-start gap-2 gap-y-2">
-            <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-[var(--cc-text)] shrink-0">
-              Request #{requestId}
-            </h1>
-            <span
-              className="text-[10px] sm:text-xs uppercase tracking-wide px-2 py-0.5 rounded-md bg-[var(--muted)] text-[var(--cc-text)] shrink-0 max-w-[min(100%,20rem)] truncate"
-              title={status.replace(/_/g, " ")}
-            >
-              {status.replace(/_/g, " ")}
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm text-[var(--cc-text-muted)] max-w-2xl leading-snug">
-            {useDraftLetterWorkspace ? (
-              <>
-                You&apos;re drafting on your instructor&apos;s official letter template — edits on the left, live preview on
-                the right. Submit when you&apos;re ready for their review.
-              </>
-            ) : (
-              <>
-                Your instructor only needs to act when you first request the letter and once more to approve the final
-                draft before you download the PDF.
-              </>
-            )}
-          </p>
-        </div>
-        <div className="flex flex-row flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0">
+      <LetterJourney title={purposeStr || `Request #${requestId}`} status={status}>
+        <div className="flex flex-wrap gap-2 rounded-2xl bg-white/10 p-1">
           {canWithdrawStudent ? (
             <Button
               type="button"
@@ -1199,13 +1158,13 @@ export default function DashboardRecommendationDetailPage() {
           ) : null}
           <Link
             href={BASE}
-            className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-[var(--cc-accent-dark)] hover:underline whitespace-nowrap rounded-xl border border-[var(--border)] px-3 py-2 bg-[var(--card)]/70 w-full sm:w-auto"
+            className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-white hover:underline whitespace-nowrap rounded-xl border border-white/20 px-3 py-2 w-full sm:w-auto"
           >
             <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden />
             All requests
           </Link>
         </div>
-      </header>
+      </LetterJourney>
 
       {err && (
         <p className="text-sm text-red-600 dark:text-red-400 rounded-xl border border-red-200/80 dark:border-red-900/40 bg-red-50/90 dark:bg-red-950/25 px-4 py-3" role="alert">
@@ -1372,7 +1331,7 @@ export default function DashboardRecommendationDetailPage() {
         </aside>
         ) : null}
 
-        <main className="flex flex-col gap-4 min-w-0 w-full scroll-mt-28" id="rec-main-workspace">
+        <main className={cn("flex flex-col gap-4 min-w-0 w-full scroll-mt-28", showDownload && "order-first xl:order-none")} id="rec-main-workspace">
           {showDownload && !useDraftLetterWorkspace ? (
             <div className="min-w-0 order-first">
               <RecommendationRequestProgress {...recommendationProgressProps} />
@@ -1466,9 +1425,9 @@ export default function DashboardRecommendationDetailPage() {
                     {deliveryMethod === "confidential"
                       ? "Your instructor finalized a confidential letter. You will not receive the letter text or PDF in CourseCollab."
                       : deliveryMethod === "faculty_submits"
-                        ? "Your instructor submitted this recommendation outside the app. Track status here — no download is available."
+                        ? "Your instructor handles delivery outside the app. No download is available."
                         : deliveryMethod === "designated_recipient"
-                          ? "Your instructor sent the letter to the designated recipient. You can confirm completion here without accessing the letter."
+                          ? "Your instructor handles delivery to the designated recipient. No download is available."
                           : "This request is complete."}
                   </p>
                 </div>
@@ -1611,28 +1570,27 @@ export default function DashboardRecommendationDetailPage() {
           className="p-4 sm:p-6 space-y-3 min-w-0 scroll-mt-28"
           id="rec-section-drafts"
         >
-          <h2 className="font-semibold text-base sm:text-lg text-[var(--cc-text)]">Compare drafts</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
-            {drafts.map((d) => (
-              <div key={String(d.id)} className={`min-w-0 ${insetCard} flex flex-col`}>
-                <h3 className="text-xs sm:text-sm font-medium text-[var(--cc-accent-dark)] mb-2 line-clamp-2">
-                  {String(d.version_label)}
-                </h3>
-                <div className="text-[11px] sm:text-xs text-[var(--cc-text)] whitespace-pre-wrap max-h-[min(45vh,240px)] min-h-[120px] overflow-y-auto flex-1 border border-[var(--border)] rounded-xl p-2 bg-[var(--muted)]">
-                  {String(d.letter_text ?? "")}
-                </div>
-                <Button
-                  className="mt-3 rounded-xl w-full"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => selectDraft(Number(d.id))}
-                  disabled={busy}
-                >
-                  Use this version
-                </Button>
-              </div>
+          <h2 className="text-lg font-semibold tracking-tight text-[var(--cc-text)]">Choose your draft</h2>
+          <p className="text-sm text-[var(--cc-text-muted)]">Compare the tone and check every detail before choosing a version.</p>
+          <div role="group" aria-label="Draft versions" className="flex flex-wrap gap-1 rounded-2xl bg-[var(--muted)] p-1">
+            {drafts.map((draft, index) => (
+              <button key={String(draft.id)} type="button" onClick={() => setDraftIndex(index)}
+                aria-pressed={index === Math.min(draftIndex, drafts.length - 1)}
+                className="min-h-11 flex-1 rounded-xl px-3 py-2 text-sm font-medium transition-colors aria-pressed:bg-[var(--cc-accent)] aria-pressed:text-white">
+                {String(draft.version_label).split(" / ")[0]}
+              </button>
             ))}
           </div>
+          {drafts.slice(Math.min(draftIndex, drafts.length - 1), Math.min(draftIndex + 1, drafts.length)).map(d => (
+            <article key={String(d.id)} className="space-y-4">
+              <div className="whitespace-pre-wrap break-words rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 font-serif text-base leading-7 text-[var(--cc-text)] sm:p-7">
+                {String(d.letter_text ?? "")}
+              </div>
+              <Button className="min-h-11 w-full rounded-xl" onClick={() => selectDraft(Number(d.id))} disabled={busy}>
+                {settings?.require_final_review === false ? "Use this version" : "Send this draft for review"}
+              </Button>
+            </article>
+          ))}
 
           {tier === "Trailblazer" && settings?.allow_ai_polish !== false && (
             <div
@@ -1645,7 +1603,7 @@ export default function DashboardRecommendationDetailPage() {
                 onChange={(e) => setPolishNote(e.target.value)}
               />
               <Button type="button" variant="outline" onClick={runPolish} disabled={busy}>
-                Polish selected letter
+                Polish this version
               </Button>
             </div>
           )}
@@ -1660,7 +1618,7 @@ export default function DashboardRecommendationDetailPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Withdraw this request?</AlertDialogTitle>
             <AlertDialogDescription>
-              Your instructor will no longer see it, and you'll need to submit a new request if you change your mind.
+              Your instructor will no longer see it, and you&apos;ll need to submit a new request if you change your mind.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1677,7 +1635,7 @@ export default function DashboardRecommendationDetailPage() {
                 setWithdrawBusy(true)
                 setErr(null)
                 try {
-                  const res = await fetch(
+                  const res = await studentApiFetch(
                     `/api/student/recommendations/${requestId}?studentDatabaseId=${encodeURIComponent(studentKey)}`,
                     { method: "DELETE" },
                   )

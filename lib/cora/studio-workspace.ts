@@ -620,7 +620,7 @@ export function loadStudioIdList(key: string): string[] {
 export function saveStudioIdList(key: string, ids: string[]) {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(key, JSON.stringify(ids.slice(0, 12)))
+    localStorage.setItem(key, JSON.stringify(ids.slice(0, STUDIO_TOOLS.length)))
   } catch {
     /* ignore */
   }

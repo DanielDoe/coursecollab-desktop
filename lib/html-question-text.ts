@@ -51,10 +51,16 @@ function tryRenderKatex(latex: string): string | null {
       throwOnError: false,
       displayMode: false,
       strict: "ignore",
+      output: "htmlAndMathml",
     })
   } catch {
     return null
   }
+}
+
+/** Stage 7C.1 regression helper — same KaTeX output as question HTML. */
+export function tryRenderKatexForTest(latex: string): string | null {
+  return tryRenderKatex(latex)
 }
 
 /** Replace <code>…</code> segments that contain math with KaTeX-rendered spans. */

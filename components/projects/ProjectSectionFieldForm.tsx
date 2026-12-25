@@ -1,15 +1,27 @@
 "use client"
 
 import { useState } from "react"
-import { ImageIcon, Loader2 } from "lucide-react"
+import { ImageIcon, Loader2, Presentation } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { AnnouncementRichTextEditor } from "@/components/announcements/AnnouncementRichTextEditor"
 import type { ProjectResponseField } from "@/lib/projects/project-template-types"
 import type { SectionContentBlock } from "@/lib/projects/project-template-types"
-import { compressUploadImageFile } from "@/lib/media/compress-image-client"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
+import {
+  SLIDE_DECK_ACCEPT,
+  SLIDE_DECK_MAX_LABEL,
+  isSlideDeckField,
+  slideDeckUploadError,
+} from "@/lib/projects/project-slide-limits"
+import { SlideDeckCard } from "@/components/projects/SlideDeckCard"
+
+function isPhotoFile(file: File) {
+  const type = (file.type || "").toLowerCase()
+  if (type.startsWith("image/")) return true
+  return /\.(png|jpe?g|webp|gif|heic|heif|bmp|avif|tiff?)$/i.test(file.name)
+}
 
 function ImageAnswerField({
   field,
@@ -25,6 +37,29 @@ function ImageAnswerField({
   onClear: () => void
 }) {
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const uploadPhoto = async (file: File) => {
+    if (!onUpload) return
+    if (!isPhotoFile(file)) {
+      setError(
+        /\.(pptx?|pdf)$/i.test(file.name) || /pdf|presentation/i.test(file.type)
+          ? "That box is for a screenshot. Put the PowerPoint or PDF in Section 15, Slide deck."
+          : "That file is not a picture. Choose a JPEG, PNG, WebP, or a phone photo.",
+      )
+      return
+    }
+    setError(null)
+    setBusy(true)
+    try {
+      const uploaded = await onUpload(file, field.id)
+      if (uploaded) onSaved(uploaded, file.name.replace(/\.(heic|heif)$/i, ".jpg"))
+      else setError("Could not upload that image.")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload that image.")
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <div className="space-y-2">
       {url ? (
@@ -36,33 +71,110 @@ function ImageAnswerField({
           </button>
         </div>
       ) : (
-        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-[var(--border)] bg-[var(--muted)]/30 px-4 py-6 text-center">
+        <label
+          className="relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-[var(--border)] bg-[var(--muted)]/30 px-4 py-6 text-center"
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault()
+            const file = event.dataTransfer.files?.[0]
+            if (!file || busy) return
+            void uploadPhoto(file)
+          }}
+        >
           {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImageIcon className="h-5 w-5" />}
-          <span className={cn("text-sm font-medium", PORTAL_TEXT)}>{busy ? "Preparing image…" : "Upload an image"}</span>
-          <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>PNG, JPEG, or WebP. It is resized before upload.</span>
+          <span className={cn("text-sm font-medium", PORTAL_TEXT)}>{busy ? "Uploading image…" : "Upload an image"}</span>
+          <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>JPEG, PNG, WebP, or a phone photo. You can also drop the file here.</span>
           <input
             type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="sr-only"
+            accept="image/*,.heic,.heif,.jpg,.jpeg,.png,.webp,.gif,.bmp,.avif,.tif,.tiff"
+            className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
             disabled={busy}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault()
+              const file = event.dataTransfer.files?.[0]
+              if (!file || busy) return
+              void uploadPhoto(file)
+            }}
             onChange={(e) => {
               const file = e.target.files?.[0]
               e.target.value = ""
-              if (!file || !onUpload) return
-              setBusy(true)
-              void (async () => {
-                try {
-                  const compressed = await compressUploadImageFile(file)
-                  const uploaded = await onUpload(compressed, field.id)
-                  if (uploaded) onSaved(uploaded, compressed.name)
-                } finally {
-                  setBusy(false)
-                }
-              })()
+              if (file) void uploadPhoto(file)
             }}
           />
         </label>
       )}
+      {error ? <p className="text-xs text-[var(--cc-sem-danger)]">{error}</p> : null}
+    </div>
+  )
+}
+
+function SlideDeckUploadField({
+  field,
+  url,
+  name,
+  onUpload,
+  onSaved,
+  onClear,
+}: {
+  field: ProjectResponseField
+  url: string
+  name: string
+  onUpload?: (file: File, fieldId: string) => Promise<string | null>
+  onSaved: (url: string, name: string) => void
+  onClear: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="space-y-2">
+      {url ? <SlideDeckCard name={name || "Slide deck"} url={url} /> : null}
+      <label className="relative flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-[var(--border)] bg-[var(--muted)]/30 px-3 py-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]">
+          {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Presentation className="h-5 w-5" />}
+        </span>
+        <span className="min-w-0 text-left">
+          <span className={cn("block text-sm font-medium", PORTAL_TEXT)}>
+            {busy ? "Uploading deck…" : url ? "Replace slide deck" : "Upload PowerPoint or PDF"}
+          </span>
+          <span className={cn("block text-xs", PORTAL_TEXT_MUTED)}>
+            .pptx or .pdf · {SLIDE_DECK_MAX_LABEL} max · becomes Appendix B
+          </span>
+        </span>
+        <input
+          type="file"
+          accept={SLIDE_DECK_ACCEPT}
+          className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+          disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ""
+            if (!file || !onUpload) return
+            const problem = slideDeckUploadError(file)
+            if (problem) {
+              setError(problem)
+              return
+            }
+            setError(null)
+            setBusy(true)
+            void onUpload(file, field.id)
+              .then((uploaded) => {
+                if (uploaded) onSaved(uploaded, file.name)
+                else setError("Could not upload the slide deck. Try a smaller .pptx or .pdf.")
+              })
+              .catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : "Could not upload the slide deck. Try a smaller .pptx or .pdf.")
+              })
+              .finally(() => setBusy(false))
+          }}
+        />
+      </label>
+      {url ? (
+        <button type="button" className={cn("text-xs", PORTAL_TEXT_MUTED)} onClick={onClear}>
+          Remove deck
+        </button>
+      ) : null}
+      {error ? <p className="text-xs text-[var(--cc-sem-danger)]">{error}</p> : null}
     </div>
   )
 }
@@ -248,7 +360,16 @@ export function ProjectSectionFieldForm({
                 onSaved={(url, name) => setBlock(field, { id: field.id, type: "image", url, caption: name })}
               />
             ) : null}
-            {field.kind === "file" ? (
+            {field.kind === "file" && isSlideDeckField(field) ? (
+              <SlideDeckUploadField
+                field={field}
+                url={block?.type === "link" ? block.url : value}
+                name={block?.type === "link" ? block.label : ""}
+                onUpload={onUpload}
+                onSaved={(url, name) => setBlock(field, { id: field.id, type: "link", url, label: name })}
+                onClear={() => onChange(blocks.filter((item) => item.id !== field.id))}
+              />
+            ) : field.kind === "file" ? (
               <div className="space-y-2">
                 <Input
                   type="file"

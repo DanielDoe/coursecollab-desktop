@@ -1,11 +1,11 @@
 "use client"
+import { PolicyWorkspace } from "./PolicyWorkspace"
 
 import { useEffect, useState, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import {
   InstructorAdminQuickLink,
   InstructorPolicyDividedList,
-  InstructorPolicySurfaceCard,
 } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
 import { InstructorGradesSettings } from "@/components/instructor-grades-settings"
@@ -13,7 +13,7 @@ import { MultiPartGradingSettings } from "@/components/multi-part-grading-settin
 import { AssessmentPerksGraceSettings } from "@/components/assessment-perks-grace-settings"
 import { ResultsAutoFinalizeSettings } from "@/components/results-auto-finalize-settings"
 import { getInstructorData } from "@/lib/auth"
-import { INSTRUCTOR_DASHBOARD_V2_BASE } from "@/lib/instructor-portal-nav-config"
+import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
@@ -55,57 +55,55 @@ export function InstructorGradingPoliciesHub() {
   }
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
-      <InstructorPolicySurfaceCard className="w-full">
-        <PolicyBlock
-          title="Grade weight configuration"
-          description="Set how each assessment category contributes to the course grade. Adjust per section or apply to all sections."
-        >
-          <InstructorGradesSettings instructorId={instructorId} bare />
-        </PolicyBlock>
+    <PolicyWorkspace moduleId="grading-policies">
+      <PolicyBlock
+        title="Grade weight configuration"
+        description="Set how each category contributes to the course grade. The total does not have to be 100%. A perfect category score earns that category's points."
+      >
+        <InstructorGradesSettings instructorId={instructorId} bare />
+      </PolicyBlock>
 
-        <PolicyBlock
-          title="Results finalization"
-          description="Control when student results are marked reviewed and finalized for grade release."
-        >
-          <ResultsAutoFinalizeSettings bare />
-        </PolicyBlock>
+      <PolicyBlock
+        title="Results finalization"
+        description="Control when student results are marked reviewed and finalized for grade release."
+      >
+        <ResultsAutoFinalizeSettings bare />
+      </PolicyBlock>
 
-        <PolicyBlock
-          title="Rollover & retake grace period"
-          description="After each assessment deadline, membership perks stay open for this many days before expiring."
-        >
-          <AssessmentPerksGraceSettings bare />
-        </PolicyBlock>
+      <PolicyBlock
+        title="Rollover & retake grace period"
+        description="After each assessment deadline, membership perks stay open for this many days before expiring."
+      >
+        <AssessmentPerksGraceSettings bare />
+      </PolicyBlock>
 
-        <PolicyBlock
-          title="Multi-part question grading"
-          description="MCQ sub-parts earn 1 point each; uploaded work earns multiplier × part count (instructor rubric)."
-        >
-          <MultiPartGradingSettings bare />
-        </PolicyBlock>
+      <PolicyBlock
+        title="Multi-part question grading"
+        description="MCQ sub-parts earn 1 point each; uploaded work earns multiplier × part count (instructor rubric)."
+      >
+        <MultiPartGradingSettings bare />
+      </PolicyBlock>
 
-        <PolicyBlock
-          title="Optional section question pools"
-          description="Let students choose how many Section II problems count toward their grade (e.g. any 8 of 13)."
-        >
-          <div className={cn("space-y-3 text-sm", PORTAL_TEXT_MUTED)}>
-            <p className="leading-relaxed">
-              Configure per assessment under <span className={PORTAL_TEXT}>Edit assessment → Sections</span> → set
-              scoring mode to <span className={PORTAL_TEXT}>Student picks N for grading</span>. Existing assessments
-              stay on all questions count unless you change them.
-            </p>
-            <InstructorPolicyDividedList>
-              <InstructorAdminQuickLink
-                href={`${INSTRUCTOR_DASHBOARD_V2_BASE}/assessments/mid-semester`}
-                label="Open mid-semester exams"
-                description="Set student-picks-N scoring on Section II"
-                variant="row"
-              />
-            </InstructorPolicyDividedList>
-          </div>
-        </PolicyBlock>
-      </InstructorPolicySurfaceCard>
-    </div>
+      <PolicyBlock
+        title="Optional section question pools"
+        description="Let students choose how many Section II problems count toward their grade (e.g. any 8 of 13)."
+      >
+        <div className={cn("space-y-3 text-sm", PORTAL_TEXT_MUTED)}>
+          <p className="leading-relaxed">
+            Configure per assessment under <span className={PORTAL_TEXT}>Edit assessment → Sections</span> → set
+            scoring mode to <span className={PORTAL_TEXT}>Student picks N for grading</span>. Existing assessments
+            stay on all questions count unless you change them.
+          </p>
+          <InstructorPolicyDividedList>
+            <InstructorAdminQuickLink
+              href={`${FACULTY_DASHBOARD_BASE}/assessments/mid-semester`}
+              label="Open mid-semester exams"
+              description="Set student-picks-N scoring on Section II"
+              variant="row"
+            />
+          </InstructorPolicyDividedList>
+        </div>
+      </PolicyBlock>
+    </PolicyWorkspace>
   )
 }

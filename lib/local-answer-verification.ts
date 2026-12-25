@@ -43,7 +43,7 @@ function isOptionLetterToken(value: string): boolean {
 
 function availableOptionLetters(options: Record<string, string | null | undefined>): Set<string> {
   const letters = new Set<string>()
-  for (const letter of ["A", "B", "C", "D", "E"]) {
+  for (const letter of ["A", "B", "C", "D", "E", "F"]) {
     const text = options[letter as keyof typeof options]
     if (text != null && String(text).trim() !== "") {
       letters.add(letter.toLowerCase())
@@ -459,7 +459,7 @@ function verifySelectAll(studentAnswers: string[], questionData: any): Verificat
   }).filter(Boolean)
   
   // Determine if correct answers are letters (e.g., ["A","C"]) or values (e.g., ["myVariable", "class_name"])
-  const correctAnswersAreLetter = correctAnswers.every((ans) => isOptionLetterToken(String(ans)))
+  const correctAnswersAreLetter = correctAnswers.every((ans: string) => isOptionLetterToken(String(ans)))
 
   // Determine if student answers are letters
   const studentAnswersAreLetter = studentAnswers.every((ans) => isOptionLetterToken(String(ans)))
@@ -497,7 +497,7 @@ function verifySelectAll(studentAnswers: string[], questionData: any): Verificat
     }).filter(Boolean).sort()
     
     correctNormalized = correctAnswers
-      .map((a) => {
+      .map((a: string) => {
         const normalized = normalizeAnswer(String(a))
         if (isOptionLetterToken(normalized)) return normalized.toLowerCase()
         return normalized.toLowerCase()
@@ -528,7 +528,7 @@ function verifySelectAll(studentAnswers: string[], questionData: any): Verificat
     }
     
     // Normalize correct answers as values
-    correctNormalized = correctAnswers.map(ans => normalizeAnswer(String(ans))).filter(Boolean).sort()
+    correctNormalized = correctAnswers.map((ans: string) => normalizeAnswer(String(ans))).filter(Boolean).sort()
   }
   
   const correctUniq = [...new Set(correctNormalized)]

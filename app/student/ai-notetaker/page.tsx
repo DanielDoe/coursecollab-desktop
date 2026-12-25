@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation"
+import { Navigate } from "react-router-dom"
 
 export default function StudentAiNotetakerRedirectPage() {
-  redirect("/student/dashboard-v2/ai-notetaker")
+  return <Navigate replace to={"/student/dashboard-v2/ai-notetaker"} />
 }

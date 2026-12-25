@@ -4,7 +4,7 @@ import dynamic from "next/dynamic"
 import { CodebenchEditorSkeleton } from "@/components/codebench/CodebenchSkeletons"
 
 const CodeBenchPage = dynamic(
-  () => import("@/app/student/codebench/page").then((mod) => mod.default),
+  () => import("@/app/student/codebench/route-content").then((mod) => mod.default),
   { ssr: false, loading: () => <CodebenchEditorSkeleton className="min-h-[420px]" /> },
 )
 

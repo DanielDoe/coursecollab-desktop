@@ -1,30 +1,30 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useState, useEffect, useRef } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { facultyReadScope, facultyReadQuery } from "@/lib/data/faculty-read"
+import { AssessmentPillTabs } from "@/components/assessment-pill-tabs"
+import { formatCentralDateTime } from "@/lib/timezone"
 import {
-  AlertTriangle,
-  Award,
-  Bell,
-  CalendarDays,
   CheckCircle2,
   Eye,
-  GraduationCap,
   Loader2,
   Mail,
   Megaphone,
-  Search,
-  Send,
+  Bell,
   Sparkles,
   Target,
-  TrendingUp,
   Users,
+  RefreshCw,
+  Search,
+  Send,
+  FileText,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,28 +35,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/components/ui/use-toast"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { cn } from "@/lib/utils"
-import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import {
-  FacultyIntegratedToolbar,
-  facultyToolbarFilterButtonClass,
-} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { AN_META, AN_PANEL, PORTAL_TEXT_MUTED } from "@/lib/analytics/analytics-instructor-ui"
 import type { ProgressReviewSections } from "@/lib/midterm-progress-review/types"
 import {
   REVIEW_PERIOD_OPTIONS,
-  formatAsOfLabel,
-  getReviewPeriodConfig,
   periodBadgeLabel,
   type ProgressReviewPeriod,
 } from "@/lib/midterm-progress-review/review-period"
@@ -107,23 +93,33 @@ type PreviewContext = {
   createdAt?: string | null
 }
 
-const PERIOD_ICONS: Record<ProgressReviewPeriod, typeof GraduationCap> = {
-  midterm: GraduationCap,
-  final: Award,
-  custom: CalendarDays,
+type IndexData = {
+  reviews: ReviewRow[]
+  studentCount: number
+  savedReviewCount: number
+  missingReviewCount: number
 }
-
+type PreviewData = {
+  success: boolean
+  error?: string
+  review: { sections: ProgressReviewSections; delivery?: DeliveryPreview }
+  delivery?: DeliveryPreview
+}
+type Job = "save" | "missing" | "send" | "deliver"
+const panel = "min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4"
+const muted = "text-sm text-[#475569] dark:text-[#cbd5e1]"
+const path = "instructor/progress-reviews"
 function ReviewPreview({ sections }: { sections: ProgressReviewSections }) {
   return (
     <div className="space-y-4 text-sm max-h-[55vh] overflow-y-auto pr-1">
-      <p className="text-slate-600 dark:text-slate-300 leading-relaxed">{sections.overallSummary}</p>
+      <p className="text-[#475569] dark:text-[#cbd5e1] leading-relaxed">{sections.overallSummary}</p>
       <div>
         <p className="font-semibold text-emerald-700 dark:text-emerald-400 mb-2 flex items-center gap-1.5">
           <Sparkles className="size-4" /> Strengths
         </p>
         <ul className="space-y-1.5 pl-1">
-          {sections.strengths.map((s, i) => (
-            <li key={i} className="flex gap-2 text-slate-600 dark:text-slate-300">
+          {(sections.strengths ?? []).map((s, i) => (
+            <li key={i} className="flex gap-2 text-[#475569] dark:text-[#cbd5e1]">
               <CheckCircle2 className="size-4 shrink-0 text-emerald-500 mt-0.5" />
               {s}
             </li>
@@ -135,23 +131,35 @@ function ReviewPreview({ sections }: { sections: ProgressReviewSections }) {
           <Target className="size-4" /> Areas to improve
         </p>
         <ul className="space-y-1.5 pl-1">
-          {sections.areasToImprove.map((s, i) => (
-            <li key={i} className="text-slate-600 dark:text-slate-300">• {s}</li>
+          {(sections.areasToImprove ?? []).map((s, i) => (
+            <li key={i} className="text-[#475569] dark:text-[#cbd5e1]">
+              • {s}
+            </li>
           ))}
         </ul>
       </div>
       <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/60 p-4 space-y-2 bg-slate-50/80 dark:bg-slate-900/40">
-        <p><strong>Assessments:</strong> {sections.assessmentFeedback}</p>
-        <p><strong>Practice:</strong> {sections.practiceFeedback}</p>
-        <p><strong>Attendance:</strong> {sections.attendanceFeedback}</p>
-        <p><strong>Classroom:</strong> {sections.classroomFeedback}</p>
+        <p>
+          <strong>Assessments:</strong> {sections.assessmentFeedback}
+        </p>
+        <p>
+          <strong>Practice:</strong> {sections.practiceFeedback}
+        </p>
+        <p>
+          <strong>Attendance:</strong> {sections.attendanceFeedback}
+        </p>
+        <p>
+          <strong>Classroom:</strong> {sections.classroomFeedback}
+        </p>
       </div>
-      {sections.actionPlan.length > 0 && (
+      {(sections.actionPlan ?? []).length > 0 && (
         <div>
           <p className="font-semibold text-slate-800 dark:text-slate-200 mb-2">Action plan</p>
           <ul className="space-y-1.5 pl-1">
-            {sections.actionPlan.map((s, i) => (
-              <li key={i} className="text-slate-600 dark:text-slate-300">• {s}</li>
+            {(sections.actionPlan ?? []).map((s, i) => (
+              <li key={i} className="text-[#475569] dark:text-[#cbd5e1]">
+                • {s}
+              </li>
             ))}
           </ul>
         </div>
@@ -171,12 +179,7 @@ function EmailPreview({ subject, html }: { subject: string; html: string }) {
         <p className="text-sm font-medium text-slate-900 dark:text-white">{subject}</p>
       </div>
       <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/60 overflow-hidden bg-white">
-        <iframe
-          title="Email preview"
-          srcDoc={html}
-          className="w-full min-h-[420px] border-0"
-          sandbox=""
-        />
+        <iframe title="Email preview" srcDoc={html} className="w-full min-h-[420px] border-0" sandbox="" />
       </div>
     </div>
   )
@@ -198,848 +201,569 @@ function AnnouncementPreview({ title, content }: { title: string; content: strin
   )
 }
 
-export function ProgressReviewPanel({
-  fullPage = false,
-  embedInHub = false,
-}: {
+export function ProgressReviewPanel(props: {
   fullPage?: boolean
   embedInHub?: boolean
+  view?: string
+  onView?: (id: string) => void
 }) {
-  const fp = embedInHub ? facultyEmbedChrome("progress-reviews").p : null
-  const { toast } = useToast()
   const { courseScopeVersion } = useInstructorDashboardV2()
-  const [loading, setLoading] = useState(true)
-  const [running, setRunning] = useState(false)
-  const [reviews, setReviews] = useState<ReviewRow[]>([])
-  const [studentCount, setStudentCount] = useState(0)
-  const [savedReviewCount, setSavedReviewCount] = useState(0)
-  const [missingReviewCount, setMissingReviewCount] = useState(0)
-  const [reviewPeriod, setReviewPeriod] = useState<ProgressReviewPeriod>("midterm")
-  const [asOfDate, setAsOfDate] = useState("")
-  const [dryRun, setDryRun] = useState(true)
-  const [sendEmail, setSendEmail] = useState(true)
-  const [createAnnouncement, setCreateAnnouncement] = useState(true)
-  const [createNotification, setCreateNotification] = useState(true)
-  const [lastResult, setLastResult] = useState<BatchResult | null>(null)
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  const [deliverConfirmOpen, setDeliverConfirmOpen] = useState(false)
-  const [deliveringSaved, setDeliveringSaved] = useState(false)
-  const [studentSearch, setStudentSearch] = useState("")
-  const [searchResults, setSearchResults] = useState<StudentHit[]>([])
-  const [searchLoading, setSearchLoading] = useState(false)
+  return <ReviewWorkspace key={courseScopeVersion} {...props} />
+}
+function ReviewWorkspace({ view, onView }: { view?: string; onView?: (id: string) => void }) {
+  const { toast } = useToast()
+  const client = useQueryClient()
+  const scope = facultyReadScope("progress-reviews")
+  const [local, setLocal] = useState("prepare")
+  const active = view ?? local
+  const go = onView ?? setLocal
+  const [period, setPeriod] = useState<ProgressReviewPeriod>("midterm")
+  const [date, setDate] = useState("")
+  const [search, setSearch] = useState("")
+  const [term, setTerm] = useState("")
+  const [filter, setFilter] = useState("all")
+  const [page, setPage] = useState(0)
+  const [pending, setPending] = useState<Job | null>(null)
+  const [running, setRunning] = useState<Job | null>(null)
+  const [result, setResult] = useState<BatchResult | null>(null)
+  const [channels, setChannels] = useState({ sendEmail: true, createAnnouncement: true, createNotification: true })
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewContext, setPreviewContext] = useState<PreviewContext | null>(null)
   const [previewSections, setPreviewSections] = useState<ProgressReviewSections | null>(null)
   const [previewDelivery, setPreviewDelivery] = useState<DeliveryPreview | null>(null)
   const [previewTab, setPreviewTab] = useState("review")
-
-  const periodCfg = getReviewPeriodConfig(reviewPeriod)
-
-  const headers = useMemo(
-    () =>
-      buildInstructorAuthorizedApiHeaders({
-        "Content-Type": "application/json",
-      }),
-    [courseScopeVersion],
+  const request = useRef(0)
+  useEffect(
+    () => () => {
+      request.current++
+    },
+    [],
   )
-
-  const fetchReviews = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch(
-        `/api/instructor/progress-reviews?reviewPeriod=${encodeURIComponent(reviewPeriod)}`,
-        { headers },
-      )
-      const data = await res.json()
-      if (data.success) {
-        setReviews(data.reviews ?? [])
-        setStudentCount(data.studentCount ?? data.enrolledStudentCount ?? 0)
-        setSavedReviewCount(Number(data.savedReviewCount ?? data.reviews?.length ?? 0))
-        setMissingReviewCount(Number(data.missingReviewCount ?? 0))
-      } else {
-        toast({ title: data.error || "Failed to load", variant: "destructive" })
-      }
-    } catch {
-      toast({ title: "Failed to load reviews", variant: "destructive" })
-    } finally {
-      setLoading(false)
-    }
-  }, [headers, toast, reviewPeriod])
-
-  useEffect(() => {
-    fetchReviews()
-  }, [fetchReviews])
-
-  useEffect(() => {
-    const q = studentSearch.trim()
-    if (q.length < 2) {
-      setSearchResults([])
-      return
-    }
-    const t = setTimeout(async () => {
-      setSearchLoading(true)
-      try {
-        const res = await fetch(
-          `/api/instructor/reports/student?q=${encodeURIComponent(q)}`,
-          { headers },
-        )
-        const data = await res.json()
-        setSearchResults(data.students ?? [])
-      } catch {
-        setSearchResults([])
-      } finally {
-        setSearchLoading(false)
-      }
-    }, 300)
-    return () => clearTimeout(t)
-  }, [studentSearch, headers])
-
-  const batchPayload = (studentIds?: number[], opts?: { onlyMissing?: boolean }) => ({
-    dryRun,
-    onlyMissing: opts?.onlyMissing === true,
-    sendEmail,
-    createAnnouncement,
-    createNotification,
-    reviewPeriod,
-    asOfDate: reviewPeriod === "custom" ? asOfDate || undefined : undefined,
-    ...(studentIds?.length ? { studentIds } : {}),
+  const custom = period === "custom"
+  const history = custom && !date
+  const label = periodBadgeLabel(period, custom ? date : null)
+  const key = path + "?reviewPeriod=" + period + (custom && date ? "&asOfDate=" + encodeURIComponent(date) : "")
+  const index = useQuery({
+    ...facultyReadQuery<IndexData>("progress-reviews", key, 60000, active !== "canvas"),
+    meta: { persist: false },
   })
-
-  const runBatch = async (studentIds?: number[]) => {
-    if (reviewPeriod === "custom" && !asOfDate) {
-      toast({
-        title: "Select an as-of date",
-        description: "Custom progress reviews require a snapshot date.",
-        variant: "destructive",
-      })
-      return
-    }
-
-    setRunning(true)
-    setDeliveringSaved(false)
-    setLastResult(null)
-    setConfirmOpen(false)
-    try {
-      const res = await instructorApiFetch("/api/instructor/progress-reviews", {
-        method: "POST",
-        headers,
-        body: JSON.stringify(batchPayload(studentIds)),
-      })
-      const data = await res.json()
-      if (!data.success) {
-        throw new Error(data.error || "Request failed")
-      }
-      setLastResult(data.result)
-      toast({
-        title: dryRun ? "Reviews saved (dry run)" : "Progress reviews sent",
-        description: dryRun
-          ? `Saved ${data.result.dispatched} review(s) for ${data.result.total} student(s) — no emails sent · ${periodCfg.label}`
-          : `${data.result.emailsSent} email(s), ${data.result.dispatched} review(s) · ${periodCfg.label}`,
-      })
-      await fetchReviews()
-    } catch (e) {
-      toast({
-        title: "Failed to run progress reviews",
-        description: e instanceof Error ? e.message : String(e),
-        variant: "destructive",
-      })
-    } finally {
-      setRunning(false)
-      setDeliveringSaved(false)
-    }
+  const { reviews = [], studentCount = 0, savedReviewCount = 0, missingReviewCount = 0 } = index.data ?? {}
+  const emailed = reviews.filter((r) => r.emailSentAt).length
+  const [prepare, saved, delivery] = [
+    active !== "saved" && active !== "delivery",
+    active === "saved",
+    active === "delivery",
+  ]
+  const q = active !== "canvas" && prepare ? search.trim() : ""
+  useEffect(() => {
+    const timer = setTimeout(() => setTerm(q), 250)
+    return () => clearTimeout(timer)
+  }, [q])
+  useEffect(() => {
+    setSearch("")
+    setPage(0)
+    setFilter("all")
+  }, [active, period, date])
+  useEffect(() => {
+    setResult(null)
+  }, [period, date])
+  const matches = useQuery({
+    ...facultyReadQuery<{ students: StudentHit[] }>(
+      "progress-reviews",
+      "instructor/reports/student?q=" + encodeURIComponent(term),
+      30000,
+      q.length >= 2 && q === term,
+    ),
+    meta: { persist: false },
+  })
+  const rows = reviews.filter(
+    (r) =>
+      (filter === "all" || !!r.emailSentAt === (filter === "sent")) &&
+      [r.fullName, r.section, r.email].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
+  )
+  const current = Math.min(page, Math.max(0, Math.ceil(rows.length / 12) - 1))
+  const channelList = [
+    { id: "sendEmail", label: "Email", icon: Mail },
+    { id: "createAnnouncement", label: "Dashboard announcement", icon: Megaphone },
+    { id: "createNotification", label: "Notification", icon: Bell },
+  ] as const
+  const enabled = channelList.filter((c) => channels[c.id]).map((c) => c.label)
+  const locked = !!running || !studentCount || history || index.isError || index.isFetching
+  const actions = {
+    save: "Generate and save",
+    missing: "Fill missing",
+    send: "Generate and send",
+    deliver: "Deliver saved",
   }
-
-  const runDeliverSaved = async (studentIds?: number[]) => {
-    setRunning(true)
-    setDeliveringSaved(true)
-    setLastResult(null)
-    setDeliverConfirmOpen(false)
+  const headers = () => buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
+  const periodParams = { reviewPeriod: period, asOfDate: custom ? date : undefined }
+  async function run(job: Job) {
+    const dryRun = job === "save" || job === "missing"
+    if (locked || (!dryRun && !enabled.length)) return
+    setPending(null)
+    setRunning(job)
+    setResult(null)
     try {
-      const res = await instructorApiFetch("/api/instructor/progress-reviews", {
+      const res = await instructorApiFetch("/api/" + path, {
         method: "POST",
-        headers,
+        headers: headers(),
         body: JSON.stringify({
-          deliverSaved: true,
-          dryRun: false,
-          sendEmail,
-          createAnnouncement,
-          createNotification,
-          reviewPeriod,
-          asOfDate: reviewPeriod === "custom" ? asOfDate || undefined : undefined,
-          ...(studentIds?.length ? { studentIds } : {}),
+          ...periodParams,
+          expectedCount: studentCount,
+          dryRun,
+          onlyMissing: job === "missing",
+          deliverSaved: job === "deliver",
+          ...(!dryRun ? channels : { sendEmail: false, createAnnouncement: false, createNotification: false }),
         }),
       })
       const data = await res.json()
-      if (!data.success) {
-        throw new Error(data.error || "Request failed")
-      }
-      setLastResult(data.result)
+      if (!res.ok || !data.success) throw Error(data.error || "Review request failed")
+      setResult(data.result)
       toast({
-        title: "Delivery complete",
-        description: `${data.result.emailsSent} email(s) sent · ${data.result.dispatched} delivered · ${data.result.skipped} skipped (already sent or none saved)`,
+        title: data.result.errors.length ? "Completed with issues" : "Review batch complete",
+        description: actions[job] + " · " + label,
       })
-      await fetchReviews()
     } catch (e) {
       toast({
-        title: "Failed to deliver saved reviews",
-        description: e instanceof Error ? e.message : String(e),
+        title: "Check the saved reviews before retrying",
+        description: e instanceof Error ? e.message : "Request failed",
         variant: "destructive",
       })
     } finally {
-      setRunning(false)
-      setDeliveringSaved(false)
+      await client.invalidateQueries({ queryKey: scope })
+      setRunning(null)
     }
   }
-
-  const runFillMissing = async () => {
-    if (missingReviewCount <= 0) return
-    setRunning(true)
-    setLastResult(null)
-    try {
-      const res = await instructorApiFetch("/api/instructor/progress-reviews", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ ...batchPayload(undefined, { onlyMissing: true }), dryRun: true }),
-      })
-      const data = await res.json()
-      if (!data.success) {
-        throw new Error(data.error || "Request failed")
-      }
-      setLastResult(data.result)
-      toast({
-        title: "Missing reviews saved",
-        description: `Saved ${data.result.dispatched} of ${data.result.total} missing review(s) · ${periodCfg.label}`,
-      })
-      await fetchReviews()
-    } catch (e) {
-      toast({
-        title: "Failed to save missing reviews",
-        description: e instanceof Error ? e.message : String(e),
-        variant: "destructive",
-      })
-    } finally {
-      setRunning(false)
-    }
-  }
-
-  const handleSendClick = () => {
-    if (reviewPeriod === "custom" && !asOfDate) {
-      toast({
-        title: "Select an as-of date",
-        description: "Pick the date through which student activity should be included.",
-        variant: "destructive",
-      })
-      return
-    }
-    if (dryRun) {
-      void runBatch()
-      return
-    }
-    setConfirmOpen(true)
-  }
-
-  const openPreviewDialog = () => {
+  async function preview(person: StudentHit | ReviewRow) {
+    const stored = "studentId" in person
+    const id = ++request.current
+    setPreviewContext({
+      mode: stored ? "sent" : "draft",
+      studentName: person.fullName,
+      createdAt: stored ? person.createdAt : null,
+      emailSentAt: stored ? person.emailSentAt : null,
+    })
+    setPreviewLoading(true)
+    setPreviewTab("review")
     setPreviewSections(null)
     setPreviewDelivery(null)
-    setPreviewTab("review")
     setPreviewOpen(true)
-  }
-
-  const previewStudentReview = async (student: StudentHit) => {
-    if (reviewPeriod === "custom" && !asOfDate) {
-      toast({
-        title: "Select an as-of date first",
-        variant: "destructive",
-      })
-      return
-    }
-    setPreviewContext({ mode: "draft", studentName: student.fullName })
-    openPreviewDialog()
-    setPreviewLoading(true)
     try {
-      const res = await instructorApiFetch("/api/instructor/progress-reviews", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          previewOnly: true,
-          dryRun: true,
-          reviewPeriod,
-          asOfDate: reviewPeriod === "custom" ? asOfDate : undefined,
-          studentIds: [student.id],
-        }),
-      })
-      const data = await res.json()
-      if (data.success && data.review?.sections) {
-        setPreviewSections(data.review.sections)
-        setPreviewDelivery(data.delivery ?? null)
-      } else {
-        throw new Error(data.error || "Preview failed")
-      }
+      const data: PreviewData = stored
+        ? await client.fetchQuery({
+            ...facultyReadQuery<PreviewData>("progress-reviews", path + "?reviewId=" + person.id, 90000),
+            meta: { persist: false },
+          })
+        : await instructorApiFetch("/api/" + path, {
+            method: "POST",
+            headers: headers(),
+            body: JSON.stringify({ ...periodParams, dryRun: true, previewOnly: true, studentIds: [person.id] }),
+          }).then((r) => r.json())
+      if (request.current !== id) return
+      if (!data.success || !data.review?.sections) throw Error(data.error || "Review unavailable")
+      setPreviewSections(data.review.sections)
+      setPreviewDelivery(data.review.delivery ?? data.delivery ?? null)
     } catch (e) {
-      toast({
-        title: "Preview failed",
-        description: e instanceof Error ? e.message : String(e),
-        variant: "destructive",
-      })
-      setPreviewOpen(false)
+      if (request.current === id) {
+        setPreviewOpen(false)
+        toast({
+          title: "Could not open review",
+          description: e instanceof Error ? e.message : "Try again",
+          variant: "destructive",
+        })
+      }
     } finally {
-      setPreviewLoading(false)
+      if (request.current === id) setPreviewLoading(false)
     }
   }
-
-  const viewSentReview = async (row: ReviewRow) => {
-    setPreviewContext({
-      mode: "sent",
-      studentName: row.fullName,
-      emailSentAt: row.emailSentAt,
-      createdAt: row.createdAt,
-    })
-    openPreviewDialog()
-    setPreviewLoading(true)
-    try {
-      const res = await instructorApiFetch(`/api/instructor/progress-reviews?reviewId=${row.id}`, { headers })
-      const data = await res.json()
-      if (data.success && data.review?.sections) {
-        setPreviewSections(data.review.sections)
-        setPreviewDelivery(data.review.delivery ?? null)
-      } else {
-        throw new Error(data.error || "Could not load review")
+  if (active === "canvas") return null
+  const jobButton = (job: Job, secondary = false) => (
+    <Button
+      variant={secondary ? "outline" : "default"}
+      disabled={
+        locked ||
+        (job === "missing" && !missingReviewCount) ||
+        (job === "deliver" && !savedReviewCount) ||
+        ((job === "send" || job === "deliver") && !enabled.length)
       }
-    } catch (e) {
-      toast({
-        title: "Could not load review",
-        description: e instanceof Error ? e.message : String(e),
-        variant: "destructive",
-      })
-      setPreviewOpen(false)
-    } finally {
-      setPreviewLoading(false)
-    }
-  }
-
-  const savedReviewCountDisplay = Math.max(savedReviewCount, reviews.length)
-  const emailedCount = reviews.filter((r) => r.emailSentAt).length
-  const pendingEmailCount = reviews.filter((r) => !r.emailSentAt).length
-  const periodLabel = periodBadgeLabel(reviewPeriod, asOfDate || null)
-
+      onClick={() => setPending(job)}
+    >
+      {running === job ? <Loader2 className="size-4 animate-spin mr-2" /> : null}
+      {actions[job]}
+    </Button>
+  )
   return (
-    <div className={cn("space-y-6", !fullPage && "mt-2")}>
-      {fullPage && !embedInHub && (
-        <div className="relative overflow-hidden rounded-3xl border border-orange-200/40 dark:border-orange-500/20 bg-gradient-to-br from-orange-50 via-white to-amber-50/80 dark:from-orange-950/30 dark:via-slate-900 dark:to-amber-950/20 p-6 sm:p-8 shadow-sm">
-          <div className="absolute -right-8 -top-8 size-40 rounded-full bg-orange-400/10 blur-3xl" />
-          <div className="absolute -left-4 bottom-0 size-32 rounded-full bg-amber-400/10 blur-2xl" />
-          <div className="relative flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-2 rounded-full bg-orange-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-orange-700 dark:text-orange-300 mb-3">
-                <TrendingUp className="size-3.5" />
-                Analytics
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Progress Reviews
-              </h1>
-              <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-                Generate tailored feedback from assessments, practice hub, lecture practice, classroom
-                points, and attendance — then deliver by email, private announcement, and notification.
-              </p>
-            </div>
-            <Badge className="w-fit shrink-0 bg-orange-600 hover:bg-orange-600 text-white px-3 py-1">
-              {periodLabel}
-            </Badge>
-          </div>
-        </div>
+    <div className="@container space-y-4 pb-4 min-w-0 text-[var(--foreground)]">
+      {!onView && (
+        <Tabs value={active} onValueChange={go}>
+          <AssessmentPillTabs
+            label="Review workspace"
+            active={active}
+            options={[
+              { value: "prepare", label: "Prepare" },
+              { value: "saved", label: "Saved reviews" },
+              { value: "delivery", label: "Delivery" },
+            ]}
+          />
+        </Tabs>
       )}
-
-      {embedInHub ? (
-        <FacultyIntegratedToolbar
-          moduleId="progress-reviews"
-          search={studentSearch}
-          onSearchChange={setStudentSearch}
-          onSearchClear={() => {
-            setStudentSearch("")
-            setSearchResults([])
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold mr-auto">
+          {prepare ? "Prepare reviews" : saved ? "Saved reviews" : "Delivery"}
+        </h2>
+        <Tabs
+          value={period}
+          onValueChange={(p) => {
+            if (!running) setPeriod(p as ProgressReviewPeriod)
           }}
-          searchPlaceholder="Preview one student — name, email, or ID…"
-          meta={
-            <p className={AN_META}>
-              {periodLabel} · {savedReviewCountDisplay} saved · {emailedCount} emailed
-            </p>
-          }
-          trailing={
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => void fetchReviews()}
-              disabled={loading}
-              className={facultyToolbarFilterButtonClass()}
-            >
-              <Loader2 className={cn("h-3.5 w-3.5 opacity-70", loading && "animate-spin")} />
-              <span className="hidden sm:inline">Refresh</span>
+          className="min-w-0 max-w-full"
+        >
+          <AssessmentPillTabs
+            label="Review period"
+            active={period}
+            options={REVIEW_PERIOD_OPTIONS.map((o) => ({ value: o.id, label: o.shortLabel }))}
+          />
+        </Tabs>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={index.isFetching || !!running}
+          onClick={() => index.refetch()}
+        >
+          <RefreshCw className={cn("size-4 mr-2", index.isFetching && "animate-spin")} />
+          Refresh
+        </Button>
+      </div>
+      {custom && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="as-of-date">Through</Label>
+          <Input
+            id="as-of-date"
+            className="w-44"
+            type="date"
+            disabled={!!running}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          {date ? (
+            <Button variant="ghost" onClick={() => setDate("")} disabled={!!running}>
+              Clear date
             </Button>
-          }
-        />
-      ) : null}
-
-      {embedInHub && (searchLoading || searchResults.length > 0) ? (
-        <div className={cn(AN_PANEL, "p-4")}>
-          {searchLoading ? (
-            <p className={cn("text-xs flex items-center gap-1", PORTAL_TEXT_MUTED)}>
-              <Loader2 className="size-3 animate-spin" /> Searching…
+          ) : (
+            <p className={muted}>
+              Choose a date to generate or deliver. Saved reviews show all custom dates and targeted practice.
             </p>
-          ) : null}
-          {searchResults.length > 0 ? (
-            <ul className="divide-y rounded-lg border border-[var(--sidebar-border)] max-h-44 overflow-y-auto">
-              {searchResults.map((s) => (
-                <li key={s.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
-                  <div>
-                    <span className="font-medium">{s.fullName}</span>
-                    {s.section ? <span className={cn("ml-2", PORTAL_TEXT_MUTED)}>{s.section}</span> : null}
-                  </div>
-                  <Button size="sm" variant="outline" className="gap-1 shrink-0 rounded-lg" onClick={() => previewStudentReview(s)}>
-                    <Eye className="size-3.5" /> Preview
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className={cn(embedInHub ? AN_PANEL : "rounded-3xl border border-slate-200/70 dark:border-slate-700/50 bg-white/60 dark:bg-slate-900/40 backdrop-blur-sm shadow-sm overflow-hidden")}>
-        <div className={cn("border-b px-5 sm:px-6 py-5", embedInHub ? "border-[var(--sidebar-border)]" : "border-slate-200/70 dark:border-slate-700/50")}>
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
-            Review period
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-3">
-            {REVIEW_PERIOD_OPTIONS.map((opt) => {
-              const Icon = PERIOD_ICONS[opt.id]
-              const active = reviewPeriod === opt.id
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setReviewPeriod(opt.id)}
-                  className={cn(
-                    "group relative rounded-2xl border p-4 text-left transition-all duration-200",
-                    active
-                      ? embedInHub
-                        ? cn("ring-2 shadow-md", fp?.tabActive, "border-[var(--cc-accent)]/30 bg-[var(--sidebar-accent)]/40")
-                        : "border-orange-400/80 bg-orange-50/90 dark:bg-orange-950/30 ring-2 ring-orange-400/30 shadow-md"
-                      : embedInHub
-                        ? "border-[var(--sidebar-border)] bg-[var(--sidebar-accent)]/20 hover:border-[var(--cc-accent)]/25 hover:shadow-sm"
-                        : "border-slate-200/80 dark:border-slate-700/60 bg-white/80 dark:bg-slate-950/40 hover:border-orange-300/60 hover:shadow-sm",
-                  )}
-                >
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <Icon
-                      className={cn(
-                        "size-4",
-                        active
-                          ? embedInHub
-                            ? "text-[var(--cc-accent-dark)]"
-                            : "text-orange-600 dark:text-orange-400"
-                          : "text-slate-400",
-                      )}
-                    />
-                    <span
-                      className={cn(
-                        "font-semibold text-sm",
-                        active
-                          ? embedInHub
-                            ? "text-[var(--cc-text)]"
-                            : "text-orange-900 dark:text-orange-100"
-                          : "text-slate-800 dark:text-slate-200",
-                      )}
-                    >
-                      {opt.label}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {opt.description}
-                  </p>
-                </button>
-              )
-            })}
-          </div>
-
-          {reviewPeriod === "custom" && (
-            <div className="mt-4 max-w-xs">
-              <Label htmlFor="as-of-date" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                As-of date
-              </Label>
-              <Input
-                id="as-of-date"
-                type="date"
-                value={asOfDate}
-                onChange={(e) => setAsOfDate(e.target.value)}
-                className="mt-1.5 rounded-xl border-slate-200 dark:border-slate-700"
-              />
-              {asOfDate && (
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Includes activity through {formatAsOfLabel(asOfDate)}
-                </p>
-              )}
-            </div>
           )}
         </div>
-
-        <div className="px-5 sm:px-6 py-5 space-y-5">
-          {!embedInHub ? (
-          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-700/50 bg-slate-50/50 dark:bg-slate-950/30 p-4">
-            <Label htmlFor="student-preview-search" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Preview one student
-            </Label>
-            <div className="relative mt-2 max-w-lg">
-              <Search className="absolute left-3 top-2.5 size-4 text-slate-400" />
-              <Input
-                id="student-preview-search"
-                placeholder="Search by name, email, or ID…"
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-                className="pl-9 rounded-xl bg-white dark:bg-slate-900"
-              />
+      )}
+      {index.isError ? (
+        <p role="alert" className={panel}>
+          Could not load reviews. Try Refresh.
+        </p>
+      ) : index.isLoading ? (
+        <div role="status" aria-label="Loading review totals" className="grid grid-cols-3 gap-2">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-24 rounded-2xl animate-pulse bg-[var(--muted)]" />
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 @min-[35rem]:grid-cols-4 gap-2">
+          {[
+            { title: "Enrolled", n: studentCount, icon: Users, color: "text-indigo-600 dark:text-indigo-300" },
+            { title: "Saved", n: savedReviewCount, icon: FileText, color: "text-teal-700 dark:text-teal-300" },
+            {
+              title: "Missing",
+              n: history ? "—" : missingReviewCount,
+              icon: Target,
+              color: "text-amber-700 dark:text-amber-300",
+            },
+            { title: "Emailed", n: emailed, icon: Mail, color: "text-sky-700 dark:text-sky-300" },
+          ].map((m) => (
+            <div key={m.title} className="border border-[var(--border)] rounded-2xl p-3">
+              <div className="flex gap-2 items-center text-xs font-medium">
+                <m.icon className={cn("size-4", m.color)} />
+                {m.title}
+              </div>
+              <div className="text-2xl font-semibold tabular-nums mt-2">{m.n}</div>
             </div>
-            {searchLoading && (
-              <p className="mt-2 text-xs text-slate-500 flex items-center gap-1">
-                <Loader2 className="size-3 animate-spin" /> Searching…
+          ))}
+        </div>
+      )}
+      {running && (
+        <p role="status" className={muted}>
+          {actions[running]} in progress. Keep this page open.
+        </p>
+      )}
+      {result && (
+        <div className={panel} role="status">
+          <b>Last batch</b>
+          <p className={muted}>
+            {result.total} students · {result.dispatched} processed · {result.emailsSent} emails · {result.skipped}{" "}
+            skipped
+          </p>
+          {result.errors.length > 0 && (
+            <details>
+              <summary>{result.errors.length} issues</summary>
+              {result.errors.map((e, i) => (
+                <p key={i}>
+                  Student {e.studentId} · {e.error}
+                </p>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
+      {(prepare || saved) && (
+        <div className="relative">
+          <Search className="absolute left-3 top-3 size-4 text-[var(--cc-text-secondary)]" />
+          <Input
+            type="search"
+            className="pl-9 h-10 rounded-xl placeholder:text-[#52637a] dark:placeholder:text-[#b9c5d5]"
+            aria-label="Search students"
+            placeholder={prepare ? "Search by name, ID or email" : "Search by name, email or section"}
+            value={search}
+            onChange={(e) => {
+              setPage(0)
+              setSearch(e.target.value)
+            }}
+          />
+        </div>
+      )}
+      {prepare && (
+        <>
+          {q.length >= 2 &&
+            (term !== q || matches.isFetching ? (
+              <p role="status">Searching…</p>
+            ) : matches.isError ? (
+              <p role="alert">
+                Search failed. <button onClick={() => matches.refetch()}>Retry</button>
               </p>
-            )}
-            {searchResults.length > 0 && (
-              <ul className="mt-3 divide-y rounded-xl border bg-white dark:bg-slate-950 max-h-44 overflow-y-auto">
-                {searchResults.map((s) => (
-                  <li key={s.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
-                    <div>
-                      <span className="font-medium">{s.fullName}</span>
-                      {s.section && <span className="text-slate-500 ml-2">{s.section}</span>}
+            ) : matches.data?.students.length ? (
+              <div className="divide-y divide-[var(--border)] max-h-60 overflow-y-auto">
+                {matches.data.students.map((s) => (
+                  <div key={s.id} className="flex gap-2 items-center py-2">
+                    <div className="min-w-0 mr-auto">
+                      <p className="font-medium text-sm">{s.fullName}</p>
+                      <p className={cn(muted, "truncate")}>
+                        {s.section} · {s.email}
+                      </p>
                     </div>
                     <Button
                       size="sm"
                       variant="outline"
-                      className="gap-1 shrink-0 rounded-lg"
-                      onClick={() => previewStudentReview(s)}
+                      disabled={history || previewLoading || !!running}
+                      onClick={() => preview(s)}
                     >
-                      <Eye className="size-3.5" /> Preview
+                      <Eye className="size-4 mr-2" />
+                      Preview
                     </Button>
-                  </li>
+                  </div>
                 ))}
-              </ul>
-            )}
-          </div>
-          ) : null}
-
-          <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
-              Delivery channels
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
-              Used by <strong>Send reviews</strong> and <strong>Deliver saved</strong> — ignored during dry run.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                {
-                  id: "dry-run",
-                  label: "Dry run (save only)",
-                  icon: Eye,
-                  checked: dryRun,
-                  onChange: setDryRun,
-                  disabled: false,
-                },
-                { id: "send-email", label: "Email", icon: Mail, checked: sendEmail, onChange: setSendEmail, disabled: false },
-                { id: "announcement", label: "Announcement", icon: Megaphone, checked: createAnnouncement, onChange: setCreateAnnouncement, disabled: false },
-                { id: "notification", label: "Notification", icon: Bell, checked: createNotification, onChange: setCreateNotification, disabled: false },
-              ].map((item) => (
-                <div
-                  key={item.id}
-                  className={cn(
-                    "flex items-center justify-between rounded-xl border px-4 py-3 transition-colors",
-                    item.checked
-                      ? "border-orange-300/60 bg-orange-50/50 dark:bg-orange-950/20"
-                      : "border-slate-200/80 dark:border-slate-700/60 bg-white/70 dark:bg-slate-950/40",
-                  )}
-                >
-                  <Label htmlFor={item.id} className="flex items-center gap-2 cursor-pointer text-sm font-medium">
-                    <item.icon className="size-4 text-slate-500" />
-                    {item.label}
-                  </Label>
-                  <Switch
-                    id={item.id}
-                    checked={item.checked}
-                    onCheckedChange={item.onChange}
-                    disabled={item.disabled}
+              </div>
+            ) : (
+              <p>No students found.</p>
+            ))}
+          <section className={cn(panel, "space-y-3")}>
+            <div className="flex items-center gap-2">
+              <Sparkles className="size-5 text-[var(--cc-accent)]" />
+              <h3 className="font-semibold">{label} reviews</h3>
+            </div>
+            <p className={muted}>{REVIEW_PERIOD_OPTIONS.find((o) => o.id === period)?.description}</p>
+            {!history && studentCount > 0 && (
+              <div>
+                <div className="flex justify-between text-xs mb-2">
+                  <span>Review coverage</span>
+                  <span>
+                    {savedReviewCount} of {studentCount}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[var(--muted)] overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--cc-accent)] rounded-full"
+                    style={{ width: (100 * savedReviewCount) / studentCount + "%" }}
                   />
                 </div>
+              </div>
+            )}
+            <p className={muted}>Students can see saved reviews on their dashboard. Saving sends no messages.</p>
+            <div className="flex flex-wrap gap-2">
+              {jobButton("save")}
+              {jobButton("missing", true)}
+              <Button variant="ghost" onClick={() => go("saved")}>
+                View saved reviews
+              </Button>
+            </div>
+          </section>
+        </>
+      )}
+      {saved && (
+        <>
+          <Tabs
+            value={filter}
+            onValueChange={(v) => {
+              setPage(0)
+              setFilter(v)
+            }}
+          >
+            <AssessmentPillTabs
+              label="Email status"
+              active={filter}
+              options={[
+                { value: "all", label: "All", count: reviews.length },
+                { value: "sent", label: "Emailed", count: emailed },
+                { value: "pending", label: "No email", count: reviews.length - emailed },
+              ]}
+            />
+          </Tabs>
+          {!index.isLoading && !index.isError && (
+            <div className="divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)]">
+              {!rows.length && (
+                <p className={cn(muted, "p-6 text-center")}>
+                  {reviews.length ? "No matching reviews." : "No reviews saved for this period."}
+                </p>
+              )}
+              {rows.slice(current * 12, current * 12 + 12).map((r) => (
+                <button
+                  type="button"
+                  key={r.id}
+                  className="flex flex-wrap gap-3 items-center w-full p-3 text-left hover:bg-[var(--cc-accent-soft)]"
+                  onClick={() => preview(r)}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-sm truncate">{r.fullName}</div>
+                    <div className="text-xs text-[var(--cc-text-secondary)]">
+                      {r.section} ·{" "}
+                      {r.reviewPeriod === "targeted_practice"
+                        ? "Targeted practice"
+                        : periodBadgeLabel(period, r.asOfDate)}{" "}
+                      · {formatCentralDateTime(r.createdAt)}
+                    </div>
+                  </div>
+                  <span
+                    className={cn(
+                      "text-xs rounded-full px-2 py-1",
+                      r.emailSentAt
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "bg-[var(--muted)] text-[var(--foreground)]",
+                    )}
+                  >
+                    {r.emailSentAt ? "Emailed" : "No email"}
+                  </span>
+                  <Eye className="size-4" />
+                </button>
               ))}
             </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/60 bg-white/60 dark:bg-slate-950/30 p-4 text-xs text-slate-600 dark:text-slate-300 space-y-2">
-            <p className="font-semibold text-slate-800 dark:text-slate-100">Three ways to run</p>
-            <ul className="space-y-1.5 list-none pl-0">
-              <li>
-                <strong>Dry run ON → Generate &amp; save</strong> — AI writes reviews and saves to the DB. No
-                email/announcement/notification. Students can already read them in the dashboard.
-              </li>
-              <li>
-                <strong>Deliver saved</strong> — Uses the exact saved text from dry run. Only sends the channels
-                you toggled. Fast; skips students already emailed.
-              </li>
-              <li>
-                <strong>Dry run OFF → Send reviews</strong> — Regenerates everything from scratch (new AI text),
-                saves, and sends. Use when grades changed since dry run or you want fresh wording.
-              </li>
-            </ul>
-          </div>
-
-          {dryRun ? (
-            <div className="flex items-start gap-2 rounded-xl bg-sky-50 dark:bg-sky-950/25 border border-sky-200/80 dark:border-sky-800/50 p-4 text-sm text-sky-900 dark:text-sky-100">
-              <Eye className="size-4 shrink-0 mt-0.5" />
-              <span>
-                <strong>Dry run</strong> generates and saves personalized reviews with updated grade
-                snapshots (including &ldquo;In progress&rdquo; where applicable). Students can see them in
-                their dashboard. No emails, announcements, or notifications are sent.
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/50 p-4 text-sm text-amber-900 dark:text-amber-100">
-              <AlertTriangle className="size-4 shrink-0 mt-0.5" />
-              <span>
-                Sending <strong>{periodCfg.label}</strong> reviews to {studentCount} students — each gets a
-                personalized email, private dashboard post, and notification.
-              </span>
-            </div>
           )}
-
-          <div className="flex flex-col sm:flex-row flex-wrap gap-3">
-            <Button
-              onClick={handleSendClick}
-              disabled={running || studentCount === 0}
-              size="lg"
-              className="w-full sm:w-auto gap-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white shadow-lg shadow-orange-500/20"
-            >
-              {running ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-              {running
-                ? "Processing students…"
-                : dryRun
-                  ? `Generate & save (no send) · ${studentCount} students`
-                  : `Send ${periodCfg.label} reviews · ${studentCount} students`}
-            </Button>
-
-            {missingReviewCount > 0 && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="lg"
-                disabled={running || loading}
-                onClick={() => void runFillMissing()}
-                className="w-full sm:w-auto gap-2 rounded-xl"
-              >
-                {running ? <Loader2 className="size-4 animate-spin" /> : <Users className="size-4" />}
-                Save {missingReviewCount} missing (dry run)
-              </Button>
+          <div className="flex flex-wrap gap-2 items-center text-sm">
+            {rows.length > 12 && (
+              <>
+                <Button variant="outline" disabled={!current} onClick={() => setPage(current - 1)}>
+                  Previous
+                </Button>
+                {current + 1} / {Math.ceil(rows.length / 12)}
+                <Button
+                  variant="outline"
+                  disabled={(current + 1) * 12 >= rows.length}
+                  onClick={() => setPage(current + 1)}
+                >
+                  Next
+                </Button>
+              </>
             )}
-
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              disabled={running || loading || savedReviewCountDisplay === 0}
-              onClick={() => setDeliverConfirmOpen(true)}
-              className="w-full sm:w-auto gap-2 rounded-xl border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 disabled:opacity-50"
-            >
-              <Mail className="size-4" />
-              Deliver saved reviews
-              {savedReviewCountDisplay > 0
-                ? pendingEmailCount > 0
-                  ? ` · ${savedReviewCountDisplay} saved, ${pendingEmailCount} pending`
-                  : ` · ${savedReviewCountDisplay} saved`
-                : ""}
+            <Button className="ml-auto" onClick={() => go("delivery")}>
+              Delivery options
             </Button>
           </div>
-
-          {running && (
-            <p className="text-xs text-slate-500 animate-pulse">
-              {deliveringSaved
-                ? "Sending saved reviews — much faster than regenerating."
-                : "Generating AI reviews — may take several minutes for large classes."}
-            </p>
-          )}
-
-          {lastResult && (
-            <div className="rounded-2xl border border-emerald-200/60 dark:border-emerald-800/40 bg-emerald-50/50 dark:bg-emerald-950/20 p-4">
-              <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-100 mb-3">
-                {lastResult.deliverSaved
-                  ? "Deliver saved results"
-                  : lastResult.dryRun
-                    ? "Dry run results"
-                    : "Send results"}{" "}
-                · {periodCfg.label}
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {[
-                  ["Total", lastResult.total],
-                  ...(lastResult.deliverSaved
-                    ? [
-                        ["Delivered", lastResult.dispatched],
-                        ["Emails", lastResult.emailsSent],
-                        ["Skipped", lastResult.skipped],
-                      ]
-                    : [
-                        ["Generated", lastResult.generated],
-                        [lastResult.dryRun ? "Saved" : "Dispatched", lastResult.dispatched],
-                        ...(lastResult.dryRun ? [] : [["Emails", lastResult.emailsSent]]),
-                      ]),
-                ].map(([label, val]) => (
-                  <div key={String(label)} className="rounded-xl bg-white/80 dark:bg-slate-900/50 px-3 py-2">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">{label}</p>
-                    <p className="text-xl font-bold text-slate-900 dark:text-white">{val}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {loading ? (
-            <div className="flex justify-center py-8">
-              <Loader2 className="size-7 animate-spin text-orange-500" />
-            </div>
-          ) : reviews.length > 0 ? (
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
-                Saved · {periodCfg.label}
-                {studentCount > 0 && (
-                  <span className="font-normal normal-case tracking-normal text-slate-400">
-                    {" "}
-                    ({savedReviewCountDisplay} of {studentCount} enrolled
-                    {missingReviewCount > 0 ? ` · ${missingReviewCount} missing` : ""})
-                  </span>
-                )}
-              </h3>
-              <div className="space-y-2 max-h-[32rem] overflow-y-auto pr-1">
-                {reviews.map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/70 dark:border-slate-700/50 bg-white/80 dark:bg-slate-950/40 px-4 py-3 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium truncate">{r.fullName}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {r.section && `${r.section} · `}
-                        {new Date(r.createdAt).toLocaleDateString()}
-                        {r.asOfDate && ` · as of ${formatAsOfLabel(r.asOfDate)}`}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 gap-1.5 rounded-lg text-xs"
-                        onClick={() => void viewSentReview(r)}
-                      >
-                        <Eye className="size-3.5" /> View
-                      </Button>
-                      <Badge variant="secondary" className="text-[10px]">
-                        {periodBadgeLabel(r.reviewPeriod as ProgressReviewPeriod, r.asOfDate)}
-                      </Badge>
-                      {r.emailSentAt ? (
-                        <Badge className="bg-emerald-600 hover:bg-emerald-600 text-[10px]">Emailed</Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-[10px]">No email</Badge>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      {!fullPage && (
-        <p className="text-xs text-slate-500 text-center">
-          Open Analytics → Progress Reviews for the full experience.
-        </p>
+        </>
       )}
-
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent className="rounded-2xl">
+      {delivery && (
+        <section className={cn(panel, "space-y-3")}>
+          <h3 className="font-semibold flex gap-2 items-center">
+            <Send className="size-4" />
+            Delivery channels
+          </h3>
+          {channelList.map((c) => (
+            <div key={c.id} className="flex items-center gap-3 py-2">
+              <c.icon className="size-4" />
+              <Label className="mr-auto" htmlFor={c.id}>
+                {c.label}
+              </Label>
+              <Switch
+                id={c.id}
+                checked={channels[c.id]}
+                disabled={!!running}
+                onCheckedChange={(checked) => setChannels({ ...channels, [c.id]: checked })}
+              />
+            </div>
+          ))}
+          <p className={muted}>
+            {enabled.length
+              ? "Deliver saved reviews to fill missing channels, or generate fresh reviews for the whole roster."
+              : "Select at least one channel."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {jobButton("deliver")}
+            {jobButton("send", true)}
+          </div>
+        </section>
+      )}
+      <AlertDialog
+        open={!!pending}
+        onOpenChange={(v) => {
+          if (!v) setPending(null)
+        }}
+      >
+        <AlertDialogContent className="!animate-none">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Send {periodCfg.label} reviews to {studentCount} students?
+              {pending && actions[pending]} · {label}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Each student receives a personalized {periodCfg.label.toLowerCase()} review
-              {reviewPeriod === "custom" && asOfDate
-                ? ` (data through ${formatAsOfLabel(asOfDate)})`
-                : ""}{" "}
-              via email{sendEmail ? "" : " (disabled)"}, dashboard announcement
-              {createAnnouncement ? "" : " (disabled)"}, and notification
-              {createNotification ? "" : " (disabled)"}.
+              {pending === "deliver"
+                ? "Use saved reviews for up to " +
+                  savedReviewCount +
+                  " students. Already delivered channels are skipped."
+                : pending === "missing"
+                  ? "Create reviews for " + missingReviewCount + " students without a review."
+                  : "Generate reviews for all " +
+                    studentCount +
+                    " students and replace existing reviews for this period. New reviews start with a fresh delivery history."}{" "}
+              Students can see saved reviews.{" "}
+              {pending === "send" || pending === "deliver"
+                ? "Send via " + enabled.join(", ") + "."
+                : "No messages will be sent."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-xl">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => void runBatch()}
-              className="rounded-xl bg-orange-600 hover:bg-orange-700"
-            >
-              Yes, send all
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={locked} onClick={() => pending && run(pending)}>
+              {pending && actions[pending]}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <AlertDialog open={deliverConfirmOpen} onOpenChange={setDeliverConfirmOpen}>
-        <AlertDialogContent className="rounded-2xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Deliver saved {periodCfg.label} reviews?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              You have <strong>{savedReviewCountDisplay}</strong> saved {periodCfg.label.toLowerCase()} review(s).
-              {pendingEmailCount > 0 ? (
-                <>
-                  {" "}
-                  <strong>{pendingEmailCount}</strong> have not been emailed yet and will receive the channels
-                  you enabled.
-                </>
-              ) : (
-                <>
-                  {" "}
-                  All have been emailed already — delivery will only run for any missing announcements or
-                  notifications, then skip the rest.
-                </>
-              )}{" "}
-              AI text is <strong>not</strong> regenerated. Channels: email{sendEmail ? "" : " (off)"},
-              announcement{createAnnouncement ? "" : " (off)"}, notification
-              {createNotification ? "" : " (off)"}.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-xl">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => void runDeliverSaved()}
-              className="rounded-xl bg-indigo-600 hover:bg-indigo-700"
-            >
-              Deliver saved reviews
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-        <DialogContent className="max-w-3xl rounded-2xl">
+      <Dialog
+        open={previewOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            request.current++
+            setPreviewLoading(false)
+          }
+          setPreviewOpen(open)
+        }}
+      >
+        <DialogContent className="max-w-3xl rounded-2xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              {periodCfg.label} — {previewContext?.studentName}
+              {history ? "Review" : label} — {previewContext?.studentName}
             </DialogTitle>
             <DialogDescription>
               {previewContext?.mode === "sent"
-                ? `Published ${previewContext.createdAt ? new Date(previewContext.createdAt).toLocaleString() : ""}${
+                ? `Saved ${previewContext.createdAt ? formatCentralDateTime(previewContext.createdAt) : ""}${
                     previewContext.emailSentAt ? " · Email sent" : ""
                   }`
-                : "Generated from current submissions — not saved until you send."}
+                : "Private preview. Generating a batch creates new text."}
             </DialogDescription>
           </DialogHeader>
           {previewLoading ? (
@@ -1048,17 +772,23 @@ export function ProgressReviewPanel({
             </div>
           ) : previewSections ? (
             <Tabs value={previewTab} onValueChange={setPreviewTab} className="gap-4">
-              <TabsList className="grid w-full grid-cols-3 rounded-xl">
-                <TabsTrigger value="review" className="gap-1.5 rounded-lg">
-                  <Sparkles className="size-3.5" /> Review
-                </TabsTrigger>
-                <TabsTrigger value="email" className="gap-1.5 rounded-lg" disabled={!previewDelivery}>
-                  <Mail className="size-3.5" /> Email
-                </TabsTrigger>
-                <TabsTrigger value="announcement" className="gap-1.5 rounded-lg" disabled={!previewDelivery}>
-                  <Megaphone className="size-3.5" /> Announcement
-                </TabsTrigger>
-              </TabsList>
+              <AssessmentPillTabs
+                label="Preview format"
+                active={previewTab}
+                options={
+                  previewDelivery
+                    ? [
+                        { value: "review", label: "Review" },
+                        { value: "email", label: "Email" },
+                        { value: "announcement", label: "Announcement" },
+                        { value: "notification", label: "Notification" },
+                      ]
+                    : [{ value: "review", label: "Review" }]
+                }
+              />
+              <TabsContent value="notification">
+                <p className={panel}>{previewDelivery?.notificationPreview}</p>
+              </TabsContent>
               <TabsContent value="review">
                 <ReviewPreview sections={previewSections} />
               </TabsContent>

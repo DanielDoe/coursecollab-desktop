@@ -1,16 +1,30 @@
 "use client"
 
-import { usePathname } from "next/navigation"
-import { Sun, LayoutGrid, MessageCircle, Award } from "lucide-react"
+import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+import { dashboardV2ModuleShellClass } from "@/lib/dashboard-v2-layout"
+import { campKey } from "@/lib/data/faculty-camp"
+import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+import { useSearchParams, usePathname } from "next/navigation"
+import { Layers, LayoutGrid, MessageCircle, Award } from "lucide-react"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import {
+  facultyInnerMenuProps,
+  FacultyModuleSideMenu,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 
 const CAMP_BASE = `${FACULTY_DASHBOARD_BASE}/summer-camp`
 
 const SUMMER_CAMP_NAV = [
-  { id: "overview", label: "Programs & tracks", href: CAMP_BASE, icon: LayoutGrid },
-  { id: "discussions", label: "Discussions", href: `${CAMP_BASE}/discussions`, icon: MessageCircle },
+  { section: "Summer Camp", id: "overview", label: "Programs & tracks", href: CAMP_BASE, icon: LayoutGrid },
+  { id: "ecourses", label: "eCourses", href: CAMP_BASE + "?tab=ecourses", icon: Layers },
+  {
+    section: "Campers",
+    id: "discussions",
+    label: "Discussions",
+    href: `${CAMP_BASE}/discussions`,
+    icon: MessageCircle,
+  },
   { id: "certificates", label: "Certificates", href: `${CAMP_BASE}/certificates`, icon: Award },
 ] as const
 
@@ -22,35 +36,51 @@ function activeSummerCampId(pathname: string): string {
 
 export default function SummerCampLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? ""
-  const activeId = activeSummerCampId(pathname)
-  const isTrainingDetail =
-    pathname.includes("/summer-camp/training/") || pathname.includes("/summer-camp/module/")
+  const { courseScopeVersion } = useInstructorDashboardV2()
+  const context = JSON.stringify([...campKey(), courseScopeVersion])
+  const activeId =
+    useSearchParams().get("tab") === "ecourses" && pathname.endsWith("/summer-camp")
+      ? "ecourses"
+      : activeSummerCampId(pathname)
+  const isTrainingDetail = pathname.includes("/summer-camp/training/") || pathname.includes("/summer-camp/module/")
 
-  if (isTrainingDetail) {
-    return <div className="w-full min-w-0 overflow-x-hidden">{children}</div>
-  }
-
-  return (
-    <div className="w-full min-w-0 overflow-x-hidden p-3 sm:p-4 md:p-5 lg:p-6">
-      <FacultyModuleSplitLayout
-        menu={
-          <FacultyModuleSideMenu
-            moduleId="summer-camp"
-            title="Summer Camp"
-            accent="theme"
-            activeId={activeId}
-            items={SUMMER_CAMP_NAV.map((item) => ({ ...item, icon: item.icon }))}
-            footer={
-              <p className="flex items-center gap-2 text-xs text-[var(--cc-text-muted)]">
-                <Sun className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
-                Publish tracks for camper enrollment
-              </p>
-            }
-          />
-        }
-      >
+  if (isTrainingDetail)
+    return (
+      <div key={context + pathname} data-scroll-mode="panel" className={dashboardV2ModuleShellClass("panel")}>
         {children}
-      </FacultyModuleSplitLayout>
+      </div>
+    )
+  return (
+    <div data-scroll-mode="panel" className={dashboardV2ModuleShellClass("panel")}>
+      <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col p-3 sm:p-4 md:p-5">
+          <FacultyModuleSplitLayout
+            splitMode="viewport"
+            menuWidthClass="lg:w-48 xl:w-52"
+            className="min-h-0 flex-1"
+            menu={
+              <FacultyModuleSideMenu
+                {...facultyInnerMenuProps}
+                moduleId="summer-camp"
+                title="Summer Camp"
+                activeId={activeId}
+                items={[...SUMMER_CAMP_NAV]}
+              />
+            }
+          >
+            <div
+              key={context + activeId}
+              role="region"
+              aria-label="Summer Camp content"
+              data-lecture-pane=""
+              tabIndex={0}
+              className="@container/camp min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain scrollbar-themed pr-2 pb-2 focus-visible:outline-none"
+            >
+              {children}
+            </div>
+          </FacultyModuleSplitLayout>
+        </div>
+      </EmbedModuleCard>
     </div>
   )
 }

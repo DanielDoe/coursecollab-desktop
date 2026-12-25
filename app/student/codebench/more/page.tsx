@@ -130,7 +130,7 @@ export default function CodeBenchMorePage() {
           {/* Side Menu */}
           <Card className="h-fit sticky top-4 border-slate-700/50 dark:border-slate-700/60 shadow-xl bg-slate-800/90 dark:bg-slate-800/95 backdrop-blur-sm rounded-xl sm:rounded-2xl order-2 lg:order-1">
             <CardHeader className="pb-3 sm:pb-4 p-4 sm:p-6">
-              <CardTitle className="text-base sm:text-lg font-semibold text-slate-200 dark:text-slate-100">
+              <CardTitle className="text-base sm:text-lg font-semibold text-white">
                 <span className="sm:hidden">Menu</span>
                 <span className="hidden sm:inline">Analytics Menu</span>
               </CardTitle>

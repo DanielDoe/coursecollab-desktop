@@ -23,18 +23,18 @@ export const landingSectionClass =
 export const landingSectionBelowFoldClass = ""
 
 /** Phones get a tighter rhythm — 14 units per section makes the mobile page needlessly long. */
-export const landingSectionInnerClass = `${landingShellClass} py-10 sm:py-20`
+export const landingSectionInnerClass = `${landingShellClass} py-10 sm:py-14 lg:py-20`
 
-export const landingSectionHeaderClass = "mx-auto mb-6 max-w-2xl text-center sm:mb-14"
+export const landingSectionHeaderClass = "mx-auto mb-6 max-w-2xl text-center sm:mb-9 lg:mb-14"
 
 export const landingEyebrowClass =
   "mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--cc-surface)] px-3.5 py-1.5 text-xs font-bold uppercase tracking-widest text-[var(--cc-accent)] shadow-sm"
 
 export const landingSectionTitleClass =
-  "mb-2 text-[1.5rem] font-extrabold leading-[1.15] tracking-tight text-[var(--cc-text)] sm:mb-3 sm:text-3xl sm:leading-tight md:text-4xl"
+  "mb-2 text-balance text-[clamp(1.5rem,6.3vw,1.875rem)] font-extrabold leading-[1.15] tracking-tight text-[var(--cc-text)] sm:mb-3 sm:text-3xl sm:leading-tight md:text-4xl"
 
 export const landingSectionDescClass =
-  "mx-auto max-w-2xl text-sm leading-relaxed text-[var(--cc-text-secondary)] sm:mt-3 sm:text-base md:text-lg"
+  "mx-auto max-w-2xl text-pretty text-[15px] leading-relaxed text-[var(--cc-text-secondary)] sm:mt-3 sm:text-base md:text-lg"
 
 /** Visible card chrome on themed backgrounds */
 export const landingCardClass =
@@ -46,10 +46,10 @@ export const landingAccentGradientClass =
   "bg-gradient-to-br from-[color-mix(in_srgb,var(--cc-accent)_88%,white)] to-[var(--cc-accent)] text-white"
 
 export const landingPrimaryButtonClass =
-  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full bg-[var(--cc-accent-dark)] px-7 py-3 text-sm font-semibold text-white shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98] sm:py-3.5 sm:text-[15px]"
+  "inline-flex text-center min-h-[46px] items-center justify-center gap-2 rounded-full bg-[var(--cc-accent-dark)] px-7 py-3 text-sm font-semibold text-white shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98] sm:py-3.5 sm:text-[15px]"
 
 export const landingSecondaryButtonClass =
-  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full border-2 border-[var(--cc-accent)] bg-[var(--cc-surface)] px-7 py-3 text-sm font-semibold text-[var(--cc-accent)] shadow-sm transition-transform hover:scale-[1.03] hover:bg-[var(--cc-accent-soft)] active:scale-[0.98] sm:py-3.5 sm:text-[15px]"
+  "inline-flex text-center min-h-[46px] items-center justify-center gap-2 rounded-full border-2 border-[var(--cc-accent)] bg-[var(--cc-surface)] px-7 py-3 text-sm font-semibold text-[var(--cc-accent)] shadow-sm transition-transform hover:scale-[1.03] hover:bg-[var(--cc-accent-soft)] active:scale-[0.98] sm:py-3.5 sm:text-[15px]"
 
 export const landingFooterClass = "landing-footer relative z-10 mt-0 border-t border-white/10"
 

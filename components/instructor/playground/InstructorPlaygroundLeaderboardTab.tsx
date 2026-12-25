@@ -1,23 +1,12 @@
 "use client"
+import { LecturePagination } from "../lectures/lecture-pagination"
 
 import { useMemo, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  Crown,
-  Loader,
-  Medal,
-  RefreshCw,
-  Trophy,
-} from "lucide-react"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select"
+import { Crown, Loader, Medal, RefreshCw, Trophy } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
@@ -26,6 +15,7 @@ import { FacultyIntegratedToolbar } from "@/components/instructor/dashboard-v2/F
 import { buildPodiumEntries } from "@/lib/playground-podium"
 import { PlaygroundLeaderboardPodium } from "@/components/playground/PlaygroundLeaderboardPodium"
 import { usePlaygroundPodiumReveal } from "@/hooks/use-playground-podium-reveal"
+import { playgroundRankedStudentCount, playgroundSessionHasLeaderboard } from "@/lib/playground-leaderboard-utils"
 
 const playgroundChrome = facultyEmbedChrome("playground")
 const fp = playgroundChrome.p
@@ -36,6 +26,9 @@ export interface PlaygroundLeaderboardSession {
   is_active?: boolean
   game_started?: boolean
   selected_topics?: string[] | null
+  participant_count?: number | string | null
+  waiting_count?: number | string | null
+  ranked_student_count?: number | string | null
 }
 
 export interface LeaderboardSessionMeta {
@@ -76,6 +69,30 @@ export interface LeaderboardStats {
   avgAccuracy: number
 }
 
+function sortPlaygroundSessions(rows: PlaygroundLeaderboardSession[]) {
+  return [...rows].sort((a, b) => {
+    const aLive = a.is_active ? 1 : 0
+    const bLive = b.is_active ? 1 : 0
+    if (aLive !== bLive) return bLive - aLive
+    return b.id - a.id
+  })
+}
+
+function RankingsStatusBadge({ ranked }: { ranked: number }) {
+  if (ranked > 0) {
+    return (
+      <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--cc-sem-success-soft)] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--cc-sem-success-text)]">
+        {ranked} ranked
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-slate-500/10 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground dark:text-slate-300">
+      No rankings
+    </span>
+  )
+}
+
 function studentInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return "?"
@@ -93,8 +110,8 @@ function RankBadge({ rank }: { rank: number | null }) {
   }
   if (rank === 2) {
     return (
-      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted">
-        <Medal className="h-5 w-5 text-muted-foreground" />
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-500/15">
+        <Medal className="h-5 w-5 text-muted-foreground dark:text-slate-300" />
       </div>
     )
   }
@@ -154,7 +171,7 @@ export function InstructorPlaygroundLeaderboardTab({
   loadingLeaderboard,
   refreshingLeaderboard = false,
   leaderboardData,
-  leaderboardStats: _leaderboardStats,
+
   leaderboardSessionIsLive,
   onRefresh,
   getSessionDisplayLabel,
@@ -172,6 +189,7 @@ export function InstructorPlaygroundLeaderboardTab({
   onRefresh: () => void
   getSessionDisplayLabel: (session: PlaygroundLeaderboardSession) => string
 }) {
+  const [page, setPage] = useState(1)
   const [studentSearch, setStudentSearch] = useState("")
   const isSearching = studentSearch.trim().length > 0
   const listRevealed = usePlaygroundPodiumReveal(
@@ -194,14 +212,19 @@ export function InstructorPlaygroundLeaderboardTab({
     [leaderboardData],
   )
 
-  const sortedSessions = useMemo(() => {
-    return [...sessions].sort((a, b) => {
-      const aLive = a.is_active ? 1 : 0
-      const bLive = b.is_active ? 1 : 0
-      if (aLive !== bLive) return bLive - aLive
-      return b.id - a.id
-    })
-  }, [sessions])
+  const { sessionsWithRankings, sessionsWithoutRankings, selectedSession, selectedRankedCount } = useMemo(() => {
+    const withRankings = sortPlaygroundSessions(sessions.filter(playgroundSessionHasLeaderboard))
+    const withoutRankings = sortPlaygroundSessions(
+      sessions.filter((session) => !playgroundSessionHasLeaderboard(session)),
+    )
+    const selected = sessions.find((session) => session.id.toString() === selectedLeaderboardSession) ?? null
+    return {
+      sessionsWithRankings: withRankings,
+      sessionsWithoutRankings: withoutRankings,
+      selectedSession: selected,
+      selectedRankedCount: selected ? playgroundRankedStudentCount(selected) : 0,
+    }
+  }, [sessions, selectedLeaderboardSession])
 
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase()
@@ -212,101 +235,195 @@ export function InstructorPlaygroundLeaderboardTab({
     })
   }, [leaderboardData, studentSearch])
 
+  const currentPage = Math.min(page, Math.ceil(filteredStudents.length / 10) || 1)
   return (
     <div className="space-y-4">
-      <FacultyIntegratedToolbar
-        moduleId="playground"
-        filters={
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+        <div className="min-w-0 flex-1">
           <Select value={selectedLeaderboardSession || undefined} onValueChange={onSelectSession}>
-            <SelectTrigger className="h-9 w-full min-w-[220px] rounded-lg border-0 bg-muted/50 shadow-none sm:min-w-[280px]">
-              <SelectValue placeholder="Select playground session" />
+            <SelectTrigger
+              aria-label="Playground session"
+              className="h-auto min-h-14 w-full min-w-0 whitespace-normal rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2 shadow-none data-[size=default]:h-auto data-[size=default]:min-h-14"
+            >
+              {selectedSession ? (
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[var(--cc-text-muted)]">
+                      {selectedSession.session_code}
+                    </span>
+                    {selectedSession.is_active ? (
+                      <Badge variant="secondary" className="shrink-0 text-[10px]">
+                        Live
+                      </Badge>
+                    ) : null}
+                    <span className="ml-auto">
+                      <RankingsStatusBadge ranked={selectedRankedCount} />
+                    </span>
+                  </span>
+                  <span className={cn("line-clamp-2 text-sm font-medium leading-snug", PORTAL_TEXT)}>
+                    {getSessionDisplayLabel(selectedSession)}
+                  </span>
+                </span>
+              ) : (
+                <span className={PORTAL_TEXT_MUTED}>Select playground session</span>
+              )}
             </SelectTrigger>
-            <SelectContent>
-              {sortedSessions.map((session) => (
-                <SelectItem key={session.id} value={session.id.toString()}>
-                  <span className="font-mono">{session.session_code}</span>
-                  <span className="mx-1.5 text-[var(--cc-text-muted)]">·</span>
-                  <span>{getSessionDisplayLabel(session)}</span>
-                  {session.is_active && (
-                    <Badge variant="secondary" className="ml-2 text-[10px]">
-                      Live
-                    </Badge>
-                  )}
-                </SelectItem>
-              ))}
+            <SelectContent className="max-h-[min(70vh,28rem)] w-[var(--radix-select-trigger-width)] min-w-[min(100%,24rem)]">
+              {sessionsWithRankings.length > 0 ? (
+                <SelectGroup>
+                  <SelectLabel>Has rankings · {sessionsWithRankings.length}</SelectLabel>
+                  {sessionsWithRankings.map((session) => {
+                    const ranked = playgroundRankedStudentCount(session)
+                    const label = getSessionDisplayLabel(session)
+                    return (
+                      <SelectItem
+                        key={session.id}
+                        value={session.id.toString()}
+                        textValue={`${session.session_code} ${label} ${ranked} ranked`}
+                        className="items-start py-2.5 *:[span]:last:w-full *:[span]:last:items-start *:[span]:last:whitespace-normal"
+                      >
+                        <span className="flex w-full min-w-0 flex-col gap-1">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="font-mono text-[11px] font-semibold tabular-nums">
+                              {session.session_code}
+                            </span>
+                            {session.is_active ? (
+                              <Badge variant="secondary" className="text-[10px]">
+                                Live
+                              </Badge>
+                            ) : null}
+                            <span className="ml-auto">
+                              <RankingsStatusBadge ranked={ranked} />
+                            </span>
+                          </span>
+                          <span className="line-clamp-2 text-sm leading-snug">{label}</span>
+                        </span>
+                      </SelectItem>
+                    )
+                  })}
+                </SelectGroup>
+              ) : null}
+              {sessionsWithoutRankings.length > 0 ? (
+                <SelectGroup>
+                  <SelectLabel>No rankings yet · {sessionsWithoutRankings.length}</SelectLabel>
+                  {sessionsWithoutRankings.map((session) => {
+                    const label = getSessionDisplayLabel(session)
+                    return (
+                      <SelectItem
+                        key={session.id}
+                        value={session.id.toString()}
+                        textValue={`${session.session_code} ${label} no rankings`}
+                        className="items-start py-2.5 *:[span]:last:w-full *:[span]:last:items-start *:[span]:last:whitespace-normal"
+                      >
+                        <span className="flex w-full min-w-0 flex-col gap-1">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="font-mono text-[11px] font-semibold tabular-nums">
+                              {session.session_code}
+                            </span>
+                            {session.is_active ? (
+                              <Badge variant="secondary" className="text-[10px]">
+                                Live
+                              </Badge>
+                            ) : null}
+                            <span className="ml-auto">
+                              <RankingsStatusBadge ranked={0} />
+                            </span>
+                          </span>
+                          <span className="line-clamp-2 text-sm leading-snug">{label}</span>
+                        </span>
+                      </SelectItem>
+                    )
+                  })}
+                </SelectGroup>
+              ) : null}
             </SelectContent>
           </Select>
-        }
-        meta={
-          leaderboardSessionIsLive ? (
-            <p className={cn("text-xs", fp.iconText)}>
-              Session is live — auto-refreshing every 8s
-              {refreshingLeaderboard ? " · Updating…" : ""}
-            </p>
-          ) : (
-            <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Rankings for the selected session</p>
-          )
-        }
-        trailing={
-          <Button variant="outline" size="sm" onClick={onRefresh} disabled={loadingLeaderboard} className="h-9 gap-1.5 rounded-lg">
-            <RefreshCw className={cn("h-3.5 w-3.5", loadingLeaderboard && "animate-spin")} />
-            Refresh
-          </Button>
-        }
-      />
+        </div>
+        <Button
+          variant="outline"
+          onClick={onRefresh}
+          disabled={loadingLeaderboard}
+          className="h-auto min-h-14 shrink-0 gap-1.5 self-stretch rounded-xl px-4 sm:w-auto"
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", loadingLeaderboard && "animate-spin")} />
+          Refresh
+        </Button>
+      </div>
+      {leaderboardSessionIsLive ? (
+        <p className={cn("text-xs", fp.iconText)}>
+          Session is live — auto-refreshing every 8s
+          {refreshingLeaderboard ? " · Updating…" : ""}
+        </p>
+      ) : selectedRankedCount > 0 ? (
+        <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+          {selectedRankedCount} student{selectedRankedCount === 1 ? "" : "s"} ranked in this session
+        </p>
+      ) : (
+        <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+          {sessionsWithRankings.length > 0
+            ? `${sessionsWithRankings.length} playground${sessionsWithRankings.length === 1 ? "" : "s"} in this list have rankings`
+            : "Rankings appear after students join and play"}
+        </p>
+      )}
 
-          {/* Podium — always visible when we have top performers */}
-          {!loadingLeaderboard && leaderboardData.length > 0 && !isSearching && podiumEntries.length > 0 ? (
-            <PlaygroundLeaderboardPodium
-              entries={podiumEntries}
-              listRevealed={listRevealed || isSearching}
-              celebrationKey={selectedLeaderboardSession}
-            />
-          ) : null}
+      {/* Podium — always visible when we have top performers */}
+      {!loadingLeaderboard && leaderboardData.length > 0 && !isSearching && podiumEntries.length > 0 ? (
+        <PlaygroundLeaderboardPodium
+          entries={podiumEntries}
+          listRevealed={listRevealed || isSearching}
+          celebrationKey={selectedLeaderboardSession}
+        />
+      ) : null}
 
-          {/* Student list */}
-          {loadingLeaderboard && leaderboardData.length === 0 ? (
-            <div className="text-center py-16">
-              <Loader className={cn("h-8 w-8 mx-auto animate-spin", facultyModuleSpinnerClass("playground"))} />
-              <p className={cn("mt-3 text-sm", PORTAL_TEXT_MUTED)}>Loading leaderboard…</p>
-            </div>
-          ) : leaderboardData.length > 0 ? (
-            <div className="space-y-4">
-              <FacultyIntegratedToolbar
-                moduleId="playground"
-                search={studentSearch}
-                onSearchChange={setStudentSearch}
-                onSearchClear={() => setStudentSearch("")}
-                searchPlaceholder="Search students…"
-                meta={
-                  <p className={cn("text-xs font-medium", PORTAL_TEXT)}>
-                    {listRevealed || isSearching ? "All students" : "Top three"}
-                  </p>
-                }
-              />
+      {/* Student list */}
+      {loadingLeaderboard && leaderboardData.length === 0 ? (
+        <div className="text-center py-16">
+          <Loader className={cn("h-8 w-8 mx-auto animate-spin", facultyModuleSpinnerClass("playground"))} />
+          <p className={cn("mt-3 text-sm", PORTAL_TEXT_MUTED)}>Loading leaderboard…</p>
+        </div>
+      ) : leaderboardData.length > 0 ? (
+        <div className="space-y-4">
+          <FacultyIntegratedToolbar
+            moduleId="playground"
+            search={studentSearch}
+            onSearchChange={(v) => {
+              setPage(1)
+              setStudentSearch(v)
+            }}
+            onSearchClear={() => {
+              setPage(1)
+              setStudentSearch("")
+            }}
+            searchPlaceholder="Search students…"
+            meta={
+              <p className={cn("text-xs font-medium", PORTAL_TEXT)}>
+                {listRevealed || isSearching ? "All students" : "Top three"}
+              </p>
+            }
+          />
 
-              <AnimatePresence>
-                {(listRevealed || isSearching) && (
-                  <motion.div
-                    key={`list-${selectedLeaderboardSession}`}
-                    initial={{ opacity: 0, y: 24 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 12 }}
-                    transition={{ duration: 0.45, ease: "easeOut" }}
-                    className="space-y-2"
-                  >
-                    <div className="max-h-[min(70vh,640px)] overflow-auto">
-                      <AnimatePresence mode="popLayout">
-                        {filteredStudents.length === 0 ? (
-                          <motion.p
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            className={cn(PORTAL_CARD, "p-8 text-center text-sm", PORTAL_TEXT_MUTED)}
-                          >
-                            No students match &ldquo;{studentSearch}&rdquo;
-                          </motion.p>
-                        ) : (
-                          filteredStudents.map((entry, idx) => {
+          <AnimatePresence>
+            {(listRevealed || isSearching) && (
+              <motion.div
+                key={`list-${selectedLeaderboardSession}`}
+                initial={{ opacity: 0, y: 24 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 12 }}
+                transition={{ duration: 0.45, ease: "easeOut" }}
+                className="space-y-2"
+              >
+                <div className="max-h-[min(70vh,640px)] overflow-auto">
+                  <AnimatePresence mode="popLayout">
+                    {filteredStudents.length === 0 ? (
+                      <motion.p
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        className={cn(PORTAL_CARD, "p-8 text-center text-sm", PORTAL_TEXT_MUTED)}
+                      >
+                        No students match &ldquo;{studentSearch}&rdquo;
+                      </motion.p>
+                    ) : (
+                      filteredStudents.slice((currentPage - 1) * 10, currentPage * 10).map((entry, idx) => {
                         const rank = entry.rank
                         const displayName = entry.studentName || entry.displayName
                         return (
@@ -343,17 +460,25 @@ export function InstructorPlaygroundLeaderboardTab({
 
                             <div className="flex shrink-0 flex-wrap items-center gap-3 pl-[52px] sm:gap-5 sm:pl-0">
                               <div className="min-w-[52px] text-center">
-                                <p className={cn("text-[10px] uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Score</p>
-                                <p className={cn("text-xl font-semibold tabular-nums", PORTAL_TEXT)}>{entry.score}</p>
+                                <p className={cn("text-[10px] uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+                                  Score
+                                </p>
+                                <p className={cn("text-xl font-semibold tabular-nums", PORTAL_TEXT)}>
+                                  {entry.score}
+                                </p>
                               </div>
                               <div className="hidden min-w-[44px] text-center sm:block">
-                                <p className={cn("text-[10px] uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Answered</p>
+                                <p className={cn("text-[10px] uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+                                  Answered
+                                </p>
                                 <p className={cn("text-sm font-semibold tabular-nums", PORTAL_TEXT)}>
                                   {entry.questionsAnswered}
                                 </p>
                               </div>
                               <div className="hidden min-w-[44px] text-center sm:block">
-                                <p className={cn("text-[10px] uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Correct</p>
+                                <p className={cn("text-[10px] uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+                                  Correct
+                                </p>
                                 <p className="text-sm font-semibold tabular-nums text-[var(--cc-sem-success-text)]">
                                   {entry.correctAnswers}
                                 </p>
@@ -363,7 +488,7 @@ export function InstructorPlaygroundLeaderboardTab({
                                   Accuracy
                                 </p>
                                 <div className="flex items-center gap-2">
-                                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-500/15">
                                     <motion.div
                                       initial={{ width: 0 }}
                                       animate={{ width: `${Math.min(entry.accuracyPercentage, 100)}%` }}
@@ -378,7 +503,12 @@ export function InstructorPlaygroundLeaderboardTab({
                                       )}
                                     />
                                   </div>
-                                  <span className={cn("w-10 text-right text-xs font-semibold tabular-nums", PORTAL_TEXT)}>
+                                  <span
+                                    className={cn(
+                                      "w-10 text-right text-xs font-semibold tabular-nums",
+                                      PORTAL_TEXT,
+                                    )}
+                                  >
                                     {entry.accuracyPercentage.toFixed(0)}%
                                   </span>
                                 </div>
@@ -389,24 +519,34 @@ export function InstructorPlaygroundLeaderboardTab({
                       })
                     )}
                   </AnimatePresence>
+                  <LecturePagination
+                    label="Student"
+                    count={filteredStudents.length}
+                    size={10}
+                    page={currentPage}
+                    change={setPage}
+                  />
                 </div>
               </motion.div>
-              )}
-              </AnimatePresence>
-            </div>
-          ) : (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className={cn(PORTAL_CARD, "py-16 text-center")}
-            >
-              <Trophy className="mx-auto mb-3 h-12 w-12 text-muted-foreground/50" />
-              <p className={cn("text-lg font-semibold", PORTAL_TEXT)}>No leaderboard data</p>
-              <p className={cn("text-sm mt-1 max-w-sm mx-auto", PORTAL_TEXT_MUTED)}>
-                Students need to join and play this session before rankings appear here.
-              </p>
-            </motion.div>
-          )}
+            )}
+          </AnimatePresence>
+        </div>
+      ) : (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className={cn(PORTAL_CARD, "py-16 text-center")}
+        >
+          <Trophy className="mx-auto mb-3 h-12 w-12 text-muted-foreground dark:text-slate-300/50" />
+          <p className={cn("text-lg font-semibold", PORTAL_TEXT)}>No leaderboard data</p>
+          <p className={cn("text-sm mt-1 max-w-sm mx-auto", PORTAL_TEXT_MUTED)}>
+            Students need to join and play this session before rankings appear here.
+            {sessionsWithRankings.length > 0
+              ? ` ${sessionsWithRankings.length} other playground${sessionsWithRankings.length === 1 ? "" : "s"} already have rankings — pick one from the list above.`
+              : ""}
+          </p>
+        </motion.div>
+      )}
     </div>
   )
 }

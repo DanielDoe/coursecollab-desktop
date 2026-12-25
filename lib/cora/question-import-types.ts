@@ -72,7 +72,7 @@ export type CoraQuestionImportResolveInput = {
 }
 
 export function importRef(item: Pick<CoraImportableItem, "source" | "questionId" | "quizId" | "bankQuestionId" | "lectureId" | "classroomSubmissionId">): string {
-  const parts = [item.source]
+  const parts: string[] = [item.source]
   if (item.quizId != null) parts.push(`q${item.quizId}`)
   if (item.lectureId != null) parts.push(`l${item.lectureId}`)
   if (item.classroomSubmissionId != null) parts.push(`c${item.classroomSubmissionId}`)

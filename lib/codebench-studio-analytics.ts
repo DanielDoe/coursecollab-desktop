@@ -266,7 +266,8 @@ export function saveStudioEvents(studentId: string, events: StudioEvent[]) {
 }
 
 let liveAssignmentId: string | null = null
-let remoteStudioEvents: StudioEvent[] = []
+const remoteStudioEvents = new Map<string, StudioEvent[]>()
+const pendingHistory = new Map<string, Promise<void>>()
 
 function studioEventKey(event: StudioEvent) {
   const bucket = Math.floor(event.at / 8000)
@@ -286,18 +287,28 @@ export function mergeStudioEvents(local: StudioEvent[], remote: StudioEvent[]) {
   return merged.slice(-MAX_EVENTS)
 }
 
-export function rememberRemoteStudioEvents(events: StudioEvent[]) {
-  remoteStudioEvents = events.slice(-MAX_EVENTS)
+function rememberRemoteStudioEvents(studentId: string, events: StudioEvent[]) {
+  remoteStudioEvents.set(studentId, events.slice(-MAX_EVENTS))
 }
 
 export async function pullRemoteStudioEvents(studentId: string) {
   if (typeof window === "undefined" || !studentId || studentId === "local") return
+  const key = String(studentId)
+  const existing = pendingHistory.get(key)
+  if (existing) return existing
+  const request = loadRemoteHistory(key).finally(() => pendingHistory.delete(key))
+  pendingHistory.set(key, request)
+  return request
+}
+
+async function loadRemoteHistory(studentId: string) {
   try {
-    const res = await fetch(`/api/codebench/studio-events?studentId=${encodeURIComponent(studentId)}`)
+    const res = await fetch(`/api/codebench/studio-events?studentId=${encodeURIComponent(studentId)}`, { signal: AbortSignal.timeout(15000) })
     if (!res.ok) return
     const payload = (await res.json()) as { events?: StudioEvent[] }
     if (!Array.isArray(payload.events)) return
     rememberRemoteStudioEvents(
+      studentId,
       payload.events.filter(
         (event) => event && typeof event.type === "string" && typeof event.at === "number",
       ),
@@ -593,7 +604,7 @@ function buildCoraBrief(input: {
 }
 
 export function getStudioSnapshot(studentId: string) {
-  return buildStudioSnapshot(mergeStudioEvents(loadStudioEvents(studentId), remoteStudioEvents))
+  return buildStudioSnapshot(mergeStudioEvents(loadStudioEvents(studentId), remoteStudioEvents.get(String(studentId)) ?? []))
 }
 
 export function studioContextForPrompts(studentId: string) {

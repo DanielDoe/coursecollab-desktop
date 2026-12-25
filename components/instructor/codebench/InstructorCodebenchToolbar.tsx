@@ -2,13 +2,7 @@
 
 import { BookOpenCheck, Files, Loader2, Maximize2, Minimize2, Play, Save, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useCodebenchChrome } from "@/hooks/use-codebench-chrome"
 import { CODEBENCH_LANGUAGE_OPTIONS, type CodebenchLanguageId } from "@/lib/codebench-languages"
 import { cn } from "@/lib/utils"
@@ -59,16 +53,15 @@ export function InstructorCodebenchToolbar({
 }: Props) {
   const { roles } = useCodebenchChrome()
   const busy = runState === "compiling" || runState === "running" || runState === "stopping"
-  const currentLanguage = CODEBENCH_LANGUAGE_OPTIONS.find((entry) => entry.id === languageId)
 
   const selectTrigger = cn(
-    "h-7 min-w-0 w-[6.75rem] rounded-md border shadow-none text-[11px] font-medium gap-1 px-2",
+    "h-8 shrink-0 min-w-0 w-[7rem] rounded-md border shadow-none text-[11px] font-medium gap-1 px-2",
     "border-[var(--border)] bg-[var(--card)] text-[var(--cc-text)]",
   )
 
   return (
     <div className="min-w-0 shrink-0 overflow-x-auto border-b border-[var(--border)] bg-[var(--card)] [-webkit-overflow-scrolling:touch]">
-      <div className="flex h-10 w-max min-w-full items-center gap-2 px-2.5 sm:w-full">
+      <div className="bench-actions flex min-h-11 flex-wrap items-center gap-1 p-1.5">
         <button
           type="button"
           className={cn(
@@ -82,32 +75,26 @@ export function InstructorCodebenchToolbar({
           onClick={onToggleExplorer}
         >
           <Files className="h-3.5 w-3.5" />
-          Explorer
+          <span className="hidden @[560px]/codebench-ide:inline">Explorer</span>
         </button>
 
-        <div className="min-w-0 max-w-[9rem] shrink truncate text-[12px] font-semibold text-[var(--cc-text)]">
-          CodeBench
-        </div>
-
         {projectName ? (
-          <span className="hidden min-w-0 max-w-[8rem] truncate text-[11px] text-[var(--cc-text-muted)] sm:inline">
+          <span className="hidden min-w-0 max-w-[8rem] truncate text-[11px] text-[var(--cc-text-muted)] @[890px]/codebench-ide:inline">
             {projectName}
           </span>
         ) : null}
 
         {fileName ? (
-          <span className="hidden min-w-0 max-w-[8rem] truncate text-[11px] text-[var(--cc-text-muted)] md:inline">
+          <span className="hidden min-w-0 max-w-[8rem] truncate text-[11px] text-[var(--cc-text-muted)] @[980px]/codebench-ide:inline">
             {fileName}
           </span>
         ) : null}
 
         {classroomTitle ? (
-          <span className="hidden min-w-0 max-w-[10rem] truncate rounded-md bg-[color-mix(in_srgb,var(--cc-accent)_10%,var(--card))] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cc-accent)] lg:inline">
+          <span className="hidden min-w-0 max-w-[10rem] truncate rounded-md bg-[color-mix(in_srgb,var(--cc-accent)_10%,var(--card))] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cc-accent)] @[1050px]/codebench-ide:inline">
             {classroomTitle}
           </span>
         ) : null}
-
-        <div className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border)]" aria-hidden />
 
         <Select value={languageId} onValueChange={(value) => onLanguageChange(value as CodebenchLanguageId)}>
           <SelectTrigger className={selectTrigger} aria-label="Language">
@@ -122,25 +109,29 @@ export function InstructorCodebenchToolbar({
           </SelectContent>
         </Select>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {onSave ? (
             <Button
               type="button"
               variant="outline"
+              aria-label="Save"
+              title="Save file"
               onClick={onSave}
               disabled={!canSave}
-              className="h-7 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold"
+              className="h-8 rounded-lg border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold"
             >
               <Save className="h-3.5 w-3.5" />
-              Save
+              <span className="hidden @[420px]/codebench-ide:inline">Save</span>
             </Button>
           ) : null}
           {onRun ? (
             <>
               <Button
+                aria-label="Run"
+                title={runEnabled ? "Run program" : "C++ execution requires the desktop app and a ready compiler"}
                 onClick={onRun}
                 disabled={!runEnabled || busy}
-                className="h-7 rounded-md border-0 px-2.5 text-[12px] font-semibold shadow-none hover:opacity-90"
+                className="h-8 rounded-lg border-0 px-2.5 text-[12px] font-semibold shadow-none hover:opacity-90"
                 style={{ backgroundColor: roles.cta.fill, color: roles.cta.icon }}
               >
                 {runState === "compiling" ? (
@@ -148,14 +139,17 @@ export function InstructorCodebenchToolbar({
                 ) : (
                   <Play className="mr-1 h-3.5 w-3.5" />
                 )}
-                {runState === "compiling" ? "Build" : "Run"}
+                <span className="hidden @[420px]/codebench-ide:inline">
+                  {runState === "compiling" ? "Build" : "Run"}
+                </span>
               </Button>
               {busy && onStop ? (
                 <Button
                   variant="outline"
+                  aria-label="Stop program"
                   onClick={onStop}
                   disabled={runState === "stopping"}
-                  className="h-7 rounded-md border-[var(--border)] bg-[var(--card)] px-2"
+                  className="h-8 rounded-lg border-[var(--border)] bg-[var(--card)] px-2"
                 >
                   <Square className="h-3 w-3" />
                 </Button>
@@ -166,11 +160,12 @@ export function InstructorCodebenchToolbar({
             <Button
               type="button"
               variant={questionOpen ? "secondary" : "outline"}
+              aria-label="Question"
               onClick={onToggleQuestion}
-              className="h-7 rounded-md px-2 text-[12px] font-semibold"
+              className="h-8 rounded-lg px-2 text-[12px] font-semibold"
             >
               <BookOpenCheck className="mr-1 h-3.5 w-3.5" />
-              Question
+              <span className="hidden @[490px]/codebench-ide:inline">Question</span>
             </Button>
           ) : null}
         </div>
@@ -182,7 +177,7 @@ export function InstructorCodebenchToolbar({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0 rounded-md"
+            className="h-8 w-8 shrink-0 rounded-lg"
             onClick={onToggleEditorExpanded}
             aria-label={editorExpanded ? "Exit immersive editor" : "Expand editor"}
             title={editorExpanded ? "Exit immersive (Esc)" : "Expand editor"}
@@ -195,17 +190,14 @@ export function InstructorCodebenchToolbar({
           <Button
             type="button"
             variant={coraOpen ? "secondary" : "ghost"}
+            aria-pressed={coraOpen}
             onClick={onToggleCora}
-            className="h-7 rounded-md px-2 text-[12px] font-semibold"
+            className="h-8 rounded-lg px-2 text-[12px] font-semibold"
           >
             <Sparkles className="mr-1 h-3.5 w-3.5" />
             Cora
           </Button>
         ) : null}
-
-        <span className="hidden text-[10px] text-[var(--cc-text-muted)] lg:inline">
-          {currentLanguage?.label ?? "C++"}
-        </span>
       </div>
     </div>
   )

@@ -1,0 +1,13 @@
+# Desktop updates
+
+The installed app loads its screens from inside the app and sends data requests to https://course-collab.com.
+
+## What to ship
+
+| Change | Ship |
+|---|---|
+| Groups, grades, approvals, or any `/api` behavior | Website `npm run deploy:local`. Desktop refresh or restart. No desktop build. |
+| A desktop screen, dialog, or layout | Bump `package.json` version, then `npm run publish:desktop-renderer`. The app downloads that screen pack on restart. |
+| The window, menus, installer, or Electron main process | Full Mac/Windows OTA: `npm run release:desktop:ota:mac` (and win when needed), then `npm run publish:desktop-ota`. |
+
+Do not publish a full desktop OTA for an API or website-only change. Screen-pack version must be greater than the installed app version or the app ignores it.

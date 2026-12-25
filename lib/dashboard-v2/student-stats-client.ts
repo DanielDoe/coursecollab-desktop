@@ -2,8 +2,8 @@
 
 
 import type { StudentDashboardStats } from "@/lib/dashboard-v2/types"
-import { getStudentAuthHeaders } from "@/lib/auth"
-import { resolveStudentGradeDisplay } from "@/lib/student-grade-display"
+import { getStudentAuthHeaders, getStudentData } from "@/lib/auth"
+import { coursePointScale, resolveStudentGradeDisplay } from "@/lib/student-grade-display"
 import { clampGradebookEngagementCredits } from "@/lib/engagement-points-system"
 import { roundKpiNumber } from "@/lib/dashboard-v2/format-kpi-value"
 import { cachedFetchJson, primeClientCache } from "@/lib/student-client-cache"
@@ -11,7 +11,7 @@ import { cachedFetchJson, primeClientCache } from "@/lib/student-client-cache"
 const TTL_MS = 180_000
 
 function studentAuthInit(): RequestInit {
-  return { headers: getStudentAuthHeaders() }
+  return { headers: getStudentAuthHeaders(), signal: AbortSignal.timeout(12_000) }
 }
 
 async function readJson(url: string): Promise<unknown | null> {
@@ -125,15 +125,23 @@ export function fetchCachedFinals(displayId: string, section: string) {
   )
 }
 
+export async function fetchCurrentStudentDashboard() {
+  const student = getStudentData()
+  const dbId = student?.databaseId ?? sessionStorage.getItem("studentDatabaseId")
+  if (!student || !dbId) throw new Error("Missing student session")
+  return fetchStudentDashboardStats(String(dbId), student.id || String(dbId), student.section || "ALL")
+}
+
 export async function fetchStudentDashboardStats(
   dbId: string,
   displayId: string,
   section: string,
 ): Promise<StudentDashboardStats> {
-  const cacheKey = `dashboard-stats:${dbId}:${section}:${displayId}`
+  const courseId = String(getStudentData()?.courseId ?? "")
+  const cacheKey = `dashboard-stats:${dbId}:${section}:${displayId}:${courseId}`
   return cachedFetchJson(
     cacheKey,
-    () => loadStudentDashboardStats(dbId, displayId, section),
+    () => loadStudentDashboardStats(dbId, displayId, section, courseId),
     180_000,
   )
 }
@@ -142,29 +150,24 @@ async function loadStudentDashboardStats(
   dbId: string,
   displayId: string,
   section: string,
+  courseId: string,
 ): Promise<StudentDashboardStats> {
   const homeworkStudentId = displayId || dbId
   const bundle = await readJson(
     `/api/student/dashboard-stats?studentId=${encodeURIComponent(dbId)}&session=${encodeURIComponent(section)}`,
   )
+  if (!bundle || typeof bundle !== "object" || !("gradePayload" in bundle)) {
+    throw new Error("Dashboard unavailable")
+  }
+  const payload = bundle as Record<string, unknown>
+  const current = getStudentData()
+  if (!current || String(current.id || dbId) !== String(displayId) ||
+      String(current.databaseId ?? dbId) !== String(dbId) ||
+      String(current.courseId ?? "") !== courseId || (current.section || "ALL") !== section) {
+    throw new Error("Student scope changed")
+  }
   const [gradePayload, quizPayload, homeworkPayload, attendancePayload, streaksPayload, quizzesPayload, pointsPayload] =
-    bundle && typeof bundle === "object" && "gradePayload" in bundle
-      ? seedDashboardCaches(dbId, displayId, section, homeworkStudentId, bundle as Record<string, unknown>)
-      : await Promise.all([
-          fetchCachedGrades(dbId, section).catch(() => null),
-          fetchCachedQuizHistory(dbId).catch(() => null),
-          homeworkStudentId && section
-            ? fetchCachedHomeworkHistory(homeworkStudentId, section).catch(() => null)
-            : Promise.resolve(null),
-          fetchCachedAttendance(dbId).catch(() => null),
-          fetchCachedStreaks(dbId).catch(() => null),
-          cachedFetchJson(
-            `quizzes-open:${dbId}`,
-            () => readJson(`/api/student/quizzes?studentDatabaseId=${encodeURIComponent(dbId)}&assessmentType=quiz`),
-            TTL_MS,
-          ).catch(() => null),
-          fetchCachedClassroomPoints(dbId, section).catch(() => null),
-        ])
+    seedDashboardCaches(dbId, displayId, section, homeworkStudentId, payload)
 
   let overallGrade = 0
   let letterGrade = "—"
@@ -297,7 +300,11 @@ async function loadStudentDashboardStats(
   }
 
   return {
+    unavailable: (payload.unavailable ?? {}) as Record<string, boolean>,
     overallGrade,
+    gradeScale: coursePointScale(
+      (gradePayload as { weights?: Record<string, unknown> } | null)?.weights,
+    ),
     letterGrade,
     quizAverage,
     classQuizAverage,

@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { setupsQuery, projectScope } from "@/lib/data/faculty-projects"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Plus, FileText, Trash2, Pencil } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -35,10 +37,12 @@ import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/I
 import { formatGradingMethodsSummary } from "@/lib/projects/project-grading-methods"
 import {
   PROJECT_SETUP_PRESETS,
+  applyEleg1301SoftwareAppTemplate,
   applyEngineeringReportTemplate,
   buildAssignmentFromPreset,
   type ProjectSetupPresetId,
 } from "@/lib/projects/project-setup-presets"
+import { ELEG1301_SOFTWARE_APP_MAX_POINTS } from "@/lib/projects/eleg1301-software-app-template"
 import { parseProjectPolicy } from "@/lib/course-policy-settings"
 import { overlayProjectPolicyDefaults } from "@/lib/projects/overlay-project-policy-defaults"
 import { portalListStripe } from "@/lib/portal-module-themes"
@@ -57,11 +61,16 @@ export function InstructorProjectAssignmentsPanel({
   const chrome = facultyEmbedChrome("projects")
   const router = useRouter()
   const { toast } = useToast()
-  const { basePath, courseScopeVersion } = useInstructorDashboardV2()
+  const { basePath } = useInstructorDashboardV2()
   const setupBase = `${basePath}/management/projects/setup`
 
-  const [assignments, setAssignments] = useState<CourseProjectAssignmentRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const client = useQueryClient()
+  const setup = useQuery(setupsQuery())
+  const assignments = setup.data?.assignments ?? [],
+    loading = setup.isLoading
+  useEffect(() => {
+    if (setup.data) onAssignmentsLoaded?.(setup.data.assignments)
+  }, [setup.data, onAssignmentsLoaded])
   const [createOpen, setCreateOpen] = useState(false)
   const [newTitle, setNewTitle] = useState("")
   const [presetId, setPresetId] = useState<ProjectSetupPresetId>("structured_engineering_report")
@@ -69,28 +78,7 @@ export function InstructorProjectAssignmentsPanel({
   const [deleteTarget, setDeleteTarget] = useState<CourseProjectAssignmentRecord | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await instructorApiFetch("/api/instructor/project-assignments", {
-        headers: buildInstructorApiHeaders(),
-      })
-      if (!res.ok) throw new Error("load failed")
-      const data = await res.json()
-      const list = data.assignments || []
-      setAssignments(list)
-      onAssignmentsLoaded?.(list)
-    } catch {
-      toast({ title: "Could not load project setups", variant: "destructive" })
-    } finally {
-      setLoading(false)
-    }
-  }, [toast, onAssignmentsLoaded])
-
-  useEffect(() => {
-    void load()
-  }, [load, courseScopeVersion])
-
+  const load = () => client.invalidateQueries({ queryKey: projectScope() })
   const openEditor = (id: number) => {
     if (typeof window !== "undefined") {
       sessionStorage.setItem("cc-projects-menu", "project-setup")
@@ -112,6 +100,14 @@ export function InstructorProjectAssignmentsPanel({
           payload = overlayProjectPolicyDefaults(payload, parseProjectPolicy(policyJson.project_policy), {
             applyGradingMix: presetId === "custom",
           })
+          if (presetId === "eleg1301_software_app") {
+            payload = {
+              ...payload,
+              max_points: ELEG1301_SOFTWARE_APP_MAX_POINTS,
+              min_group_size: 1,
+              max_group_size: 3,
+            }
+          }
         }
       } catch {
         /* keep preset as-is */
@@ -128,6 +124,9 @@ export function InstructorProjectAssignmentsPanel({
       if (preset.applyEngineeringSectionTemplate && assignmentId) {
         await applyEngineeringReportTemplate(assignmentId, (url, init) => instructorApiFetch(url, init), headers)
       }
+      if (preset.applySoftwareAppSectionTemplate && assignmentId) {
+        await applyEleg1301SoftwareAppTemplate(assignmentId, (url, init) => instructorApiFetch(url, init), headers)
+      }
       toast({
         title: "Project configuration created",
         description: "Finish setup in the four editor tabs, then link a group under Manage Projects.",
@@ -135,6 +134,7 @@ export function InstructorProjectAssignmentsPanel({
       setCreateOpen(false)
       setNewTitle("")
       if (assignmentId) {
+        void load()
         openEditor(assignmentId)
       } else {
         await load()
@@ -173,7 +173,8 @@ export function InstructorProjectAssignmentsPanel({
         <div className="max-w-2xl space-y-1">
           <h3 className={cn("text-base font-semibold", PORTAL_TEXT)}>Project configuration</h3>
           <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
-            One setup per project. Link it under Manage Projects → View. Unlinked groups keep 50-pt voting + instructor scoring.
+            One setup per project. Link it under Manage Projects → View. Unlinked groups keep 50-pt voting +
+            instructor scoring.
           </p>
         </div>
         <Button type="button" size="sm" className={chrome.solid} onClick={() => setCreateOpen(true)}>
@@ -187,15 +188,26 @@ export function InstructorProjectAssignmentsPanel({
       ) : assignments.length === 0 ? (
         <Card className={cn(chrome.card, "overflow-hidden")}>
           <CardContent className="flex flex-col items-center px-6 py-10 text-center">
-            <div className={cn("mb-3 flex size-12 items-center justify-center rounded-2xl", chrome.p.softBg, chrome.p.iconText)}>
+            <div
+              className={cn(
+                "mb-3 flex size-12 items-center justify-center rounded-2xl",
+                chrome.p.softBg,
+                chrome.p.iconText,
+              )}
+            >
               <FileText className="h-5 w-5" />
             </div>
             <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>No project configurations yet</p>
             <p className={cn("mt-2 max-w-md text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>
-              Start with &quot;Structured group report (engineering)&quot; for a nine-section capstone, or &quot;Same as
-              current CourseCollab projects&quot; for legacy 50-pt scoring.
+              Start with &quot;Structured group report (engineering)&quot; for a nine-section capstone, or
+              &quot;Same as current CourseCollab projects&quot; for legacy 50-pt scoring.
             </p>
-            <Button type="button" className={cn("mt-5", chrome.solid)} size="sm" onClick={() => setCreateOpen(true)}>
+            <Button
+              type="button"
+              className={cn("mt-5", chrome.solid)}
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+            >
               Create project configuration
             </Button>
           </CardContent>
@@ -210,7 +222,13 @@ export function InstructorProjectAssignmentsPanel({
                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-muted/40 sm:px-5"
               >
                 <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", stripe.iconBg, stripe.iconText)}>
+                  <div
+                    className={cn(
+                      "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                      stripe.iconBg,
+                      stripe.iconText,
+                    )}
+                  >
                     <FileText className="h-4 w-4" />
                   </div>
                   <div className="min-w-0 space-y-1">
@@ -264,7 +282,10 @@ export function InstructorProjectAssignmentsPanel({
                 placeholder="e.g. ELEG 4325 Capstone — Spring 2026"
               />
             </ProjectFormField>
-            <ProjectFormField label="Starting profile" hint="Pick a grading + report combination; everything is editable after create.">
+            <ProjectFormField
+              label="Starting profile"
+              hint="Pick a grading + report combination; everything is editable after create."
+            >
               <div className="grid max-h-[min(42vh,360px)] gap-2 overflow-y-auto pr-1">
                 {PROJECT_SETUP_PRESETS.map((p) => (
                   <button
@@ -291,8 +312,8 @@ export function InstructorProjectAssignmentsPanel({
             </ProjectFormField>
             {selectedPreset ? (
               <ProjectFormCallout>
-                Next: four editor tabs — Details &amp; groups, Report &amp; rubrics, Grading &amp; scores, Submission
-                &amp; integrity.
+                Next: four editor tabs — Details &amp; groups, Report &amp; rubrics, Grading &amp; scores,
+                Submission &amp; integrity.
               </ProjectFormCallout>
             ) : null}
           </div>

@@ -1,11 +1,16 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Input } from "@/components/ui/input"
+import { useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { campQuery, campKey, campWrite } from "@/lib/data/faculty-camp"
+import { LecturePagination } from "@/components/instructor/lectures/lecture-pagination"
+import { toast } from "sonner"
 import { Check, MessageCircle, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Skeleton } from "@/components/ui/skeleton"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
@@ -38,7 +43,12 @@ type FacultyCampDiscussionsProps = {
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean)
-  return (parts.slice(0, 2).map((p) => p[0] ?? "").join("") || "?").toUpperCase()
+  return (
+    parts
+      .slice(0, 2)
+      .map((p) => p[0] ?? "")
+      .join("") || "?"
+  ).toUpperCase()
 }
 
 function formatWhen(iso?: string) {
@@ -61,75 +71,69 @@ function Avatar({ name, faculty }: { name: string; faculty?: boolean }) {
   )
 }
 
-export function FacultyCampDiscussions({
-  trainingId,
-  showTrainingLabel = false,
-}: FacultyCampDiscussionsProps) {
+export function FacultyCampDiscussions({ trainingId, showTrainingLabel = false }: FacultyCampDiscussionsProps) {
   const { card, solid, quiet, danger } = facultyEmbedChrome("summer-camp")
-  const [discussions, setDiscussions] = useState<FacultyDiscussionThread[]>([])
-  const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState<"open" | "all">("open")
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   const [sendingId, setSendingId] = useState<number | null>(null)
 
-  const headers = useMemo(
-    () => ({
-      ...buildInstructorApiHeaders(),
-      "Content-Type": "application/json",
-    }),
-    [],
+  const client = useQueryClient(),
+    scope = campKey()
+  const [page, setPage] = useState(1)
+  const feed = useQuery(
+    campQuery<{ discussions: FacultyDiscussionThread[] }>(
+      "discussions" + (trainingId ? "?trainingId=" + trainingId : ""),
+      true,
+      15000,
+    ),
   )
-
-  const load = useCallback(async () => {
-    const q = new URLSearchParams()
-    if (trainingId != null) q.set("trainingId", String(trainingId))
-    if (statusFilter !== "all") q.set("status", statusFilter)
-    const res = await instructorApiFetch(`/api/instructor/summer-camp/discussions?${q}`, {
-      headers: buildInstructorApiHeaders(),
-    })
-    if (res.ok) {
-      const data = await res.json()
-      setDiscussions((data.discussions ?? []) as FacultyDiscussionThread[])
-    }
-  }, [trainingId, statusFilter])
-
-  useEffect(() => {
-    setLoading(true)
-    void load().finally(() => setLoading(false))
-  }, [load])
-
-  const openCount = discussions.filter((d) => d.status === "open").length
+  const [search, setSearch] = useState("")
+  const all = feed.data?.discussions ?? []
+  const discussions = all.filter(
+    (d) =>
+      (statusFilter !== "open" || d.status === "open") &&
+      [d.student_name, d.module_title, d.training_title, d.body]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  )
+  const current = Math.min(page, Math.max(1, Math.ceil(discussions.length / 8)))
+  const loading = feed.isLoading
+  const load = () => client.invalidateQueries({ queryKey: scope })
+  const openCount = all.filter((d) => d.status === "open").length
 
   const replyDiscussion = async (thread: FacultyDiscussionThread) => {
     const text = (drafts[thread.id] ?? "").trim()
     if (!text) return
     setSendingId(thread.id)
     try {
-      await instructorApiFetch("/api/instructor/summer-camp/discussions", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          module_id: thread.module_id,
-          parent_id: thread.id,
-          body: text,
-        }),
-      })
+      await campWrite("discussions", "POST", { module_id: thread.module_id, parent_id: thread.id, body: text })
       setDrafts((prev) => ({ ...prev, [thread.id]: "" }))
       await load()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Reply failed")
     } finally {
       setSendingId(null)
     }
   }
 
   const updateStatus = async (discussionId: number, status: string) => {
-    await instructorApiFetch("/api/instructor/summer-camp/discussions", {
-      method: "PATCH",
-      headers,
-      body: JSON.stringify({ discussion_id: discussionId, status }),
-    })
-    await load()
+    setSendingId(discussionId)
+    try {
+      await campWrite("discussions", "PATCH", { discussion_id: discussionId, status })
+      await load()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update discussion")
+    } finally {
+      setSendingId(null)
+    }
   }
-
+  if (feed.isError)
+    return (
+      <Button variant="outline" onClick={() => void feed.refetch()}>
+        Unable to load discussions. Retry
+      </Button>
+    )
   if (loading) {
     return (
       <div className="space-y-3">
@@ -153,38 +157,55 @@ export function FacultyCampDiscussions({
           <Button
             size="sm"
             className={cn("h-8 rounded-lg", statusFilter === "open" ? solid : quiet)}
-            onClick={() => setStatusFilter("open")}
+            aria-pressed={statusFilter === "open"}
+            onClick={() => {
+              setStatusFilter("open")
+              setPage(1)
+            }}
           >
             Open
           </Button>
           <Button
             size="sm"
             className={cn("h-8 rounded-lg", statusFilter === "all" ? solid : quiet)}
-            onClick={() => setStatusFilter("all")}
+            aria-pressed={statusFilter === "all"}
+            onClick={() => {
+              setStatusFilter("all")
+              setPage(1)
+            }}
           >
             All
           </Button>
         </div>
       </div>
 
+      <Input
+        type="search"
+        aria-label="Search discussions"
+        placeholder="Find a camper, module or question"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.target.value)
+          setPage(1)
+        }}
+      />
       {discussions.length === 0 ? (
         <div className={cn(card, "p-8 text-center")}>
           <MessageCircle className={cn("mx-auto mb-2 h-8 w-8", PORTAL_TEXT_MUTED)} />
           <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
-            No camper conversations yet. Questions from module pages appear here as threads.
+            {search.trim()
+              ? "No matching conversations."
+              : all.length
+                ? "All conversations resolved. Select All to see replies."
+                : "No camper conversations yet."}
           </p>
         </div>
       ) : (
-        discussions.map((d) => {
+        discussions.slice((current - 1) * 8, current * 8).map((d) => {
           const isOpen = d.status === "open"
           const draft = drafts[d.id] ?? ""
           const sending = sendingId === d.id
-          const context = [
-            showTrainingLabel ? d.training_title : null,
-            d.module_title,
-          ]
-            .filter(Boolean)
-            .join(" · ")
+          const context = [showTrainingLabel ? d.training_title : null, d.module_title].filter(Boolean).join(" · ")
 
           return (
             <article key={d.id} className={cn(card, "overflow-hidden")}>
@@ -222,10 +243,7 @@ export function FacultyCampDiscussions({
                   const faculty = r.author_type === "instructor"
                   const name = r.author_name ?? (faculty ? "You" : d.student_name)
                   return (
-                    <div
-                      key={r.id}
-                      className={cn("flex items-end gap-2", faculty && "flex-row-reverse")}
-                    >
+                    <div key={r.id} className={cn("flex items-end gap-2", faculty && "flex-row-reverse")}>
                       <Avatar name={name} faculty={faculty} />
                       <div
                         className={cn(
@@ -235,11 +253,21 @@ export function FacultyCampDiscussions({
                             : "rounded-2xl rounded-bl-md bg-[var(--muted)]",
                         )}
                       >
-                        <p className={cn("text-[11px] font-medium", faculty ? "text-white/80" : "text-[var(--cc-text-secondary)]")}>
+                        <p
+                          className={cn(
+                            "text-[11px] font-medium",
+                            faculty ? "text-white/80" : "text-[var(--cc-text-secondary)]",
+                          )}
+                        >
                           {name}
                           {r.created_at ? ` · ${formatWhen(r.created_at)}` : ""}
                         </p>
-                        <p className={cn("mt-0.5 whitespace-pre-wrap text-sm leading-relaxed", faculty ? "!text-white" : PORTAL_TEXT)}>
+                        <p
+                          className={cn(
+                            "mt-0.5 whitespace-pre-wrap text-sm leading-relaxed",
+                            faculty ? "!text-white" : PORTAL_TEXT,
+                          )}
+                        >
                           {r.body}
                         </p>
                       </div>
@@ -249,20 +277,21 @@ export function FacultyCampDiscussions({
               </div>
 
               {isOpen ? (
-                <footer className="flex items-end gap-2 border-t border-[var(--border)] bg-[var(--muted)]/40 px-4 py-3 sm:px-5">
+                <footer className="flex flex-wrap items-end gap-2 border-t border-[var(--border)] bg-[var(--muted)]/40 px-4 py-3 sm:px-5">
                   <Avatar name="You" faculty />
                   <Textarea
+                    disabled={sending}
                     value={draft}
                     onChange={(e) => setDrafts((prev) => ({ ...prev, [d.id]: e.target.value }))}
                     placeholder="Write a reply…"
                     rows={2}
-                    className="min-h-[44px] flex-1 resize-none rounded-xl bg-[var(--card)]"
+                    className="min-h-[44px] basis-48 grow resize-none rounded-xl bg-[var(--card)]"
                   />
                   <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row">
                     <Button
                       size="sm"
                       className={cn("h-9 rounded-lg", solid)}
-                      disabled={sending || !draft.trim()}
+                      disabled={sendingId !== null || !draft.trim()}
                       onClick={() => void replyDiscussion(d)}
                     >
                       <Send className="h-3.5 w-3.5" />
@@ -271,6 +300,7 @@ export function FacultyCampDiscussions({
                     <Button
                       size="sm"
                       className={cn("h-9 rounded-lg", danger)}
+                      disabled={sendingId !== null}
                       onClick={() => void updateStatus(d.id, "resolved")}
                     >
                       <Check className="h-3.5 w-3.5" />
@@ -283,6 +313,7 @@ export function FacultyCampDiscussions({
           )
         })
       )}
+      <LecturePagination count={discussions.length} size={8} page={current} change={setPage} label="Discussions" />
     </div>
   )
 }

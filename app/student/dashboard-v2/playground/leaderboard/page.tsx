@@ -98,7 +98,7 @@ export default function DashboardV2PlaygroundLeaderboardPage() {
           setPersonalStats(data)
           setPollLeaderboard(false)
         }
-      } catch (error) {
+      } catch {
         if (!silent) {
           leaderboardFingerprintRef.current = ""
           toast({
@@ -166,21 +166,7 @@ export default function DashboardV2PlaygroundLeaderboardPage() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="text-center space-y-4"
-        >
-          <div className="relative w-16 h-16 mx-auto">
-            <div className="absolute inset-0 rounded-full border-4 border-[var(--border)]" />
-            <div className="absolute inset-0 animate-spin rounded-full border-4 border-transparent border-t-[var(--cc-accent)]" />
-            <Trophy className="absolute top-1/2 left-1/2 h-8 w-8 -translate-x-1/2 -translate-y-1/2 text-[var(--cc-accent)]" />
-          </div>
-          <p className="text-lg font-semibold text-[var(--cc-text)]">Loading leaderboard</p>
-          <p className="text-sm text-[var(--cc-text-muted)]">Preparing rankings...</p>
-        </motion.div>
-      </div>
+      <div role="status" aria-label="Loading leaderboard" className="space-y-3 motion-safe:animate-pulse">{[1,2,3].map(i=><div className="h-28 rounded-2xl bg-muted" key={i}/>)}</div>
     )
   }
 
@@ -277,7 +263,7 @@ export default function DashboardV2PlaygroundLeaderboardPage() {
                         className={cn(
                           "group relative overflow-hidden rounded-2xl border-2 transition-all duration-300",
                           isMe
-                            ? "border-[var(--cc-accent)] bg-[var(--cc-accent-soft)]"
+                            ? "border-[var(--border)] bg-[var(--cc-accent-soft)]"
                             : "border-[var(--border)] bg-[var(--card)]"
                         )}
                       >
@@ -477,7 +463,7 @@ export default function DashboardV2PlaygroundLeaderboardPage() {
                                 </div>
                                 {game.completedAt && (
                                   <span className="text-xs text-[var(--cc-text-muted)]">
-                                    {new Date(game.completedAt).toLocaleDateString()}
+                                    {new Date(game.completedAt).toLocaleDateString("en-US",{timeZone:"America/Chicago",month:"short",day:"numeric",year:"numeric"})}
                                   </span>
                                 )}
                               </div>

@@ -3,6 +3,7 @@
  * Shared by quiz taker, practice hub, and sample practice.
  */
 
+import { practiceTask } from "./practice-task"
 import {
   mapBankOptionsToQuizColumns,
   normalizeQuestionBankOptions,
@@ -15,15 +16,12 @@ import {
   normalizeMultiPartSubquestionsForPolicy,
   parseUploadPointsMultiplier,
 } from "@/lib/multi-part-grading-policy"
-import {
-  hasActiveQuestionMedia,
-  resolveQuestionMedia,
-} from "@/lib/question-media"
+import { hasActiveQuestionMedia, resolveQuestionMedia } from "@/lib/question-media"
 
 export type QuizQuestionContentRow = Record<string, unknown>
 
 /** Normalize a question_bank row into quiz column fields (option_a…e, correct_answer). */
-export function contentFromBank(bank: Record<string, unknown>): Partial<QuizQuestionContentRow> {
+export function contentFromBank(bank: Record<string, unknown>) {
   const qType = String(bank.question_type || "mcq").toLowerCase()
   const isMultiPart = qType === "multi_part"
 
@@ -49,9 +47,7 @@ export function contentFromBank(bank: Record<string, unknown>): Partial<QuizQues
     if (cfg && typeof cfg === "object") {
       const c = cfg as Record<string, unknown>
       const gp = c.grading_policy as Record<string, unknown> | undefined
-      multiplier = parseUploadPointsMultiplier(
-        gp?.upload_points_multiplier ?? c.upload_points_multiplier,
-      )
+      multiplier = parseUploadPointsMultiplier(gp?.upload_points_multiplier ?? c.upload_points_multiplier)
     } else if (typeof cfg === "string") {
       try {
         const parsed = JSON.parse(cfg) as Record<string, unknown>
@@ -117,15 +113,18 @@ export function formatQuestionBankRowForRenderer(row: Record<string, unknown>) {
 
   return {
     id: Number(row.id),
+    practiceTask: practiceTask(row),
     question_text: fromBank.question_text,
     question_type: fromBank.question_type,
-    option_a: fromBank.option_a ?? "",
-    option_b: fromBank.option_b ?? "",
-    option_c: fromBank.option_c ?? "",
-    option_d: fromBank.option_d ?? "",
-    option_e: fromBank.option_e ?? "",
+    option_a: String(fromBank.option_a ?? ""),
+    option_b: String(fromBank.option_b ?? ""),
+    option_c: String(fromBank.option_c ?? ""),
+    option_d: String(fromBank.option_d ?? ""),
+    option_e: String(fromBank.option_e ?? ""),
+    option_f: normalizeQuestionBankOptions(row.options)[5] ?? "",
     correct_answer: fromBank.correct_answer ?? "",
-    hint: fromBank.hint ?? null,
+    hint: typeof fromBank.hint === "string" ? fromBank.hint : undefined,
+    explanation: fromBank.explanation ?? null,
     difficulty: row.difficulty ?? fromBank.difficulty,
     topic: row.topic ?? fromBank.topic,
     question_media: hasActiveQuestionMedia(media)
@@ -148,6 +147,7 @@ export function bankFormattedRowToVerifyPayload(formatted: FormattedQuestionBank
       C: formatted.option_c || null,
       D: formatted.option_d || null,
       E: formatted.option_e || null,
+      F: formatted.option_f || null,
     },
   }
 }

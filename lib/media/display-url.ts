@@ -1,9 +1,11 @@
+import { MEDIA_VARIANT_WIDTH } from "@/lib/media/variants"
+
 export type MediaDisplaySize = "thumbnail" | "small" | "medium" | "full"
 
 const WIDTH: Record<MediaDisplaySize, number | null> = {
-  thumbnail: 64,
-  small: 160,
-  medium: 640,
+  thumbnail: MEDIA_VARIANT_WIDTH.thumb,
+  small: MEDIA_VARIANT_WIDTH.small,
+  medium: MEDIA_VARIANT_WIDTH.medium,
   full: null,
 }
 

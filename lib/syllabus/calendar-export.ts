@@ -1,7 +1,18 @@
+import { semesterOutboundClosed } from "@/lib/semester-outbound-closed"
+
 export type SyllabusCalendarContext = {
   courseTitle: string
   term: string
   location?: string
+}
+
+function chicagoTodayKey(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date())
 }
 
 export type ParsedClassSchedule = {
@@ -345,6 +356,11 @@ export function expandClassMeetingsForRange(
       const y = cursor.getFullYear()
       const m = cursor.getMonth() + 1
       const d = cursor.getDate()
+      const dateKey = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
+      if (semesterOutboundClosed() && dateKey >= chicagoTodayKey()) {
+        cursor.setDate(cursor.getDate() + 1)
+        continue
+      }
       const virtualId = -Number.parseInt(`${y}${String(m).padStart(2, "0")}${String(d).padStart(2, "0")}`, 10)
 
       events.push({
@@ -381,8 +397,23 @@ export function downloadIcsFile(content: string, filename: string): void {
 }
 
 /** Single all-day or timed deadline (academic calendar / exam row). */
-export function parseSyllabusDate(dateText: string): Date | null {
-  const parsed = Date.parse(dateText.replace(/,/g, ""))
+export function parseSyllabusDate(dateText: string, term = ""): Date | null {
+  // A calendar day should keep its date in the browser and on the server.
+  const day = dateText.trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const noon = new Date(day+"T12:00")
+    return Number.isFinite(noon.getTime()) ? noon : null
+  }
+  // Date.parse silently assigns 2001 to labels such as "Tue, Sep 1".
+  const year = term?.match(/\b(?:19|20)\d{2}\b/)?.[0]
+  const short = day.replace(/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/i, "")
+  const noYear = /^(?:[a-z]{3,9}\.?\s+\d{1,2}|\d{1,2}\/\d{1,2})$/i.test(short)
+  if (noYear) {
+    if (!year) return null
+    const value = new Date(short.replace(".", "") + (/\//.test(short) ? "/" : " ") + year + " 12:00")
+    return Number.isFinite(value.getTime()) && value.getDate() === Number(short.match(/\d+$/)?.[0]) ? value : null
+  }
+  const parsed = Date.parse(day.replace(/,/g, ""))
   if (Number.isNaN(parsed)) return null
   return new Date(parsed)
 }
@@ -393,7 +424,7 @@ export function buildDeadlineIcs(
   description: string,
   context: SyllabusCalendarContext,
 ): string | null {
-  const date = parseSyllabusDate(dateText)
+  const date = parseSyllabusDate(dateText, context.term)
   if (!date) return null
 
   const start = new Date(date)
@@ -424,7 +455,7 @@ export function googleCalendarUrlForDeadline(
   description: string,
   context: SyllabusCalendarContext,
 ): string | null {
-  const date = parseSyllabusDate(dateText)
+  const date = parseSyllabusDate(dateText, context.term)
   if (!date) return null
   const start = new Date(date)
   start.setHours(9, 0, 0, 0)
@@ -445,7 +476,7 @@ export function outlookCalendarUrlForDeadline(
   description: string,
   context: SyllabusCalendarContext,
 ): string | null {
-  const date = parseSyllabusDate(dateText)
+  const date = parseSyllabusDate(dateText, context.term)
   if (!date) return null
   const start = new Date(date)
   start.setHours(9, 0, 0, 0)

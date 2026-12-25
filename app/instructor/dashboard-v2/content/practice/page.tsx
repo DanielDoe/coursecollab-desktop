@@ -2,14 +2,13 @@
 
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
-import InstructorPracticeManagementPage from "@/app/instructor/practice-management/page"
-import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
+import InstructorPracticeManagementPage from "@/app/instructor/practice-management/route-content"
 
 export default function ContentPracticePage() {
   return (
-    <PageEnter className={dashboardV2PageRootClass}>
-      <EmbedModuleCard>
-        <div className="w-full min-w-0 p-3 sm:p-4 md:p-5">
+    <PageEnter data-scroll-mode="panel" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden shadow-none">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3 lg:p-4">
           <InstructorPracticeManagementPage embedInDashboard />
         </div>
       </EmbedModuleCard>

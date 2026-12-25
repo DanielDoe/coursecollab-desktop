@@ -7,6 +7,8 @@ export type LiveEditorCursor = {
 
 export type LiveStudentStatus =
   | "not_started"
+  | "left"
+  | "disconnected"
   | "joined"
   | "coding"
   | "error"
@@ -21,6 +23,7 @@ export type LiveClassroomStudentRow = {
   fullName: string
   section: string | null
   status: LiveStudentStatus
+  connectedThisSession?: boolean
   statusLabel: string
   lastActivityAt: string | null
   compileErrors: number

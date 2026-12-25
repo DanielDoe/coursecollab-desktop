@@ -57,10 +57,17 @@ const PREFIX_REDIRECTS: { prefix: string; target: string }[] = [
   { prefix: "/student/recommendations/", target: `${STUDENT_DASHBOARD_V2}/recommendations/` },
   { prefix: "/student/ai-notetaker/", target: `${STUDENT_DASHBOARD_V2}/ai-notetaker/` },
   { prefix: "/student/forum/thread/", target: `${STUDENT_DASHBOARD_V2}/forum/thread/` },
+  { prefix: "/student/announcements/", target: `${STUDENT_DASHBOARD_V2}/announcements?open=` },
 ]
 
 /** Map a classic student module path to Dashboard V2, or return unchanged if not mapped. */
 export function resolveStudentDashboardV2Path(path: string): string {
+  const announcement = path.match(/^(?:https?:\/\/[^/]+)?\/announcements(?:\/(\d+))?\/?(?:\?.*)?$/)
+  if (announcement) {
+    return announcement[1]
+      ? `${STUDENT_DASHBOARD_V2}/announcements?open=${announcement[1]}`
+      : `${STUDENT_DASHBOARD_V2}/announcements`
+  }
   if (!path.startsWith("/student")) return path
   if (path.startsWith(STUDENT_DASHBOARD_V2)) return path
   const q = path.indexOf("?")

@@ -104,7 +104,7 @@ export async function tryRestoreStudentSessionFromRefresh(): Promise<boolean> {
   inflightStudentRestore = (async () => {
     if (typeof window === "undefined") return false
     const { shouldBlockSessionRestore } = await import("@/lib/session-restore-guard")
-    if (shouldBlockSessionRestore() || hasStudentExplicitSignOut()) return false
+    if (shouldBlockSessionRestore("student") || hasStudentExplicitSignOut()) return false
     if (sessionStorage.getItem(STUDENT_SKIP_SESSION_RESTORE_KEY)) {
       sessionStorage.removeItem(STUDENT_SKIP_SESSION_RESTORE_KEY)
       return false
@@ -112,6 +112,8 @@ export async function tryRestoreStudentSessionFromRefresh(): Promise<boolean> {
 
     try {
       const res = await fetch("/api/auth/refresh", {
+        signal: AbortSignal.timeout(8_000),
+        headers: { "x-cc-portal": "student" },
         method: "POST",
         credentials: "include",
       })
@@ -134,10 +136,10 @@ export async function tryRestoreStudentSessionFromRefresh(): Promise<boolean> {
       return applyStudentSessionRefreshPayload(data)
     } catch {
       return false
-    } finally {
-      inflightStudentRestore = null
     }
-  })()
+  })().finally(() => {
+    inflightStudentRestore = null
+  })
 
   return inflightStudentRestore
 }

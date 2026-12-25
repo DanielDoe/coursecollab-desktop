@@ -1,5 +1,8 @@
 "use client"
 
+import { toast } from "sonner"
+import { useQueryClient } from "@tanstack/react-query"
+import { campKey } from "@/lib/data/faculty-camp"
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
@@ -13,7 +16,7 @@ import { FacultySummerCampShell } from "@/components/instructor/FacultySummerCam
 import { TrainingPublishActions } from "@/components/summer-camp/CampPublishControls"
 import { campModuleBreadcrumbLabel } from "@/lib/summer-camp/breadcrumb-labels"
 import type { CampBlockType, CampModuleBlock } from "@/lib/summer-camp/types"
-import { normalizeBlockContent, normalizeCampModuleBlock } from "@/lib/summer-camp/block-content"
+import { normalizeCampModuleBlock } from "@/lib/summer-camp/block-content"
 
 type ModuleMeta = {
   id: number
@@ -36,6 +39,19 @@ export default function InstructorSummerCampModuleEditPage() {
   const [savingTitle, setSavingTitle] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
 
+  const client = useQueryClient()
+  const refresh = () => void client.invalidateQueries({ queryKey: campKey() })
+  const change = async (url: string, options: RequestInit) => {
+    try {
+      const response = await instructorApiFetch(url, options)
+      if (!response.ok)
+        throw Error((await response.json().catch(() => null))?.error || "Change could not be saved.")
+      refresh()
+      await loadBlocks()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to save changes.")
+    }
+  }
   const jsonHeaders = { ...buildInstructorApiHeaders(), "Content-Type": "application/json" }
 
   const loadBlocks = useCallback(async () => {
@@ -58,22 +74,21 @@ export default function InstructorSummerCampModuleEditPage() {
   }, [moduleId])
 
   useEffect(() => {
-    void loadBlocks().finally(() => setLoading(false))
+    void loadBlocks()
+      .catch(() => setLoadError("Unable to load this module."))
+      .finally(() => setLoading(false))
   }, [loadBlocks])
 
   const addBlock = async (type: CampBlockType, content: Record<string, unknown>, sortOrder: number) => {
-    await instructorApiFetch("/api/instructor/summer-camp/blocks", {
+    await change("/api/instructor/summer-camp/blocks", {
       method: "POST",
       headers: jsonHeaders,
       body: JSON.stringify({ module_id: Number(moduleId), block_type: type, content, sort_order: sortOrder }),
     })
-    await loadBlocks()
   }
 
   const updateBlock = async (blockId: number, content: Record<string, unknown>, sortOrder?: number) => {
-    setBlocks((prev) =>
-      prev.map((b) => (b.id === blockId ? { ...b, content: { ...content } } : b)),
-    )
+    setBlocks((prev) => prev.map((b) => (b.id === blockId ? { ...b, content: { ...content } } : b)))
 
     const res = await instructorApiFetch("/api/instructor/summer-camp/blocks", {
       method: "PUT",
@@ -87,11 +102,10 @@ export default function InstructorSummerCampModuleEditPage() {
       throw new Error(data.error ?? `Save failed (${res.status})`)
     }
 
+    refresh()
     const data = (await res.json()) as { block?: CampModuleBlock }
     if (data.block) {
-      setBlocks((prev) =>
-        prev.map((b) => (b.id === blockId ? normalizeCampModuleBlock(data.block!) : b)),
-      )
+      setBlocks((prev) => prev.map((b) => (b.id === blockId ? normalizeCampModuleBlock(data.block!) : b)))
       return normalizeCampModuleBlock(data.block)
     }
 
@@ -113,52 +127,45 @@ export default function InstructorSummerCampModuleEditPage() {
 
   const deleteBlock = async (blockId: number) => {
     if (!confirm("Delete this block?")) return
-    await instructorApiFetch(`/api/instructor/summer-camp/blocks?blockId=${blockId}`, {
+    await change(`/api/instructor/summer-camp/blocks?blockId=${blockId}`, {
       method: "DELETE",
       headers: buildInstructorApiHeaders(),
     })
-    await loadBlocks()
   }
 
   const saveTitle = async () => {
-    if (!titleDraft.trim()) return
+    if (savingTitle || !titleDraft.trim()) return
     setSavingTitle(true)
     try {
-      await instructorApiFetch("/api/instructor/summer-camp/modules", {
+      await change("/api/instructor/summer-camp/modules", {
         method: "PATCH",
         headers: jsonHeaders,
         body: JSON.stringify({ module_id: Number(moduleId), title: titleDraft.trim() }),
       })
-      await loadBlocks()
     } finally {
       setSavingTitle(false)
     }
   }
 
   const publishModule = async () => {
-    await instructorApiFetch("/api/instructor/summer-camp/modules", {
+    await change("/api/instructor/summer-camp/modules", {
       method: "PATCH",
       headers: jsonHeaders,
       body: JSON.stringify({ module_id: Number(moduleId), status: "published" }),
     })
-    await loadBlocks()
   }
 
   const unpublishModule = async () => {
-    await instructorApiFetch("/api/instructor/summer-camp/modules", {
+    await change("/api/instructor/summer-camp/modules", {
       method: "PATCH",
       headers: jsonHeaders,
       body: JSON.stringify({ module_id: Number(moduleId), status: "draft" }),
     })
-    await loadBlocks()
   }
 
   const trainingId = moduleMeta?.training_id ?? 0
-  const isCapstoneModule =
-    moduleMeta?.project_kind === "capstone" || moduleMeta?.project_kind === "team_capstone"
-  const shortTitle = moduleMeta?.title
-    ? campModuleBreadcrumbLabel(moduleMeta.title)
-    : `Lesson ${moduleId}`
+  const isCapstoneModule = moduleMeta?.project_kind === "capstone" || moduleMeta?.project_kind === "team_capstone"
+  const shortTitle = moduleMeta?.title ? campModuleBreadcrumbLabel(moduleMeta.title) : `Lesson ${moduleId}`
 
   if (loading) {
     return (
@@ -244,9 +251,9 @@ export default function InstructorSummerCampModuleEditPage() {
           </>
         ) : (
           <>
-            Use <strong>Quick add content</strong> for new text or photo blocks. Drag images directly in the
-            camper view on text, image, and grid blocks — layout auto-saves. Click <strong>Edit</strong> for
-            markdown, captions, and uploads. Use arrows to reorder blocks.
+            Use <strong>Quick add content</strong> for new text or photo blocks. Drag images directly in the camper
+            view on text, image, and grid blocks — layout auto-saves. Click <strong>Edit</strong> for markdown,
+            captions, and uploads. Use arrows to reorder blocks.
           </>
         )}
       </p>

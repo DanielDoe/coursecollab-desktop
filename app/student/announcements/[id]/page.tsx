@@ -12,6 +12,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { motion } from "framer-motion"
 
 interface Announcement {
+  allow_reactions: boolean
+  allow_comments: boolean
   id: number
   title: string
   content: string

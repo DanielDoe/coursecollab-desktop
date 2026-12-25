@@ -87,7 +87,7 @@ export function CodebenchChallengeCoraDrawer({
                   <p className="truncate text-xs text-[var(--cc-text-muted)]">{challenge.title}</p>
                 </div>
               </div>
-              <Button type="button" variant="ghost" size="icon" className="rounded-full" onClick={onClose}>
+              <Button type="button" variant="ghost" size="icon" className="rounded-full" aria-label="Close Cora" onClick={onClose}>
                 <X className="h-5 w-5" />
               </Button>
             </header>

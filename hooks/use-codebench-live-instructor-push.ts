@@ -1,4 +1,5 @@
 "use client"
+import { useCodebenchStream } from "@/hooks/use-codebench-stream"
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { studentApiFetch } from "@/lib/auth"
@@ -52,23 +53,22 @@ export function useCodebenchLiveInstructorPush({
     setReady(!enabled)
     if (!enabled || !studentId || !assignmentId) return
     const revision = knownLiveInstructorRevision(studentId, assignmentId)
-    appliedRevisionRef.current = Math.max(appliedRevisionRef.current, revision)
+    appliedRevisionRef.current = revision
+    handledSyncAtRef.current = null
   }, [assignmentId, enabled, studentId])
 
-  const pull = useCallback(async () => {
-    if (!enabled || !studentId || !assignmentId) {
-      setReady(true)
-      return
-    }
-    try {
-      const response = await studentApiFetch(
-        `/api/codebench/live-push?studentId=${encodeURIComponent(studentId)}&assignmentId=${encodeURIComponent(assignmentId)}`,
-      )
-      if (!response.ok) {
-        setReady(true)
-        return
-      }
-      const data = (await response.json()) as InstructorPushPayload
+  const key =
+    enabled && studentId && assignmentId
+      ? "/api/codebench/live-push?stream=1&studentId=" +
+        encodeURIComponent(studentId) +
+        "&assignmentId=" +
+        encodeURIComponent(assignmentId)
+      : null
+  const scope = useRef(key)
+  scope.current = key
+  const receive = useCallback(
+    (data: InstructorPushPayload) => {
+      if (!studentId || !assignmentId) return
       const syncRequestedAt = typeof data.syncRequestedAt === "string" ? data.syncRequestedAt : ""
       if (syncRequestedAt && syncRequestedAt !== handledSyncAtRef.current) {
         handledSyncAtRef.current = syncRequestedAt
@@ -94,11 +94,12 @@ export function useCodebenchLiveInstructorPush({
         appliedRevision: appliedRevisionRef.current,
       })
       if (revision > appliedRevisionRef.current && code && apply) {
-        const accepted = onApplyRef.current(code, {
-          revision,
-          fileName: data.fileName ?? null,
-          restore: false,
-        }) !== false
+        const accepted =
+          onApplyRef.current(code, {
+            revision,
+            fileName: data.fileName ?? null,
+            restore: false,
+          }) !== false
         if (!accepted) return
         appliedRevisionRef.current = revision
         writeStoredLiveInstructorPush(studentId, assignmentId, {
@@ -107,15 +108,36 @@ export function useCodebenchLiveInstructorPush({
           fileName: data.fileName ?? null,
         })
       }
+    },
+    [studentId, assignmentId],
+  )
+  useCodebenchStream(key, studentApiFetch, receive)
+  const pull = useCallback(async () => {
+    if (!enabled || !studentId || !assignmentId) {
+      if (scope.current === key) setReady(true)
+      return
+    }
+    try {
+      const response = await studentApiFetch(
+        `/api/codebench/live-push?studentId=${encodeURIComponent(studentId)}&assignmentId=${encodeURIComponent(assignmentId)}`,
+      )
+      if (!response.ok) {
+        if (scope.current === key) setReady(true)
+        return
+      }
+      const data = (await response.json()) as InstructorPushPayload
+      if (scope.current === key) receive(data)
     } catch {
       /* best effort */
     } finally {
-      setReady(true)
+      if (scope.current === key) setReady(true)
     }
-  }, [assignmentId, enabled, studentId])
+  }, [assignmentId, enabled, studentId, key, receive])
 
   useEffect(() => {
-    void pull()
+    let active = true
+    queueMicrotask(() => { if (active) void pull() })
+    return () => { active = false }
   }, [pull])
 
   useImmediateLivePoll(pull, LIVE_STUDENT_PUSH_POLL_MS, Boolean(enabled && studentId && assignmentId))

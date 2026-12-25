@@ -63,6 +63,8 @@ export function FacultyCoraGithubFixDialog({
 
   useEffect(() => {
     if (!open) return
+    let current = true
+    setEnabled(null)
     setTitle(initialTitle || "Cora Copilot fix")
     setDescription(initialDescription || "")
     const files =
@@ -71,11 +73,13 @@ export function FacultyCoraGithubFixDialog({
         : parseCodeFenceFiles(initialDescription)
     setFilesJson(JSON.stringify(files, null, 2))
     void getFacultyCoraGithubStatus()
-      .then((res) => setEnabled(Boolean(res.enabled)))
-      .catch(() => setEnabled(false))
+      .then((res) => { if (current) setEnabled(Boolean(res.enabled)) })
+      .catch(() => { if (current) setEnabled(false) })
+    return () => { current = false }
   }, [open, initialTitle, initialDescription, initialFiles])
 
   const submit = async () => {
+    if (!enabled || submitting) return
     let files: { path: string; content: string }[] = []
     try {
       const parsed = JSON.parse(filesJson) as unknown
@@ -138,6 +142,7 @@ export function FacultyCoraGithubFixDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {enabled === null && <p role="status" className="text-sm">Checking GitHub connection…</p>}
         {enabled === false ? (
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
             GitHub is not configured on this server yet. Set <code>GITHUB_TOKEN</code> /
@@ -180,7 +185,7 @@ export function FacultyCoraGithubFixDialog({
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" disabled={submitting || enabled === false} onClick={() => void submit()}>
+          <Button type="button" disabled={submitting || !enabled || !title.trim() || !filesJson.trim() || filesJson.trim() === "[]"} onClick={() => void submit()}>
             {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             Open pull request
           </Button>

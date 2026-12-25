@@ -1,17 +1,11 @@
 "use client"
 
+import { questionSummary } from "@/lib/assessments/authoring"
+import { useState, useMemo } from "react"
+import { windowError, scheduleLabel } from "@/lib/assessments/authoring"
 import type { Dispatch, SetStateAction } from "react"
 import type { LucideIcon } from "lucide-react"
-import {
-  Check,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Database,
-  ListChecks,
-  Shuffle,
-} from "lucide-react"
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Database, ListChecks, Shuffle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -73,6 +67,8 @@ export type CreateFromBankWizardViewProps = {
     }>
   >
   questions: Question[]
+  search: string
+  onSearch: (v: string) => void
   filteredQuestions: Question[]
   questionsLoading: boolean
   selectedQuestions: number[]
@@ -83,10 +79,9 @@ export type CreateFromBankWizardViewProps = {
     SetStateAction<{ count: number; difficulty: string; topic: string; question_types: string[] }>
   >
   manualFilters: { difficulty: string; topic: string; question_types: string[] }
-  setManualFilters: Dispatch<
-    SetStateAction<{ difficulty: string; topic: string; question_types: string[] }>
-  >
+  setManualFilters: Dispatch<SetStateAction<{ difficulty: string; topic: string; question_types: string[] }>>
   uniqueTopics: (string | null)[]
+  canvasControl?: React.ReactNode
   creating: boolean
   canProceedToStep2: boolean
   canProceedToStep3: boolean
@@ -106,18 +101,14 @@ export type CreateFromBankWizardViewProps = {
   stepCard: string
 }
 
-function SummaryStat({
-  label,
-  value,
-  icon: Icon,
-}: {
-  label: string
-  value: string | number
-  icon: LucideIcon
-}) {
+function SummaryStat({ label, value, icon: Icon }: { label: string; value: string | number; icon: LucideIcon }) {
   return (
     <div className={AM_STAT_BOX}>
-      <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--cc-accent)]/10 text-[var(--cc-accent)]")}>
+      <div
+        className={cn(
+          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--cc-accent)]/10 text-[var(--cc-accent)]",
+        )}
+      >
         <Icon className="h-4 w-4" />
       </div>
       <div className="min-w-0">
@@ -167,6 +158,15 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
     tabTriggerClass,
     stepCard,
   } = props
+  const timingError = windowError(quizData.available_from, quizData.available_until)
+  const [paging, setPaging] = useState({ key: "", page: 1 })
+  const key = JSON.stringify([props.search, manualFilters])
+  const pages = Math.max(1, Math.ceil(filteredQuestions.length / 20))
+  const page = key === paging.key ? Math.min(paging.page, pages) : 1
+  const selected = useMemo(() => {
+    const index = new Map(questions.map((q) => [q.id, q]))
+    return selectedQuestions.map((id) => index.get(id)).filter((q): q is Question => !!q)
+  }, [questions, selectedQuestions])
 
   const workflowSteps = steps.slice(0, 3)
   const activeStep = steps[currentStep - 1]
@@ -184,13 +184,16 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
                 max={questions.length}
                 value={randomConfig.count}
                 onChange={(e) => setRandomConfig({ ...randomConfig, count: Number.parseInt(e.target.value) || 1 })}
-                className={embeddedList ? cn(eInput, "h-11") : "h-11 border-slate-200 rounded-xl"}
+                className={embeddedList ? cn(eInput, "h-11") : "h-11 border-border rounded-xl"}
               />
             </div>
             <div className="space-y-2">
               <Label className={eLabel}>Difficulty</Label>
-              <Select value={randomConfig.difficulty} onValueChange={(value) => setRandomConfig({ ...randomConfig, difficulty: value })}>
-                <SelectTrigger className={embeddedList ? "h-11 rounded-lg" : "h-11 border-slate-200 rounded-xl"}>
+              <Select
+                value={randomConfig.difficulty}
+                onValueChange={(value) => setRandomConfig({ ...randomConfig, difficulty: value })}
+              >
+                <SelectTrigger className={embeddedList ? "h-11 rounded-lg" : "h-11 border-border rounded-xl"}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -203,8 +206,11 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
             </div>
             <div className="space-y-2 sm:col-span-2 lg:col-span-1">
               <Label className={eLabel}>Topic</Label>
-              <Select value={randomConfig.topic} onValueChange={(value) => setRandomConfig({ ...randomConfig, topic: value })}>
-                <SelectTrigger className={embeddedList ? "h-11 rounded-lg" : "h-11 border-slate-200 rounded-xl"}>
+              <Select
+                value={randomConfig.topic}
+                onValueChange={(value) => setRandomConfig({ ...randomConfig, topic: value })}
+              >
+                <SelectTrigger className={embeddedList ? "h-11 rounded-lg" : "h-11 border-border rounded-xl"}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -225,12 +231,23 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className={cn(embeddedList ? AM_PANEL : "rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-indigo-50 p-6")}>
+          <div
+            className={cn(
+              embeddedList
+                ? AM_PANEL
+                : "rounded-2xl border border-border bg-muted p-6",
+            )}
+          >
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="space-y-2">
                 <Label className={eLabel}>Difficulty</Label>
-                <Select value={manualFilters.difficulty} onValueChange={(value) => setManualFilters({ ...manualFilters, difficulty: value })}>
-                  <SelectTrigger className={embeddedList ? "h-10 rounded-lg" : "h-11 rounded-xl border-slate-200 bg-white"}>
+                <Select
+                  value={manualFilters.difficulty}
+                  onValueChange={(value) => setManualFilters({ ...manualFilters, difficulty: value })}
+                >
+                  <SelectTrigger
+                    className={embeddedList ? "h-10 rounded-lg" : "h-11 rounded-xl border-border bg-card"}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -243,8 +260,13 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
               </div>
               <div className="space-y-2">
                 <Label className={eLabel}>Topic</Label>
-                <Select value={manualFilters.topic} onValueChange={(value) => setManualFilters({ ...manualFilters, topic: value })}>
-                  <SelectTrigger className={embeddedList ? "h-10 rounded-lg" : "h-11 rounded-xl border-slate-200 bg-white"}>
+                <Select
+                  value={manualFilters.topic}
+                  onValueChange={(value) => setManualFilters({ ...manualFilters, topic: value })}
+                >
+                  <SelectTrigger
+                    className={embeddedList ? "h-10 rounded-lg" : "h-11 rounded-xl border-border bg-card"}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -265,14 +287,23 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
               <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1 lg:items-end">
                 <Badge variant="outline">{filteredQuestions.length} match</Badge>
                 {selectedQuestions.length > 0 ? (
-                  <Badge className={embeddedList && chrome ? cn(chrome.solid, "border-0") : ""}>{selectedQuestions.length} picked</Badge>
+                  <Badge className={embeddedList && chrome ? cn(chrome.solid, "border-0") : ""}>
+                    {selectedQuestions.length} picked
+                  </Badge>
                 ) : null}
               </div>
             </div>
           </div>
 
+          <Input
+            type="search"
+            aria-label="Search bank"
+            placeholder="Search questions, types or topics"
+            value={props.search}
+            onChange={(e) => props.onSearch(e.target.value)}
+          />
           {embeddedList && chrome ? (
-            <div className={cn(PORTAL_CARD, "overflow-hidden")}>
+            <div key={key + page} className={cn(PORTAL_CARD, "overflow-hidden")}>
               <div className="max-h-[min(420px,50vh)] divide-y divide-[var(--border)] overflow-y-auto">
                 {filteredQuestions.length === 0 ? (
                   <div className="py-12 text-center">
@@ -280,7 +311,7 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
                     <p className={cn("text-sm font-medium", PORTAL_TEXT)}>No questions match</p>
                   </div>
                 ) : (
-                  filteredQuestions.map((question, index) => {
+                  filteredQuestions.slice((page - 1) * 20, page * 20).map((question, index) => {
                     const selected = selectedQuestions.includes(question.id)
                     const stripe = portalListStripe(index, chrome.theme.family)
                     return (
@@ -289,21 +320,33 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
                         className={cn(AM_LIST_ROW, "cursor-pointer gap-3", selected && "bg-[var(--cc-accent)]/5")}
                         onClick={() => onToggleQuestion(question.id)}
                       >
-                        <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold", stripe.iconBg, stripe.iconText)}>
-                          {index + 1}
+                        <div
+                          className={cn(
+                            "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold",
+                            stripe.iconBg,
+                            stripe.iconText,
+                          )}
+                        >
+                          {(page - 1) * 20 + index + 1}
                         </div>
                         <div className="min-w-0 flex-1 space-y-1.5">
-                          <p className={cn("line-clamp-2 text-sm font-medium", PORTAL_TEXT)}>{question.question_text}</p>
+                          <p className={cn("line-clamp-2 text-sm font-medium", PORTAL_TEXT)}>
+                            {questionSummary(question.question_text)}
+                          </p>
                           <div className="flex flex-wrap gap-1.5">
                             <Badge variant="outline" className="text-[10px] capitalize">
-                              {question.difficulty}
+                              {question.difficulty?.replaceAll("_", " ")}
                             </Badge>
                             <Badge variant="outline" className="text-[10px]">
-                              {question.question_type}
+                              {question.question_type?.replaceAll("_", " ")}
                             </Badge>
                           </div>
                         </div>
-                        <Checkbox checked={selected} className="shrink-0" />
+                        <Checkbox
+                          aria-label={"Select question " + ((page - 1) * 20 + index + 1)}
+                          checked={selected}
+                          className="shrink-0"
+                        />
                       </div>
                     )
                   })
@@ -312,28 +355,43 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
             </div>
           ) : (
             <div className="max-h-[450px] space-y-3 overflow-y-auto pr-1">
-              {filteredQuestions.map((question, index) => (
+              {filteredQuestions.slice((page - 1) * 20, page * 20).map((question, index) => (
                 <Card
                   key={question.id}
                   className={cn(
-                    "cursor-pointer border-2 transition-all",
+                    "cursor-pointer border transition-colors",
                     selectedQuestions.includes(question.id)
-                      ? "border-blue-400 bg-blue-50"
-                      : "border-slate-200 bg-white hover:border-blue-200",
+                      ? "border-[var(--cc-accent-border)] bg-[var(--cc-accent-soft)]"
+                      : "border-border bg-card hover:border-[var(--cc-accent-border)]",
                   )}
                   onClick={() => onToggleQuestion(question.id)}
                 >
                   <CardContent className="flex items-start gap-3 p-4">
                     <Checkbox checked={selectedQuestions.includes(question.id)} />
                     <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-sm font-medium text-slate-800">
-                        <span className="mr-2 text-slate-500">#{index + 1}</span>
-                        {question.question_text}
+                      <p className="line-clamp-2 text-sm font-medium text-foreground">
+                        <span className="mr-2 text-muted-foreground">#{(page - 1) * 20 + index + 1}</span>
+                        {questionSummary(question.question_text)}
                       </p>
                     </div>
                   </CardContent>
                 </Card>
               ))}
+            </div>
+          )}
+          {pages > 1 && (
+            <div className="flex items-center justify-between text-sm">
+              <Button variant="outline" disabled={page === 1} onClick={() => setPaging({ key, page: page - 1 })}>
+                Previous
+              </Button>
+              Page {page} of {pages}
+              <Button
+                variant="outline"
+                disabled={page === pages}
+                onClick={() => setPaging({ key, page: page + 1 })}
+              >
+                Next
+              </Button>
             </div>
           )}
         </div>
@@ -372,7 +430,7 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
       <div className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="bank-from" className={eLabel}>
-            Available from
+            Available from (CT)
           </Label>
           <Input
             id="bank-from"
@@ -384,7 +442,7 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
         </div>
         <div className="space-y-2">
           <Label htmlFor="bank-until" className={eLabel}>
-            Available until
+            Available until (CT)
           </Label>
           <Input
             id="bank-until"
@@ -396,16 +454,26 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
         </div>
         {isEmbedded ? (
           <p className={cn("text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>
-            Leave dates empty to open immediately with no end date. You can adjust session access after creation.
+            Times use America/Chicago. Sections start hidden. Publish from the assessment list when ready.
           </p>
         ) : null}
       </div>
+      {timingError && (
+        <p role="alert" className="text-sm text-destructive">
+          {timingError}
+        </p>
+      )}
     </div>
   )
 
   const renderStep3Review = (embeddedList: boolean) => (
     <div className="space-y-5">
-      <div className={embeddedList ? AM_STAT_BOX : "space-y-3 rounded-xl bg-slate-50 p-4"}>
+      {props.canvasControl}
+      <p className="text-sm">
+        Opens {timingError ? "—" : scheduleLabel(quizData.available_from, "open")} · Closes{" "}
+        {timingError ? "—" : scheduleLabel(quizData.available_until, "close")} · Hidden from students
+      </p>
+      <div className={embeddedList ? AM_STAT_BOX : "space-y-3 rounded-xl bg-muted p-4"}>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <p className={cn("text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Title</p>
@@ -416,11 +484,15 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
             <p className={cn("text-sm font-semibold tabular-nums", PORTAL_TEXT)}>{selectedQuestions.length}</p>
           </div>
           <div>
-            <p className={cn("text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Duration</p>
+            <p className={cn("text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+              Estimated time
+            </p>
             <p className={cn("text-sm font-semibold tabular-nums", PORTAL_TEXT)}>{quizData.time_limit} min</p>
           </div>
           <div>
-            <p className={cn("text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Per question</p>
+            <p className={cn("text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+              Per question
+            </p>
             <p className={cn("text-sm font-semibold tabular-nums", PORTAL_TEXT)}>
               {selectedQuestions.length ? Math.ceil(quizData.time_limit / selectedQuestions.length) : 0} min
             </p>
@@ -432,29 +504,31 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
       </div>
 
       <div>
-        <h4 className={cn("mb-3 text-sm font-semibold", embeddedList ? PORTAL_TEXT : "text-slate-700")}>Question preview</h4>
+        <h4 className={cn("mb-3 text-sm font-semibold", embeddedList ? PORTAL_TEXT : "text-foreground")}>
+          Question preview
+        </h4>
         {embeddedList && chrome ? (
           <div className={cn(PORTAL_CARD, "overflow-hidden")}>
             <div className="max-h-[min(320px,40vh)] divide-y divide-[var(--border)] overflow-y-auto">
-              {questions
-                .filter((q) => selectedQuestions.includes(q.id))
-                .map((question, idx) => (
-                  <div key={question.id} className={AM_LIST_ROW}>
-                    <span className={cn("w-6 shrink-0 text-xs font-semibold tabular-nums", PORTAL_TEXT_MUTED)}>{idx + 1}.</span>
-                    <p className={cn("line-clamp-2 flex-1 text-sm", PORTAL_TEXT)}>{question.question_text}</p>
-                  </div>
-                ))}
+              {selected.map((question, idx) => (
+                <div key={question.id} className={AM_LIST_ROW}>
+                  <span className={cn("w-6 shrink-0 text-xs font-semibold tabular-nums", PORTAL_TEXT_MUTED)}>
+                    {idx + 1}.
+                  </span>
+                  <p className={cn("line-clamp-2 flex-1 text-sm", PORTAL_TEXT)}>
+                    {questionSummary(question.question_text)}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
         ) : (
           <div className="max-h-[300px] space-y-2 overflow-y-auto">
-            {questions
-              .filter((q) => selectedQuestions.includes(q.id))
-              .map((question, idx) => (
-                <div key={question.id} className="rounded-lg border border-slate-200 bg-white p-3 text-sm">
-                  {idx + 1}. {question.question_text}
-                </div>
-              ))}
+            {selected.map((question, idx) => (
+              <div key={question.id} className="rounded-lg border border-border bg-card p-3 text-sm">
+                {idx + 1}. {questionSummary(question.question_text)}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -463,25 +537,53 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
 
   const renderSuccess = () => (
     <div className="mx-auto max-w-lg space-y-6 py-6 text-center">
-      <div className={cn("mx-auto flex h-16 w-16 items-center justify-center rounded-full", isEmbedded && chrome ? chrome.success : "bg-green-600")}>
+      <div
+        className={cn(
+          "mx-auto flex h-16 w-16 items-center justify-center rounded-full",
+          isEmbedded && chrome ? chrome.success : "bg-[var(--cc-sem-success)]",
+        )}
+      >
         <CheckCircle2 className="h-8 w-8 text-white" />
       </div>
       <div className="space-y-1">
-        <h3 className={cn("text-xl font-bold", isEmbedded ? PORTAL_TEXT : "text-green-800")}>{assessmentLabel} created</h3>
-        <p className={cn("text-sm", isEmbedded ? PORTAL_TEXT_MUTED : "text-green-700")}>&ldquo;{quizData.title}&rdquo; is ready for students</p>
+        <h3 className={cn("text-xl font-bold", isEmbedded ? PORTAL_TEXT : "text-foreground")}>
+          {assessmentLabel} created
+        </h3>
+        <p className={cn("text-sm", isEmbedded ? PORTAL_TEXT_MUTED : "text-muted-foreground")}>
+          &ldquo;{quizData.title}&rdquo; was saved as a draft. Review the settings before publishing.
+        </p>
       </div>
-      <div className={cn(isEmbedded ? AM_STAT_BOX : "rounded-xl bg-white/80 p-6")}>
+      <div className={cn(isEmbedded ? AM_STAT_BOX : "rounded-xl bg-muted p-6")}>
         <div className="grid grid-cols-3 gap-3 text-center">
           <div>
-            <p className={cn("text-xl font-bold tabular-nums", isEmbedded ? "text-[var(--cc-accent)]" : "text-green-600")}>{selectedQuestions.length}</p>
+            <p
+              className={cn(
+                "text-xl font-bold tabular-nums",
+                isEmbedded ? "text-[var(--cc-accent)]" : "text-[var(--cc-sem-success-text)]",
+              )}
+            >
+              {selectedQuestions.length}
+            </p>
             <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Questions</p>
           </div>
           <div>
-            <p className={cn("text-xl font-bold tabular-nums", isEmbedded ? "text-[var(--cc-accent)]" : "text-green-600")}>{quizData.time_limit}</p>
+            <p
+              className={cn(
+                "text-xl font-bold tabular-nums",
+                isEmbedded ? "text-[var(--cc-accent)]" : "text-[var(--cc-sem-success-text)]",
+              )}
+            >
+              {quizData.time_limit}
+            </p>
             <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Minutes</p>
           </div>
           <div>
-            <p className={cn("text-xl font-bold tabular-nums", isEmbedded ? "text-[var(--cc-accent)]" : "text-green-600")}>
+            <p
+              className={cn(
+                "text-xl font-bold tabular-nums",
+                isEmbedded ? "text-[var(--cc-accent)]" : "text-[var(--cc-sem-success-text)]",
+              )}
+            >
               {selectedQuestions.length ? Math.ceil(quizData.time_limit / selectedQuestions.length) : 0}
             </p>
             <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Avg / Q</p>
@@ -550,7 +652,14 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
                         {done ? <Check className="h-4 w-4" /> : <Icon className="h-3.5 w-3.5" />}
                       </span>
                       <span className="min-w-0">
-                        <p className={cn("truncate text-xs font-semibold", active ? PORTAL_TEXT : PORTAL_TEXT_MUTED)}>{step.title}</p>
+                        <p
+                          className={cn(
+                            "truncate text-xs font-semibold",
+                            active ? PORTAL_TEXT : PORTAL_TEXT_MUTED,
+                          )}
+                        >
+                          {step.title}
+                        </p>
                         <p className={cn("truncate text-[10px]", PORTAL_TEXT_MUTED)}>{step.description}</p>
                       </span>
                     </button>
@@ -562,7 +671,7 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-              {questionsLoading ? (
+              {questionsLoading && currentStep !== 1 ? (
                 <div className="space-y-3">
                   <Skeleton className="h-8 w-48 rounded-lg" />
                   <Skeleton className="h-11 w-full rounded-lg" />
@@ -581,7 +690,9 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
                             onClick={() => setSelectionMode("random")}
                             className={cn(
                               "inline-flex h-9 flex-1 items-center justify-center gap-1.5 px-3 text-sm sm:flex-none",
-                              selectionMode === "random" ? chrome.viewOrganizer.active : chrome.viewOrganizer.inactive,
+                              selectionMode === "random"
+                                ? chrome.viewOrganizer.active
+                                : chrome.viewOrganizer.inactive,
                             )}
                           >
                             <Shuffle className="h-3.5 w-3.5" />
@@ -592,7 +703,9 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
                             onClick={() => setSelectionMode("manual")}
                             className={cn(
                               "inline-flex h-9 flex-1 items-center justify-center gap-1.5 px-3 text-sm sm:flex-none",
-                              selectionMode === "manual" ? chrome.viewOrganizer.active : chrome.viewOrganizer.inactive,
+                              selectionMode === "manual"
+                                ? chrome.viewOrganizer.active
+                                : chrome.viewOrganizer.inactive,
                             )}
                           >
                             <ListChecks className="h-3.5 w-3.5" />
@@ -653,9 +766,15 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
           </div>
 
           <aside className="hidden border-t border-[var(--border)] p-4 xl:block xl:w-56 xl:border-t-0 xl:border-l">
-            <p className={cn("mb-3 text-[10px] font-semibold uppercase tracking-[0.14em]", PORTAL_TEXT_MUTED)}>At a glance</p>
+            <p className={cn("mb-3 text-[10px] font-semibold uppercase tracking-[0.14em]", PORTAL_TEXT_MUTED)}>
+              At a glance
+            </p>
             <div className="space-y-2">
-              <SummaryStat label="Bank size" value={questions.length} icon={Database} />
+              <SummaryStat
+                label="Bank size"
+                value={questionsLoading ? "Loading…" : questions.length.toLocaleString()}
+                icon={Database}
+              />
               <SummaryStat label="Selected" value={selectedQuestions.length} icon={ListChecks} />
               <SummaryStat label="Est. minutes" value={quizData.time_limit || "—"} icon={Clock} />
             </div>
@@ -675,13 +794,15 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
               <div
                 className={cn(
                   "flex h-10 w-10 items-center justify-center rounded-full",
-                  currentStep >= step.number ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-500",
+                  currentStep >= step.number ? "bg-primary text-white" : "bg-muted text-muted-foreground",
                 )}
               >
                 {currentStep > step.number ? <Check className="h-4 w-4" /> : step.number}
               </div>
               {index < workflowSteps.length - 1 ? (
-                <div className={cn("mx-2 h-0.5 flex-1", currentStep > step.number ? "bg-blue-600" : "bg-slate-200")} />
+                <div
+                  className={cn("mx-2 h-0.5 flex-1", currentStep > step.number ? "bg-primary" : "bg-muted")}
+                />
               ) : null}
             </div>
           ))}
@@ -696,8 +817,8 @@ export function CreateFromBankWizardView(props: CreateFromBankWizardViewProps) {
         <Card className={stepCard}>
           <CardContent className="space-y-6 pt-6">
             <div>
-              <h3 className="text-lg font-semibold text-slate-800">{activeStep?.title}</h3>
-              <p className="text-sm text-slate-600">{activeStep?.description}</p>
+              <h3 className="text-lg font-semibold text-foreground">{activeStep?.title}</h3>
+              <p className="text-sm text-muted-foreground">{activeStep?.description}</p>
             </div>
             {currentStep === 1 && renderStep1Fields()}
             {currentStep === 2 && (

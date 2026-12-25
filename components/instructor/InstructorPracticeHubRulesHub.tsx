@@ -1,10 +1,10 @@
 "use client"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
 
 import type { ReactNode } from "react"
 import {
   InstructorAdminQuickLink,
   InstructorPolicyDividedList,
-  InstructorPolicySurfaceCard,
 } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
 import { InstructorPracticeHubPoliciesPanel } from "@/components/instructor/InstructorPracticeHubPoliciesPanel"
@@ -37,15 +37,16 @@ export function InstructorPracticeHubRulesHub() {
   const policyState = useInstructorPracticeHubPolicy()
   const { loading } = policyState
 
+  if (!loading && policyState.failed) return <PolicyRetry retry={policyState.reload} />
   if (loading) {
     return <InstructorPolicyLoadingState moduleId="practice-rules" label="Loading practice rules…" />
   }
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
-      <InstructorPolicySurfaceCard className="w-full">
-        <InstructorPracticeHubPoliciesPanel bare policyState={policyState} />
-
+    <InstructorPracticeHubPoliciesPanel
+      bare
+      policyState={policyState}
+      related={
         <PolicyBlock title="Related">
           <InstructorPolicyDividedList>
             <InstructorAdminQuickLink
@@ -62,7 +63,7 @@ export function InstructorPracticeHubRulesHub() {
             />
           </InstructorPolicyDividedList>
         </PolicyBlock>
-      </InstructorPolicySurfaceCard>
-    </div>
+      }
+    />
   )
 }

@@ -1,6 +1,6 @@
 type MonacoEditor = {
   editor: {
-    defineTheme: (name: string, data: object) => void
+    defineTheme: (name: string, data: import("monaco-editor").editor.IStandaloneThemeData) => void
     setTheme: (name: string) => void
   }
 }
@@ -21,7 +21,7 @@ export function registerCodebenchMonacoThemes(monaco: MonacoEditor) {
     base: "vs-dark",
     inherit: true,
     rules: [
-      { token: "comment", foreground: "64748b", fontStyle: "italic" },
+      { token: "comment", foreground: "94a3b8", fontStyle: "italic" },
       { token: "keyword", foreground: "c4b5fd", fontStyle: "bold" },
       { token: "string", foreground: "fcd34d" },
       { token: "number", foreground: "7dd3fc" },
@@ -32,7 +32,7 @@ export function registerCodebenchMonacoThemes(monaco: MonacoEditor) {
     colors: {
       "editor.background": "#0c0f16",
       "editor.foreground": "#e2e8f0",
-      "editorLineNumber.foreground": "#475569",
+      "editorLineNumber.foreground": "#94a3b8",
       "editorLineNumber.activeForeground": "#eaaa00",
       "editorGutter.background": "#080b10",
       "editor.selectionBackground": "#582c8355",
@@ -49,7 +49,7 @@ export function registerCodebenchMonacoThemes(monaco: MonacoEditor) {
     base: "vs",
     inherit: true,
     rules: [
-      { token: "comment", foreground: "94a3b8", fontStyle: "italic" },
+      { token: "comment", foreground: "526077", fontStyle: "italic" },
       { token: "keyword", foreground: "582c83", fontStyle: "bold" },
       { token: "string", foreground: "b45309" },
       { token: "number", foreground: "0369a1" },
@@ -57,7 +57,7 @@ export function registerCodebenchMonacoThemes(monaco: MonacoEditor) {
     colors: {
       "editor.background": "#ffffff",
       "editor.foreground": "#0f172a",
-      "editorLineNumber.foreground": "#94a3b8",
+      "editorLineNumber.foreground": "#526077",
       "editorLineNumber.activeForeground": "#582c83",
       "editorGutter.background": "#f8fafc",
       "editorCursor.foreground": "#582c83",
@@ -99,9 +99,11 @@ type MonacoUndoRedoEditor = {
   getDomNode?: () => HTMLElement | null
   trigger: (source: string, handlerId: string, payload: null) => void
   onDidDispose?: (listener: () => void) => { dispose: () => void }
+  onDidFocusEditorText?: (listener: () => void) => { dispose: () => void }
+  hasTextFocus?: () => boolean
 }
 
-/** Shortcuts the desktop Edit menu and Monaco's hidden textarea both swallow. */
+/** Actions the desktop Edit menu can ask the focused Monaco instance to run. */
 export type MonacoEditAction = "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll" | "find" | "comment"
 
 const MONACO_EDIT_COMMAND: Record<MonacoEditAction, string> = {
@@ -115,74 +117,90 @@ const MONACO_EDIT_COMMAND: Record<MonacoEditAction, string> = {
   comment: "editor.action.commentLine",
 }
 
-function monacoEditActionFromKey(event: KeyboardEvent): MonacoEditAction | null {
-  if (event.altKey) return null
+const boundEditors = new Set<MonacoUndoRedoEditor>()
+let lastFocusedEditor: MonacoUndoRedoEditor | null = null
+
+function runMonacoEdit(editor: MonacoUndoRedoEditor, action: MonacoEditAction) {
+  editor.trigger("keyboard", MONACO_EDIT_COMMAND[action], null)
+}
+
+function isNonMonacoEditable(): boolean {
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement)) return false
+  if (el.closest(".monaco-editor")) return false
+  const tag = el.tagName
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true
+  return el.isContentEditable
+}
+
+function pickMonacoEditor(): MonacoUndoRedoEditor | null {
+  for (const editor of boundEditors) {
+    if (editor.hasTextFocus?.()) return editor
+  }
+  if (isNonMonacoEditable()) return null
+  if (lastFocusedEditor && boundEditors.has(lastFocusedEditor)) return lastFocusedEditor
+  return null
+}
+
+function isUndoRedoShortcut(event: KeyboardEvent): "undo" | "redo" | null {
+  if (event.altKey || (!event.metaKey && !event.ctrlKey)) return null
   const key = event.key.toLowerCase()
-  const command = event.metaKey || event.ctrlKey
-  if (!command) return null
-  if (key === "a" && !event.shiftKey) return "selectAll"
-  if (key === "c" && !event.shiftKey) return "copy"
-  if (key === "x" && !event.shiftKey) return "cut"
-  if (key === "v" && !event.shiftKey) return "paste"
-  if (key === "f" && !event.shiftKey) return "find"
-  if (key === "/" && !event.shiftKey) return "comment"
   if (key === "z" && !event.shiftKey) return "undo"
   if (key === "z" && event.shiftKey) return "redo"
   if (key === "y" && event.ctrlKey && !event.metaKey && !event.shiftKey) return "redo"
   return null
 }
 
-function editorHasFocus(node: HTMLElement): boolean {
-  const active = document.activeElement
-  return active != null && (node === active || node.contains(active))
+function installGlobalMonacoEditBridge() {
+  const host = window as Window & {
+    __ccMonacoHistory?: (action: "undo" | "redo") => boolean
+    __ccMonacoEdit?: (action: MonacoEditAction) => boolean
+  }
+  host.__ccMonacoEdit = (action) => {
+    const editor = pickMonacoEditor()
+    if (!editor) return false
+    runMonacoEdit(editor, action)
+    return true
+  }
+  host.__ccMonacoHistory = (action) => host.__ccMonacoEdit?.(action) ?? false
 }
 
 /**
- * Accessibility mode focuses a hidden textarea, so Cmd/Ctrl+A, Z, C, X, and V
- * hit that textarea instead of the document. The desktop Edit menu also
- * consumes those accelerators. Capture them and run Monaco's commands.
+ * Keep Monaco's own copy/paste/select-all/find keybindings.
+ * Only intercept undo/redo: accessibility mode focuses a hidden textarea, and
+ * the browser then undoes that textarea instead of the editor model.
+ * The desktop Edit menu calls `window.__ccMonacoEdit` on click (accelerators
+ * are not registered, so typing still reaches Monaco).
  */
 export function bindMonacoUndoRedo(editor: MonacoUndoRedoEditor): () => void {
   const node = editor.getDomNode?.()
   if (!node) return () => {}
 
-  const run = (action: MonacoEditAction) => {
-    editor.trigger("keyboard", MONACO_EDIT_COMMAND[action], null)
+  boundEditors.add(editor)
+  installGlobalMonacoEditBridge()
+
+  const markFocused = () => {
+    lastFocusedEditor = editor
   }
+  node.addEventListener("focusin", markFocused)
+  const focusSub = editor.onDidFocusEditorText?.(markFocused)
+  if (editor.hasTextFocus?.()) markFocused()
 
   const onKeyDown = (event: KeyboardEvent) => {
-    const action = monacoEditActionFromKey(event)
+    const action = isUndoRedoShortcut(event)
     if (!action) return
     event.preventDefault()
     event.stopPropagation()
-    run(action)
+    runMonacoEdit(editor, action)
   }
-
   node.addEventListener("keydown", onKeyDown, true)
 
-  const host = window as Window & {
-    __ccMonacoHistory?: (action: "undo" | "redo") => boolean
-    __ccMonacoEdit?: (action: MonacoEditAction) => boolean
-  }
-  const previousHistory = host.__ccMonacoHistory
-  const previousEdit = host.__ccMonacoEdit
-  const history = (action: "undo" | "redo") => {
-    if (!editorHasFocus(node)) return previousHistory?.(action) ?? false
-    run(action)
-    return true
-  }
-  const edit = (action: MonacoEditAction) => {
-    if (!editorHasFocus(node)) return previousEdit?.(action) ?? false
-    run(action)
-    return true
-  }
-  host.__ccMonacoHistory = history
-  host.__ccMonacoEdit = edit
-
   const detach = () => {
+    node.removeEventListener("focusin", markFocused)
     node.removeEventListener("keydown", onKeyDown, true)
-    if (host.__ccMonacoHistory === history) host.__ccMonacoHistory = previousHistory
-    if (host.__ccMonacoEdit === edit) host.__ccMonacoEdit = previousEdit
+    focusSub?.dispose()
+    boundEditors.delete(editor)
+    if (lastFocusedEditor === editor) lastFocusedEditor = null
   }
   const subscription = editor.onDidDispose?.(detach)
   return () => {

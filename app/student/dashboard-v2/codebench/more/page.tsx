@@ -19,13 +19,8 @@ export default function CodeBenchMorePage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const tab = params.get("tab") || "analytics"
-    const browse = TAB_TO_BROWSE[tab] || "analytics"
-    try {
-      sessionStorage.setItem("codebench_hub_browse", browse)
-    } catch {
-      // ignore
-    }
-    router.replace("/student/dashboard-v2/codebench")
+    const browse = Object.hasOwn(TAB_TO_BROWSE, tab) ? TAB_TO_BROWSE[tab] : "analytics"
+    router.replace(`/student/dashboard-v2/codebench?tab=${browse}`)
   }, [router])
 
   return (

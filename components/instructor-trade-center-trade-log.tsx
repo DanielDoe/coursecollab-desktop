@@ -1,27 +1,17 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { motion, useReducedMotion } from "framer-motion"
+import { useId } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { tradeRead, tradeSections } from "@/lib/data/faculty-trades"
+import { useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { buildInstructorAuthorizedApiHeaders } from "@/lib/instructor-api-headers"
 import { uniqueSessionCodes } from "@/lib/unique-session-codes"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { useToast } from "@/hooks/use-toast"
 import { downloadTradeCenterPdf } from "@/lib/trade-center-pdf-download"
 import { RefreshCw, Download, Loader2 } from "lucide-react"
@@ -33,14 +23,13 @@ import {
 import {
   TC_MODULE_ID,
   TC_PANEL,
-  TC_PANEL_INNER,
   TC_SPINNER,
-  TC_TABS_LIST,
-  TC_TABS_TRIGGER,
   PORTAL_TEXT,
   PORTAL_TEXT_MUTED,
 } from "@/lib/trade-center/trade-center-instructor-ui"
 
+const tableLayout =
+  "@max-[880px]:block @max-[880px]:[&_thead]:sr-only @max-[880px]:[&_tbody]:block @max-[880px]:[&_tbody_tr]:grid @max-[880px]:[&_tbody_tr]:grid-cols-2 @max-[880px]:[&_tbody_tr]:p-2 @max-[880px]:[&_td]:whitespace-normal! @max-[880px]:[&_td]:text-left @max-[880px]:[&_td]:[overflow-wrap:anywhere] @max-[880px]:[&_td[colspan]]:col-span-full @max-[880px]:[&_td[data-label]]:before:block @max-[880px]:[&_td[data-label]]:before:content-[attr(data-label)] @max-[880px]:[&_td]:before:text-[11px] @max-[880px]:[&_td]:before:font-medium @max-[880px]:[&_td]:before:text-[var(--cc-text-secondary)] @max-[880px]:[&_td:last-child:nth-child(odd)]:col-span-full @[510px]:@max-[880px]:[&_tbody_tr]:grid-cols-3 [&_tr]:border-[var(--border)] [&_td]:whitespace-normal [&_td]:break-words"
 type TradeLogData = {
   transactions?: Record<string, unknown>[]
   rollovers?: Record<string, unknown>[]
@@ -97,48 +86,27 @@ function rowMatchesSearch(row: Record<string, unknown>, query: string): boolean 
   return Object.values(row).some((v) => v != null && String(v).toLowerCase().includes(q))
 }
 
-export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: { instructorId?: number }) {
-  const [data, setData] = useState<TradeLogData | null>(null)
-  const [loading, setLoading] = useState(true)
+export function InstructorTradeCenterTradeLog(props: { instructorId?: number }) {
+  void props // Legacy routes pass this prop. Authentication comes from the scoped request headers.
+  const [tab, setTab] = useState("transactions"),
+    [page, setPage] = useState(1)
+  const pill = useId(),
+    reduced = useReducedMotion()
   const [exportingPdf, setExportingPdf] = useState(false)
   const [sessionFilter, setSessionFilter] = useState("")
   const [searchQuery, setSearchQuery] = useState("")
-  const [sessions, setSessions] = useState<string[]>([])
-  const { courseScopeVersion } = useInstructorDashboardV2()
   const { toast } = useToast()
 
-  useEffect(() => {
-    const headers = buildInstructorAuthorizedApiHeaders()
-    instructorApiFetch("/api/instructor/sessions", { headers })
-      .then((r) => r.json())
-      .then((d) => {
-        const sess = uniqueSessionCodes(d.sessions || []).map((s) => s.code)
-        if (sess.length) setSessions(sess)
-      })
-      .catch(() => {})
-  }, [courseScopeVersion])
-
-  const fetchLog = useCallback(async () => {
-    setLoading(true)
-    try {
-      const headers = buildInstructorAuthorizedApiHeaders()
-      const params = new URLSearchParams()
-      if (sessionFilter) params.set("session", sessionFilter)
-      const res = await fetch(`/api/trade-center/instructor-trade-log?${params}`, { headers })
-      const json = await res.json()
-      if (res.ok) setData(json)
-      else setData(null)
-    } catch {
-      setData(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [sessionFilter, courseScopeVersion])
-
-  useEffect(() => {
-    fetchLog()
-  }, [fetchLog])
-
+  const sections = useQuery(tradeSections())
+  const params = new URLSearchParams()
+  if (sessionFilter) params.set("session", sessionFilter)
+  const codes = uniqueSessionCodes(sections.data?.sessions ?? []).map((s) => s.code)
+  const log = useQuery(tradeRead<TradeLogData>("trade-center/instructor-trade-log?" + params))
+  const sessions = codes,
+    data = log.data,
+    loading = log.isFetching
+  const fetchLog = () => Promise.all([log.refetch(), sections.refetch()])
+  if (log.isError || sections.isError) return <Button onClick={fetchLog}>Retry trade log</Button>
   const handleExportPdf = async () => {
     setExportingPdf(true)
     try {
@@ -169,6 +137,15 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
   const ro = (data?.rollovers || []).filter((row) => rowMatchesSearch(row, searchQuery))
   const dr = (data?.donationRequests || []).filter((row) => rowMatchesSearch(row, searchQuery))
   const pr = (data?.pointRequests || []).filter((row) => rowMatchesSearch(row, searchQuery))
+  const tabs = [
+    ["transactions", "Trades", tx.length],
+    ["rollovers", "Rollovers", ro.length],
+    ["donations", "Donations", dr.length],
+    ["points", "Requests", pr.length],
+  ] as const
+  const count = tabs.find(([id]) => id === tab)?.[2] ?? 0
+  const pages = Math.max(1, Math.ceil(count / 12)),
+    current = Math.min(pages, page)
   const q = searchQuery.trim()
 
   const panelClass = cn(TC_PANEL, "overflow-hidden")
@@ -176,18 +153,29 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
   return (
     <div className="space-y-4 min-w-0">
       <FacultyIntegratedToolbar
+        wrapControls
         moduleId={TC_MODULE_ID}
         search={searchQuery}
-        onSearchChange={setSearchQuery}
-        onSearchClear={() => setSearchQuery("")}
+        onSearchChange={(v) => {
+          setPage(1)
+          setSearchQuery(v)
+        }}
+        onSearchClear={() => {
+          setPage(1)
+          setSearchQuery("")
+        }}
         searchPlaceholder="Search activity, students, sections…"
         filters={
-          <Select value={sessionFilter || "__all__"} onValueChange={(v) => setSessionFilter(v === "__all__" ? "" : v)}>
+          <Select
+            value={sessionFilter || "__all__"}
+            onValueChange={(v) => {
+              setPage(1)
+              setSessionFilter(v === "__all__" ? "" : v)
+            }}
+          >
             <SelectTrigger
-              className={cn(
-                facultyToolbarFilterButtonClass(Boolean(sessionFilter)),
-                "h-9 w-[168px] shadow-none",
-              )}
+              aria-label="Section"
+              className={cn(facultyToolbarFilterButtonClass(Boolean(sessionFilter)), "h-9 w-[168px] shadow-none")}
             >
               <SelectValue placeholder="All sections" />
             </SelectTrigger>
@@ -219,13 +207,18 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
               onClick={() => void handleExportPdf()}
               disabled={exportingPdf || loading}
             >
-              {exportingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 opacity-70" />}
+              {exportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5 opacity-70" />
+              )}
               <span className="hidden sm:inline">Export PDF</span>
             </Button>
             <Button
               variant="ghost"
               size="sm"
               className={facultyToolbarFilterButtonClass()}
+              aria-label="Refresh"
               onClick={() => fetchLog()}
               disabled={loading}
             >
@@ -236,44 +229,48 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
         }
       />
 
-      <Tabs defaultValue="transactions" className="min-w-0 space-y-4">
-        <TabsList className={TC_TABS_LIST}>
-          <TabsTrigger value="transactions" className={TC_TABS_TRIGGER}>
-            Transactions
-            <Badge variant="secondary" className="ml-1.5 rounded-md px-1.5 py-0 text-[10px] tabular-nums">
-              {tx.length}
-            </Badge>
-          </TabsTrigger>
-          <TabsTrigger value="rollovers" className={TC_TABS_TRIGGER}>
-            Rollovers
-            <Badge variant="secondary" className="ml-1.5 rounded-md px-1.5 py-0 text-[10px] tabular-nums">
-              {ro.length}
-            </Badge>
-          </TabsTrigger>
-          <TabsTrigger value="donations" className={TC_TABS_TRIGGER}>
-            Donation requests
-            <Badge variant="secondary" className="ml-1.5 rounded-md px-1.5 py-0 text-[10px] tabular-nums">
-              {dr.length}
-            </Badge>
-          </TabsTrigger>
-          <TabsTrigger value="points" className={TC_TABS_TRIGGER}>
-            Point requests
-            <Badge variant="secondary" className="ml-1.5 rounded-md px-1.5 py-0 text-[10px] tabular-nums">
-              {pr.length}
-            </Badge>
-          </TabsTrigger>
+      <Tabs
+        value={tab}
+        onValueChange={(v) => {
+          setPage(1)
+          setTab(v)
+        }}
+        className="min-w-0 space-y-2"
+      >
+        <TabsList
+          aria-label="Activity type"
+          className="grid w-full h-auto grid-cols-2 @[520px]:grid-cols-4 gap-1 p-1 rounded-xl border border-[var(--border)] bg-[var(--sidebar-accent)]/30"
+        >
+          {tabs.map(([id, label, n]) => (
+            <TabsTrigger
+              key={id}
+              value={id}
+              className="relative isolate rounded-lg text-xs px-1 py-2 text-[var(--cc-text-secondary)] data-[state=active]:bg-transparent! data-[state=active]:shadow-none! data-[state=active]:text-[var(--cc-accent-dark)]! dark:data-[state=active]:text-[var(--cc-accent)]!"
+            >
+              {tab === id && (
+                <motion.span
+                  aria-hidden
+                  layoutId={pill}
+                  transition={{ duration: reduced ? 0 : 0.18 }}
+                  className="absolute inset-0 -z-10 rounded-lg bg-[var(--cc-accent)]/15"
+                />
+              )}
+              {label}
+              <span className="ml-1 text-[11px] tabular-nums">{n}</span>
+            </TabsTrigger>
+          ))}
         </TabsList>
-
         <TabsContent value="transactions" className="mt-0 space-y-2 focus-visible:outline-none">
           <div className={panelClass}>
             <div className={cn("border-b px-4 py-3", "border-[var(--sidebar-border)]")}>
               <h3 className={cn("font-medium", PORTAL_TEXT)}>Completed trades & transfers</h3>
               <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>
-                Records when students convert points to EC or complete peer donations (newest first). Times are Central.
+                Records when students convert points to EC or complete peer donations (newest first). Times are
+                Central.
               </p>
             </div>
             <div className="overflow-x-auto">
-              <Table>
+              <Table className={tableLayout}>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="whitespace-nowrap">When</TableHead>
@@ -292,25 +289,35 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    tx.map((row) => (
+                    tx.slice((current - 1) * 12, current * 12).map((row) => (
                       <TableRow key={`tx-${row.id}`}>
-                        <TableCell className="align-top text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                        <TableCell
+                          data-label="When"
+                          className="align-top text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300"
+                        >
                           {formatLogWhen(row.created_at)}
                         </TableCell>
-                        <TableCell className="align-top text-sm">{String(row.donor_section || row.session || "—")}</TableCell>
-                        <TableCell className="align-top">
+                        <TableCell data-label="Section" className="align-top text-sm">
+                          {String(row.donor_section || row.session || "—")}
+                        </TableCell>
+                        <TableCell data-label="Type" className="align-top">
                           <Badge variant="outline" className="font-normal">
                             {transactionTypeLabel(row.transaction_type)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="align-top text-sm leading-snug text-slate-700 dark:text-slate-300">
+                        <TableCell
+                          data-label="What happened"
+                          className="align-top text-sm leading-snug text-slate-700 dark:text-slate-300"
+                        >
                           {String(row.summary || "—")}
                         </TableCell>
-                        <TableCell className="align-top text-right tabular-nums text-sm">
+                        <TableCell data-label="Points" className="align-top text-right tabular-nums text-sm">
                           {row.points_used != null ? String(row.points_used) : "—"}
                         </TableCell>
-                        <TableCell className="align-top text-right tabular-nums text-sm">
-                          {row.transaction_type === "TRADE" && row.credits_gained != null ? String(row.credits_gained) : "—"}
+                        <TableCell data-label="EC gained" className="align-top text-right tabular-nums text-sm">
+                          {row.transaction_type === "TRADE" && row.credits_gained != null
+                            ? String(row.credits_gained)
+                            : "—"}
                         </TableCell>
                       </TableRow>
                     ))
@@ -326,11 +333,12 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
             <div className="border-b border-slate-200/60 px-4 py-3 dark:border-white/[0.08]">
               <h3 className="font-medium text-slate-800 dark:text-slate-200">Grade rollover trades</h3>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Assessment points applied toward deadline extensions. “Pts” is the amount deducted from the grade bucket.
+                Assessment points applied toward deadline extensions. “Pts” is the amount deducted from the grade
+                bucket.
               </p>
             </div>
             <div className="overflow-x-auto">
-              <Table>
+              <Table className={tableLayout}>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead>Student</TableHead>
@@ -350,25 +358,35 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    ro.map((row) => (
+                    ro.slice((current - 1) * 12, current * 12).map((row) => (
                       <TableRow key={`ro-${row.id}`}>
-                        <TableCell className="max-w-[160px] truncate text-sm font-medium">
+                        <TableCell data-label="Student" className="text-sm font-medium">
                           {String(row.student_name || "—")}
                         </TableCell>
-                        <TableCell className="text-xs tabular-nums text-slate-600 dark:text-slate-400">
+                        <TableCell
+                          data-label="ID"
+                          className="text-xs tabular-nums text-slate-600 dark:text-slate-400"
+                        >
                           {String(row.student_number || "—")}
                         </TableCell>
-                        <TableCell className="text-sm">{String(row.section_code || "—")}</TableCell>
-                        <TableCell className="text-sm leading-snug">{String(row.quiz_title || "—")}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Section" className="text-sm">
+                          {String(row.section_code || "—")}
+                        </TableCell>
+                        <TableCell data-label="Assessment" className="text-sm leading-snug">
+                          {String(row.quiz_title || "—")}
+                        </TableCell>
+                        <TableCell data-label="Category">
                           <Badge variant="outline" className="font-normal">
                             {formatCategory(row.source_category)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-right tabular-nums text-sm">
+                        <TableCell data-label="Pts" className="text-right tabular-nums text-sm">
                           {row.points_deducted != null ? String(row.points_deducted) : "—"}
                         </TableCell>
-                        <TableCell className="text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                        <TableCell
+                          data-label="Applied"
+                          className="text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300"
+                        >
                           {formatLogWhen(row.applied_at)}
                         </TableCell>
                       </TableRow>
@@ -384,10 +402,12 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
           <div className={panelClass}>
             <div className="border-b border-slate-200/60 px-4 py-3 dark:border-white/[0.08]">
               <h3 className="font-medium text-slate-800 dark:text-slate-200">Donation requests</h3>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">All workflow states (pending, approved, rejected).</p>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                All workflow states (pending, approved, rejected).
+              </p>
             </div>
             <div className="overflow-x-auto">
-              <Table>
+              <Table className={tableLayout}>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="whitespace-nowrap">Requested</TableHead>
@@ -406,26 +426,35 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    dr.map((row) => (
+                    dr.slice((current - 1) * 12, current * 12).map((row) => (
                       <TableRow key={`dr-${row.id}`}>
-                        <TableCell className="text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                        <TableCell
+                          data-label="Requested"
+                          className="text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300"
+                        >
                           {formatLogWhen(row.created_at)}
                         </TableCell>
-                        <TableCell className="text-sm">
+                        <TableCell data-label="Donor" className="text-sm">
                           <div className="font-medium">{String(row.donor_name || "—")}</div>
                           {row.donor_number ? (
                             <div className="text-xs text-slate-500 tabular-nums">{String(row.donor_number)}</div>
                           ) : null}
                         </TableCell>
-                        <TableCell className="text-sm">
+                        <TableCell data-label="Recipient" className="text-sm">
                           <div className="font-medium">{String(row.recipient_name || "—")}</div>
                           {row.recipient_number ? (
-                            <div className="text-xs text-slate-500 tabular-nums">{String(row.recipient_number)}</div>
+                            <div className="text-xs text-slate-500 tabular-nums">
+                              {String(row.recipient_number)}
+                            </div>
                           ) : null}
                         </TableCell>
-                        <TableCell className="text-sm">{String((row as { source_label?: string }).source_label || row.source || "—")}</TableCell>
-                        <TableCell className="text-right tabular-nums text-sm">{row.points != null ? String(row.points) : "—"}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Source" className="text-sm">
+                          {String((row as { source_label?: string }).source_label || row.source || "—")}
+                        </TableCell>
+                        <TableCell data-label="Points" className="text-right tabular-nums text-sm">
+                          {row.points != null ? String(row.points) : "—"}
+                        </TableCell>
+                        <TableCell data-label="Status">
                           <Badge variant={statusBadgeVariant(String(row.status || ""))} className="font-normal">
                             {humanizeWorkflowStatus(row.status)}
                           </Badge>
@@ -448,7 +477,7 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
               </p>
             </div>
             <div className="overflow-x-auto">
-              <Table>
+              <Table className={tableLayout}>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="whitespace-nowrap">Requested</TableHead>
@@ -467,26 +496,37 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    pr.map((row) => (
+                    pr.slice((current - 1) * 12, current * 12).map((row) => (
                       <TableRow key={`pr-${row.id}`}>
-                        <TableCell className="text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                        <TableCell
+                          data-label="Requested"
+                          className="text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300"
+                        >
                           {formatLogWhen(row.created_at)}
                         </TableCell>
-                        <TableCell className="text-sm">
+                        <TableCell data-label="Requester" className="text-sm">
                           <div className="font-medium">{String(row.requester_name || "—")}</div>
                           {row.requester_number ? (
-                            <div className="text-xs text-slate-500 tabular-nums">{String(row.requester_number)}</div>
+                            <div className="text-xs text-slate-500 tabular-nums">
+                              {String(row.requester_number)}
+                            </div>
                           ) : null}
                         </TableCell>
-                        <TableCell className="text-sm">
+                        <TableCell data-label="Peer" className="text-sm">
                           <div className="font-medium">{String(row.requestee_name || "—")}</div>
                           {row.requestee_number ? (
-                            <div className="text-xs text-slate-500 tabular-nums">{String(row.requestee_number)}</div>
+                            <div className="text-xs text-slate-500 tabular-nums">
+                              {String(row.requestee_number)}
+                            </div>
                           ) : null}
                         </TableCell>
-                        <TableCell className="text-sm">{String((row as { source_label?: string }).source_label || row.source || "—")}</TableCell>
-                        <TableCell className="text-right tabular-nums text-sm">{row.points != null ? String(row.points) : "—"}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Source" className="text-sm">
+                          {String((row as { source_label?: string }).source_label || row.source || "—")}
+                        </TableCell>
+                        <TableCell data-label="Points" className="text-right tabular-nums text-sm">
+                          {row.points != null ? String(row.points) : "—"}
+                        </TableCell>
+                        <TableCell data-label="Status">
                           <Badge variant={statusBadgeVariant(String(row.status || ""))} className="font-normal">
                             {humanizeWorkflowStatus(row.status)}
                           </Badge>
@@ -499,6 +539,17 @@ export function InstructorTradeCenterTradeLog({ instructorId: _instructorId }: {
             </div>
           </div>
         </TabsContent>
+        {pages > 1 && (
+          <nav aria-label="Trade log pages" className="flex items-center justify-between gap-2 text-xs">
+            <Button size="sm" variant="outline" disabled={current <= 1} onClick={() => setPage(current - 1)}>
+              Previous
+            </Button>
+            Page {current} of {pages}
+            <Button size="sm" variant="outline" disabled={current >= pages} onClick={() => setPage(current + 1)}>
+              Next
+            </Button>
+          </nav>
+        )}
       </Tabs>
     </div>
   )

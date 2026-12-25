@@ -1,8 +1,9 @@
 "use client"
 
-
+import { AssessmentPillTabs } from "@/components/assessment-pill-tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { studentApiFetch } from "@/lib/auth"
-import { useCallback, useMemo, useState, useEffect } from "react"
+import { useMemo, useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -74,9 +75,11 @@ export function InstructorQuizIssues({
   const { toast } = useToast()
   const { portal } = useInstructorDashboardV2()
   const [activeTab, setActiveTab] = useState<"open" | "closed">("open")
-  const [issues, setIssues] = useState<Issue[]>([])
-  const [openCount, setOpenCount] = useState(0)
-  const [closedCount, setClosedCount] = useState(0)
+  type Status = "open" | "closed"
+  const [lists, setLists] = useState<Partial<Record<Status, Issue[] | null>>>({})
+  const issues = lists[activeTab] ?? []
+  const openCount = lists.open?.length
+  const closedCount = lists.closed?.length
   const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null)
   const [comments, setComments] = useState<Comment[]>([])
   const [newComment, setNewComment] = useState("")
@@ -92,7 +95,7 @@ export function InstructorQuizIssues({
       setScopeVersion((v) => v + 1)
       setCourseCodeState(readSelectedCourseCode())
     }
-    refreshScope()
+    setCourseCodeState(readSelectedCourseCode())
     window.addEventListener("instructor-session-updated", refreshScope)
     window.addEventListener("admin-session-updated", refreshScope)
     return () => {
@@ -102,7 +105,6 @@ export function InstructorQuizIssues({
   }, [])
 
   const courseCode = (courseCodeProp || courseCodeState).trim()
-  const issuesApiHeaders = useMemo(() => resolveIssuesApiHeaders(portal), [scopeVersion, portal])
 
   const issuesTitle = useMemo(() => {
     const scope = courseCode ? `${courseCode} ` : assessmentId ? "Assessment " : "All "
@@ -121,62 +123,29 @@ export function InstructorQuizIssues({
     return "Manage all student-reported assessment issues and concerns"
   }, [assessmentId, courseCode])
 
-  const fetchIssues = useCallback(async () => {
-    try {
-      const params = new URLSearchParams()
-      params.append("status", activeTab)
-      if (assessmentId) params.append("assessmentId", assessmentId.toString())
-      if (assessmentType) params.append("assessmentType", assessmentType)
-
-      const response = await instructorApiFetch(`/api/instructor/issues?${params.toString()}`, {
-        headers: issuesApiHeaders,
-      })
-      if (response.ok) {
-        const data = await response.json()
-        setIssues(data.issues || [])
-      }
-    } catch (error) {
-      console.error("Failed to fetch issues:", error)
-    }
-  }, [activeTab, assessmentId, assessmentType, issuesApiHeaders])
-
-  const fetchCounts = useCallback(async () => {
-    try {
-      const openParams = new URLSearchParams()
-      openParams.append("status", "open")
-      if (assessmentId) openParams.append("assessmentId", assessmentId.toString())
-      if (assessmentType) openParams.append("assessmentType", assessmentType)
-
-      const openResponse = await instructorApiFetch(`/api/instructor/issues?${openParams.toString()}`, {
-        headers: issuesApiHeaders,
-      })
-      if (openResponse.ok) {
-        const openData = await openResponse.json()
-        setOpenCount(openData.issues?.length || 0)
-      }
-
-      const closedParams = new URLSearchParams()
-      closedParams.append("status", "closed")
-      if (assessmentId) closedParams.append("assessmentId", assessmentId.toString())
-      if (assessmentType) closedParams.append("assessmentType", assessmentType)
-
-      const closedResponse = await instructorApiFetch(`/api/instructor/issues?${closedParams.toString()}`, {
-        headers: issuesApiHeaders,
-      })
-      if (closedResponse.ok) {
-        const closedData = await closedResponse.json()
-        setClosedCount(closedData.issues?.length || 0)
-      }
-    } catch (error) {
-      console.error("Failed to fetch counts:", error)
-    }
-  }, [assessmentId, assessmentType, issuesApiHeaders])
-
   useEffect(() => {
-    void fetchIssues()
-    void fetchCounts()
-  }, [fetchIssues, fetchCounts, scopeVersion])
-
+    let disposed = false
+    setLists({})
+    const headers = resolveIssuesApiHeaders(portal)
+    async function load(status: Status) {
+      const params = new URLSearchParams({ status })
+      if (assessmentId) params.set("assessmentId", String(assessmentId))
+      if (assessmentType) params.set("assessmentType", assessmentType)
+      try {
+        const response = await instructorApiFetch("/api/instructor/issues?" + params.toString(), { headers })
+        if (!response.ok) throw new Error("Could not read issues")
+        const data = await response.json()
+        if (!disposed) setLists((prev) => ({ ...prev, [status]: data.issues ?? [] }))
+      } catch {
+        if (!disposed) setLists((prev) => ({ ...prev, [status]: null }))
+      }
+    }
+    void load("open")
+    void load("closed")
+    return () => {
+      disposed = true
+    }
+  }, [portal, scopeVersion, assessmentId, assessmentType])
   const fetchComments = async (issueId: number) => {
     try {
       const instructorSession = localStorage.getItem("instructorSession")
@@ -213,17 +182,17 @@ export function InstructorQuizIssues({
       }
 
       const session = JSON.parse(instructorSession)
-      
+
       const commentPayload = {
         commenterName: session.full_name || session.username || "Instructor",
         commenterId: session.id || session.instructor_id || session.username || "instructor",
         commenterRole: "instructor",
         commentText: newComment,
       }
-      
+
       console.log("[Instructor Issues] Adding comment with payload:", commentPayload)
       console.log("[Instructor Issues] Issue ID:", selectedIssue.id)
-      
+
       const response = await studentApiFetch(`/api/student/issues/${selectedIssue.id}/comments`, {
         method: "POST",
         headers: {
@@ -232,7 +201,7 @@ export function InstructorQuizIssues({
         },
         body: JSON.stringify(commentPayload),
       })
-      
+
       console.log("[Instructor Issues] Comment response status:", response.status)
 
       if (response.ok) {
@@ -249,10 +218,8 @@ export function InstructorQuizIssues({
           const errorData = await response.json()
           console.error("[Instructor Issues] Error data:", errorData)
           errorMessage = errorData.error || errorMessage
-        } catch (parseError) {
-          const errorText = await response.text()
-          console.error("[Instructor Issues] Error response (text):", errorText)
-          errorMessage = errorText || errorMessage
+        } catch {
+          // Keep the fallback message for non-JSON responses.
         }
         toast({
           title: "Error",
@@ -275,7 +242,7 @@ export function InstructorQuizIssues({
   const handleCloseIssue = async (issueId: number, newStatus: "open" | "closed") => {
     if (newStatus === "closed") {
       // Show dialog for resolution comment
-      const issue = issues.find(i => i.id === issueId)
+      const issue = issues.find((i) => i.id === issueId)
       if (issue) {
         setIssueToClose(issue)
         setShowCloseDialog(true)
@@ -293,7 +260,7 @@ export function InstructorQuizIssues({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...issuesApiHeaders,
+          ...resolveIssuesApiHeaders(portal),
         },
         body: JSON.stringify({ status: newStatus, resolution_comment: resolutionComment }),
       })
@@ -304,8 +271,7 @@ export function InstructorQuizIssues({
           title: "Success",
           description: data.message || `Issue ${newStatus === "closed" ? "closed" : "reopened"} successfully`,
         })
-        fetchIssues()
-        fetchCounts() // Refresh counts after closing/reopening
+        setScopeVersion((v) => v + 1)
         setSelectedIssue(null)
         setShowCloseDialog(false)
         setIssueToClose(null)
@@ -341,100 +307,117 @@ export function InstructorQuizIssues({
           <CardTitle>{issuesTitle}</CardTitle>
           <CardDescription>{issuesDescription}</CardDescription>
           <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 font-medium">
-            Do not dismiss concerns—some may indicate critical errors. Investigate before closing. Use Reopen if a fix didn&apos;t work.
+            Do not dismiss concerns—some may indicate critical errors. Investigate before closing. Use Reopen if a
+            fix didn&apos;t work.
           </p>
         </CardHeader>
         <CardContent>
-          {/* Tabs */}
-          <div className="flex gap-2 mb-6">
-            <Button
-              variant={activeTab === "open" ? "default" : "outline"}
-              onClick={() => setActiveTab("open")}
-              className="gap-2"
-            >
-              <XCircle className="h-4 w-4" />
-              Open Issues ({openCount})
-            </Button>
-            <Button
-              variant={activeTab === "closed" ? "default" : "outline"}
-              onClick={() => setActiveTab("closed")}
-              className="gap-2"
-            >
-              <CheckCircle className="h-4 w-4" />
-              Closed Issues ({closedCount})
-            </Button>
-          </div>
-
-          {/* Issues List */}
-          <div className="space-y-4">
-            {issues.length === 0 ? (
-              <div className="text-center py-12 text-muted-foreground">No {activeTab} issues found</div>
-            ) : (
-              issues.map((issue) => (
-                <Card key={issue.id} className="border border-border/50">
-                  <CardHeader>
-                    <div className="flex items-start justify-between">
-                      <div className="space-y-2 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <CardTitle className="text-base">{issue.quiz_title}</CardTitle>
-                          <Badge variant={issue.status === "open" ? "destructive" : "secondary"}>{issue.status}</Badge>
-                          {issue.assessment_type && (
-                            <Badge variant="outline" className="text-xs">
-                              {issue.assessment_type.replace('_', ' ')}
-                            </Badge>
+          <Tabs
+            value={activeTab}
+            onValueChange={(v) => setActiveTab(v === "closed" ? "closed" : "open")}
+            className="min-w-0 gap-4"
+          >
+            <AssessmentPillTabs
+              label="Issue status"
+              active={activeTab}
+              options={[
+                { value: "open", label: "Open", count: openCount },
+                { value: "closed", label: "Closed", count: closedCount },
+              ]}
+            />
+            <TabsContent value={activeTab}>
+              {/* Issues List */}
+              <div className="space-y-4">
+                {lists[activeTab] === undefined ? (
+                  <p role="status" className="py-6 text-center text-sm">
+                    Loading issues…
+                  </p>
+                ) : lists[activeTab] === null ? (
+                  <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+                    Couldn’t load {activeTab} issues.
+                    <Button type="button" variant="outline" onClick={() => setScopeVersion((v) => v + 1)}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : issues.length === 0 ? (
+                  <div className="text-center py-12 text-muted-foreground">No {activeTab} issues found</div>
+                ) : (
+                  issues.map((issue) => (
+                    <Card key={issue.id} className="border border-border/50">
+                      <CardHeader>
+                        <div className="flex items-start justify-between">
+                          <div className="space-y-2 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <CardTitle className="text-base">{issue.quiz_title}</CardTitle>
+                              <Badge variant={issue.status === "open" ? "destructive" : "secondary"}>
+                                {issue.status}
+                              </Badge>
+                              {issue.assessment_type && (
+                                <Badge variant="outline" className="text-xs">
+                                  {issue.assessment_type.replace("_", " ")}
+                                </Badge>
+                              )}
+                            </div>
+                            <CardDescription className="space-y-1">
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="font-medium">Question #{issue.question_number}</span>
+                              </div>
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                  {issue.student_name}
+                                </span>
+                                {issue.student_email && (
+                                  <>
+                                    <span>•</span>
+                                    <span className="text-muted-foreground">{issue.student_email}</span>
+                                  </>
+                                )}
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                Reported on{" "}
+                                {new Date(issue.created_at).toLocaleString("en-US", {
+                                  month: "short",
+                                  day: "numeric",
+                                  year: "numeric",
+                                  hour: "numeric",
+                                  minute: "2-digit",
+                                  hour12: true,
+                                })}
+                              </div>
+                            </CardDescription>
+                          </div>
+                        </div>
+                      </CardHeader>
+                      <CardContent>
+                        <p className="text-sm mb-4 text-slate-700 dark:text-slate-300">{issue.description}</p>
+                        <div className="flex items-center gap-2">
+                          <Button variant="outline" size="sm" onClick={() => handleViewIssue(issue)}>
+                            <MessageSquare className="h-4 w-4 mr-1" />
+                            View ({issue.comment_count})
+                          </Button>
+                          {issue.status === "open" ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleCloseIssue(issue.id, "closed")}
+                            >
+                              <CheckCircle className="h-4 w-4 mr-1" />
+                              Close Issue
+                            </Button>
+                          ) : (
+                            <Button variant="outline" size="sm" onClick={() => handleCloseIssue(issue.id, "open")}>
+                              <XCircle className="h-4 w-4 mr-1" />
+                              Reopen Issue
+                            </Button>
                           )}
                         </div>
-                        <CardDescription className="space-y-1">
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="font-medium">Question #{issue.question_number}</span>
-                          </div>
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="font-semibold text-blue-600 dark:text-blue-400">{issue.student_name}</span>
-                            {issue.student_email && (
-                              <>
-                                <span>•</span>
-                                <span className="text-muted-foreground">{issue.student_email}</span>
-                              </>
-                            )}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            Reported on {new Date(issue.created_at).toLocaleString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                              hour: 'numeric',
-                              minute: '2-digit',
-                              hour12: true
-                            })}
-                          </div>
-                        </CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-sm mb-4 text-slate-700 dark:text-slate-300">{issue.description}</p>
-                    <div className="flex items-center gap-2">
-                      <Button variant="outline" size="sm" onClick={() => handleViewIssue(issue)}>
-                        <MessageSquare className="h-4 w-4 mr-1" />
-                        View ({issue.comment_count})
-                      </Button>
-                      {issue.status === "open" ? (
-                        <Button variant="outline" size="sm" onClick={() => handleCloseIssue(issue.id, "closed")}>
-                          <CheckCircle className="h-4 w-4 mr-1" />
-                          Close Issue
-                        </Button>
-                      ) : (
-                        <Button variant="outline" size="sm" onClick={() => handleCloseIssue(issue.id, "open")}>
-                          <XCircle className="h-4 w-4 mr-1" />
-                          Reopen Issue
-                        </Button>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
-              ))
-            )}
-          </div>
+                      </CardContent>
+                    </Card>
+                  ))
+                )}
+              </div>
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
 
@@ -469,37 +452,46 @@ export function InstructorQuizIssues({
                 <p className="text-sm text-muted-foreground">No comments yet</p>
               ) : (
                 comments.map((comment) => (
-                  <Card key={comment.id} className={`border ${
-                    comment.commenter_role === 'instructor' || comment.commenter_role === 'admin' 
-                      ? 'border-blue-200 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30' 
-                      : 'border-border/50'
-                  }`}>
+                  <Card
+                    key={comment.id}
+                    className={`border ${
+                      comment.commenter_role === "instructor" || comment.commenter_role === "admin"
+                        ? "border-blue-200 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30"
+                        : "border-border/50"
+                    }`}
+                  >
                     <CardContent className="pt-4">
                       <div className="flex items-start gap-3">
                         <div className="flex-1 space-y-2">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`font-semibold text-sm ${
-                              comment.commenter_role === 'instructor' || comment.commenter_role === 'admin'
-                                ? 'text-blue-700 dark:text-blue-400'
-                                : 'text-slate-700 dark:text-slate-300'
-                            }`}>
+                            <span
+                              className={`font-semibold text-sm ${
+                                comment.commenter_role === "instructor" || comment.commenter_role === "admin"
+                                  ? "text-blue-700 dark:text-blue-400"
+                                  : "text-slate-700 dark:text-slate-300"
+                              }`}
+                            >
                               {comment.commenter_name}
                             </span>
-                            <Badge 
-                              variant={comment.commenter_role === 'instructor' || comment.commenter_role === 'admin' ? 'default' : 'outline'} 
+                            <Badge
+                              variant={
+                                comment.commenter_role === "instructor" || comment.commenter_role === "admin"
+                                  ? "default"
+                                  : "outline"
+                              }
                               className="text-xs"
                             >
                               {comment.commenter_role}
                             </Badge>
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            {new Date(comment.created_at).toLocaleString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                              hour: 'numeric',
-                              minute: '2-digit',
-                              hour12: true
+                            {new Date(comment.created_at).toLocaleString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                              hour: "numeric",
+                              minute: "2-digit",
+                              hour12: true,
                             })}
                           </div>
                           <p className="text-sm text-slate-700 dark:text-slate-300">{comment.comment_text}</p>
@@ -536,12 +528,13 @@ export function InstructorQuizIssues({
             <DialogDescription>
               {issueToClose && (
                 <>
-                  Close issue for <strong>{issueToClose.quiz_title}</strong> reported by {issueToClose.student_name}
+                  Close issue for <strong>{issueToClose.quiz_title}</strong> reported by{" "}
+                  {issueToClose.student_name}
                 </>
               )}
             </DialogDescription>
           </DialogHeader>
-          
+
           <div className="space-y-4">
             <div className="space-y-2">
               <label className="text-sm font-medium">Resolution Comment (Optional)</label>
@@ -555,7 +548,7 @@ export function InstructorQuizIssues({
                 This comment will be included in the notification sent to the student.
               </p>
             </div>
-            
+
             <div className="flex gap-2 justify-end">
               <Button variant="outline" onClick={() => setShowCloseDialog(false)}>
                 Cancel
@@ -571,4 +564,3 @@ export function InstructorQuizIssues({
     </div>
   )
 }
-

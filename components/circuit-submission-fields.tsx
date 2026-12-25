@@ -191,7 +191,7 @@ export function CircuitSubmissionFields({
               color: mapInkColorToPaperTheme(WORKSPACE_INK_COLORS[0].value, paperTheme),
             }
           : merged.workspace,
-    })
+    }, true)
   }
 
   const setWorkspace = (
@@ -221,11 +221,17 @@ export function CircuitSubmissionFields({
     questionId: questionId ?? null,
   })
 
+  const restoredDraftKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (!draftKey || locked || disabled) return
+    if (restoredDraftKeyRef.current === draftKey) return
     const parsed = parseCircuitSubmissionAnswer(selectedAnswer)
-    if (workspaceHasContent(parsed.workspace)) return
+    if (workspaceHasContent(parsed.workspace)) {
+      restoredDraftKeyRef.current = draftKey
+      return
+    }
     const draft = loadWorkspaceDraft(draftKey)
+    restoredDraftKeyRef.current = draftKey
     if (!draft) return
     sync(
       {
@@ -235,7 +241,7 @@ export function CircuitSubmissionFields({
       },
       true,
     )
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once per question mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once per question
   }, [draftKey, questionId, locked, disabled])
 
   useEffect(() => {

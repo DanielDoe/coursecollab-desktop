@@ -1,139 +1,208 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import type { FlashcardDeck } from "@/lib/flashcards-types"
-import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import { useState, useRef } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import dynamic from "next/dynamic"
+import { deckLibrary, flashScope, invalidateFlashcards } from "@/lib/data/faculty-flashcards"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { instructorApiFetch } from "@/lib/instructor-api-headers"
+import {
+  FacultyModuleSideMenu,
+  facultyInnerMenuProps,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
 import { InstructorFlashcardsAllView } from "@/components/instructor/flashcards/instructor-flashcards-all-view"
-import { InstructorFlashcardsTopicsView } from "@/components/instructor/flashcards/instructor-flashcards-topics-view"
-import { InstructorFlashcardsConfigView } from "@/components/instructor/flashcards/instructor-flashcards-config-view"
-import { InstructorFlashcardsDeletedView } from "@/components/instructor/flashcards/instructor-flashcards-deleted-view"
-import { InstructorModuleStudentActivityView } from "@/components/instructor/module-activity/InstructorModuleStudentActivityView"
-import { Layers, FolderOpen, SlidersHorizontal, Trash2, Loader2, Users } from "lucide-react"
+import { Layers, FolderOpen, SlidersHorizontal, Trash2, Library, Users } from "lucide-react"
 import { toast } from "@/lib/app-toast"
 import { useInstructorScopeKey } from "@/hooks/use-instructor-scope-key"
 
-export type FlashcardMenu = "all" | "topics" | "configuration" | "deleted" | "student-activity"
-
-const FLASHCARD_MODULE_ID = "flashcards"
-
-const MENU_ITEMS = [
-  { id: "all" as const, label: "All Flashcards", icon: Layers },
-  { id: "topics" as const, label: "Topics", icon: FolderOpen },
-  { id: "configuration" as const, label: "Card Configuration", icon: SlidersHorizontal },
-  { id: "student-activity" as const, label: "Student Activity", icon: Users },
-  { id: "deleted" as const, label: "Deleted Items", icon: Trash2 },
+const items = [
+  { id: "all", label: "All decks", icon: Layers, section: "Library" },
+  { id: "topics", label: "Topics", icon: FolderOpen, section: "Library" },
+  { id: "canvas", label: "eCourses", icon: Library, section: "Library" },
+  { id: "deleted", label: "Deleted items", icon: Trash2, section: "Library" },
+  { id: "configuration", label: "Study settings", icon: SlidersHorizontal, section: "Teaching" },
+  { id: "student-activity", label: "Student activity", icon: Users, section: "Teaching" },
 ]
-
+export type FlashcardMenu = (typeof items)[number]["id"]
 export function InstructorFlashcardsPanel() {
   const scopeKey = useInstructorScopeKey()
-  const [activeMenu, setActiveMenu] = useState<FlashcardMenu>("all")
-  const [loading, setLoading] = useState(true)
-  const [decks, setDecks] = useState<FlashcardDeck[]>([])
-  const [deletedCount, setDeletedCount] = useState(0)
-  const [selectedDeckId, setSelectedDeckId] = useState<number | null>(null)
-
-  const headers = () =>
-    buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
-
-  const loadDecks = useCallback(async () => {
-    setLoading(true)
+  return <Workspace key={JSON.stringify([scopeKey, ...flashScope()])} />
+}
+function Workspace() {
+  const [menu, select] = useState("all"),
+    [selected, setSelected] = useState<number | null>(null)
+  const [seed, setSeed] = useState<string | null>(null),
+    [title, setTitle] = useState(""),
+    [busy, setBusy] = useState(false)
+  const pane = useRef<HTMLDivElement>(null)
+  const options = deckLibrary(),
+    scope = flashScope(),
+    qc = useQueryClient(),
+    library = useQuery(options)
+  const decks = library.data?.decks ?? [],
+    canManage = !!library.data?.canManage
+  const reload = async () => {
+    await invalidateFlashcards(qc, scope)
+  }
+  const navigate = (key: string, id: number | null = null) => {
+    select(key)
+    setSelected(id)
+    pane.current?.scrollTo(0, 0)
+  }
+  const draft = async () => {
+    if (!title.trim() || busy || !canManage || !seed || JSON.stringify(scope) !== JSON.stringify(flashScope()))
+      return
+    setBusy(true)
     try {
-      const res = await instructorApiFetch("/api/instructor/flashcards/decks", { headers: headers() })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to load decks")
-      setDecks(data.decks || [])
-    } catch (err: unknown) {
-      toast.error("Could not load flashcard decks", {
-        description: err instanceof Error ? err.message : undefined,
+      const res = await instructorApiFetch("/api/instructor/flashcards/decks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title.trim(), topic: seed, showInPracticeHub: false, isPublished: false }),
       })
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  const loadDeletedCount = useCallback(async () => {
-    try {
-      const res = await instructorApiFetch("/api/instructor/flashcards/deleted", { headers: headers() })
       const data = await res.json()
-      if (res.ok) {
-        setDeletedCount((data.decks?.length ?? 0) + (data.cards?.length ?? 0))
-      }
-    } catch {
-      /* optional */
+      if (!res.ok || !data.deck?.id) throw Error(data.error || "Draft creation failed.")
+      setSeed(null)
+      navigate("all", data.deck.id)
+      void reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Draft creation failed.")
+    } finally {
+      setBusy(false)
     }
-  }, [])
-
-  const reload = useCallback(async () => {
-    await loadDecks()
-    await loadDeletedCount()
-  }, [loadDecks, loadDeletedCount])
-
-  useEffect(() => {
-    void loadDecks()
-    void loadDeletedCount()
-  }, [loadDecks, loadDeletedCount, scopeKey])
-
-  const topicCount = useMemo(() => {
-    const names = new Set<string>()
-    for (const deck of decks) {
-      names.add(deck.topic?.trim() || "General")
-    }
-    return names.size
-  }, [decks])
-
+  }
   const sidebar = (
     <FacultyModuleSideMenu
-      moduleId={FLASHCARD_MODULE_ID}
+      moduleId="flashcards"
       title="Flashcards"
-      activeId={activeMenu}
-      onSelect={(id) => setActiveMenu(id as FlashcardMenu)}
-      items={MENU_ITEMS.map((item) => ({
-        ...item,
-        badge:
-          item.id === "topics"
-            ? topicCount
-            : item.id === "deleted" && deletedCount > 0
-              ? deletedCount
-              : undefined,
-        tone: item.id === "deleted" ? ("destructive" as const) : undefined,
-      }))}
+      {...facultyInnerMenuProps}
+      activeId={menu}
+      onSelect={(id) => navigate(id)}
+      items={items
+        .filter((i) =>
+          i.id === "student-activity" ? !!library.data?.canAnalyze : canManage || ["all", "topics"].includes(i.id),
+        )
+        .map((i) => ({ ...i, badge: i.id === "all" && library.data ? decks.length : undefined }))}
     />
   )
-
-  if (loading && decks.length === 0 && activeMenu === "all") {
-    return (
-      <div className="flex min-h-[320px] items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-[var(--cc-accent)]" />
-      </div>
-    )
-  }
-
   return (
-    <FacultyModuleSplitLayout menu={sidebar}>
-      {activeMenu === "all" ? (
-        <InstructorFlashcardsAllView
-          decks={decks}
-          selectedDeckId={selectedDeckId}
-          topicFilter={null}
-          onSelectDeck={setSelectedDeckId}
-          onClearTopicFilter={() => {}}
-          onReload={reload}
-        />
-      ) : null}
-
-      {activeMenu === "topics" ? (
-        <InstructorFlashcardsTopicsView decks={decks} onReload={reload} />
-      ) : null}
-
-      {activeMenu === "configuration" ? <InstructorFlashcardsConfigView /> : null}
-
-      {activeMenu === "student-activity" ? (
-        <InstructorModuleStudentActivityView module="flashcards" moduleId={FLASHCARD_MODULE_ID} />
-      ) : null}
-
-      {activeMenu === "deleted" ? <InstructorFlashcardsDeletedView onRestored={reload} /> : null}
+    <FacultyModuleSplitLayout menu={sidebar} menuWidthClass="lg:w-48 xl:w-52" className="min-h-0 lg:gap-4">
+      <div
+        ref={pane}
+        data-flash-pane
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-2 @container/decks"
+      >
+        {!options.enabled ? (
+          <p>Select a course to manage flashcards.</p>
+        ) : library.isPending ? (
+          <ModuleListSkeleton rows={5} />
+        ) : !library.data ? (
+          <div role="alert">
+            Could not load decks.{" "}
+            <Button variant="outline" onClick={() => void library.refetch()}>
+              Retry
+            </Button>
+          </div>
+        ) : (
+          <>
+            {library.isError && <p role="alert">Showing cached decks. Refresh failed.</p>}
+            {menu === "all" && (
+              <InstructorFlashcardsAllView
+                decks={decks}
+                selectedDeckId={selected}
+                topicFilter={null}
+                onSelectDeck={(id) => navigate("all", id)}
+                onClearTopicFilter={() => {}}
+                onReload={reload}
+                canManage={canManage}
+                refreshing={library.isFetching}
+              />
+            )}
+            {menu === "topics" && (
+              <InstructorFlashcardsTopicsView decks={decks} onReload={reload} canManage={canManage} />
+            )}
+            {menu === "canvas" && canManage && (
+              <LectureCanvas
+                flashcards
+                rows={decks}
+                copy={(m) => {
+                  setTitle(m.title)
+                  setSeed(m.title)
+                }}
+              />
+            )}
+            {menu === "configuration" && canManage && <InstructorFlashcardsConfigView />}
+            {menu === "deleted" && canManage && <InstructorFlashcardsDeletedView onRestored={reload} />}
+            {menu === "student-activity" && library.data?.canAnalyze && (
+              <InstructorModuleStudentActivityView module="flashcards" moduleId="flashcards" />
+            )}
+          </>
+        )}
+      </div>
+      <Dialog
+        open={seed !== null}
+        onOpenChange={(open) => {
+          if (!busy && !open) setSeed(null)
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>New deck from eCourses</DialogTitle>
+          <DialogDescription>
+            Use the module name as the topic for an empty, unpublished deck. Canvas content stays in eCourses.
+          </DialogDescription>
+          <label className="space-y-2 text-sm">
+            Deck title
+            <Input value={title} maxLength={255} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => setSeed(null)}>
+              Cancel
+            </Button>
+            <Button disabled={!title.trim() || busy} onClick={() => void draft()}>
+              {busy ? "Creating…" : "Create draft"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </FacultyModuleSplitLayout>
   )
 }
+const InstructorFlashcardsTopicsView = dynamic(
+  () =>
+    import("@/components/instructor/flashcards/instructor-flashcards-topics-view").then(
+      (m) => m.InstructorFlashcardsTopicsView,
+    ),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+
+const InstructorFlashcardsConfigView = dynamic(
+  () =>
+    import("@/components/instructor/flashcards/instructor-flashcards-config-view").then(
+      (m) => m.InstructorFlashcardsConfigView,
+    ),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+
+const InstructorFlashcardsDeletedView = dynamic(
+  () =>
+    import("@/components/instructor/flashcards/instructor-flashcards-deleted-view").then(
+      (m) => m.InstructorFlashcardsDeletedView,
+    ),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+
+const InstructorModuleStudentActivityView = dynamic(
+  () =>
+    import("@/components/instructor/module-activity/InstructorModuleStudentActivityView").then(
+      (m) => m.InstructorModuleStudentActivityView,
+    ),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+
+const LectureCanvas = dynamic(
+  () => import("@/components/instructor/lectures/lecture-canvas").then((m) => m.LectureCanvas),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)

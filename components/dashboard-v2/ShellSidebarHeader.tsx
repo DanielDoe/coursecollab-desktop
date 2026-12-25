@@ -1,5 +1,6 @@
 "use client"
 
+import { PageTools } from "@/src/router/Recovery"
 import Link from "next/link"
 import { CourseCollabLogo } from "@/components/course-collab-logo"
 import { cn } from "@/lib/utils"
@@ -40,6 +41,7 @@ export function ShellSidebarHeader({ collapsed, homeHref }: ShellSidebarHeaderPr
           <CourseCollabLogo height={26} tone="primary" frameClassName="rounded-md" />
         </Link>
       )}
+      <PageTools />
     </div>
   )
 }

@@ -23,7 +23,6 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Textarea } from "@/components/ui/textarea"
-import { motion, AnimatePresence } from "framer-motion"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,7 +36,19 @@ import {
   getLearningGoalMeta,
   type CoraLearningGoal,
 } from "@/lib/cora/learning-goals"
+import {CoraFiles} from "./CoraFiles"
 import type { ChatAttachment } from "@/lib/cora/chat-attachments"
+
+type CoraDictation = {
+  start():void
+  stop():void
+  continuous:boolean
+  interimResults:boolean
+  lang:string
+  onresult:(event:{resultIndex:number,results:ArrayLike<{0?:{transcript?:string},isFinal?:boolean}>})=>void
+  onerror:()=>void
+  onend:()=>void
+}
 import type { CoraProblemContext } from "@/lib/cora/types"
 import { CoraImportedQuestionPreview } from "@/components/cora/CoraImportedQuestionPreview"
 
@@ -46,7 +57,7 @@ const LEARNING_TOOLS = [
   { id: "mini-lesson", label: "Micro-lesson", icon: Star },
   { id: "debug", label: "Fix my code", icon: Bug },
   { id: "debug-trace", label: "Execution trace", icon: Eye },
-  { id: "doc-generator", label: "Generate study notes", icon: FileText },
+  { id: "doc-generator", label: "Document code", icon: FileText },
   { id: "paste-code", label: "Paste code", icon: Code2 },
 ] as const
 
@@ -145,6 +156,7 @@ export function CoraChatInput({
   const [attachExpanded, setAttachExpanded] = useState(false)
   const [moreToolsExpanded, setMoreToolsExpanded] = useState(false)
   const [isListening, setIsListening] = useState(false)
+  const [dragging,setDragging]=useState(false)
   const [dictationSupported, setDictationSupported] = useState(false)
   const [menuStyle, setMenuStyle] = useState<{
     left: number
@@ -169,13 +181,13 @@ export function CoraChatInput({
   const goalMeta = getLearningGoalMeta(learningGoal)
   const modeTriggerLabel = useCustomModes
     ? `${activeMode?.emoji ? `${activeMode.emoji} ` : ""}${activeMode?.shortLabel ?? activeMode?.label ?? "Mode"}`
-    : `${goalMeta.emoji} ${goalMeta.shortLabel}`
+    : `${goalMeta.shortLabel}`
 
   useEffect(() => {
     setMounted(true)
     const w = window as typeof window & {
-      SpeechRecognition?: new () => any
-      webkitSpeechRecognition?: new () => any
+      SpeechRecognition?: new () => CoraDictation
+      webkitSpeechRecognition?: new () => CoraDictation
     }
     setDictationSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition))
   }, [])
@@ -189,8 +201,8 @@ export function CoraChatInput({
 
   const toggleDictation = () => {
     const w = window as typeof window & {
-      SpeechRecognition?: new () => any
-      webkitSpeechRecognition?: new () => any
+      SpeechRecognition?: new () => CoraDictation
+      webkitSpeechRecognition?: new () => CoraDictation
     }
     const SpeechRecognitionCtor = w.SpeechRecognition || w.webkitSpeechRecognition
     if (!SpeechRecognitionCtor) return
@@ -210,7 +222,7 @@ export function CoraChatInput({
       results: ArrayLike<{ 0?: { transcript?: string }; isFinal?: boolean }>
     }) => {
       let transcript = ""
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      for (let i = 0; i < event.results.length; i += 1) {
         transcript += event.results[i]?.[0]?.transcript ?? ""
       }
       const next = `${inputValue}${inputValue && !inputValue.endsWith(" ") ? " " : ""}${transcript}`.trimStart()
@@ -219,8 +231,13 @@ export function CoraChatInput({
     recognition.onerror = () => setIsListening(false)
     recognition.onend = () => setIsListening(false)
     recognitionRef.current = recognition
-    recognition.start()
-    setIsListening(true)
+    try {
+      recognition.start()
+      setIsListening(true)
+    } catch {
+      recognitionRef.current=null
+      setIsListening(false)
+    }
   }
 
   const updateMenuPosition = useCallback(() => {
@@ -228,10 +245,10 @@ export function CoraChatInput({
     if (!btn) return
     const rect = btn.getBoundingClientRect()
     setMenuStyle({
-      left: rect.left,
+      left: Math.max(12,Math.min(rect.left,window.innerWidth-332)),
       bottom: window.innerHeight - rect.top + 12,
       width: Math.min(320, window.innerWidth - 24),
-      maxHeight: Math.min(window.innerHeight - 48, rect.top - 16),
+      maxHeight: Math.min(window.innerHeight - 48, Math.max(120,rect.top - 24)),
     })
   }, [])
 
@@ -256,8 +273,11 @@ export function CoraChatInput({
       if (menuRef.current?.contains(target) || plusBtnRef.current?.contains(target)) return
       setAttachExpanded(false)
     }
-    document.addEventListener("mousedown", onPointerDown)
-    return () => document.removeEventListener("mousedown", onPointerDown)
+    const escape=(event:KeyboardEvent)=>{if(event.key==="Escape"){event.stopPropagation();setAttachExpanded(false);plusBtnRef.current?.focus()}}
+    document.addEventListener("keydown",escape,true)
+    document.addEventListener("mousedown",onPointerDown)
+    menuRef.current?.querySelector("button")?.focus({preventScroll:true})
+    return ()=>{document.removeEventListener("mousedown",onPointerDown);document.removeEventListener("keydown",escape,true)}
   }, [attachExpanded])
 
   useEffect(() => {
@@ -293,16 +313,7 @@ export function CoraChatInput({
       setMenuStyle(null)
       return
     }
-    const btn = plusBtnRef.current
-    if (btn) {
-      const rect = btn.getBoundingClientRect()
-      setMenuStyle({
-        left: rect.left,
-        bottom: window.innerHeight - rect.top + 12,
-        width: Math.min(320, window.innerWidth - 24),
-        maxHeight: Math.min(window.innerHeight - 48, rect.top - 16),
-      })
-    }
+    updateMenuPosition()
     setAttachExpanded(true)
   }
 
@@ -320,6 +331,7 @@ export function CoraChatInput({
         }}
         className="max-h-[min(calc(100vh-6rem),720px)] overflow-y-auto overscroll-contain rounded-3xl border border-neutral-200/80 bg-white py-2 shadow-[0_8px_30px_rgba(0,0,0,0.12)] dark:border-white/10 dark:bg-[#1e1e24]"
       >
+        {onFilesSelected && <p className="px-4 pb-1 pt-1 text-xs text-muted-foreground">Up to 5 files · 5 MB each<br/>PNG, JPG, WebP, GIF, code, text and searchable PDFs</p>}
         {onFilesSelected ? (
           <>
             <button
@@ -427,13 +439,27 @@ export function CoraChatInput({
     ) : null
 
   return (
-    <div className={cn("relative w-full", className)}>
+    <div className={cn("relative w-full",dragging && "rounded-2xl ring-2 ring-indigo-500", className)}
+      onDragOver={event=>{
+        if(!onFilesSelected||!event.dataTransfer.types.includes("Files"))return
+        event.preventDefault()
+        event.dataTransfer.dropEffect=isLoading?"none":"copy"
+        setDragging(!isLoading)
+      }}
+      onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDragging(false)}}
+      onDrop={event=>{
+        setDragging(false)
+        if(!onFilesSelected||!event.dataTransfer.files.length)return
+        event.preventDefault()
+        if(!isLoading)onFilesSelected(event.dataTransfer.files)
+      }}
+    >
       <input
         ref={fileInputRef}
         type="file"
         className="hidden"
         multiple
-        accept=".txt,.md,.csv,.json,.cpp,.c,.h,.hpp,.py,.java,.js,.ts,.tsx,.jsx,.html,.css,.xml,.yaml,.yml,.tex,.pdf"
+        accept="image/png,image/jpeg,image/webp,image/gif,.cc,.cxx,.rtf,.cs,.go,.rs,.sql,.sh,.bat,.txt,.md,.csv,.json,.cpp,.c,.h,.hpp,.py,.java,.js,.ts,.tsx,.jsx,.html,.css,.xml,.yaml,.yml,.tex,.m,.pdf"
         onChange={(e) => {
           if (e.target.files?.length) onFilesSelected?.(e.target.files)
           e.target.value = ""
@@ -444,7 +470,7 @@ export function CoraChatInput({
         type="file"
         className="hidden"
         multiple
-        accept="image/*"
+        accept="image/png,image/jpeg,image/webp,image/gif"
         onChange={(e) => {
           if (e.target.files?.length) onFilesSelected?.(e.target.files)
           e.target.value = ""
@@ -468,7 +494,7 @@ export function CoraChatInput({
 
       <div
         className={cn(
-          "flex flex-col rounded-[28px] border border-neutral-200/80 bg-white px-4 pb-3 pt-4",
+          "flex flex-col rounded-2xl border border-indigo-200 focus-within:ring-2 focus-within:ring-indigo-400/60 bg-white px-4 pb-3 pt-4",
           "shadow-[0_2px_16px_rgba(0,0,0,0.06)] transition-shadow",
           "focus-within:shadow-[0_4px_24px_rgba(0,0,0,0.08)]",
           "dark:border-white/10 dark:bg-[#1c1c22]",
@@ -480,44 +506,23 @@ export function CoraChatInput({
             problem={importedQuestion}
             compact
             onClear={onClearImportedQuestion}
-            className="mb-2"
+            className="mb-2 max-h-[22dvh] overflow-y-auto"
           />
         ) : null}
 
-        {attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {attachments.map((att) => (
-              <span
-                key={att.id}
-                className="inline-flex max-w-[200px] items-center gap-1.5 rounded-full bg-neutral-100 py-1 pl-2 pr-1 text-xs text-neutral-700 dark:bg-white/[0.08] dark:text-neutral-200"
-              >
-                {att.kind === "image" && att.dataUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={att.dataUrl} alt="" className="h-5 w-5 rounded object-cover" />
-                ) : (
-                  <FileText className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
-                )}
-                <span className="truncate">{att.name}</span>
-                <button
-                  type="button"
-                  onClick={() => onRemoveAttachment?.(att.id)}
-                  className="rounded-full p-0.5 hover:bg-neutral-200 dark:hover:bg-white/10"
-                  aria-label={`Remove ${att.name}`}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-
+        {attachments.length > 0 && <CoraFiles files={attachments} remove={onRemoveAttachment}/>}
         <Textarea
           ref={ref}
           aria-label="Message to Cora"
+          onPaste={event=>{
+            if(!onFilesSelected || !event.clipboardData.files.length || isLoading)return
+            event.preventDefault()
+            onFilesSelected(event.clipboardData.files)
+          }}
           value={inputValue}
           onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               send()
             }
@@ -525,7 +530,7 @@ export function CoraChatInput({
           placeholder={placeholder}
           disabled={isLoading}
           rows={1}
-          className="max-h-40 min-h-[28px] w-full resize-none border-0 bg-transparent p-0 text-[15px] leading-relaxed text-neutral-900 shadow-none placeholder:text-neutral-400 focus-visible:ring-0 dark:text-neutral-100 dark:placeholder:text-neutral-500"
+          className="max-h-40 min-h-[28px] w-full resize-none border-0 bg-transparent p-0 text-base leading-relaxed text-neutral-900 shadow-none placeholder:text-neutral-500 focus-visible:ring-0 dark:text-neutral-100 dark:placeholder:text-neutral-500"
         />
 
         <div className="mt-3 flex items-center justify-between gap-2">
@@ -534,10 +539,10 @@ export function CoraChatInput({
               <button
                 ref={plusBtnRef}
                 type="button"
-                onClick={toggleAttachMenu}
+                disabled={isLoading} onClick={toggleAttachMenu}
                 aria-label={attachExpanded ? "Close menu" : "Add attachments and tools"}
                 aria-expanded={attachExpanded}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-neutral-600 transition-colors hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-white/[0.08]"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-600 transition-colors hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-white/[0.08]"
               >
                 {attachExpanded ? (
                   <X className="h-5 w-5" />
@@ -546,13 +551,14 @@ export function CoraChatInput({
                 )}
               </button>
             ) : null}
+            {onImportCourseQuestion && !plusMenuItems?.length && <button disabled={isLoading} type="button" onClick={onImportCourseQuestion} aria-label="Attach course question" className="hidden h-10 items-center gap-2 rounded-xl bg-indigo-500/10 px-3 text-xs font-semibold text-indigo-700 dark:text-indigo-300 sm:flex"><BookOpen size={16}/>Course</button>}
             {dictationSupported ? (
               <button
                 type="button"
-                onClick={toggleDictation}
+                disabled={isLoading} onClick={toggleDictation}
                 aria-label={isListening ? "Stop dictation" : "Start voice dictation"}
                 className={cn(
-                  "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
+                  "flex h-10 w-10 items-center justify-center rounded-full transition-colors",
                   isListening
                     ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-200"
                     : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-white/[0.08]",
@@ -613,7 +619,7 @@ export function CoraChatInput({
                         )}
                       >
                         <span className="text-sm font-medium">
-                          {goal.emoji} {goal.label}
+                          {goal.label}
                         </span>
                         <span className="text-xs text-neutral-500">{goal.tagline}</span>
                       </DropdownMenuItem>
@@ -627,9 +633,9 @@ export function CoraChatInput({
               disabled={!canSend}
               aria-label="Send"
               className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-full transition-all",
+                "flex h-10 w-10 items-center justify-center rounded-full transition-all",
                 canSend
-                  ? "bg-[#d3e3fd] text-neutral-900 hover:bg-[#c2d7fc] dark:bg-sky-500/30 dark:text-white"
+                  ? "bg-indigo-600 text-white hover:bg-indigo-500"
                   : "bg-neutral-100 text-neutral-300 dark:bg-white/[0.06] dark:text-neutral-600",
               )}
             >

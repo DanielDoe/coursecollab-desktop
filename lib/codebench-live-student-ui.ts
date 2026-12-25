@@ -1,4 +1,4 @@
-import { isCodebenchBoilerplate, normalizeCodebenchLanguageId } from "@/lib/codebench-languages"
+import { isAnyCodebenchBoilerplate, isCodebenchBoilerplate, normalizeCodebenchLanguageId } from "@/lib/codebench-languages"
 import type { StudentLiveClassroomSession } from "@/lib/codebench-live-classroom-types"
 
 /** Ignore empty/partial live-session polls right after join. */
@@ -129,6 +129,7 @@ export function studentLiveSnapshotShouldRun(input: {
 export function editorLooksLikeStudentWork(code: string, languageId: string): boolean {
   const trimmed = code.trim()
   if (!trimmed) return false
+  if (isAnyCodebenchBoilerplate(code)) return false
   return !isCodebenchBoilerplate(code, normalizeCodebenchLanguageId(languageId))
 }
 
@@ -191,4 +192,25 @@ export function shouldTreatLiveSessionAsEnded(input: {
     ended: nextMissCount >= LIVE_SESSION_END_CONFIRM_MISSES,
     nextMissCount,
   }
+}
+
+export function studentEditorAssignmentId(
+  practiceAssignmentId: string | null | undefined,
+  liveJoinAssignmentId: string | null | undefined,
+): string | null {
+  const practice = String(practiceAssignmentId ?? "").trim()
+  if (practice) return practice
+  const live = String(liveJoinAssignmentId ?? "").trim()
+  return live || null
+}
+
+/** Bind live sharing only when the editor is actually on the joined assignment. */
+export function liveJoinShouldBindEditor(
+  practiceAssignmentId: string | null | undefined,
+  liveJoinAssignmentId: string | null | undefined,
+): boolean {
+  const live = String(liveJoinAssignmentId ?? "").trim()
+  if (!live) return false
+  const practice = String(practiceAssignmentId ?? "").trim()
+  return !practice || practice === live
 }

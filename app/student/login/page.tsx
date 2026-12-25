@@ -1,13 +1,22 @@
 "use client"
 
+import { PortalSignIn } from "@/components/auth/PortalSignIn"
 import { useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { NativeAppLoginHub } from "@/components/native-app-login-hub"
-import { StudentLoginForm } from "@/components/student-login-form"
+import dynamic from "next/dynamic"
+import { PageLoading } from "@/components/ui/page-loading"
 import { useNativeApp } from "@/hooks/use-native-app"
 import { isNativeAppSearchParams } from "@/lib/mobile-native-app"
 import { getRememberedStudentLoginPath } from "@/lib/remembered-auth"
-import { NativeStudentSessionRedirect } from "@/components/native-student-session-redirect"
+
+function LoginLoading() {
+  return <PageLoading label="Opening student sign in…" />
+}
+
+// The web entry redirects. Only guest and native visitors need these bundles.
+const NativeAppLoginHub = dynamic(() => import("@/components/native-app-login-hub").then(m => m.NativeAppLoginHub), { loading: LoginLoading })
+const StudentLoginForm = dynamic(() => import("@/components/student-login-form").then(m => m.StudentLoginForm), { loading: LoginLoading })
+const NativeStudentSessionRedirect = dynamic(() => import("@/components/native-student-session-redirect").then(m => m.NativeStudentSessionRedirect))
 
 /** Web → new university-first auth; native app keeps legacy course login. */
 export default function StudentLoginPage() {
@@ -31,7 +40,7 @@ export default function StudentLoginPage() {
   }, [isNativeApp, isGuestPath, router, searchParams])
 
   if (!isNativeApp && !isGuestPath) {
-    return null
+    return <LoginLoading />
   }
 
   if (isNativeApp) {
@@ -57,10 +66,8 @@ export default function StudentLoginPage() {
   }
 
   return (
-    <div className="cc-brand-surface cc-brand-auth min-h-screen flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <StudentLoginForm defaultTab="guest" />
-      </div>
-    </div>
+    <PortalSignIn portal="roster">
+      <StudentLoginForm defaultTab="guest" embedded />
+    </PortalSignIn>
   )
 }

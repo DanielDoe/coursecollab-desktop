@@ -47,7 +47,7 @@ export function NotificationBell({ variant = "default" }: NotificationBellProps)
 
   // --- Handle click outside ---
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleClickOutside = (event: globalThis.MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false)
       }
@@ -195,7 +195,7 @@ export function NotificationBell({ variant = "default" }: NotificationBellProps)
                         transition={{ delay: index * 0.05 }}
                         className={cn(
                           "relative group/item border-b border-gray-100 dark:border-gray-800 last:border-b-0",
-                          !n.is_read && "bg-gradient-to-r from-indigo-50/50 to-purple-50/50 dark:from-indigo-900/20 dark:to-purple-900/20 border-l-4 border-indigo-500",
+                          !n.is_read && "bg-indigo-500/[.08] dark:bg-indigo-400/[.12]",
                           isAnnouncement && !n.is_read && "border-l-sky-500 from-sky-50/60 to-indigo-50/40 dark:from-sky-950/30 dark:to-indigo-950/20",
                         )}
                       >

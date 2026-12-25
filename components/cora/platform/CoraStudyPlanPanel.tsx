@@ -1,19 +1,11 @@
 "use client"
 
+import { CoraStudyHeader } from "./CoraStudyHeader"
+
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion } from "framer-motion"
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  Flame,
-  Play,
-  RefreshCw,
-  Sparkles,
-  Trophy,
-} from "lucide-react"
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Play, RefreshCw, Sparkles, Trophy } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
@@ -25,14 +17,11 @@ import type { CoraPlatformTab } from "@/lib/cora/platform-nav"
 import {
   deriveCoachMessage,
   deriveDeadlines,
-  deriveEstimatedMinutes,
   deriveFocusTopics,
   deriveJourneySteps,
   derivePlanWhy,
   derivePreparedResources,
-  deriveSessionComplete,
   deriveSessionDurations,
-  deriveStreakBadge,
   deriveStudySchedule,
   deriveWeeklyGoals,
   greetingForNow,
@@ -57,7 +46,7 @@ export function CoraStudyPlanPanel({
   studentContext = null,
   onNavigate,
 }: Props) {
-  const { cta, soft, mid, accent, tone } = useCoraContentPalette()
+  const { cta, soft, mid, tone } = useCoraContentPalette()
   const cora = useCoraOptional()
   const [stage, setStage] = useState<StudyPlanStage>("coach")
   const [completed, setCompleted] = useState<JourneyStepId[]>([])
@@ -67,24 +56,21 @@ export function CoraStudyPlanPanel({
   const [budgetId, setBudgetId] = useState<"15" | "30" | "45" | "60">("30")
   const [scheduleDay, setScheduleDay] = useState<string | null>(null)
   const [generatedAt] = useState(() =>
-    new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+    new Date().toLocaleTimeString("en-US", {
+      timeZone: "America/Chicago",
+      timeZoneName: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    }),
   )
 
   const topics = useMemo(() => deriveFocusTopics(studentContext), [studentContext])
   const deadlines = useMemo(() => deriveDeadlines(studentContext), [studentContext])
-  const baseMinutes = useMemo(
-    () => deriveEstimatedMinutes(topics, deadlines.length),
-    [topics, deadlines.length],
-  )
   const durations = useMemo(() => deriveSessionDurations(topics), [topics])
   const selectedDuration = durations.find((d) => d.id === budgetId) || durations[1]!
-  const plannedMinutes =
-    budgetId === "30" && stage === "coach" ? baseMinutes : selectedDuration.minutes
+  const plannedMinutes = selectedDuration.minutes
 
-  const baseJourney = useMemo(
-    () => deriveJourneySteps(topics, studentContext),
-    [topics, studentContext],
-  )
+  const baseJourney = useMemo(() => deriveJourneySteps(topics, studentContext), [topics, studentContext])
   const journey = useMemo(
     () => scaleJourneyMinutes(baseJourney, plannedMinutes),
     [baseJourney, plannedMinutes],
@@ -93,46 +79,43 @@ export function CoraStudyPlanPanel({
   const resources = useMemo(() => derivePreparedResources(topics), [topics])
   const weekly = useMemo(() => deriveWeeklyGoals(studentContext), [studentContext])
   const weeklyPct = useMemo(() => weeklyCompletionPct(weekly), [weekly])
-  const schedule = useMemo(
-    () => deriveStudySchedule(topics, plannedMinutes),
-    [topics, plannedMinutes],
-  )
+  const schedule = useMemo(() => deriveStudySchedule(topics, plannedMinutes), [topics, plannedMinutes])
   const coach = useMemo(
     () => deriveCoachMessage(topics, studentContext?.strengths || []),
     [topics, studentContext?.strengths],
   )
-  const streak = useMemo(() => deriveStreakBadge(studentContext), [studentContext])
-  const complete = useMemo(
-    () => deriveSessionComplete(plannedMinutes, topics),
-    [plannedMinutes, topics],
-  )
-
   const doneCount = completed.length
-  const remainingMin = journey
-    .filter((j) => !completed.includes(j.id))
-    .reduce((s, j) => s + j.minutes, 0)
+  const remainingMin = journey.filter((j) => !completed.includes(j.id)).reduce((s, j) => s + j.minutes, 0)
 
+  const planKey = [
+    PLAN_STORAGE_KEY,
+    studentDatabaseId,
+    studentContext?.account?.courseCode,
+    studentContext?.grades?.[0]?.session,
+    new Date().toLocaleDateString("sv-SE", { timeZone: "America/Chicago" }),
+  ].join(":")
+  const [loadedKey, setLoadedKey] = useState("")
   useEffect(() => {
-    if (typeof window === "undefined") return
+    setCompleted([])
+    setStage("coach")
+    setActiveStep(0)
+    setBudgetId("30")
     try {
-      const raw = localStorage.getItem(PLAN_STORAGE_KEY)
-      if (!raw) return
-      const parsed = JSON.parse(raw) as { completed?: JourneyStepId[]; stage?: StudyPlanStage }
-      if (parsed.completed?.length) setCompleted(parsed.completed)
-      if (parsed.stage === "complete") setStage("complete")
-    } catch {
-      /* ignore */
-    }
-  }, [])
-
+      const saved = JSON.parse(localStorage.getItem(planKey) ?? "null")
+      if (saved && Array.isArray(saved.completed)) {
+        setCompleted(saved.completed)
+        if (saved.stage === "complete") setStage("complete")
+        if (["15", "30", "45", "60"].includes(saved.budgetId)) setBudgetId(saved.budgetId)
+      }
+    } catch {}
+    setLoadedKey(planKey)
+  }, [planKey])
   useEffect(() => {
-    if (typeof window === "undefined") return
+    if (!studentDatabaseId || !studentContext || loadedKey !== planKey) return
     try {
-      localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify({ completed, stage }))
-    } catch {
-      /* ignore */
-    }
-  }, [completed, stage])
+      localStorage.setItem(planKey, JSON.stringify({ completed, stage, budgetId }))
+    } catch {}
+  }, [planKey, loadedKey, completed, stage, budgetId, studentDatabaseId, studentContext])
 
   const askCora = (prompt: string, title = "Study Plan") => {
     if (cora) {
@@ -157,7 +140,12 @@ export function CoraStudyPlanPanel({
 
   const startSession = () => {
     setStage("session")
-    setActiveStep(completed.length < journey.length ? completed.length : 0)
+    setActiveStep(
+      Math.max(
+        0,
+        journey.findIndex((step) => !completed.includes(step.id)),
+      ),
+    )
   }
 
   const finishSession = () => {
@@ -166,9 +154,6 @@ export function CoraStudyPlanPanel({
   }
 
   const regenerate = () => {
-    setCompleted([])
-    setStage("coach")
-    setActiveStep(0)
     askCora(
       `Regenerate my study plan. Focus topics: ${topics.join(", ")}. Deadlines: ${deadlines
         .map((d) => `${d.label} (${d.when})`)
@@ -179,11 +164,11 @@ export function CoraStudyPlanPanel({
 
   if (stage === "complete") {
     return (
-      <div className="space-y-6">
+      <div className="space-y-4">
         <motion.section
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          className="relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] p-8 text-center"
+          className="relative overflow-hidden rounded-2xl border bg-card p-8 text-center"
         >
           <div
             className="pointer-events-none absolute inset-0 opacity-70"
@@ -192,33 +177,30 @@ export function CoraStudyPlanPanel({
             }}
           />
           <Trophy className="relative mx-auto mb-3 h-10 w-10 text-[var(--cc-accent)]" />
-          <h2 className="relative text-2xl font-bold text-[var(--cc-text)]">
-            Today&apos;s Session Complete
-          </h2>
-          <p className="relative mt-1 text-sm text-[var(--cc-text-muted)]">
-            {complete.minutes} minutes with Cora
-          </p>
+          <h2 className="relative text-2xl font-bold text-[var(--cc-text)]">Today&apos;s Session Complete</h2>
+          <p className="relative mt-1 text-sm text-[var(--cc-text-muted)]">{topics.join(" · ")}</p>
           <div className="relative mx-auto mt-6 grid max-w-lg grid-cols-2 gap-3 sm:grid-cols-3">
-            <Stat label="Topics" value={String(complete.topicsLearned)} />
-            <Stat label="Flashcards" value={String(complete.flashcards)} />
-            <Stat label="Problems" value={String(complete.problems)} />
-            <Stat label="Quiz" value={`${complete.quizScore}%`} />
-            <Stat label="Mastery" value={`+${complete.masteryDelta}%`} />
-            <Stat label="XP" value={`+${complete.xp}`} />
+            <Stat label="Focus topics" value={String(topics.length)} />
+            <Stat label="Steps completed" value={String(doneCount)} />
+            <Stat label="Planned minutes" value={String(plannedMinutes)} />
           </div>
           <div className="relative mt-8 flex flex-wrap justify-center gap-2">
             <Button
               className="rounded-xl"
               style={{ background: cta.fill, color: cta.icon }}
               onClick={() => {
-                setCompleted([])
                 setStage("coach")
                 setActiveStep(0)
               }}
             >
               Back to plan
             </Button>
-            <Button type="button" variant="outline" className="rounded-xl" onClick={() => onNavigate?.("insights")}>
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-xl"
+              onClick={() => onNavigate?.("insights")}
+            >
               View Insights
             </Button>
           </div>
@@ -235,7 +217,7 @@ export function CoraStudyPlanPanel({
 
     return (
       <div className="space-y-4">
-        <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+        <section className="rounded-2xl border bg-card p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
@@ -245,14 +227,16 @@ export function CoraStudyPlanPanel({
                 {elapsed} / {plannedMinutes} min
               </p>
             </div>
-            <Button type="button" variant="outline" className="rounded-full" onClick={() => setStage("coach")}>
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-full"
+              onClick={() => setStage("coach")}
+            >
               Exit session
             </Button>
           </div>
-          <Progress
-            value={(doneCount / Math.max(1, journey.length)) * 100}
-            className="mt-3 h-2"
-          />
+          <Progress value={(doneCount / Math.max(1, journey.length)) * 100} className="mt-3 h-2" />
           <ol className="mt-4 flex flex-wrap gap-2">
             {journey.map((j, i) => {
               const done = completed.includes(j.id)
@@ -278,7 +262,7 @@ export function CoraStudyPlanPanel({
           </ol>
         </section>
 
-        <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 sm:p-8">
+        <section className="rounded-2xl border bg-card p-6 sm:p-8">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
             Step {activeStep + 1} of {journey.length}
           </p>
@@ -287,8 +271,8 @@ export function CoraStudyPlanPanel({
             {step.detail} · ~{step.minutes} min
           </p>
           <p className="mt-4 text-sm leading-relaxed text-[var(--cc-text-secondary)]">
-            Cora keeps you in one session context while you work through this step in CourseCollab.
-            Open the activity, then mark it complete to continue.
+            Cora keeps you in one session context while you work through this step in CourseCollab. Open the
+            activity, then mark it complete to continue.
           </p>
           <div className="mt-6 flex flex-wrap gap-2">
             {step.href ? (
@@ -340,11 +324,14 @@ export function CoraStudyPlanPanel({
             style={{ background: cta.fill, color: cta.icon }}
             onClick={() => {
               markStep(step.id, activeStep)
-              if (activeStep >= journey.length - 1) finishSession()
-              else setActiveStep((i) => i + 1)
+              const next = journey.findIndex((j) => j.id !== step.id && !completed.includes(j.id))
+              if (next < 0) finishSession()
+              else setActiveStep(next)
             }}
           >
-            {activeStep >= journey.length - 1 ? "Finish session" : "Continue"}
+            {journey.every((j) => j.id === step.id || completed.includes(j.id))
+              ? "Finish session"
+              : "Complete step"}
             <ArrowRight className="ml-1 h-3.5 w-3.5" />
           </Button>
         </div>
@@ -354,82 +341,65 @@ export function CoraStudyPlanPanel({
 
   // Coach / plan landing
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* 1 — AI Study Coach */}
-      <header className="relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 sm:p-8">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-80"
-          style={{
-            backgroundImage: `radial-gradient(ellipse at 0% 0%, ${soft}40, transparent 55%), radial-gradient(ellipse at 100% 0%, ${mid}28, transparent 50%), radial-gradient(ellipse at 50% 100%, ${accent}16, transparent 45%)`,
-          }}
-        />
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="space-y-3">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--cc-text-muted)]">
-              AI Study Coach
-            </p>
-            <h2 className="text-2xl font-bold tracking-tight text-[var(--cc-text)] sm:text-3xl">
-              {greetingForNow()}, {studentFirstName}
-            </h2>
-            <p className="max-w-xl text-sm text-[var(--cc-text-secondary)]">
-              Based on your recent homework, mastery, upcoming assessments, and study activity.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400">
-                <Flame className="h-3.5 w-3.5" />
-                {streak}-day streak
-              </span>
-              <span className="text-xs text-[var(--cc-text-muted)]">Generated {generatedAt}</span>
-            </div>
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
-                Today&apos;s focus
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {topics.map((t) => (
-                  <span
-                    key={t}
-                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-white"
-                    style={{ backgroundColor: cta.fill }}
-                  >
-                    <Check className="h-3 w-3" />
-                    {t}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <p className="text-3xl font-bold tabular-nums text-[var(--cc-text)]">
-              {plannedMinutes}{" "}
-              <span className="text-base font-semibold text-[var(--cc-text-muted)]">min planned</span>
-            </p>
-          </div>
-          <div className="flex w-full min-w-[12.5rem] flex-col gap-2 sm:min-w-[14rem] lg:w-auto lg:items-stretch">
+      <CoraStudyHeader
+        section="plan"
+        title="Today’s study plan"
+        description={`${greetingForNow()}, ${studentFirstName}. You have ${plannedMinutes} minutes planned today.`}
+        actions={
+          <>
             <Button
-              className="h-11 w-full rounded-2xl shadow-sm"
+              className="h-11 rounded-xl shadow-sm"
               style={{ background: cta.fill, color: cta.icon }}
               onClick={startSession}
             >
               <Play className="mr-2 h-4 w-4 shrink-0" />
-              Start Today&apos;s Session
+              Start session
             </Button>
             <Button
               type="button"
               variant="outline"
-              className="h-10 w-full rounded-2xl border-[var(--border)] bg-[var(--card)] text-[var(--cc-text-secondary)] hover:bg-[var(--muted)] hover:text-[var(--cc-text)]"
+              className="h-10 rounded-xl border-[var(--border)] bg-[var(--card)] text-[var(--cc-text-secondary)] hover:bg-[var(--muted)] hover:text-[var(--cc-text)]"
               onClick={regenerate}
             >
               <RefreshCw className="mr-2 h-4 w-4 shrink-0" />
-              Regenerate Plan
+              Regenerate
             </Button>
-          </div>
+          </>
+        }
+      >
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--cc-text-secondary)]">
+          <span className="font-medium">
+            {doneCount} of {journey.length} steps complete
+          </span>
+          <span>Generated {generatedAt}</span>
         </div>
-      </header>
+        {!!topics.length && (
+          <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Today’s focus">
+            {topics.map((t) => (
+              <span
+                key={t}
+                className="max-w-full rounded-lg bg-muted px-2.5 py-1 text-xs font-medium text-[var(--cc-text-secondary)]"
+              >
+                {t}
+              </span>
+            ))}
+          </div>
+        )}
+      </CoraStudyHeader>
 
       {/* 2 — Why this plan */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-[var(--cc-text)]">Why Cora chose this</h3>
-          <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={() => setShowWhy((v) => !v)}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="rounded-full"
+            onClick={() => setShowWhy((v) => !v)}
+          >
             {showWhy ? "Hide" : "See"} reasoning
             <ChevronDown className={cn("ml-1 h-3.5 w-3.5", showWhy && "rotate-180")} />
           </Button>
@@ -470,14 +440,14 @@ export function CoraStudyPlanPanel({
       </section>
 
       {/* 3 — Today's Journey */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-[var(--cc-text)]">Today&apos;s journey</h3>
             <p className="text-xs text-[var(--cc-text-muted)]">
               {doneCount} / {journey.length} completed · {remainingMin} min remaining
-        </p>
-      </div>
+            </p>
+          </div>
         </div>
         <ol className="space-y-0">
           {journey.map((step, i) => (
@@ -513,33 +483,44 @@ export function CoraStudyPlanPanel({
             </span>
             <div>
               <p className="text-sm font-semibold text-[var(--cc-text)]">Complete</p>
-              <p className="text-xs text-[var(--cc-text-muted)]">XP unlocks when you finish the journey</p>
+              <p className="text-xs text-[var(--cc-text-muted)]">
+                Review your session when all steps are done
+              </p>
             </div>
           </li>
         </ol>
       </section>
 
       {/* 4 — Prepared by Cora */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-[var(--cc-text)]">Prepared for today&apos;s session</h3>
-          <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={() => onNavigate?.("tools")}>
+          <h3 className="text-sm font-semibold text-[var(--cc-text)]">Create study materials</h3>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="rounded-full"
+            onClick={() => onNavigate?.("tools")}
+          >
             View all materials →
           </Button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {resources.map((r, i) => (
-            <div
-              key={r.id}
-              className="rounded-2xl border border-[var(--border)] bg-[var(--muted)]/20 p-4"
-            >
+            <div key={r.id} className="rounded-2xl border border-[var(--border)] bg-[var(--muted)]/20 p-4">
               <p className="text-sm font-semibold text-[var(--cc-text)]">{r.label}</p>
               <p className="mt-1 text-xs text-[var(--cc-text-muted)]">{r.meta}</p>
               <span
                 className="mt-3 inline-block text-[10px] font-bold uppercase tracking-wide"
                 style={{ color: tone(i).fill }}
               >
-                Ready
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => askCora("Help me create " + r.label + " for " + topics.join(", "), r.label)}
+                >
+                  Create {r.label}
+                </button>
               </span>
             </div>
           ))}
@@ -548,12 +529,10 @@ export function CoraStudyPlanPanel({
 
       {/* 5 — Your Week */}
       <div className="grid gap-5 lg:grid-cols-2">
-        <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+        <section className="rounded-2xl border bg-card p-5">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-[var(--cc-text)]">Weekly plan</h3>
-            <p className="text-xs font-semibold text-[var(--cc-text-muted)]">
-              {weeklyPct}% complete · 3 days remaining
-            </p>
+            <h3 className="text-sm font-semibold text-[var(--cc-text)]">Course goals</h3>
+            <p className="text-xs font-semibold text-[var(--cc-text-muted)]">{weeklyPct}% of goals</p>
           </div>
           <ul className="space-y-3">
             {weekly.map((g, i) => {
@@ -580,9 +559,12 @@ export function CoraStudyPlanPanel({
           </ul>
         </section>
 
-        <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+        <section className="rounded-2xl border bg-card p-5">
           <h3 className="mb-3 text-sm font-semibold text-[var(--cc-text)]">Upcoming</h3>
           <ul className="space-y-3">
+            {!deadlines.length && (
+              <li className="text-sm text-muted-foreground">No upcoming deadlines reported.</li>
+            )}
             {deadlines.map((d) => (
               <li key={d.id} className="flex items-start justify-between gap-3">
                 <div>
@@ -606,7 +588,7 @@ export function CoraStudyPlanPanel({
       </div>
 
       {/* 6 — Study Schedule + time budget */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <h3 className="mb-3 text-sm font-semibold text-[var(--cc-text)]">Study schedule</h3>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {schedule.map((day) => (
@@ -619,22 +601,14 @@ export function CoraStudyPlanPanel({
                 day.isToday ? "shadow-sm" : "border-[var(--border)] hover:bg-[var(--muted)]/20",
                 day.done && !day.isToday && "opacity-70",
               )}
-              style={
-                day.isToday
-                  ? { borderColor: cta.fill, backgroundColor: soft }
-                  : undefined
-              }
+              style={day.isToday ? { borderColor: cta.fill, backgroundColor: soft } : undefined}
             >
               <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--cc-text-muted)]">
                 {day.label}
                 {day.done ? " ✓" : day.isToday ? " ●" : ""}
               </p>
-              <p className="mt-1 text-xs font-semibold text-[var(--cc-text)] line-clamp-2">
-                {day.focus}
-              </p>
-              <p className="mt-1 text-[11px] tabular-nums text-[var(--cc-text-muted)]">
-                {day.minutes}m
-              </p>
+              <p className="mt-1 text-xs font-semibold text-[var(--cc-text)] line-clamp-2">{day.focus}</p>
+              <p className="mt-1 text-[11px] tabular-nums text-[var(--cc-text-muted)]">{day.minutes}m</p>
             </button>
           ))}
         </div>
@@ -658,7 +632,7 @@ export function CoraStudyPlanPanel({
                 return (
                   <ul className="space-y-1.5 rounded-2xl border border-[var(--border)] p-3">
                     {day.blocks.map((b) => (
-                      <li key={b.time} className="flex gap-3 text-sm">
+                      <li key={b.time + b.title} className="flex gap-3 text-sm">
                         <span className="w-16 shrink-0 tabular-nums text-[var(--cc-text-muted)]">
                           {b.time}
                         </span>
@@ -682,9 +656,7 @@ export function CoraStudyPlanPanel({
                 onClick={() => setBudgetId(d.id)}
                 className={cn(
                   "rounded-full px-3 py-1.5 text-xs font-semibold",
-                  budgetId === d.id
-                    ? "text-white"
-                    : "bg-[var(--muted)]/60 text-[var(--cc-text-secondary)]",
+                  budgetId === d.id ? "text-white" : "bg-[var(--muted)]/60 text-[var(--cc-text-secondary)]",
                 )}
                 style={budgetId === d.id ? { backgroundColor: cta.fill } : undefined}
               >
@@ -693,7 +665,7 @@ export function CoraStudyPlanPanel({
             ))}
           </div>
           <p className="mt-2 text-xs text-[var(--cc-text-muted)]">
-            Cora will build: {selectedDuration.steps.join(" → ")}
+            {journey.map((step) => step.minutes + "m " + step.title).join(" · ")}
           </p>
           <Button
             type="button"
@@ -708,7 +680,7 @@ export function CoraStudyPlanPanel({
       </section>
 
       {/* 7 — Cora Coach */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-6">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
           Cora Coach
         </p>
@@ -779,9 +751,7 @@ function JourneyRow({
         >
           {done ? <Check className="h-4 w-4" strokeWidth={2.5} /> : index + 1}
         </button>
-        {!isLast ? (
-          <span className="w-px flex-1" style={{ backgroundColor: "var(--border)" }} />
-        ) : null}
+        {!isLast ? <span className="w-px flex-1" style={{ backgroundColor: "var(--border)" }} /> : null}
       </div>
       <div className="min-w-0 flex-1 pb-5">
         <button type="button" onClick={onToggle} className="w-full text-left">
@@ -845,9 +815,7 @@ function JourneyRow({
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-2xl bg-[var(--muted)]/35 p-3">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
-        {label}
-      </p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">{label}</p>
       <p className="mt-1 text-lg font-bold text-[var(--cc-text)]">{value}</p>
     </div>
   )

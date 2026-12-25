@@ -62,7 +62,7 @@ export type ProjectPresentationConfig = {
   instructor_ai_assist?: boolean
 }
 
-export type ProjectProposalMode = "student" | "instructor"
+export type ProjectProposalMode = "student" | "instructor" | "named_template"
 
 export type ProjectSubmissionConfig = {
   allow_resubmissions: boolean
@@ -70,7 +70,7 @@ export type ProjectSubmissionConfig = {
   require_instructor_approval: boolean
   template_url: string | null
   template_instructions: string | null
-  /** student = groups propose their own project. instructor = shared title + report template. */
+  /** student = groups propose their own project. instructor = one shared title and report template. named_template = instructor report template, each group chooses its title. */
   proposal_mode: ProjectProposalMode
 }
 

@@ -10,6 +10,8 @@ import type { ProjectResponseField, SectionContentBlock } from "@/lib/projects/p
 import { collectFiguresFromSections, figureHeading, figuresForBlock, type CataloguedFigure } from "@/lib/projects/project-report-figures"
 import { ReportFigureGallery } from "@/components/projects/ReportFigureGallery"
 import { ProjectEvaluationPanel } from "@/components/projects/ProjectEvaluationPanel"
+import { SlideDeckCard, isSlideDeckUrl } from "@/components/projects/SlideDeckCard"
+import { isPresentationSection } from "@/lib/projects/project-slide-limits"
 
 type Grade = { workspace_section_id: number | null; score: number; max_score: number; feedback?: string | null }
 type Member = { id?: number; full_name?: string; student_id?: string }
@@ -18,7 +20,7 @@ type Section = {
   title: string
   instructions?: string | null
   status?: string
-  config?: { points?: number; response_fields?: ProjectResponseField[] }
+  config?: import("@/lib/projects/project-template-types").ProjectTemplateSectionConfig
   current_revision?: { content?: { blocks?: SectionContentBlock[] } } | null
 }
 type Payload = {
@@ -54,8 +56,19 @@ function hasWriting(section: Section) {
   })
 }
 
-function Answer({ block, figure }: { block?: SectionContentBlock; figure?: CataloguedFigure }) {
+function Answer({
+  block,
+  figure,
+  fieldId,
+}: {
+  block?: SectionContentBlock
+  figure?: CataloguedFigure
+  fieldId?: string
+}) {
   if (!block) return <p className={cn("text-sm italic", PORTAL_TEXT_MUTED)}>Not answered.</p>
+  if (block.type === "link" && (fieldId === "talk-slides" || isSlideDeckUrl(block.label || "", block.url))) {
+    return <SlideDeckCard name={block.label || "Slide deck"} url={block.url} />
+  }
   if (block.type === "text") {
     const html = block.html || ""
     if (!html.trim()) return <p className={cn("text-sm italic", PORTAL_TEXT_MUTED)}>Not answered.</p>
@@ -387,12 +400,20 @@ export function StudentGradedReport({
                 rows.map((row) => (
                   <div key={row.key} className="space-y-1.5">
                     {row.label ? <p className={cn("text-[11px] font-semibold uppercase tracking-[0.12em]", PORTAL_TEXT_MUTED)}>{row.label}</p> : null}
-                    <Answer block={row.block} figure={row.block ? figuresForBlock(figures, row.block.id)[0] : undefined} />
+                    <Answer
+                      block={row.block}
+                      fieldId={row.key}
+                      figure={row.block ? figuresForBlock(figures, row.block.id)[0] : undefined}
+                    />
                   </div>
                 ))
               )}
               {data.showFeedback ? (
-                <ProjectEvaluationPanel feedback={entry?.feedback} emptyLabel={earned == null ? "Not graded yet." : "No graded feedback yet."} />
+                <ProjectEvaluationPanel
+                  feedback={entry?.feedback}
+                  slides={isPresentationSection(section.title)}
+                  emptyLabel={earned == null ? "Not graded yet." : "No graded feedback yet."}
+                />
               ) : null}
             </div>
           </article>

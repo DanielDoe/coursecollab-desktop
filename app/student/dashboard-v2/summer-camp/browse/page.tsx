@@ -1,5 +1,7 @@
 "use client"
 
+import { useStudentDatabaseId } from "@/lib/summer-camp/use-student-database-id"
+import { camperDivider } from "@/lib/summer-camp/camper-ui-theme"
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -15,11 +17,10 @@ import {
   markCampTrainingEnrolledLocally,
   patchBrowseHubEnrollment,
   postCampTrainingEnroll,
-  type BrowseTrainingHub,
 } from "@/lib/summer-camp/enroll-client"
 import { cn } from "@/lib/utils"
 
-type BrowseHub = BrowseTrainingHub & {
+type BrowseHub = {
   camps: Array<{
     title: string
     trainings: Array<{

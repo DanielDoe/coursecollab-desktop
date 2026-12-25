@@ -1,3 +1,4 @@
+import { navigateWindowHistory, requestWindowReload } from './window-recovery'
 import { BrowserWindow, Menu, app, shell } from 'electron'
 import { revealLocalProjectsRoot } from './codebench/projectFiles'
 import { focusDesktopWindow, navigateDesktopPath } from './desktop-window'
@@ -166,74 +167,77 @@ async function runEditorEdit(action: EditorEditAction): Promise<void> {
   )
   if (handled) return
   const page = win.webContents
-  if (action === 'selectAll') {
-    const inEditor = await page.executeJavaScript(
-      `(function () {
-        var active = document.activeElement
-        var editor = active && active.closest ? active.closest('.cm-editor, .monaco-editor') : null
-        if (!editor) return false
-        return document.execCommand('selectAll')
-      })()`,
-      true,
-    )
-    if (inEditor) return
-    page.selectAll()
-    return
-  }
-  if (action === 'undo') page.undo()
+  if (action === 'selectAll') page.selectAll()
+  else if (action === 'undo') page.undo()
   else if (action === 'redo') page.redo()
   else if (action === 'cut') page.cut()
   else if (action === 'copy') page.copy()
   else page.paste()
 }
 
+function editItem(
+  label: string,
+  accelerator: string,
+  action: EditorEditAction,
+  extra?: Partial<Electron.MenuItemConstructorOptions>,
+): Electron.MenuItemConstructorOptions {
+  return {
+    label,
+    accelerator,
+    // Show the shortcut in the menu but do not steal the key from Monaco.
+    registerAccelerator: false,
+    click: () => void runEditorEdit(action),
+    ...extra,
+  }
+}
+
 function editMenu(isMac: boolean): Electron.MenuItemConstructorOptions {
   return {
     label: 'Edit',
     submenu: [
-      {
-        label: 'Undo',
-        accelerator: 'CmdOrCtrl+Z',
-        click: () => void runEditorEdit('undo'),
-      },
-      {
-        label: 'Redo',
-        accelerator: 'Shift+CmdOrCtrl+Z',
-        click: () => void runEditorEdit('redo'),
-      },
+      editItem('Undo', 'CmdOrCtrl+Z', 'undo'),
+      editItem('Redo', 'Shift+CmdOrCtrl+Z', 'redo'),
       ...(!isMac
-        ? ([
-            {
-              label: 'Redo',
-              accelerator: 'CmdOrCtrl+Y',
-              visible: false,
-              click: () => void runEditorEdit('redo'),
-            },
-          ] as Electron.MenuItemConstructorOptions[])
+        ? ([editItem('Redo', 'CmdOrCtrl+Y', 'redo', { visible: false })] as Electron.MenuItemConstructorOptions[])
         : []),
       { type: 'separator' },
-      { label: 'Cut', accelerator: 'CmdOrCtrl+X', click: () => void runEditorEdit('cut') },
-      { label: 'Copy', accelerator: 'CmdOrCtrl+C', click: () => void runEditorEdit('copy') },
-      { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: () => void runEditorEdit('paste') },
+      editItem('Cut', 'CmdOrCtrl+X', 'cut'),
+      editItem('Copy', 'CmdOrCtrl+C', 'copy'),
+      editItem('Paste', 'CmdOrCtrl+V', 'paste'),
       ...(isMac
         ? ([
             { role: 'pasteAndMatchStyle' as const },
             { role: 'delete' as const },
-            { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: () => void runEditorEdit('selectAll') },
+            editItem('Select All', 'CmdOrCtrl+A', 'selectAll'),
           ] as Electron.MenuItemConstructorOptions[])
         : ([
             { role: 'delete' as const },
             { type: 'separator' as const },
-            { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: () => void runEditorEdit('selectAll') },
+            editItem('Select All', 'CmdOrCtrl+A', 'selectAll'),
           ] as Electron.MenuItemConstructorOptions[])),
     ],
   }
 }
 
+function navigateHistory(offset: -1 | 1) {
+  const win = BrowserWindow.getFocusedWindow()
+  if (win) navigateWindowHistory(win, offset)
+}
+
 function viewMenu(): Electron.MenuItemConstructorOptions {
   const submenu: Electron.MenuItemConstructorOptions[] = [
-    { role: 'reload' },
-    { role: 'forceReload' },
+    { label: 'Back', accelerator: process.platform === 'darwin' ? 'Cmd+[' : 'Alt+Left', click: () => navigateHistory(-1) },
+    { label: 'Forward', accelerator: process.platform === 'darwin' ? 'Cmd+]' : 'Alt+Right', click: () => navigateHistory(1) },
+    { type: 'separator' },
+    { label: 'Refresh Data', accelerator: 'CmdOrCtrl+R', click: () => {
+      const win = BrowserWindow.getFocusedWindow()
+      if (win && !win.webContents.isCrashed()) win.webContents.send('desktop:refresh-page')
+      else if (win) requestWindowReload(win)
+    } },
+    { label: 'Reload Window…', accelerator: 'CmdOrCtrl+Shift+R', click: () => {
+      const win = BrowserWindow.getFocusedWindow()
+      if (win) requestWindowReload(win)
+    } },
     { type: 'separator' },
     { role: 'resetZoom' },
     { role: 'zoomIn' },

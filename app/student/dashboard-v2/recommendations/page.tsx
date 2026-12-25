@@ -1,5 +1,8 @@
 "use client"
 
+import { CourseDesk, RequestHeading, RequestJump } from "@/components/student/dashboard-v2/CourseDesk"
+
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -13,7 +16,6 @@ import {
   FilePenLine,
   FlaskConical,
   GraduationCap,
-  Loader2,
   Mail,
   UserRound,
 } from "lucide-react"
@@ -55,7 +57,7 @@ function purposeIcon(purpose: string) {
 
 function formatListDate(iso: string | null | undefined): string | null {
   if (!iso) return null
-  const d = new Date(iso)
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso+"T12:00:00Z" : iso)
   if (Number.isNaN(d.getTime())) {
     return typeof iso === "string" ? iso : null
   }
@@ -88,7 +90,7 @@ export default function StudentDashboardRecommendationsPage() {
   const [search, setSearch] = useState("")
 
   const loadList = useCallback(async (sid: string) => {
-    const res = await studentApiFetch(`/api/student/recommendations?studentDatabaseId=${encodeURIComponent(sid)}`)
+    const res = await studentApiFetch(`/api/student/recommendations?studentDatabaseId=${encodeURIComponent(sid)}`, {signal:AbortSignal.timeout(15000)})
     const j = await res.json()
     if (!res.ok) throw new Error(j.error || "Failed to load")
     setItems(j.requests || [])
@@ -103,15 +105,11 @@ export default function StudentDashboardRecommendationsPage() {
     }
     const sid = data.databaseId ?? data.id
     setStudentKey(sid)
-    ;(async () => {
-      try {
-        await loadList(sid)
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : "Failed to load")
-      } finally {
-        setLoading(false)
-      }
-    })()
+    let active = true
+    queueMicrotask(() => {
+      if (active) void loadList(sid).catch(() => setErr("Could not load your requests.")).finally(() => setLoading(false))
+    })
+    return () => { active = false }
   }, [loadList])
 
   const onCreated = useCallback(
@@ -140,11 +138,7 @@ export default function StudentDashboardRecommendationsPage() {
   }, [items, search])
 
   if (!studentKey && !err) {
-    return (
-      <div className="flex justify-center py-20">
-        <Loader2 className="h-8 w-8 animate-spin text-[var(--cc-accent-dark)]" aria-hidden />
-      </div>
-    )
+    return <ModuleListSkeleton rows={5} />
   }
 
   if (!studentKey) {
@@ -157,18 +151,24 @@ export default function StudentDashboardRecommendationsPage() {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-5 w-full min-w-0 pb-8"
     >
-      {err && (
-        <p
-          className="text-sm text-red-600 dark:text-red-400 rounded-lg border border-red-200/80 dark:border-red-900/40 bg-red-50/90 dark:bg-red-950/25 px-3 py-2.5"
-          role="alert"
-        >
-          {err}
-        </p>
-      )}
+      <EmbedModuleCard>
+        <div className="space-y-4 p-3 sm:p-5">
+          <CourseDesk kind="letters"><RequestJump count={loading || err ? undefined : items.length} /></CourseDesk>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <section className="min-w-0 rounded-2xl border border-[var(--border)] p-4 sm:p-5 shadow-sm [&_input]:min-h-11 [&_button[role=combobox]]:min-h-11">
+          <RequestHeading>New request</RequestHeading>
+          <p className="mt-0.5 mb-4 text-xs text-[var(--cc-text-muted)]">
+            Your instructor approves before any letter or PDF is shared.
+          </p>
+          <NewRecommendationRequestForm studentKey={studentKey} listHref={BASE} onCreated={onCreated} />
+        </section>
 
-      <EmbedModuleCard
-        toolbar={
-          <EmbedToolbar>
+        <section id="request-history" tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl border border-[var(--border)] bg-[var(--muted)]/40 min-h-[320px] flex flex-col overflow-hidden">
+          <div className="px-4 pt-4 pb-2 sm:px-5">
+            <RequestHeading history>My requests</RequestHeading>
+            <p className="text-xs text-[var(--cc-text-muted)]">Open a request to see your next step.</p>
+          </div>
+          <div className="px-4 pb-3"><EmbedToolbar>
             <EmbedSearchField
               value={search}
               onChange={setSearch}
@@ -179,29 +179,15 @@ export default function StudentDashboardRecommendationsPage() {
                 {filteredItems.length} of {items.length}
               </span>
             </EmbedToolbarActions>
-          </EmbedToolbar>
-        }
-      >
-        <div className="grid gap-5 p-4 pt-0 sm:p-5 sm:pt-0 xl:grid-cols-2 xl:items-start">
-        <section className="rounded-xl bg-[var(--muted)]/30 p-4 sm:p-5">
-          <h2 className="text-sm font-semibold text-[var(--cc-text)]">New request</h2>
-          <p className="mt-0.5 mb-4 text-xs text-[var(--cc-text-muted)]">
-            Your instructor approves before any letter or PDF is shared.
-          </p>
-          <NewRecommendationRequestForm studentKey={studentKey} listHref={BASE} onCreated={onCreated} />
-        </section>
-
-        <section className="rounded-xl bg-[var(--muted)]/30 min-h-[320px] flex flex-col overflow-hidden">
-          <div className="px-4 pt-4 pb-2 sm:px-5">
-            <h2 className="text-sm font-semibold text-[var(--cc-text)]">Your requests</h2>
-            <p className="text-xs text-[var(--cc-text-muted)]">Newest first — open to continue questionnaire, drafts, or download</p>
-          </div>
-          <div className="flex-1 overflow-y-auto px-2 pb-2 sm:px-3 sm:pb-3">
+          </EmbedToolbar></div>
+          <div className="flex-1 xl:max-h-[32rem] overflow-y-auto px-2 pb-2 sm:px-3 sm:pb-3">
             {loading ? (
-              <div className="flex items-center justify-center gap-2 py-16 text-[var(--cc-text-muted)]">
-                <Loader2 className="h-5 w-5 animate-spin" />
-                Loading...
-              </div>
+              <ModuleListSkeleton rows={3} />
+            ) : err ? (
+              <p role="alert" className="p-4 text-sm">{err} <button className="min-h-11 underline" onClick={() => {
+                setLoading(true)
+                void loadList(String(studentKey)).then(() => setErr(null)).catch(() => setErr("Could not load your requests.")).finally(() => setLoading(false))
+              }}>Retry</button></p>
             ) : items.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-4 py-12 text-center sm:px-5">
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)] mb-3">
@@ -233,7 +219,7 @@ export default function StudentDashboardRecommendationsPage() {
                     <li key={r.id}>
                       <Link
                         href={`${BASE}/${r.id}`}
-                        className="group flex gap-3 rounded-xl px-3 py-3 sm:px-4 sm:py-3.5 transition-colors hover:bg-[var(--muted)]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)]/40"
+                        className="group flex gap-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm px-3 py-3 sm:px-4 sm:py-3.5 transition-colors hover:bg-[var(--muted)]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)]/40"
                         aria-label={`${purposeLabel(r.purpose)}, ${listJourney.headline}, request ${r.id}`}
                       >
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]">
@@ -294,11 +280,7 @@ export default function StudentDashboardRecommendationsPage() {
               </ul>
             )}
           </div>
-        </section>
-        </div>
-      </EmbedModuleCard>
-
-      <div className="grid gap-3 sm:grid-cols-3 text-sm rounded-xl border border-[var(--border)] bg-[var(--muted)]/30 p-4">
+      <div className="grid gap-4 border-t border-[var(--border)] bg-[var(--card)] p-4 text-sm sm:grid-cols-3 lg:grid-cols-1 sm:p-5">
         <div className="flex gap-3">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--cc-accent-soft)] text-xs font-semibold text-[var(--cc-accent-dark)]">
             1
@@ -327,6 +309,10 @@ export default function StudentDashboardRecommendationsPage() {
           </div>
         </div>
       </div>
+        </section>
+          </div>
+        </div>
+      </EmbedModuleCard>
     </motion.div>
   )
 }

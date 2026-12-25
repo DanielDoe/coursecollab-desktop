@@ -3,7 +3,6 @@
 import { use } from "react"
 import { FlashcardStudySession } from "@/components/student/flashcards/flashcard-study-session"
 import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
-import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 
 export default function FlashcardStudyPage({ params }: { params: Promise<{ deckId: string }> }) {
@@ -12,11 +11,7 @@ export default function FlashcardStudyPage({ params }: { params: Promise<{ deckI
 
   return (
     <PageEnter className={dashboardV2PageRootClass}>
-      <EmbedModuleCard>
-        <div className="p-4 sm:p-6">
-          {Number.isFinite(id) ? <FlashcardStudySession deckId={id} /> : null}
-        </div>
-      </EmbedModuleCard>
+      {Number.isSafeInteger(id) && id > 0 ? <FlashcardStudySession key={id} deckId={id} /> : <p role="alert">Invalid flashcard deck.</p>}
     </PageEnter>
   )
 }

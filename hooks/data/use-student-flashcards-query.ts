@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
-import { refetchOnFocusFor, staleMsFor } from "@/lib/data/cache-times"
+import { staleMsFor } from "@/lib/data/cache-times"
 import { readJson } from "@/lib/data/fetch-json"
 import { queryKeys } from "@/lib/data/query-keys"
 import { fetchStudentFlashcards } from "@/lib/data/resources/student-reads"
@@ -17,9 +17,11 @@ export function useStudentFlashcardsQuery(practiceHubOnly = false) {
 
   const query = useQuery({
     queryKey: key,
-    queryFn: () => fetchStudentFlashcards(practiceHubOnly),
-    staleTime: staleMsFor("normal"),
-    refetchOnWindowFocus: refetchOnFocusFor("normal"),
+    queryFn: () =>
+      fetchStudentFlashcards(practiceHubOnly, queryClient.getQueryState(key)?.data !== undefined),
+    staleTime: staleMsFor("dynamic"),
+    retry: false,
+    refetchOnMount: true,
     enabled: Boolean(scope.userId && (scope.role === "student" || scope.role === "guest")),
   })
 
@@ -27,6 +29,7 @@ export function useStudentFlashcardsQuery(practiceHubOnly = false) {
     mutationFn: async (draft: CreateDeckDraft) => {
       const res = await studentApiFetch("/api/student/flashcards/decks", {
         method: "POST",
+        signal: AbortSignal.timeout(20000),
         headers: { ...getStudentAuthHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({ title: draft.title, description: draft.description }),
       })
@@ -49,6 +52,7 @@ export function useStudentFlashcardsQuery(practiceHubOnly = false) {
     myDecks: query.data?.myDecks ?? [],
     isLoading: query.isLoading && !query.data,
     isRefreshing: query.isFetching,
+    failed: query.isError && !query.data,
     refreshFailed: query.isError && Boolean(query.data),
     refetch: query.refetch,
     createDeck,

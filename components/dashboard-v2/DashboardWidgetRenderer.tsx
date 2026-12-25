@@ -1,6 +1,9 @@
 "use client"
 
 import Link from "next/link"
+import dynamic from "next/dynamic"
+import { useQuery } from "@tanstack/react-query"
+import { facultyActivityQuery, facultyChartsQuery } from "@/lib/dashboard-v2/faculty-queries"
 import type { LucideIcon } from "lucide-react"
 import {
   Activity,
@@ -28,15 +31,12 @@ import {
   UsersRound,
   Zap,
 } from "lucide-react"
+import { ENGAGEMENT_POINTS } from "@/lib/engagement-points-system"
 import { FACULTY_DASHBOARD_KPI_THUMBS, STUDENT_DASHBOARD_KPI_THUMBS } from "@/lib/student-color-hunt-theme"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
-import { SubmissionsOverTimeChart } from "@/components/instructor/dashboard-v2/SubmissionsOverTimeChart"
-import { AssessmentBreakdownChart } from "@/components/instructor/dashboard-v2/AssessmentBreakdownChart"
-import { ScoreTrendChart } from "@/components/instructor/dashboard-v2/ScoreTrendChart"
-import { EnrollmentTrendChart } from "@/components/instructor/dashboard-v2/EnrollmentTrendChart"
 import { getDashboardBasePath } from "@/lib/dashboard-v2/portal-paths"
 import { formatDashboardTimeAgo, facultyActivityHref } from "@/lib/dashboard-v2/activity-format"
-import type { FacultyDashboardStats } from "@/lib/dashboard-v2/types"
+import type { DashboardActivityItem, FacultyDashboardStats } from "@/lib/dashboard-v2/types"
 import { campRoute } from "@/lib/summer-camp/camper-nav"
 import { cn } from "@/lib/utils"
 import {
@@ -48,8 +48,32 @@ import {
   LazySemesterTimelinePanel,
   LazyUpcomingDeadlinesPanel,
 } from "@/components/dashboard-v2/lazy-student-widgets"
+import { ModulePageSkeleton } from "@/components/student/dashboard-v2/ModulePageSkeleton"
 import { useDashboardData } from "./DashboardDataContext"
 import { DashboardKpiCard, DashboardPanel } from "./DashboardKpiCard"
+
+function ChartPlaceholder() {
+  return <div role="status" aria-label="Loading chart" className="h-[336px] rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <div className="mb-6 h-5 w-1/2 rounded bg-[var(--muted)] motion-safe:animate-pulse" />
+    <div className="h-56 rounded-xl bg-[var(--muted)] motion-safe:animate-pulse" />
+  </div>
+}
+
+const SubmissionsOverTimeChart = dynamic(() => import("@/components/instructor/dashboard-v2/SubmissionsOverTimeChart").then(m => m.SubmissionsOverTimeChart), { loading: ChartPlaceholder })
+const AssessmentBreakdownChart = dynamic(() => import("@/components/instructor/dashboard-v2/AssessmentBreakdownChart").then(m => m.AssessmentBreakdownChart), { loading: ChartPlaceholder })
+const ScoreTrendChart = dynamic(() => import("@/components/instructor/dashboard-v2/ScoreTrendChart").then(m => m.ScoreTrendChart), { loading: ChartPlaceholder })
+const EnrollmentTrendChart = dynamic(() => import("@/components/instructor/dashboard-v2/EnrollmentTrendChart").then(m => m.EnrollmentTrendChart), { loading: ChartPlaceholder })
+
+function FacultyChart({ widgetId }: { widgetId: string }) {
+  const { data, isLoading, refetch } = useQuery(facultyChartsQuery())
+  if (isLoading) return <ChartPlaceholder />
+  if (!data) return <DashboardPanel title="Chart unavailable">
+    <button className="min-h-11 rounded-xl border border-[var(--border)]" onClick={() => void refetch()}>Retry charts</button>
+  </DashboardPanel>
+  if (widgetId === "chart-score-trend") return <ScoreTrendChart data={data.scoreTrend} />
+  if (widgetId === "chart-assessment-breakdown") return <AssessmentBreakdownChart data={data.assessmentBreakdown} />
+  return <SubmissionsOverTimeChart data={data.submissionsOverTime} />
+}
 
 function activityIcon(type: string, category?: string): { icon: LucideIcon; bg: string; color: string } {
   if (type === "account_request") {
@@ -90,11 +114,27 @@ function facultyKpiActivityScopeSub(stats: FacultyDashboardStats | null): string
 
 function facultyKpiMaterialsSub(stats: FacultyDashboardStats | null): string {
   const total = stats?.totalQuizzes ?? 0
-  return `${total} in course library (incl. exchange)`
+  return `${total} in course library`
+}
+
+// These widgets read the same data that the summary request puts in the client cache.
+const summarySources: Record<string, string[]> = {
+  "chart-student-grade-trend": ["grade", "homework", "quizzes"],
+  "chart-student-performance-comparison": ["grade", "homework", "quizzes", "attendance"],
+  "list-student-insights": ["grade", "homework", "quizzes", "attendance", "finals"],
+  "list-student-engagement": ["grade", "points", "streaks"],
+  "kpi-student-overall-grade": ["grade"],
+  "kpi-student-quiz-average": ["quizzes", "grade"],
+  "kpi-student-homework-average": ["homework"],
+  "kpi-student-attendance": ["attendance"],
+  "kpi-student-missing-work": ["homework"],
+  "kpi-student-streak": ["streaks"],
+  "kpi-student-classroom-points": ["points", "grade"],
+  "kpi-student-deadlines": ["homework", "deadlines"],
 }
 
 export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
-  const { adminStats, facultyStats, studentStats, camperStats, camperHub, recentActivity, portal, loading } =
+  const { adminStats, facultyStats, studentStats, camperStats, camperHub, portal, loading } =
     useDashboardData()
   const studentKpiLoading = portal === "student" && loading && !studentStats
   const facultyKpiLoading = portal === "faculty" && loading && !facultyStats
@@ -103,6 +143,26 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
     portal === "faculty" || portal === "admin"
       ? instructorCtx.basePath
       : getDashboardBasePath(portal)
+
+  if (portal === "faculty" && !facultyStats) {
+    if (widgetId === "list-instructor-snapshot" || widgetId === "list-ta-daily-tasks") {
+      if (loading) return <ModulePageSkeleton className="min-h-[220px]" />
+      return <DashboardPanel title="Course information">Metrics unavailable</DashboardPanel>
+    }
+    if (!loading && widgetId.startsWith("kpi-")) {
+      return <div className="w-full rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm">{widgetId.replace(/^kpi-(faculty-)?/, "").replaceAll("-", " ")} · unavailable</div>
+    }
+  }
+  const sources = summarySources[widgetId]
+  if (portal === "student" && sources) {
+    const isKpi = widgetId.startsWith("kpi-")
+    if (studentKpiLoading && !isKpi) return <ModulePageSkeleton className="min-h-[220px]" />
+    if (!loading && (!studentStats || sources.some(key => studentStats.unavailable?.[key]))) {
+      return <div className="w-full rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm text-[var(--cc-text-secondary)]">
+        {widgetId.replace(/^[^-]+-student-/, "").replaceAll("-", " ")} · unavailable
+      </div>
+    }
+  }
 
   switch (widgetId) {
     case "kpi-total-students":
@@ -188,7 +248,7 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
     case "kpi-active-quizzes":
       return (
         <DashboardKpiCard
-          label="Active Quizzes"
+          label="Active assessments"
           value={facultyStats?.activeQuizzes ?? 0}
           sub={facultyKpiMaterialsSub(facultyStats)}
           icon={ClipboardList}
@@ -210,7 +270,7 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
     case "kpi-quiz-attempts":
       return (
         <DashboardKpiCard
-          label="Quiz Attempts"
+          label="Attempts"
           value={facultyStats?.totalAttempts ?? 0}
           sub={facultyKpiActivityScopeSub(facultyStats)}
           icon={BarChart3}
@@ -261,7 +321,7 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
       return (
         <DashboardKpiCard
           label="Class Average"
-          value={`${facultyStats?.classAverageScore ?? 0}%`}
+          value={facultyStats?.classAverageScore == null ? "—" : `${facultyStats.classAverageScore}%`}
           sub={facultyKpiActivityScopeSub(facultyStats)}
           icon={Target}
           solidThumb={FACULTY_DASHBOARD_KPI_THUMBS.classAverage}
@@ -273,99 +333,20 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
         <DashboardKpiCard
           label="Total Assessments"
           value={facultyStats?.totalQuizzes ?? 0}
-          sub={facultyKpiMaterialsSub(facultyStats)}
+          sub="Includes exchange items"
           icon={Library}
           solidThumb={FACULTY_DASHBOARD_KPI_THUMBS.totalAssessments}
           isLoading={facultyKpiLoading}
         />
       )
     case "chart-submissions-over-time":
-      return <SubmissionsOverTimeChart />
     case "chart-assessment-breakdown":
-      return <AssessmentBreakdownChart />
     case "chart-score-trend":
-      return <ScoreTrendChart />
+      return <FacultyChart widgetId={widgetId} />
     case "chart-enrollment-trend":
       return <EnrollmentTrendChart />
     case "list-recent-activity":
-      return (
-        <DashboardPanel
-          title={portal === "admin" ? "Recent Audit & Activity" : "Recent Activity"}
-          action={
-            <Link
-              href={
-                portal === "admin"
-                  ? "/admin/dashboard-v2/administration/audit-logs"
-                  : `${basePath}/results`
-              }
-              className="text-sm font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
-            >
-              View all
-            </Link>
-          }
-        >
-          {recentActivity.length === 0 ? (
-            <div className="py-8 text-center rounded-xl border border-dashed border-slate-300 dark:border-white/10 bg-slate-50/50 dark:bg-white/5">
-              {portal === "admin" ? (
-                <FileCode className="h-8 w-8 mx-auto text-slate-400 mb-2" />
-              ) : (
-                <GraduationCap className="h-8 w-8 mx-auto text-slate-400 mb-2" />
-              )}
-              <p className="text-sm text-slate-500 dark:text-slate-400">No recent activity yet</p>
-              <p className="text-xs text-slate-400 mt-1">
-                {portal === "admin"
-                  ? "Platform audit logs will appear here as users interact with the system"
-                  : "Submissions and course events will appear here"}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2 max-h-[320px] overflow-y-auto">
-              {recentActivity.slice(0, 10).map((item, index) => {
-                const meta = activityIcon(item.type, item.category)
-                const Icon = meta.icon
-                const href =
-                  portal === "faculty" || portal === "admin"
-                    ? facultyActivityHref(basePath, item)
-                    : null
-                const rowClass =
-                  "flex items-start gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-white/5 transition-colors"
-                const content = (
-                  <>
-                    <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", meta.bg)}>
-                      <Icon className={cn("h-4 w-4", meta.color)} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-slate-900 dark:text-white line-clamp-2">
-                        {item.title}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {item.message ?? item.description ?? item.actor_label ?? "—"}
-                      </p>
-                    </div>
-                    <span className="text-xs text-slate-400 dark:text-slate-500 shrink-0 tabular-nums">
-                      {formatDashboardTimeAgo(item.created_at ?? item.timestamp)}
-                    </span>
-                  </>
-                )
-
-                return href ? (
-                  <Link
-                    key={item.id ?? `activity-${index}`}
-                    href={href}
-                    className={cn(rowClass, "group")}
-                  >
-                    {content}
-                  </Link>
-                ) : (
-                  <div key={item.id ?? `activity-${index}`} className={rowClass}>
-                    {content}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </DashboardPanel>
-      )
+      return portal === "faculty" ? <FacultyActivity basePath={basePath} /> : <RecentActivity basePath={basePath} />
     case "list-admin-priorities":
       return (
         <DashboardPanel title="Administration Priorities">
@@ -493,8 +474,12 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
       return (
         <DashboardKpiCard
           label="Overall Grade"
-          value={studentStats?.overallGrade ?? 0}
-          valueKind="percent"
+          value={
+            (studentStats?.gradeScale ?? 0) > 0
+              ? `${studentStats?.overallGrade ?? 0} / ${studentStats?.gradeScale}`
+              : (studentStats?.overallGrade ?? 0)
+          }
+          valueKind="decimal"
           sub={studentStats?.letterGrade ?? "—"}
           icon={GraduationCap}
           solidThumb={STUDENT_DASHBOARD_KPI_THUMBS.overallGrade}
@@ -569,7 +554,7 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
           label="Classroom Points"
           value={studentStats?.classroomPoints ?? 0}
           valueKind="decimal"
-          sub={`${studentStats?.engagementCredits ?? 0}/10 engagement credits`}
+          sub={`${studentStats?.engagementCredits ?? 0}/${ENGAGEMENT_POINTS.gradebookTotalMax} engagement credits`}
           icon={Zap}
           solidThumb={STUDENT_DASHBOARD_KPI_THUMBS.classroomPoints}
           isLoading={studentKpiLoading}
@@ -588,12 +573,12 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
         />
       )
     case "chart-student-grade-trend":
-      return <LazyGradeTrendChart />
+      return studentStats ? <LazyGradeTrendChart stats={studentStats} /> : null
     case "chart-student-performance-comparison":
       return <LazyPerformanceComparisonChart />
     case "list-student-insights":
       return (
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4 !shadow-none [&>div:last-child]:flex-1">
           <LazyStudentInterventionRecommendations />
           <LazyPerformanceInsightsCard />
         </div>
@@ -603,10 +588,11 @@ export function DashboardWidgetRenderer({ widgetId }: { widgetId: string }) {
     case "list-student-semester-timeline":
       return <LazySemesterTimelinePanel />
     case "list-student-engagement":
-      return <LazyEngagementStats />
+      return studentStats ? <LazyEngagementStats stats={studentStats} /> : null
     case "actions-student-quick":
       return (
         <QuickActionsPanel
+          student
           actions={[
             { label: "Cora", href: `${basePath}/ai-tutor`, icon: Sparkles, color: "text-[var(--cc-accent-dark)]" },
             { label: "Quizzes", href: `${basePath}/quizzes`, icon: ClipboardList, color: "text-[var(--cc-accent-dark)]" },
@@ -873,11 +859,13 @@ function CamperAnnouncementsPanel({ hub }: { hub: Record<string, unknown> | null
 
 function QuickActionsPanel({
   actions,
+  student,
 }: {
+  student?: boolean
   actions: { label: string; href: string; icon: LucideIcon; color: string }[]
 }) {
   return (
-    <DashboardPanel title="Quick Actions">
+    <DashboardPanel title={student ? "Quick actions" : "Quick Actions"} className={student ? "min-h-0 p-4 sm:p-5 [&_h3]:text-base [&_h3]:normal-case [&_h3]:tracking-tight [&_h3]:text-[var(--cc-text)] [&_a]:min-w-0 [&_a]:flex-col [&_a]:justify-center [&_a]:gap-2 [&_a]:border [&_a]:border-[var(--border)] [&_a]:px-1 [&_a>span]:flex-none [&_a>div]:bg-[var(--cc-accent-soft)] [&_a>svg]:hidden" : undefined}>
       <div className="grid flex-1 grid-cols-2 gap-2">
         {actions.map((action) => {
           const Icon = action.icon
@@ -896,6 +884,100 @@ function QuickActionsPanel({
           )
         })}
       </div>
+    </DashboardPanel>
+  )
+}
+
+function FacultyActivity({ basePath }: { basePath: string }) {
+  const activity = useQuery(facultyActivityQuery())
+  if (!activity.data) {
+    return <DashboardPanel title="Recent activity">
+      {activity.isLoading ? <p role="status">Loading recent activity…</p> :
+        <button className="min-h-11 rounded-xl border border-[var(--border)]" onClick={() => void activity.refetch()}>Retry recent activity</button>}
+    </DashboardPanel>
+  }
+  return <RecentActivity basePath={basePath} items={activity.data.recentActivity} />
+}
+
+function RecentActivity({ basePath, items }: { basePath: string; items?: DashboardActivityItem[] }) {
+  const { portal, recentActivity: adminActivity } = useDashboardData()
+  const recentActivity = items ?? adminActivity
+  return (
+    <DashboardPanel
+      title={portal === "admin" ? "Recent Audit & Activity" : "Recent Activity"}
+      action={
+        <Link
+          href={
+            portal === "admin"
+              ? "/admin/dashboard-v2/administration/audit-logs"
+              : `${basePath}/results`
+          }
+          className="text-sm font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+        >
+          View all
+        </Link>
+      }
+    >
+      {recentActivity.length === 0 ? (
+        <div className="py-8 text-center rounded-xl border border-dashed border-slate-300 dark:border-white/10 bg-slate-50/50 dark:bg-white/5">
+          {portal === "admin" ? (
+            <FileCode className="h-8 w-8 mx-auto text-slate-400 mb-2" />
+          ) : (
+            <GraduationCap className="h-8 w-8 mx-auto text-slate-400 mb-2" />
+          )}
+          <p className="text-sm text-slate-500 dark:text-slate-400">No recent activity yet</p>
+          <p className="text-xs text-slate-400 mt-1">
+            {portal === "admin"
+              ? "Platform audit logs will appear here as users interact with the system"
+              : "Submissions and course events will appear here"}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2 max-h-[320px] overflow-y-auto">
+          {recentActivity.slice(0, 10).map((item, index) => {
+            const meta = activityIcon(item.type, item.category)
+            const Icon = meta.icon
+            const href =
+              portal === "faculty" || portal === "admin"
+                ? facultyActivityHref(basePath, item)
+                : null
+            const rowClass =
+              "flex items-start gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-white/5 transition-colors"
+            const content = (
+              <>
+                <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", meta.bg)}>
+                  <Icon className={cn("h-4 w-4", meta.color)} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-900 dark:text-white line-clamp-2">
+                    {item.title}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {item.message ?? item.description ?? item.actor_label ?? "—"}
+                  </p>
+                </div>
+                <span className="text-xs text-slate-400 dark:text-slate-500 shrink-0 tabular-nums">
+                  {formatDashboardTimeAgo(item.created_at ?? item.timestamp)}
+                </span>
+              </>
+            )
+
+            return href ? (
+              <Link
+                key={item.id ?? `activity-${index}`}
+                href={href}
+                className={cn(rowClass, "group")}
+              >
+                {content}
+              </Link>
+            ) : (
+              <div key={item.id ?? `activity-${index}`} className={rowClass}>
+                {content}
+              </div>
+            )
+          })}
+        </div>
+      )}
     </DashboardPanel>
   )
 }

@@ -1,32 +1,29 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import dynamic from "next/dynamic"
+function PanelSkeleton(){return <div role="status" aria-label="Loading study tools" className="h-64 rounded-2xl bg-muted motion-safe:animate-pulse"/>}
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "@/components/student/dashboard-v2/light-motion"
 import { Button } from "@/components/ui/button"
 import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { CoraLogo } from "@/components/cora/CoraLogo"
-import { CoraCreditBalanceBadge } from "@/components/cora/CoraCreditBalanceBadge"
-import { cn } from "@/lib/utils"
-import { getStudentAuthHeaders, getStudentData, studentApiFetch } from "@/lib/auth"
+import { getStudentAuthHeaders, getStudentData } from "@/lib/auth"
+import { loadStudentTier } from "@/lib/student-tier-client"
 import type { MembershipTier } from "@/lib/membership-constants"
 import { canAccessAiTutor, AI_TUTOR_UPGRADE_MESSAGE } from "@/lib/ai-tutor-access"
 import { TutorSettingsDrawer } from "@/components/ai-tutor/TutorSettingsDrawer"
-import { CORA_NAME, CORA_PLATFORM_SUBTITLE, CORA_PLATFORM_TITLE } from "@/lib/cora/constants"
 import type { CoraPlatformTab } from "@/lib/cora/platform-nav"
-import { getStudentModuleTheme } from "@/lib/student-module-themes"
-import { CoraHomePanel } from "@/components/cora/platform/CoraHomePanel"
+const CoraHomePanel = dynamic(() => import("./CoraHomePanel").then(m=>m.CoraHomePanel), {loading:PanelSkeleton})
 import { CoraPlatformNav } from "@/components/cora/platform/CoraPlatformNav"
-import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
 import { CoraWorkspacePanel } from "@/components/cora/platform/CoraWorkspacePanel"
-import { CoraSolvePanel } from "@/components/cora/platform/CoraSolvePanel"
-import { CoraLearnPanel } from "@/components/cora/platform/CoraLearnPanel"
-import { CoraCodePanel } from "@/components/cora/platform/CoraCodePanel"
-import { CoraInsightsPanel } from "@/components/cora/platform/CoraInsightsPanel"
-import { CoraStudyPlanPanel } from "@/components/cora/platform/CoraStudyPlanPanel"
-import { CoraToolsPanel } from "@/components/cora/platform/CoraToolsPanel"
-import { CoraPreferencesPanel } from "@/components/cora/platform/CoraPreferencesPanel"
+const CoraSolvePanel = dynamic(() => import("./CoraSolvePanel").then(m=>m.CoraSolvePanel), {loading:PanelSkeleton})
+const CoraLearnPanel = dynamic(() => import("./CoraLearnPanel").then(m=>m.CoraLearnPanel), {loading:PanelSkeleton})
+const CoraCodePanel = dynamic(() => import("./CoraCodePanel").then(m=>m.CoraCodePanel), {loading:PanelSkeleton})
+const CoraInsightsPanel = dynamic(() => import("./CoraInsightsPanel").then(m=>m.CoraInsightsPanel), {loading:PanelSkeleton})
+const CoraStudyPlanPanel = dynamic(() => import("./CoraStudyPlanPanel").then(m=>m.CoraStudyPlanPanel), {loading:PanelSkeleton})
+const CoraToolsPanel = dynamic(() => import("./CoraToolsPanel").then(m=>m.CoraToolsPanel), {loading:PanelSkeleton})
+const CoraPreferencesPanel = dynamic(() => import("./CoraPreferencesPanel").then(m=>m.CoraPreferencesPanel), {loading:PanelSkeleton})
 import { useDashboardV2 } from "@/components/student/dashboard-v2/DashboardV2Context"
 import {
   loadCoraTutorPreferences,
@@ -57,9 +54,9 @@ import {
 import { useCoraChrome } from "@/hooks/use-cora-chrome"
 import { peekSolveHandoff } from "@/lib/cora/solve-handoff"
 
-const coraTheme = getStudentModuleTheme("ai-tutor")
 
 export type CoraWorkspaceBootstrap = {
+  draft?:{text:string,files:import("@/lib/cora/chat-attachments").ChatAttachment[]}
   capabilityId?: string
   prompt?: string
   resumeConversationId?: string
@@ -70,7 +67,9 @@ export function CoraDashboard() {
   const router = useRouter()
   const chrome = useCoraChrome()
   const { coraImmersive, setCoraImmersive } = useDashboardV2()
-  const [activeTab, setActiveTab] = useState<CoraPlatformTab>("home")
+  const [activeTab, setActiveTab] = useState<CoraPlatformTab>("workspace")
+  const [planRetry, setPlanRetry] = useState(0)
+  const [membershipFailed,setMembershipFailed]=useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [effectiveTier, setEffectiveTier] = useState<MembershipTier | null>(null)
   const [studentId, setStudentId] = useState("")
@@ -81,7 +80,6 @@ export function CoraDashboard() {
   const [solveDomain, setSolveDomain] = useState<"circuit" | "coding" | "generic">("generic")
   const [solveHandoffNonce, setSolveHandoffNonce] = useState(0)
   const [workspaceBootstrap, setWorkspaceBootstrap] = useState<CoraWorkspaceBootstrap | null>(null)
-  const [showIntroBanner, setShowIntroBanner] = useState(true)
   const [forceSetupPreview, setForceSetupPreview] = useState(false)
   const [previewSetupStep, setPreviewSetupStep] = useState<StudentCoraSetupStepId>("preparing")
 
@@ -179,7 +177,7 @@ export function CoraDashboard() {
 
   const {
     status: coraContextStatus,
-    setupStep,
+
     context: studentCoraContext,
     error: coraSetupError,
     capabilities,
@@ -190,11 +188,6 @@ export function CoraDashboard() {
     studentName,
     enabled: Boolean(studentId && effectiveTier && canAccessAiTutor(effectiveTier)),
   })
-
-  const showCoraSetupOverlay =
-    forceSetupPreview ||
-    (Boolean(studentId && effectiveTier && canAccessAiTutor(effectiveTier)) &&
-      (coraContextStatus === "loading" || coraContextStatus === "running" || coraContextStatus === "error"))
 
   useEffect(() => {
     if (!forceSetupPreview) return
@@ -210,10 +203,15 @@ export function CoraDashboard() {
   const navigate = useCallback((tab: CoraPlatformTab, toolId?: string) => {
     if (tab === "solve" && toolId === "circuit") setSolveDomain("circuit")
     else if (tab === "solve") setSolveDomain("generic")
-    if (toolId && tab === "tools") setInitialToolId(toolId)
+    setWorkspaceBootstrap(null)
+    setInitialToolId(tab==="tools"?toolId??null:null)
     setActiveTab(tab)
   }, [])
 
+  const prepareDraft=(text:string,files:import("@/lib/cora/chat-attachments").ChatAttachment[]=[])=>{
+    setWorkspaceBootstrap({nonce:Date.now(),draft:{text,files}})
+    setActiveTab("workspace")
+  }
   const startCapability = useCallback(
     (capability: StudentCoraCapability, prompt?: string) => {
       if (!prompt && (capability.tab === "tools" || capability.tab === "study-plan" || capability.tab === "learn" || capability.tab === "code" || capability.tab === "insights")) {
@@ -260,12 +258,6 @@ export function CoraDashboard() {
   }, [activeTab, coraImmersive, setCoraImmersive])
 
   useEffect(() => {
-    if (!showIntroBanner) return
-    const timer = window.setTimeout(() => setShowIntroBanner(false), 4200)
-    return () => window.clearTimeout(timer)
-  }, [showIntroBanner])
-
-  useEffect(() => {
     if (!coraImmersive) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setCoraImmersive(false)
@@ -285,7 +277,10 @@ export function CoraDashboard() {
       sessionStorage.getItem("studentDatabaseId") ||
       (student as { databaseId?: string | number }).databaseId?.toString() ||
       ""
-    if (currentDbId) {
+    if (!currentDbId) {
+      setEffectiveTier("Scholar")
+      setIsLoading(false)
+    } else {
       setStudentId(currentDbId)
       const local = loadCoraTutorPreferences(currentDbId)
       setTutorPreferences(local)
@@ -306,22 +301,23 @@ export function CoraDashboard() {
         })
         .catch(() => undefined)
     }
-    void refreshMembership(currentDbId)
   }, [router])
 
   useEffect(() => {
-    if (!studentCoraContext?.payload) return
+    if (activeTab !== "home" || !studentCoraContext?.payload) return
+    const controller=new AbortController()
     void (async () => {
       let apiRecommendations: CoraTodayRecommendation[] = []
       try {
         const response = await fetch(
-          `/api/ai-tutor/recommendations?studentId=${studentCoraContext.studentId}`,
+          `/api/ai-tutor/recommendations?studentId=${studentCoraContext.studentId}`,{signal:controller.signal},
         )
         const data = await response.json()
         if (response.ok) apiRecommendations = data.recommendations || []
       } catch {
         // ignore
       }
+      if(controller.signal.aborted)return
       setRecommendations(
         buildStudentCoraTodayRecommendations({
           payload: studentCoraContext.payload,
@@ -329,36 +325,31 @@ export function CoraDashboard() {
         }),
       )
     })()
-  }, [studentCoraContext])
+    return ()=>controller.abort()
+  }, [studentCoraContext,activeTab])
 
   useEffect(() => {
-    if (activeTab !== "home" || !studentCoraContext) return
+    if (!studentCoraContext) return
     if (isStudentCoraContextStale(studentCoraContext)) {
       void refreshContextIfStale(true)
     }
   }, [activeTab, studentCoraContext, refreshContextIfStale])
 
-  const refreshMembership = async (studentDbId: string) => {
-    try {
-      if (!studentDbId) {
-        setEffectiveTier("Scholar")
-        return
-      }
-      const response = await studentApiFetch(`/api/student/membership?studentId=${studentDbId}`)
-      if (response.ok) {
-        const data = await response.json()
-        const t = (data.membership?.tier || "Scholar") as MembershipTier
-        setEffectiveTier(t)
-        sessionStorage.setItem("studentMembershipTier", t)
-      } else {
-        setEffectiveTier("Scholar")
-      }
-    } catch {
-      setEffectiveTier("Scholar")
-    } finally {
-      setIsLoading(false)
-    }
-  }
+  useEffect(() => {
+    if (!studentId) return
+    let active = true
+    setMembershipFailed(false)
+    setIsLoading(true)
+    void loadStudentTier(studentId)
+      .then((tier) => {
+        if (!active) return
+        setEffectiveTier(tier)
+        sessionStorage.setItem("studentMembershipTier", tier)
+      })
+      .catch(() => { if (active) setMembershipFailed(true) })
+      .finally(() => { if (active) setIsLoading(false) })
+    return () => { active = false }
+  }, [studentId, planRetry])
 
   if (forceSetupPreview) {
     return (
@@ -376,20 +367,10 @@ export function CoraDashboard() {
     )
   }
 
-  if (isLoading) {
-    return (
-      <CardWrapper variant="inner" delay={0} hover={false}>
-        <div className="flex flex-col items-center justify-center p-16">
-          <motion.div
-            animate={{ rotate: 360 }}
-            transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
-            className={cn("h-12 w-12 rounded-full border-2 border-t-transparent", coraTheme.page.spinner)}
-          />
-          <p className="mt-4 text-[var(--cc-text-muted)]">Loading {CORA_NAME}…</p>
-        </div>
-      </CardWrapper>
-    )
-  }
+  if(membershipFailed)return <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-5">Cora couldn’t verify your plan.<Button onClick={()=>setPlanRetry(n => n + 1)}>Retry</Button></div>
+  if (isLoading) return <div role="status" aria-label="Loading Cora" className="space-y-4 motion-safe:animate-pulse">
+    {[42,180,120,90].map(h=><div key={h} className="rounded-2xl bg-muted" style={{height:h}}/>)}
+  </div>
 
   if (effectiveTier && !canAccessAiTutor(effectiveTier)) {
     return (
@@ -406,66 +387,13 @@ export function CoraDashboard() {
   }
 
   const studentDbNum = studentId ? Number(studentId) : null
-  const isWorkspace = activeTab === "workspace"
+
   const preparedStudentContext = studentCoraContext?.payload ?? null
 
-  if (showCoraSetupOverlay) {
-    return (
-      <StudentCoraSetupOverlay
-        visible
-        activeStep={forceSetupPreview ? previewSetupStep : setupStep}
-        courseLabel={
-          studentCoraContext?.courseCode ||
-          studentCoraContext?.courseTitle ||
-          "ECE 2202"
-        }
-        focusLabel={studentCoraContext?.focusLabel ?? (forceSetupPreview ? "Nodal analysis" : undefined)}
-        error={forceSetupPreview ? null : coraContextStatus === "error" ? coraSetupError : null}
-        onRetry={forceSetupPreview ? undefined : retrySetup}
-      />
-    )
-  }
-
   return (
-    <div className="space-y-5">
-      <AnimatePresence>
-        {showIntroBanner ? (
-          <motion.div
-            key="cora-intro"
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8, height: 0, marginBottom: 0 }}
-            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-            className="overflow-hidden"
-          >
-            <div
-              className="flex items-center gap-3 rounded-2xl border border-[var(--border)] px-4 py-3 dark:border-white/[0.06]"
-              style={{
-                background: `linear-gradient(135deg, color-mix(in srgb, ${chrome.soft} 55%, var(--card)), color-mix(in srgb, ${chrome.mid} 28%, var(--card)))`,
-              }}
-            >
-              <CoraLogo size="md" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-[var(--cc-text)]">{CORA_PLATFORM_TITLE}</p>
-                <p className="truncate text-xs text-[var(--cc-text-muted)]">{CORA_PLATFORM_SUBTITLE}</p>
-                <p className="mt-1 text-[10px] text-[var(--cc-text-muted)]">
-                  Cora responses are AI generated and can contain errors.
-                </p>
-              </div>
-              <CoraCreditBalanceBadge userId={studentId || null} role="student" />
-            </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-
-      <div className="border-t border-[var(--border)] pt-2 sm:pt-3">
-        <FacultyModuleSplitLayout
-          className="gap-2 sm:gap-3 lg:gap-4"
-          menuWidthClass="lg:w-52 xl:w-56"
-          menu={
-            <CoraPlatformNav activeTab={activeTab} onNavigate={setActiveTab} chrome={chrome} />
-          }
-        >
+    <div className="cora-surface min-w-0">
+      <CoraPlatformNav activeTab={activeTab} onNavigate={navigate} immersive={coraImmersive}>
+        {!coraImmersive && coraContextStatus==="error" && <p role="alert" className="p-2 text-sm">{coraSetupError} <button className="underline" onClick={retrySetup}>Retry</button></p>}
           <AnimatePresence mode="wait">
             {activeTab === "home" && (
               <motion.div key="home" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
@@ -507,7 +435,7 @@ export function CoraDashboard() {
             )}
             {activeTab === "solve" && (
               <motion.div key="solve" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
-                <CoraSolvePanel
+                <CoraSolvePanel onDraft={prepareDraft}
                   key={solveDomain}
                   studentDatabaseId={studentDbNum}
                   studentId={studentId}
@@ -524,7 +452,7 @@ export function CoraDashboard() {
             )}
             {activeTab === "learn" && (
               <motion.div key="learn" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
-                <CoraLearnPanel
+                <CoraLearnPanel onDraft={prepareDraft}
                   studentDatabaseId={studentDbNum}
                   studentContext={preparedStudentContext}
                   onOpenWorkspace={() => navigate("workspace")}
@@ -542,7 +470,7 @@ export function CoraDashboard() {
             )}
             {activeTab === "insights" && (
               <motion.div key="insights" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
-                <CoraInsightsPanel
+                <CoraInsightsPanel onDraft={prepareDraft}
                   studentId={studentId}
                   studentDatabaseId={studentDbNum}
                   studentContext={preparedStudentContext}
@@ -562,11 +490,11 @@ export function CoraDashboard() {
             )}
             {activeTab === "tools" && (
               <motion.div key="tools" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
-                <CoraToolsPanel
+                <CoraToolsPanel onDraft={prepareDraft}
                   studentId={studentId}
                   studentDatabaseId={studentDbNum}
                   studentFirstName={studentName?.split(" ")[0] || "there"}
-                  studentContext={preparedStudentContext}
+                  studentContext={learningMemory["use-course-progress"]?preparedStudentContext:null}
                   initialToolId={initialToolId}
                   onNavigate={navigate}
                 />
@@ -585,8 +513,7 @@ export function CoraDashboard() {
               </motion.div>
             )}
           </AnimatePresence>
-        </FacultyModuleSplitLayout>
-      </div>
+      </CoraPlatformNav>
 
       {(activeTab === "workspace" || isSettingsOpen) && (
         <TutorSettingsDrawer

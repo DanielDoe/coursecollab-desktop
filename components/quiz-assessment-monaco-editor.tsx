@@ -1,7 +1,7 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import { memo, useEffect, useRef } from "react"
+import { memo, useEffect, useRef, useState } from "react"
 import type { editor } from "monaco-editor"
 import {
   applyCodebenchMonacoTheme,
@@ -11,7 +11,9 @@ import {
 } from "@/lib/codebench-monaco-themes"
 import { useCodebenchMonacoTheme } from "@/hooks/use-codebench-monaco-theme"
 import { cn } from "@/lib/utils"
+import { MonacoEditorHint } from "@/components/a11y/monaco-editor-hint"
 import { forceMonacoModelTokenization } from "@/lib/monaco-utils"
+import { ensureLocalMonaco } from "@/lib/monaco-editor-local"
 
 function syncMonacoLanguageAndTokens(
   monaco: typeof import("monaco-editor"),
@@ -30,6 +32,7 @@ type QuizAssessmentMonacoEditorProps = {
   language: string
   value: string
   onChange?: (value: string) => void
+  onEdit?: (before:string, after:string)=>void
   onMount?: (editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => void
   options?: editor.IStandaloneEditorConstructionOptions
   className?: string
@@ -40,6 +43,7 @@ export function QuizAssessmentMonacoEditor({
   language,
   value,
   onChange,
+  onEdit,
   onMount,
   options,
   className,
@@ -47,6 +51,32 @@ export function QuizAssessmentMonacoEditor({
   const { editorTheme } = useCodebenchMonacoTheme()
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null)
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
+  const previous = useRef(value)
+  const change = (next: string) => {
+    if (next !== previous.current) onEdit?.(previous.current, next)
+    previous.current = next
+    onChange?.(next)
+  }
+  const plainEditing = useRef(false)
+  const [mode, setMode] = useState<"loading" | "monaco" | "plain">("loading")
+
+  useEffect(() => {
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      if (!cancelled) setMode((current) => (current === "loading" ? "plain" : current))
+    }, 8000)
+    ensureLocalMonaco()
+      .then(() => {
+        if (!cancelled && !plainEditing.current) setMode("monaco")
+      })
+      .catch(() => {
+        if (!cancelled) setMode("plain")
+      })
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [])
 
   useEffect(() => {
     applyCodebenchMonacoTheme(monacoRef.current, editorTheme)
@@ -54,6 +84,7 @@ export function QuizAssessmentMonacoEditor({
 
   useEffect(() => {
     const editorInstance = editorRef.current
+    previous.current = value
     const monaco = monacoRef.current
     if (!editorInstance || !monaco) return
     const model = editorInstance.getModel()
@@ -66,6 +97,18 @@ export function QuizAssessmentMonacoEditor({
 
   return (
     <div data-quiz-code-editor className={cn("min-h-0", className)}>
+      <MonacoEditorHint />
+      {mode !== "monaco" ? (
+        <textarea
+          value={value}
+          aria-label="Code answer"
+          readOnly={options?.readOnly}
+          onFocus={() => { plainEditing.current = true }}
+          onChange={(event) => change(event.target.value)}
+          className="w-full resize-y rounded-md border border-[var(--border)] bg-[var(--card)] p-3 font-mono text-sm"
+          style={{ height, minHeight: 160 }}
+        />
+      ) : (
       <MonacoEditor
         height={height}
         language={language}
@@ -85,12 +128,13 @@ export function QuizAssessmentMonacoEditor({
           }
           onMount?.(editorInstance, monaco)
         }}
-        onChange={(next) => onChange?.(next ?? "")}
+        onChange={(next, event) => { if (!event.isFlush) change(next ?? "") }}
         options={{
           ...codebenchEditorOptions(),
           ...options,
         }}
       />
+      )}
     </div>
   )
 }

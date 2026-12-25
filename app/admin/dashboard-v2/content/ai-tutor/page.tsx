@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion"
 import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { InstructorAITutorContent } from "@/app/instructor/ai-tutor/page"
+import { InstructorAITutorContent } from "@/app/instructor/ai-tutor/route-content"
 
 export default function ContentAiTutorPage() {
   return (

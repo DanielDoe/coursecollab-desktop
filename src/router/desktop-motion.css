@@ -1,0 +1,82 @@
+/* The module scroll region stays independent of the pinned header and profile. */
+[data-desktop-links] {
+  scrollbar-width: thin !important;
+  scrollbar-color: transparent transparent;
+  scroll-padding-block: 8px;
+}
+[data-desktop-links]:is(:hover,:focus-within) {
+  scrollbar-color: color-mix(in srgb, var(--cc-text) 22%, transparent) transparent;
+}
+[data-desktop-links]::-webkit-scrollbar { display: block; width: 4px; }
+[data-desktop-links]::-webkit-scrollbar-thumb { background: transparent; border-radius: 10px; }
+[data-desktop-links]:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--cc-text) 22%, transparent);
+}
+[data-desktop-links] a[aria-label] {
+  position: relative;
+  isolation: isolate;
+  border-radius: 12px;
+  min-height: 38px;
+}
+[data-desktop-links] a[aria-label]:focus-visible {
+  outline: 2px solid var(--cc-accent, #8274ff);
+  outline-offset: -2px;
+}
+[data-desktop-links] a[aria-current="page"] {
+  background: transparent !important;
+  font-weight: 600;
+}
+[data-desktop-links] a[aria-current="page"]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--nav-selection, color-mix(in srgb, var(--cc-accent,#8274ff) 15%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 9%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  aside[data-tour="sidebar"] {
+    transition: width 220ms cubic-bezier(.2,.8,.2,1), translate 220ms cubic-bezier(.2,.8,.2,1), transform 220ms ease;
+  }
+  [data-desktop-links] a[aria-label] {
+    transition: background-color 130ms ease, color 130ms ease, scale 130ms ease;
+  }
+  [data-desktop-links] a[aria-label]:active { scale: .975; }
+  [data-desktop-links] a[aria-label] > span:first-child {
+    transition: transform 180ms cubic-bezier(.2,.8,.2,1);
+  }
+  [data-desktop-links] a[aria-label]:hover > span:first-child { transform: scale(1.09); }
+  [data-desktop-links] a[aria-current="page"] > span:first-child {
+    animation: cc-icon-settle 245ms ease-out;
+  }
+}
+@keyframes cc-icon-settle {
+  0% { transform: scale(.92); }
+  55% { transform: scale(1.12); }
+}
+@media (prefers-reduced-motion: reduce) {
+  aside[data-tour="sidebar"], [data-desktop-links] a { transition: none !important; }
+}
+
+/* Keep the full destination readable at compact desktop widths and large text sizes. */
+[data-desktop-links] a[aria-label] > span.flex-1.truncate {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  line-height: 1.3;
+  letter-spacing: -.012em;
+}
+[data-desktop-links] a[aria-current="page"] > span:first-child {
+  color: var(--cc-accent-text, currentColor);
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  [data-desktop-links] a[aria-label] > span.flex-1.truncate {
+    transition: translate 160ms cubic-bezier(.2,.8,.2,1);
+  }
+  [data-desktop-links] a[aria-label]:not([aria-current]):is(:hover,:focus-visible) > span.flex-1.truncate {
+    translate: 2px 0;
+  }
+}

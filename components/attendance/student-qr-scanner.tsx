@@ -252,7 +252,7 @@ export function StudentQRScanner({ studentId, onSuccess, onClose }: StudentQRSca
   const [locationPermission, setLocationPermission] = useState<"prompt" | "granted" | "denied" | "checking">("checking");
   const [showPermissionPrompt, setShowPermissionPrompt] = useState(true);
   const [successModal, setSuccessModal] = useState<{show: boolean; points: number; geoVerified: boolean}>({show: false, points: 0, geoVerified: false});
-  const [errorModal, setErrorModal] = useState<{show: boolean; title: string; message: string}>({show: false, title: "", message: ""});
+  const [errorModal, setErrorModal] = useState<{show: boolean; title: string; message: string; showRetry?: boolean; buttonText?: string}>({show: false, title: "", message: ""});
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const scannerRunningRef = useRef<boolean>(false);
   const qrBoxId = "qr-reader";
@@ -517,11 +517,9 @@ export function StudentQRScanner({ studentId, onSuccess, onClose }: StudentQRSca
       }
       if (scanner && scannerRunningRef.current) {
         scannerRunningRef.current = false;
-        scanner.stop().catch(() => {
-          // Ignore errors when stopping scanner during cleanup
-        });
-        scanner.clear().catch(() => {
-          // Ignore errors when clearing scanner during cleanup
+        const activeScanner = scanner;
+        void activeScanner.stop().then(() => activeScanner.clear()).catch(() => {
+          // A concurrently closed camera needs no further cleanup.
         });
       }
     };
@@ -595,8 +593,8 @@ export function StudentQRScanner({ studentId, onSuccess, onClose }: StudentQRSca
       };
       
       if (student) {
-        headers["x-student-id"] = student.databaseId;
-        headers["x-student-session"] = student.section;
+        if (student.databaseId) headers["x-student-id"] = student.databaseId;
+        if (student.section) headers["x-student-session"] = student.section;
       }
 
       // Ensure location coordinates are obtained ONLY if required

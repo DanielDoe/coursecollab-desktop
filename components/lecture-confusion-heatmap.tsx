@@ -3,7 +3,7 @@
 
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useState, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -14,8 +14,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { 
-  Presentation, AlertCircle, MessageSquare, Eye, 
-  Flame, TrendingUp, Lightbulb, Loader2, ChevronRight
+  Presentation, Sparkles, MessageSquare, Eye,
+  Flame, Lightbulb, Loader2, ChevronRight
 } from "lucide-react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
@@ -45,6 +45,8 @@ interface ImprovementSuggestion {
 }
 
 export function LectureConfusionHeatmap() {
+  const [topics, setTopics] = useState<Array<{ lecture_id: number; title: string; slide_number: number; topic: string; requests: number; learners: number }>>([])
+  const [failed, setFailed] = useState(false)
   const [confusionData, setConfusionData] = useState<SlideConfusion[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedSlide, setSelectedSlide] = useState<SlideConfusion | null>(null)
@@ -61,10 +63,12 @@ export function LectureConfusionHeatmap() {
       const response = await instructorApiFetch('/api/instructor/ai-tutor/lecture-confusion')
       const data = await response.json()
       
-      if (response.ok) {
-        setConfusionData(data.slides || [])
-      }
+      if (!response.ok) throw new Error("Lecture insights unavailable")
+      setTopics(data.topics ?? [])
+      setFailed(false)
+      setConfusionData(data.slides || [])
     } catch (error) {
+      setFailed(true)
       console.error('Failed to fetch confusion data:', error)
     } finally {
       setLoading(false)
@@ -85,10 +89,14 @@ export function LectureConfusionHeatmap() {
 
       const data = await response.json()
       
-      if (response.ok) {
+      if (!response.ok) throw new Error("Lecture insights unavailable")
+      setTopics(data.topics ?? [])
+      setFailed(false)
+      {
         setSuggestions(data.suggestions)
       }
     } catch (error) {
+      setFailed(true)
       console.error('Failed to generate suggestions:', error)
     } finally {
       setGeneratingSuggestions(false)
@@ -139,13 +147,26 @@ export function LectureConfusionHeatmap() {
         </p>
       </div>
 
+      <section className="rounded-2xl border bg-[var(--card)] p-5 text-foreground">
+        <h3 className="font-semibold">Cora · Topics to revisit</h3>
+        <p className="mb-3 text-sm">Last 30 days · Estimated from saved questions. Frequent requests can also reflect interest.</p>
+        {failed ? <Button onClick={fetchConfusionData}>Retry loading activity</Button> :
+          topics.length === 0 ? <p>No saved slide questions yet.</p> :
+          <ul className="max-h-80 divide-y overflow-y-auto">
+            {topics.map(row => <li key={row.lecture_id + "-" + row.slide_number + row.topic} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
+              <div><strong>{row.topic}</strong><p>{row.title} · Slide {row.slide_number}</p></div>
+              <div className="tabular-nums">{row.requests} requests · {row.learners} learners</div>
+            </li>)}
+          </ul>}
+      </section>
+
       {/* Legend */}
       <div className="flex items-center gap-4 flex-wrap p-4 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
         <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">Confusion Level:</span>
-        <Badge className="bg-green-500 text-white">Low (1-2 Q's)</Badge>
-        <Badge className="bg-yellow-500 text-white">Medium (3-5 Q's)</Badge>
-        <Badge className="bg-orange-500 text-white">High (6-10 Q's)</Badge>
-        <Badge className="bg-red-500 text-white">Critical (10+ Q's)</Badge>
+        <Badge className="bg-green-500 text-white">Low (1-2 questions)</Badge>
+        <Badge className="bg-yellow-500 text-white">Medium (3-5 questions)</Badge>
+        <Badge className="bg-orange-500 text-white">High (6-9 questions)</Badge>
+        <Badge className="bg-red-500 text-white">Critical (10+ questions)</Badge>
       </div>
 
       {/* Heatmap Grid */}
@@ -289,7 +310,7 @@ export function LectureConfusionHeatmap() {
                 </div>
               ) : (
                 <p className="text-sm text-purple-700 dark:text-purple-300">
-                  Click "Generate" to get AI-powered suggestions for improving this slide based on student questions
+                  Click Generate to get AI-powered suggestions for improving this slide based on student questions
                 </p>
               )}
             </div>
@@ -320,7 +341,7 @@ export function LectureConfusionHeatmap() {
                         </span>
                       </div>
                       <p className="text-sm text-blue-800 dark:text-blue-200">
-                        "{question.message}"
+                        “{question.message}”
                       </p>
                     </motion.div>
                   ))}

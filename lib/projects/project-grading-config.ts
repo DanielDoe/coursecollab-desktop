@@ -123,7 +123,10 @@ export function parseSubmission(raw: unknown): ProjectSubmissionConfig {
     require_instructor_approval: o.require_instructor_approval !== undefined ? Boolean(o.require_instructor_approval) : true,
     template_url: typeof o.template_url === "string" ? o.template_url : null,
     template_instructions: typeof o.template_instructions === "string" ? o.template_instructions : null,
-    proposal_mode: o.proposal_mode === "instructor" ? "instructor" : "student",
+    proposal_mode:
+      o.proposal_mode === "instructor" || o.proposal_mode === "named_template"
+        ? o.proposal_mode
+        : "student",
   }
 }
 
@@ -190,6 +193,13 @@ export function parseGradingMode(raw: unknown): ProjectGradingMode {
     : "INSTRUCTOR_ONLY"
 }
 
+import {ensureUtcDate} from "@/lib/timezone"
+function instantIso(value: unknown): string | null {
+  if (value == null || value === "") return null
+  const date = value instanceof Date ? value : ensureUtcDate(String(value))
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
 export function parseCourseProjectAssignment(row: Record<string, unknown>): CourseProjectAssignmentRecord {
   const maxPoints = Math.max(0.01, Number(row.max_points) || LEGACY_PROJECT_MAX_POINTS)
   const gradingMode = parseGradingMode(row.grading_mode)
@@ -202,9 +212,9 @@ export function parseCourseProjectAssignment(row: Record<string, unknown>): Cour
     instructions: row.instructions != null ? String(row.instructions) : null,
     project_mode: row.project_mode === "individual" ? "individual" : "group",
     status: row.status === "published" || row.status === "archived" ? row.status : "draft",
-    available_from: row.available_from != null ? String(row.available_from) : null,
-    available_until: row.available_until != null ? String(row.available_until) : null,
-    due_at: row.due_at != null ? String(row.due_at) : null,
+    available_from: instantIso(row.available_from),
+    available_until: instantIso(row.available_until),
+    due_at: instantIso(row.due_at),
     late_policy: parseLatePolicy(row.late_policy),
     min_group_size: row.min_group_size == null ? null : Number(row.min_group_size),
     max_group_size: row.max_group_size == null ? null : Number(row.max_group_size),

@@ -1,4 +1,5 @@
 "use client";
+import { ensureUtcDate } from "@/lib/timezone"
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -9,7 +10,7 @@ import { AssessmentActionButtons } from "@/components/assessment-action-buttons"
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { StudentHeader } from "@/components/student-header";
-import { getStudentData, logoutStudent, getStudentAuthHeaders, studentApiFetch } from "@/lib/auth";
+import { getStudentData, getStudentAuthHeaders, studentApiFetch } from "@/lib/auth";
 import { motion } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
 import { QuizIssuesPanel } from "@/components/quiz-issues-panel";
@@ -22,6 +23,7 @@ interface Final {
   description: string;
   time_per_question: number;
   total_duration_seconds?: number;
+  section_config?: { exam_shared_timer_seconds?: number }[] | null;
   available_from: string;
   available_until: string;
   retake_limit: number;
@@ -116,7 +118,7 @@ export default function StudentFinalExamsPage() {
 
   const getTimeRemaining = (availableUntil: string) => {
     const now = new Date();
-    const due = new Date(availableUntil);
+    const due = ensureUtcDate(availableUntil);
     const diff = due.getTime() - now.getTime();
     
     if (diff <= 0) return "Exam Closed";
@@ -131,7 +133,7 @@ export default function StudentFinalExamsPage() {
 
   const handleStartFinal = () => {
     if (final) {
-      router.push(`/student/final/${final.id}`);
+      router.push(`/student/exams/final/${final.id}`);
     }
   };
 
@@ -182,15 +184,10 @@ export default function StudentFinalExamsPage() {
     }
   };
 
-  const handleLogout = () => {
-    logoutStudent();
-    router.push("/student/login");
-  };
-
   if (loading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
-        <StudentHeader onLogout={handleLogout} />
+        <StudentHeader />
         <div className="max-w-6xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8">
           <div className="flex items-center justify-center py-8 sm:py-12">
             <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3">
@@ -208,7 +205,7 @@ export default function StudentFinalExamsPage() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 overflow-x-hidden">
-      <StudentHeader onLogout={handleLogout} />
+      <StudentHeader />
       
       <div className="max-w-6xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 overflow-x-hidden">
         {/* Header */}
@@ -366,7 +363,8 @@ export default function StudentFinalExamsPage() {
                             <p className="text-base sm:text-lg font-bold text-blue-600 dark:text-blue-400">
                               {(() => {
                                 // Calculate total duration from question time limits
-                                const totalSeconds = final.total_duration_seconds || 0;
+                                const shared = Number(final.section_config?.[0]?.exam_shared_timer_seconds);
+                                const totalSeconds = shared > 0 ? shared : final.total_duration_seconds || 0;
                                 const totalMinutes = Math.round(totalSeconds / 60);
                                 const hours = Math.floor(totalMinutes / 60);
                                 const minutes = totalMinutes % 60;
@@ -405,7 +403,7 @@ export default function StudentFinalExamsPage() {
                           <div className="min-w-0 flex-1">
                             <p className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200">Due Date</p>
                             <p className="text-base sm:text-lg font-bold text-amber-600 dark:text-amber-400">
-                              {formatCentralDateTime(final.available_until, "MMM d, yyyy • h:mm a")}
+                              {formatCentralDateTime(final.available_until, "MMM d, yyyy • h:mm a z")}
                             </p>
                           </div>
                         </div>
@@ -485,7 +483,7 @@ export default function StudentFinalExamsPage() {
                           
                           if (isLocked) {
                             const now = new Date();
-                            const availableFrom = final.available_from ? new Date(final.available_from) : null;
+                            const availableFrom = final.available_from ? ensureUtcDate(final.available_from) : null;
                             if (availableFrom) {
                               const timeUntilAvailable = availableFrom.getTime() - now.getTime();
                               const days = Math.floor(timeUntilAvailable / (1000 * 60 * 60 * 24));
@@ -545,7 +543,7 @@ export default function StudentFinalExamsPage() {
                         let lockedLabel: string | undefined;
                         if (isNotYetAvailable) {
                           const now = new Date();
-                          const availableFrom = final.available_from ? new Date(final.available_from) : null;
+                          const availableFrom = final.available_from ? ensureUtcDate(final.available_from) : null;
                           const timeUntilAvailable = availableFrom ? availableFrom.getTime() - now.getTime() : 0;
                           const days = Math.floor(timeUntilAvailable / (1000 * 60 * 60 * 24));
                           const hours = Math.floor((timeUntilAvailable % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));

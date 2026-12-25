@@ -20,6 +20,7 @@ interface AIToolsSlidePanelProps {
   studentFirstName?: string
   studentContext?: CoraStudentContextPayload | null
   onNavigate?: (tab: CoraPlatformTab) => void
+  initialDraft?: string
   autoStart?: boolean
 }
 
@@ -31,6 +32,7 @@ export function AIToolsSlidePanel({
   studentFirstName,
   studentContext = null,
   onNavigate,
+  initialDraft = "",
   autoStart = true,
 }: AIToolsSlidePanelProps) {
   const { soft, accent } = useCoraContentPalette()
@@ -121,6 +123,7 @@ export function AIToolsSlidePanel({
           </div>
         ) : (
           <StudioToolChatPanel
+            initialDraft={initialDraft}
             toolId={toolId}
             studentId={studentId}
             onClose={onClose}

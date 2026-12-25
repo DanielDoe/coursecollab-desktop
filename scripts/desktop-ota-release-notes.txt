@@ -1,2 +1,3 @@
-- Opening or continuing the midterm no longer crashes. Let this update install, then choose Continue Quiz.
-- Screenshots and other images can be sent in Messages again.
+- Updated faculty and student dashboards with consistent spacing, clearer contrast and faster navigation.
+- Added scoped caching, refresh and recovery controls, and improved eCourses workflows.
+- Improved classroom handoff and assessment navigation.

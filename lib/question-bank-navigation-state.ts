@@ -1,6 +1,6 @@
 /** Persist instructor question bank list UI (menu, topic, filters) in URL query params. */
 
-export type QuestionBankMenu = "all" | "topics" | "types" | "deleted"
+export type QuestionBankMenu = "all" | "topics" | "types" | "deleted" | "ecourses"
 
 export type QuestionBankUiState = {
   menu: QuestionBankMenu
@@ -13,7 +13,7 @@ export type QuestionBankUiState = {
   viewMode: "grid" | "list"
 }
 
-const VALID_MENUS = new Set<QuestionBankMenu>(["all", "topics", "types", "deleted"])
+const VALID_MENUS = new Set<QuestionBankMenu>(["all", "topics", "types", "deleted", "ecourses"])
 
 export function parseQuestionBankSearchParams(params: URLSearchParams): QuestionBankUiState {
   const topic = params.get("topic")?.trim() || null
@@ -39,10 +39,7 @@ export function parseQuestionBankSearchParams(params: URLSearchParams): Question
   }
 }
 
-export function buildQuestionBankListUrl(
-  basePath: string,
-  state: Partial<QuestionBankUiState>,
-): string {
+export function buildQuestionBankListUrl(basePath: string, state: Partial<QuestionBankUiState>): string {
   const params = new URLSearchParams()
 
   if (state.topic) {
@@ -70,15 +67,17 @@ export function buildQuestionBankListUrl(
 export function isSafeQuestionBankReturnPath(path: string): boolean {
   if (!path.startsWith("/") || path.startsWith("//")) return false
   if (!path.includes("question-bank")) return false
-  return path.startsWith("/instructor/") || path.startsWith("/admin/")
+  return (
+    path.startsWith("/faculty/dashboard/assessments/quizzes/question-bank") ||
+    path.startsWith("/instructor/") ||
+    path.startsWith("/admin/")
+  )
 }
 
-export function resolveQuestionBankReturnPath(
-  returnTo: string | null | undefined,
-  fallback: string,
-): string {
+export function resolveQuestionBankReturnPath(returnTo: string | null | undefined, fallback: string): string {
   if (!returnTo) return fallback
   try {
+    if (isSafeQuestionBankReturnPath(returnTo.trim())) return returnTo.trim()
     const decoded = decodeURIComponent(returnTo.trim())
     if (isSafeQuestionBankReturnPath(decoded)) return decoded
   } catch {

@@ -13,6 +13,7 @@ export function getInstructorScopeHeaders(): HeadersInit {
         id?: number | string
         selectedCourseId?: unknown
         selectedSessionId?: unknown
+        selectedSessionCode?: unknown
         selectedAcademicTermId?: unknown
         selectedUniversityId?: unknown
       }
@@ -24,6 +25,9 @@ export function getInstructorScopeHeaders(): HeadersInit {
       }
       if (s.selectedSessionId != null && String(s.selectedSessionId).trim() !== "") {
         h["x-session-id"] = String(s.selectedSessionId)
+      }
+      if (s.selectedSessionCode != null && String(s.selectedSessionCode).trim() !== "") {
+        h["x-session-code"] = String(s.selectedSessionCode).trim()
       }
       if (s.selectedAcademicTermId != null && String(s.selectedAcademicTermId).trim() !== "") {
         h["x-academic-term-id"] = String(s.selectedAcademicTermId)

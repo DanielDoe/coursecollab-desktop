@@ -1,5 +1,6 @@
 "use client"
 
+import { AssessmentPillTabs } from "@/components/assessment-pill-tabs"
 import type React from "react"
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
@@ -15,9 +16,9 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Download, Upload, Loader2, X } from "lucide-react"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import type { JSX } from "react"
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
+import { buildInstructorAuthorizedApiHeaders } from "@/lib/instructor-api-headers"
 
 // ---------------- Notification ----------------
 function Notification({
@@ -45,9 +46,13 @@ function Notification({
   }, [loading, duration, onClose])
 
   const icons: Record<string, JSX.Element> = {
-    success: <div className="flex items-center justify-center bg-green-500 text-white rounded-full w-8 h-8">✓</div>,
+    success: (
+      <div className="flex items-center justify-center bg-green-500 text-white rounded-full w-8 h-8">✓</div>
+    ),
     error: <div className="flex items-center justify-center bg-red-500 text-white rounded-full w-8 h-8">✕</div>,
-    warning: <div className="flex items-center justify-center bg-yellow-500 text-white rounded-full w-8 h-8">!</div>,
+    warning: (
+      <div className="flex items-center justify-center bg-yellow-500 text-white rounded-full w-8 h-8">!</div>
+    ),
     info: <div className="flex items-center justify-center bg-blue-500 text-white rounded-full w-8 h-8">i</div>,
   }
 
@@ -122,8 +127,8 @@ interface ImportExportDialogProps {
   triggerSize?: "sm" | "default"
 }
 
-export function ImportExportDialog({ 
-  userType = "admin", 
+export function ImportExportDialog({
+  userType = "admin",
   open: externalOpen,
   onOpenChange: externalOnOpenChange,
   onImportSuccess,
@@ -131,8 +136,9 @@ export function ImportExportDialog({
   triggerClassName,
   triggerSize = "default",
 }: ImportExportDialogProps) {
+  const [transfer, setTransfer] = useState("import")
   const [internalOpen, setInternalOpen] = useState(false)
-  
+
   // Use external open state if provided, otherwise use internal state
   const open = externalOpen !== undefined ? externalOpen : internalOpen
   const setOpen = externalOnOpenChange || setInternalOpen
@@ -154,7 +160,7 @@ export function ImportExportDialog({
     try {
       const response = await fetch(
         `${userType === "admin" ? "/api/admin" : "/api/instructor"}/question-bank/export?format=${format}`,
-        userType === "instructor" ? { headers: buildInstructorApiHeaders() } : undefined,
+        userType === "instructor" ? { headers: buildInstructorAuthorizedApiHeaders() } : undefined,
       )
       if (!response.ok) throw new Error("Failed to export questions")
 
@@ -174,7 +180,7 @@ export function ImportExportDialog({
         type: "success",
         duration: 5000,
       })
-    } catch (error) {
+    } catch {
       setNotification({
         title: "Export Failed",
         message: "An error occurred while exporting.",
@@ -187,7 +193,17 @@ export function ImportExportDialog({
   }
 
   // ---------------- Import ----------------
-  const startBackgroundImport = async (questionsToImport: any[], topicName: string | null) => {
+  const startBackgroundImport = async (questionsToImport: unknown[], topicName: string | null) => {
+    if (!Array.isArray(questionsToImport) || !questionsToImport.length) {
+      setNotification({
+        title: "Import failed",
+        message: "Choose a non-empty JSON question array.",
+        type: "error",
+        duration: 5000,
+      })
+      return
+    }
+    const auth = userType === "instructor" ? buildInstructorAuthorizedApiHeaders() : {}
     const batchSize = 10
     const total = questionsToImport.length
     let imported = 0
@@ -214,19 +230,21 @@ export function ImportExportDialog({
           type: "info",
         })
 
-        const response = await fetch(`${userType === "admin" ? "/api/admin" : "/api/instructor"}/question-bank/import`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questions: batch, topic: topicName }),
-        })
+        const response = await fetch(
+          `${userType === "admin" ? "/api/admin" : "/api/instructor"}/question-bank/import`,
+          {
+            method: "POST",
+            headers: { ...auth, "Content-Type": "application/json" },
+            body: JSON.stringify({ questions: batch, topic: topicName }),
+          },
+        )
 
-        let result: any
+        let result: { imported?: number; skipped?: number; failed?: number; error?: string }
         const contentType = response.headers.get("content-type")
         if (contentType && contentType.includes("application/json")) {
           result = await response.json()
         } else {
-          const text = await response.text()
-          throw new Error(text || "Server returned a non-JSON error")
+          throw new Error("The server could not read this batch.")
         }
 
         if (!response.ok) throw new Error(result.error || "Batch import failed")
@@ -251,9 +269,11 @@ export function ImportExportDialog({
 
       window.dispatchEvent(new CustomEvent("questionsImported"))
     } catch (error) {
+      if (imported) onImportSuccess?.()
       setNotification({
-        title: "Import Failed",
-        message: error instanceof Error ? error.message : "An error occurred during import.",
+        title: "Import interrupted",
+        message:
+          imported + " imported. " + (error instanceof Error ? error.message : "An error occurred during import."),
         type: "error",
         duration: 6000,
       })
@@ -319,6 +339,7 @@ export function ImportExportDialog({
         {showTrigger && (
           <DialogTrigger asChild>
             <Button
+              aria-label="Import/Export"
               variant={triggerClassName ? "ghost" : "outline"}
               size={triggerSize}
               className={
@@ -331,42 +352,32 @@ export function ImportExportDialog({
             </Button>
           </DialogTrigger>
         )}
-        <DialogContent className="max-w-2xl bg-gradient-to-br from-white to-slate-50/50 dark:from-slate-900 dark:to-slate-950/80 border-slate-200 dark:border-white/10">
-          <DialogHeader className="space-y-3 pb-2">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 shadow-lg shadow-blue-500/25">
-                <Upload className="h-5 w-5 text-white" />
-              </div>
-              <div>
-                <DialogTitle className="text-xl font-bold text-slate-800 dark:text-slate-100">Import/Export Question Bank</DialogTitle>
-                <DialogDescription className="text-slate-600 dark:text-slate-400">Manage your question bank data efficiently</DialogDescription>
-              </div>
-            </div>
+        <DialogContent className="sm:max-w-2xl max-h-[88dvh] overflow-y-auto bg-[var(--card)] border-[var(--border)]">
+          <DialogHeader>
+            <DialogTitle>Transfer questions</DialogTitle>
+            <DialogDescription>
+              Import JSON into this question bank or download a copy for your records.
+            </DialogDescription>
           </DialogHeader>
-
-          <Tabs defaultValue="import" className="w-full">
-            <TabsList className="grid w-full grid-cols-2 bg-slate-100 dark:bg-white/5 p-1 rounded-xl h-12">
-              <TabsTrigger 
-                value="import" 
-                className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-sm transition-all"
-              >
-                <Upload className="h-4 w-4 mr-2" />
-                Import
-              </TabsTrigger>
-              <TabsTrigger 
-                value="export"
-                className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-sm transition-all"
-              >
-                <Download className="h-4 w-4 mr-2" />
-                Export
-              </TabsTrigger>
-            </TabsList>
-
+          <Tabs value={transfer} onValueChange={setTransfer} className="min-w-0">
+            <AssessmentPillTabs
+              label="Transfer direction"
+              active={transfer}
+              options={[
+                { value: "import", label: "Import" },
+                { value: "export", label: "Export" },
+              ]}
+            />
             {/* --- Import Tab --- */}
             <TabsContent value="import" className="space-y-5 mt-4">
               <div className="space-y-5">
                 <div className="space-y-2">
-                  <Label htmlFor="topic-input" className="text-sm font-semibold text-slate-700 dark:text-slate-200">Topic/Title (Optional)</Label>
+                  <Label
+                    htmlFor="topic-input"
+                    className="text-sm font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Topic/Title (Optional)
+                  </Label>
                   <Input
                     id="topic-input"
                     value={topic}
@@ -381,7 +392,12 @@ export function ImportExportDialog({
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="file-upload" className="text-sm font-semibold text-slate-700 dark:text-slate-200">Upload JSON File</Label>
+                  <Label
+                    htmlFor="file-upload"
+                    className="text-sm font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Upload JSON File
+                  </Label>
                   <div className="relative">
                     <input
                       id="file-upload"
@@ -410,7 +426,9 @@ export function ImportExportDialog({
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="json-input" className="text-sm font-semibold text-slate-700">Paste JSON Data</Label>
+                  <Label htmlFor="json-input" className="text-sm font-semibold text-slate-700">
+                    Paste JSON Data
+                  </Label>
                   <Textarea
                     id="json-input"
                     value={jsonInput}
@@ -421,12 +439,12 @@ export function ImportExportDialog({
                   />
                   <p className="text-xs text-slate-500 flex items-center gap-1.5">
                     <span className="w-1 h-1 rounded-full bg-slate-400"></span>
-                    Supports "type", "question_text", "options", "correct_answer", and "hint"
+                    Use question_type, question_text, options, correct_answer and hint. Imports add new records.
                   </p>
                 </div>
 
-                <Button 
-                  onClick={handleImportJson} 
+                <Button
+                  onClick={handleImportJson}
                   className="w-full h-12 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-lg shadow-blue-500/25 rounded-xl text-base font-medium"
                 >
                   <Upload className="h-5 w-5 mr-2" />
@@ -448,9 +466,9 @@ export function ImportExportDialog({
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Button 
-                    onClick={() => handleExport("json")} 
-                    disabled={exporting} 
+                  <Button
+                    onClick={() => handleExport("json")}
+                    disabled={exporting}
                     className="h-24 flex-col bg-gradient-to-br from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-lg shadow-blue-500/25 rounded-xl"
                   >
                     {exporting ? (
@@ -466,10 +484,10 @@ export function ImportExportDialog({
                       </>
                     )}
                   </Button>
-                  <Button 
-                    onClick={() => handleExport("csv")} 
-                    disabled={exporting} 
-                    variant="outline" 
+                  <Button
+                    onClick={() => handleExport("csv")}
+                    disabled={exporting}
+                    variant="outline"
                     className="h-24 flex-col border-2 border-slate-200 hover:bg-slate-50 hover:border-slate-300 rounded-xl"
                   >
                     {exporting ? (

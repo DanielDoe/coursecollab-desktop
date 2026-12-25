@@ -130,6 +130,17 @@ export function PracticeAnswerReviewBanner({ review }: Props) {
         ) : (
           <p className="text-sm text-[var(--cc-text-muted)]">{review.summary}</p>
         )}
+        {review.explanation?.trim() ? (
+          <div className="rounded-xl border border-sky-200/70 bg-sky-50/90 px-3 py-2.5 dark:border-sky-800/80 dark:bg-sky-950/40">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-900 dark:text-sky-200">
+              Explanation
+            </p>
+            <QuestionTextRenderer
+              text={review.explanation.trim()}
+              className="mt-1.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300"
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   )

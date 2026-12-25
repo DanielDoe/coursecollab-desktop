@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
   ArrowUp,
+  Blocks,
+  X,
   ClipboardPaste,
   FileUp,
   Github,
@@ -17,7 +19,10 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { FeedbackTextRenderer } from "@/components/question-text-renderer"
+import { useAppearance } from "@/components/appearance/AppearanceProvider"
+import dynamic from "next/dynamic"
+import { FacultyCoraToolPicker } from "./FacultyCoraToolPicker"
+import { facultyCoraScope, invalidateFacultyReads } from "@/lib/cora/faculty-cora-cache"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,6 +34,7 @@ import {
 import {
   Sheet,
   SheetContent,
+  SheetTitle,
 } from "@/components/ui/sheet"
 import {
   Dialog,
@@ -41,8 +47,8 @@ import { useToast } from "@/hooks/use-toast"
 import { CoraChatBubble } from "@/components/cora/CoraChatBubble"
 import { CoraActionCard } from "@/components/cora/CoraActionCard"
 import { CoraUiPayloadCard } from "@/components/cora/CoraUiPayloadCard"
-import { CoraFollowUps } from "@/components/cora/CoraFollowUps"
 import { CoraThreadOutline } from "@/components/cora/CoraThreadOutline"
+import { CoraFollowUps } from "@/components/cora/CoraFollowUps"
 import { followUpsForCoraUi } from "@/lib/cora/models/ui-payloads"
 import { CoraTransactionPlanCard } from "@/components/cora/CoraTransactionPlanCard"
 import { CoraBotMark } from "@/components/cora/CoraBotMark"
@@ -74,8 +80,11 @@ import { FACULTY_CORA_NAV_LABEL, FACULTY_CORA_TAGLINE } from "@/lib/cora/constan
 import { FACULTY_CORA_CAPABILITIES, facultyCoraCapability } from "@/lib/cora/faculty-capabilities"
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 import { loadFacultyCoraPreferences } from "@/lib/cora/faculty-preferences-storage"
-import { useIsBelowLg } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
+
+const CoraAnswer = dynamic(() => import("@/components/cora/CoraAnswer").then(m => m.CoraAnswer), {
+  loading: () => <div className="h-20 animate-pulse rounded-xl bg-[var(--muted)]" role="status" aria-label="Loading reply" />,
+})
 
 type ChatMessage = FacultyCoraStoredMessage & {
   role: "user" | "assistant"
@@ -85,9 +94,22 @@ type Props = {
   capabilityId?: string
   initialPrompt?: string
   bootstrapNonce?: number
+  visible?: boolean
   fillHeight?: boolean
   immersive?: boolean
   onToggleImmersive?: () => void
+}
+
+const QUICK_MODES: Record<(typeof FACULTY_CORA_INTENTS)[number]["id"], string> = {
+  "create-content": "create",
+  "transform-content": "improve",
+  "review-content": "review",
+  "analyze-data": "analyze",
+  "brainstorm-ideas": "create",
+  "explain-concepts": "explain",
+  "generate-feedback": "review",
+  "summarize-content": "assistant",
+  "automate-task": "automate",
 }
 
 const COMPOSER_STARTERS = [
@@ -163,18 +185,28 @@ export function FacultyCoraWorkspacePanel({
   capabilityId,
   initialPrompt,
   bootstrapNonce,
+  visible = true,
   fillHeight = false,
   immersive = false,
   onToggleImmersive,
 }: Props) {
   const router = useRouter()
+  const { isDark } = useAppearance()
   const { toast } = useToast()
-  const isBelowLg = useIsBelowLg()
+  const scope = facultyCoraScope()
+  const [file, setFile] = useState<File | null>(null)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [historyError, setHistoryError] = useState(false)
+  const [failedSave, setFailedSave] = useState<FacultyCoraChatThread | null>(null)
+  const [saving, setSaving] = useState(false)
+  const changed = useRef(false)
+  const sending = useRef(false)
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const addText = (text: string) => {
+    setInput(prev => [prev.trimEnd(), text].filter(Boolean).join("\n\n"))
+    requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }))
+  }
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const lastAssistantId = useMemo(
-    () => [...messages].reverse().find((message) => message.role === "assistant")?.id ?? null,
-    [messages],
-  )
   const [modeId, setModeId] = useState(capabilityId || "assistant")
   const [input, setInput] = useState("")
   const [isLoading, setIsLoading] = useState(false)
@@ -198,48 +230,77 @@ export function FacultyCoraWorkspacePanel({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
   const [historySyncing, setHistorySyncing] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
+  const textInput = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const bootstrappedRef = useRef<number | null>(null)
   const createdAtRef = useRef<string>(new Date().toISOString())
   const titleCustomRef = useRef(false)
   const customTitleRef = useRef<string | null>(null)
-  const persistTimerRef = useRef<number | null>(null)
-  const persistInFlightRef = useRef(false)
-  const persistQueuedRef = useRef<{ messages: ChatMessage[]; threadId: string } | null>(null)
-  const [topbarHeight, setTopbarHeight] = useState(64)
 
   const activeThreads = useMemo(
     () => threads.filter((thread) => !thread.archivedAt),
     [threads],
   )
+  const lastAssistantId = useMemo(
+    () => [...messages].reverse().find((message) => message.role === "assistant")?.id ?? null,
+    [messages],
+  )
+
+  // Answers, tables and math can finish rendering after the history request.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!visible || !el?.firstElementChild) return
+    const keepPosition = () => {
+      if (stickToBottomRef.current) el.scrollTop = el.scrollHeight
+    }
+    const observer = new ResizeObserver(keepPosition)
+    observer.observe(el.firstElementChild)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [visible])
+
+  const previousScrollTop = useRef(0)
+  const handleThreadScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    // A late markdown render can grow the scroll range before our own scroll event arrives.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 32) stickToBottomRef.current = true
+    else if (el.scrollTop < previousScrollTop.current) stickToBottomRef.current = false
+    previousScrollTop.current = el.scrollTop
+  }
 
   const jumpToMessage = (id: string) => {
     const el = scrollRef.current
     const target = el?.querySelector(`[data-cora-message-id="${id}"]`)
     if (!el || !(target instanceof HTMLElement)) return
+    stickToBottomRef.current = false
     const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12
     el.scrollTo({ top, behavior: "smooth" })
   }
 
   useEffect(() => {
     const el = scrollRef.current
-    if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
+    if (!el || !stickToBottomRef.current) return
+    el.scrollTop = el.scrollHeight
   }, [messages, isLoading, isIngesting])
 
   const loadHistory = useCallback(async () => {
     setHistorySyncing(true)
+    setHistoryError(false)
     try {
       const res = await listFacultyCoraThreads()
+      if (changed.current || scope !== facultyCoraScope()) return
       const all = res.threads ?? []
       setThreads(all.filter((t) => !t.archivedAt))
       setArchivedThreads(all.filter((t) => Boolean(t.archivedAt)))
-      if (!activeThreadId && res.activeThreadId) {
+      if (!activeThreadId && !bootstrapNonce && !bootstrappedRef.current) {
         const active =
-          all.find((t) => t.id === res.activeThreadId) ??
+          all.find((t) => !t.archivedAt && t.id === res.activeThreadId) ??
           all.find((t) => !t.archivedAt) ??
           null
-        if (active && messages.length === 0) {
+        if (active && messages.length === 0 && !composer.current?.value) {
+          setModeId(active.capabilityId || "assistant")
           setActiveThreadId(active.id)
           setMessages(active.messages as ChatMessage[])
           createdAtRef.current = active.createdAt
@@ -248,11 +309,11 @@ export function FacultyCoraWorkspacePanel({
         }
       }
     } catch {
-      /* local-only until API available */
+      setHistoryError(true)
     } finally {
       setHistorySyncing(false)
     }
-  }, [activeThreadId, messages.length])
+  }, [activeThreadId, messages.length, scope, bootstrapNonce])
 
   useEffect(() => {
     void loadHistory()
@@ -262,16 +323,22 @@ export function FacultyCoraWorkspacePanel({
   useEffect(() => {
     if (!immersive) return
     setHistoryOpen(false)
-    const measure = () => {
-      const topbar = document.querySelector("[data-dashboard-topbar]")
-      setTopbarHeight(topbar instanceof HTMLElement ? Math.ceil(topbar.getBoundingClientRect().height) : 64)
-    }
-    measure()
-    window.addEventListener("resize", measure)
-    return () => window.removeEventListener("resize", measure)
   }, [immersive])
 
-  const persistThread = useCallback(
+  const saveThread = useCallback(async (thread: FacultyCoraChatThread) => {
+    if (!scope || scope !== facultyCoraScope()) return
+    setSaving(true)
+    try {
+      await upsertFacultyCoraThread(thread, true)
+      setFailedSave(null)
+    } catch {
+      setFailedSave(thread)
+    } finally {
+      setSaving(false)
+    }
+  }, [scope])
+
+  const schedulePersist = useCallback(
     async (nextMessages: ChatMessage[], threadId: string) => {
       const meaningful = nextMessages.filter(
         (m) => m.content.trim() || m.importedQuestion || (m.proposals?.length ?? 0) > 0,
@@ -298,36 +365,13 @@ export function FacultyCoraWorkspacePanel({
         )
       })
       setArchivedThreads((prev) => prev.filter((item) => item.id !== thread.id))
-      if (persistInFlightRef.current) {
-        persistQueuedRef.current = { messages: nextMessages, threadId }
-        return
-      }
-      persistInFlightRef.current = true
-      try {
-        await upsertFacultyCoraThread(thread, true)
-      } catch {
-        /* keep local sidebar state */
-      } finally {
-        persistInFlightRef.current = false
-        const queued = persistQueuedRef.current
-        persistQueuedRef.current = null
-        if (queued) void persistThread(queued.messages, queued.threadId)
-      }
+      await saveThread(thread)
     },
-    [modeId],
-  )
-
-  const schedulePersist = useCallback(
-    (nextMessages: ChatMessage[], threadId: string) => {
-      if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current)
-      persistTimerRef.current = window.setTimeout(() => {
-        void persistThread(nextMessages, threadId)
-      }, 600)
-    },
-    [persistThread],
+    [modeId, saveThread],
   )
 
   const ensureThreadId = useCallback(() => {
+    changed.current = true
     if (activeThreadId) return activeThreadId
     const id = createThreadId()
     setActiveThreadId(id)
@@ -352,8 +396,18 @@ export function FacultyCoraWorkspacePanel({
   const send = useCallback(
     async (raw: string) => {
       const message = raw.trim()
-      if ((!message && !importedProblem) || isLoading) return
+      if ((!message && !importedProblem) || isLoading || sending.current || isIngesting || saving || failedSave) return
+      if (message.length > 8000) {
+        toast({ title: "Shorten your message to 8,000 characters.", variant: "destructive" })
+        return
+      }
+      if (!scope || facultyCoraScope() !== scope) {
+        toast({ title: "Select a course before sending.", variant: "destructive" })
+        return
+      }
+      sending.current = true
 
+      stickToBottomRef.current = true
       const threadId = ensureThreadId()
       const userMessage: ChatMessage = {
         id: `u-${Date.now()}`,
@@ -370,10 +424,9 @@ export function FacultyCoraWorkspacePanel({
       setImportedProblem(null)
       setImportedLabel(null)
       setIsLoading(true)
-      schedulePersist(nextMessages, threadId)
 
       try {
-        const history = nextMessages
+        const history = messages
           .slice(-12)
           .map((m) => ({ role: m.role, content: m.content }))
         const data = await sendFacultyCoraChat({
@@ -384,6 +437,7 @@ export function FacultyCoraWorkspacePanel({
           problemContext: problemForSend,
           preferences: loadFacultyCoraPreferences(),
         })
+        if (facultyCoraScope() !== scope) return
         if (data.needsConfirmation) {
           const assistantMessage: ChatMessage = {
             id: `a-${Date.now()}`,
@@ -426,20 +480,17 @@ export function FacultyCoraWorkspacePanel({
           description: error instanceof Error ? error.message : "Failed to send message",
           variant: "destructive",
         })
-        const errMsg: ChatMessage = {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          content: "I hit an error talking to the teaching copilot. Try again in a moment.",
-        }
-        const withErr = [...nextMessages, errMsg]
-        setMessages(withErr)
-        schedulePersist(withErr, threadId)
+        setMessages(messages)
+        setInput(raw)
+        setImportedProblem(problemForSend)
+        setImportedLabel(importedLabel)
       } finally {
+        sending.current = false
         setIsLoading(false)
       }
     },
     [
-      modeId,
+      modeId, saving, failedSave, scope, isIngesting,
       ensureThreadId,
       importedLabel,
       importedProblem,
@@ -452,17 +503,19 @@ export function FacultyCoraWorkspacePanel({
   )
 
   useEffect(() => {
-    if (!initialPrompt?.trim() || !bootstrapNonce) return
+    if (!bootstrapNonce) return
     if (bootstrappedRef.current === bootstrapNonce) return
     bootstrappedRef.current = bootstrapNonce
-    void send(initialPrompt)
-  }, [bootstrapNonce, initialPrompt, send])
+    if (initialPrompt?.trim()) addText(initialPrompt)
+  }, [bootstrapNonce, initialPrompt])
 
   useEffect(() => {
-    setModeId(capabilityId || "assistant")
+    if (bootstrapNonce) setModeId(capabilityId || "assistant")
   }, [capabilityId, bootstrapNonce])
 
   const startNewConversation = () => {
+    changed.current = true
+    stickToBottomRef.current = true
     setMessages([])
     setInput("")
     setImportedProblem(null)
@@ -471,10 +524,15 @@ export function FacultyCoraWorkspacePanel({
     createdAtRef.current = new Date().toISOString()
     titleCustomRef.current = false
     customTitleRef.current = null
-    bootstrappedRef.current = null
+    setFile(null)
   }
 
   const selectThread = (thread: FacultyCoraChatThread) => {
+    changed.current = true
+    setInput("")
+    setFile(null)
+    setModeId(thread.capabilityId || "assistant")
+    stickToBottomRef.current = true
     setActiveThreadId(thread.id)
     setMessages((thread.messages as ChatMessage[]) ?? [])
     createdAtRef.current = thread.createdAt
@@ -495,14 +553,18 @@ export function FacultyCoraWorkspacePanel({
       updatedAt: new Date().toISOString(),
       archivedAt: undefined,
     }
-    titleCustomRef.current = true
-    customTitleRef.current = title
+    if (threadId === activeThreadId) {
+      titleCustomRef.current = true
+      customTitleRef.current = title
+    }
     setThreads((prev) => [updated, ...prev.filter((t) => t.id !== threadId)])
     setArchivedThreads((prev) => prev.filter((t) => t.id !== threadId))
     try {
       await upsertFacultyCoraThread(updated, threadId === activeThreadId)
     } catch {
-      /* ignore */
+      toast({ title: "History change failed. Reloading chats.", variant: "destructive" })
+      changed.current = false
+      void loadHistory()
     }
   }
 
@@ -516,7 +578,9 @@ export function FacultyCoraWorkspacePanel({
     try {
       await upsertFacultyCoraThread(updated, false)
     } catch {
-      /* ignore */
+      toast({ title: "History change failed. Reloading chats.", variant: "destructive" })
+      changed.current = false
+      void loadHistory()
     }
   }
 
@@ -529,7 +593,9 @@ export function FacultyCoraWorkspacePanel({
     try {
       await upsertFacultyCoraThread(updated, false)
     } catch {
-      /* ignore */
+      toast({ title: "History change failed. Reloading chats.", variant: "destructive" })
+      changed.current = false
+      void loadHistory()
     }
   }
 
@@ -540,7 +606,9 @@ export function FacultyCoraWorkspacePanel({
     try {
       await deleteFacultyCoraThread(threadId)
     } catch {
-      /* ignore */
+      toast({ title: "History change failed. Reloading chats.", variant: "destructive" })
+      changed.current = false
+      void loadHistory()
     }
   }
 
@@ -560,6 +628,7 @@ export function FacultyCoraWorkspacePanel({
           capabilityId: modeId,
           threadId,
           conversationHistory: history,
+          problemContext: [...messages].reverse().find(m => m.role === "user")?.importedQuestion as CoraProblemContext | undefined,
           confirmExpensiveTask: true,
           preferences: loadFacultyCoraPreferences(),
         })
@@ -682,8 +751,37 @@ export function FacultyCoraWorkspacePanel({
     }
   }
 
+  const selectFile = async (next?: File) => {
+    if (fileInputRef.current) fileInputRef.current.value = ""
+    if (!next) return
+    if (!next.size || next.size > 25 * 1024 * 1024) {
+      toast({ title: "Choose a non-empty file up to 25 MB.", variant: "destructive" })
+      return
+    }
+    if (/\.(txt|md|csv|cpp|py|js|ts|java|c|h|json)$/i.test(next.name)) {
+      if (next.size <= 32_000) {
+        try {
+          const text = (await next.text()).trim()
+          const content = next.name + "\n" + text
+          if (text && !text.includes("\0") && input.length + content.length + 2 <= 8000) {
+            addText(content)
+            return
+          }
+        } catch { /* show a readable error below */ }
+      }
+      toast({ title: "Paste a readable excerpt that fits in 8,000 characters.", variant: "destructive" })
+      return
+    }
+    if (!/\.(pdf|png|jpe?g|webp)$/i.test(next.name) && !/^image\/(png|jpeg|webp)$/.test(next.type)) {
+      toast({ title: "Choose a PDF, PNG, JPEG, WebP or text file.", variant: "destructive" })
+      return
+    }
+    setFile(next)
+  }
+
   const handleFile = async (file: File | null) => {
-    if (!file) return
+    if (!file || sending.current || !scope || scope !== facultyCoraScope()) return
+    sending.current = true
     setIsIngesting(true)
     try {
       const res = await ingestFacultyCoraDocument({
@@ -691,7 +789,10 @@ export function FacultyCoraWorkspacePanel({
         intent: "extract_questions",
         prompt: input.trim() || undefined,
       })
+      if (scope !== facultyCoraScope()) return
       const next = asDrafts(res.drafts)
+      setFile(null)
+      setInput("")
       const threadId = ensureThreadId()
       const nextMessages: ChatMessage[] = [
         ...messages,
@@ -726,42 +827,47 @@ export function FacultyCoraWorkspacePanel({
         variant: "destructive",
       })
     } finally {
+      sending.current = false
       setIsIngesting(false)
       if (fileInputRef.current) fileInputRef.current.value = ""
     }
   }
 
-  const busy = isLoading || isIngesting
+  const busy = isLoading || isIngesting || saving || !!failedSave
+  const submit = () => {
+    if (busy || input.length > 8000) return
+    if (file) void handleFile(file)
+    else void send(input)
+  }
 
   return (
     <div
       className={cn(
-        "relative flex min-h-0 w-full min-w-0 overflow-hidden bg-[var(--card)]",
+        "@container/chat relative flex min-h-0 w-full min-w-0 overflow-clip bg-[var(--card)]",
         immersive
-          ? "fixed inset-x-0 bottom-0 z-40 rounded-none border-0"
+          ? "h-full rounded-none border-0"
           : fillHeight
-            ? "h-full flex-1 rounded-2xl border border-[var(--border)] sm:rounded-3xl"
+            ? "h-full flex-1"
             : "h-[min(calc(100dvh-13rem),720px)] rounded-2xl border border-[var(--border)] sm:h-[min(78vh,820px)] sm:rounded-3xl",
       )}
-      style={immersive ? { top: topbarHeight } : undefined}
       role={immersive ? "dialog" : undefined}
       aria-modal={immersive ? true : undefined}
       aria-label={immersive ? "Cora Copilot immersive workspace" : undefined}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 flex-col gap-2 border-b border-[var(--border)] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[var(--border)] px-1 pb-2 pt-1 sm:px-2 sm:pb-3">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <CoraLogo size="sm" />
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                 <p className="truncate text-sm font-medium text-[var(--cc-text)]">{FACULTY_CORA_NAV_LABEL}</p>
                 {modeId ? (
-                  <span className="hidden max-w-[8rem] truncate rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--cc-text-secondary)] sm:inline">
+                  <span className="hidden max-w-[8rem] truncate rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--cc-text-secondary)] @[590px]/chat:inline">
                     {facultyCoraCapability(modeId).title}
                   </span>
                 ) : null}
               </div>
-              <p className="hidden truncate text-xs text-[var(--cc-text-muted)] sm:block">
+              <p className="hidden truncate text-xs text-[var(--cc-text-muted)] @[520px]/chat:block">
                 {immersive ? "Expanded · Esc to exit" : FACULTY_CORA_TAGLINE}
               </p>
             </div>
@@ -772,20 +878,22 @@ export function FacultyCoraWorkspacePanel({
               variant="outline"
               size="sm"
               className="h-8 rounded-xl px-2 sm:h-9 sm:px-3"
+              aria-label="Chat history" disabled={busy || historySyncing}
               onClick={() => setHistoryOpen((v) => !v)}
             >
               <PanelRight className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">History</span>
+              <span className="hidden @[540px]/chat:inline">History</span>
             </Button>
             <Button
               type="button"
               variant="outline"
               size="sm"
               className="h-8 rounded-xl px-2 sm:h-9 sm:px-3"
+              disabled={busy} aria-label="New chat"
               onClick={startNewConversation}
             >
               <Plus className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">New chat</span>
+              <span className="hidden @[540px]/chat:inline">New chat</span>
             </Button>
             {onToggleImmersive ? (
               <Button
@@ -798,31 +906,36 @@ export function FacultyCoraWorkspacePanel({
                 title={immersive ? "Exit expanded workspace (Esc)" : "Expand workspace"}
               >
                 {immersive ? <Minimize2 className="h-3.5 w-3.5 sm:mr-1.5 sm:h-4 sm:w-4" /> : <Maximize2 className="h-3.5 w-3.5 sm:mr-1.5 sm:h-4 sm:w-4" />}
-                <span className="hidden sm:inline">{immersive ? "Exit" : "Expand"}</span>
+                <span className="hidden @[540px]/chat:inline">{immersive ? "Exit" : "Expand"}</span>
               </Button>
             ) : null}
           </div>
         </div>
 
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
+        <div
+          ref={scrollRef}
+          onScroll={handleThreadScroll}
+          className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] px-2 py-3 sm:px-3 sm:py-4"
+        >
           <div className="mx-auto flex w-full min-w-0 max-w-3xl items-start gap-4">
           <div className="min-w-0 flex-1 space-y-2">
-            {messages.length === 0 && !busy ? (
-              <div className="rounded-2xl border border-dashed border-[var(--border)] px-3 py-6 text-center sm:rounded-3xl sm:px-5 sm:py-8">
+            {historySyncing && !changed.current && <p role="status" className="text-center text-sm">Loading chats…</p>}
+            {messages.length === 0 && !busy && !historySyncing ? (
+              <div className="px-1 py-3 text-center sm:px-3 sm:py-6">
                 <CoraBotMark size="md" idle className="mx-auto" />
-                <p className="mt-3 text-sm font-medium text-[var(--cc-text)]">
-                  Ask {FACULTY_CORA_NAV_LABEL} to create, improve, analyze, or automate
+                <p className="mt-3 text-lg font-semibold text-[var(--cc-text)]">
+                  What would you like to teach today?
                 </p>
                 <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
-                  Import from course, upload PDFs, or submit GitHub fixes from the + menu.
+                  Start with a course question, a file, or a teaching tool.
                 </p>
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {COMPOSER_STARTERS.map((starter) => (
                     <button
                       key={starter}
                       type="button"
-                      onClick={() => void send(starter)}
-                      className="max-w-full rounded-full border border-[var(--border)] bg-[var(--muted)]/20 px-3 py-1.5 text-left text-xs leading-snug text-[var(--cc-text)] hover:bg-[var(--muted)]/40"
+                      onClick={() => addText(starter)}
+                      className="max-w-full rounded-xl border border-[var(--border)] bg-[var(--muted)]/20 px-3 py-1.5 text-left text-xs leading-snug text-[var(--cc-text)] hover:bg-[var(--muted)]/40"
                     >
                       {starter}
                     </button>
@@ -842,14 +955,11 @@ export function FacultyCoraWorkspacePanel({
                     />
                   </div>
                 ) : null}
-                <CoraChatBubble role={msg.role === "user" ? "student" : "ai"}>
+                <CoraChatBubble isDark={isDark} className="[overflow-wrap:anywhere]" role={msg.role === "user" ? "student" : "ai"}>
                   {msg.role === "user" ? (
                     msg.content
                   ) : (
-                    <FeedbackTextRenderer
-                      text={msg.content}
-                      className="cora-ai-reply text-[15px] leading-[1.7] [&_.katex-display]:my-3 [&_.katex-display]:overflow-x-auto [&_.katex-display]:text-left [&_li]:leading-relaxed"
-                    />
+                    <CoraAnswer text={msg.content} />
                   )}
                 </CoraChatBubble>
                 {msg.role === "assistant" && msg.ui ? (
@@ -859,7 +969,7 @@ export function FacultyCoraWorkspacePanel({
                   <CoraFollowUps
                     prompts={followUpsForCoraUi(msg.ui, "faculty")}
                     disabled={isLoading}
-                    onSelect={(prompt) => void send(prompt)}
+                    onSelect={addText}
                   />
                 ) : null}
                 {msg.proposals && msg.proposals.length > 0 ? (
@@ -889,6 +999,7 @@ export function FacultyCoraWorkspacePanel({
                         size="sm"
                         variant="outline"
                         className="rounded-full"
+                        disabled={busy}
                         onClick={() => void runAction(action as FacultyCoraChatAction, msg)}
                       >
                         {action.label}
@@ -899,7 +1010,7 @@ export function FacultyCoraWorkspacePanel({
               </div>
             ))}
 
-            {busy ? (
+            {isLoading || isIngesting ? (
               <CoraThinkingIndicator mode={isIngesting ? "create" : "general"} className="max-w-md" />
             ) : null}
           </div>
@@ -912,9 +1023,15 @@ export function FacultyCoraWorkspacePanel({
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-[var(--border)] px-3 py-2.5 sm:px-6 sm:py-3">
+        <div className="shrink-0 px-px pt-2 pb-px">
+          {historyError && <button className="mb-2 text-sm underline" onClick={() => { changed.current = false; void loadHistory() }}>Couldn’t load chats. Retry</button>}
+          {failedSave && <div role="alert" className="mb-2 text-sm">Chat not saved. <button className="underline" disabled={saving} onClick={() => void saveThread(failedSave)}>Retry save</button></div>}
+          {file && <div className="mx-auto mb-2 flex max-w-2xl items-center gap-2 rounded-xl bg-[var(--muted)] px-3 text-xs">
+            <FileUp className="size-4 shrink-0" /><span className="min-w-0 flex-1 truncate">{file.name} · Extract questions</span>
+            <button aria-label="Remove file" className="p-3" disabled={busy} onClick={() => setFile(null)}><X size={16} /></button>
+          </div>}
           {importedProblem ? (
-            <div className="mx-auto mb-2 w-full min-w-0 max-w-2xl">
+            <div className="mx-auto mb-2 max-h-[22dvh] w-full min-w-0 max-w-2xl overflow-auto">
               <CoraImportedQuestionPreview
                 label={importedLabel}
                 problem={importedProblem}
@@ -926,30 +1043,50 @@ export function FacultyCoraWorkspacePanel({
               />
             </div>
           ) : null}
-          <div className="mx-auto w-full min-w-0 max-w-2xl space-y-2">
-            <div className="flex min-w-0 items-end gap-1.5 rounded-[24px] border border-[var(--border)] bg-[var(--background)] px-1.5 py-1.5 sm:gap-2 sm:rounded-[28px] sm:px-2 sm:py-2">
+          <div className="mx-auto w-full min-w-0 max-w-4xl space-y-2">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-none transition-colors focus-within:border-[var(--cc-accent)]">
+              <textarea ref={composer} value={input} onChange={e => setInput(e.target.value)}
+                onPaste={e => {
+                  const pasted = e.clipboardData.files[0]
+                  if (!pasted) return
+                  e.preventDefault()
+                  if (!file && !importedProblem) void selectFile(pasted)
+                  else toast({ title: "Remove the current attachment first." })
+                }}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault()
+                    if (!e.repeat) submit()
+                  }
+                }}
+                aria-label="Message Cora" placeholder={file ? "Optional instructions for extracting questions…" : messages.length ? "Ask a follow-up…" : "Ask Cora about your course…"}
+                rows={1} disabled={busy} className="block max-h-[min(18dvh,8rem)] min-h-9 w-full resize-none rounded-none border-0 bg-transparent px-2 py-1.5 text-base text-[var(--cc-text)] shadow-none outline-none placeholder:text-[var(--cc-text-secondary)] focus:shadow-none focus:ring-0 sm:text-sm [field-sizing:content]" />
+              <div className={cn("flex min-w-0 items-center gap-1", process.env.NODE_ENV === "development" && "max-sm:pl-8")}>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
-                  className="mb-1 h-9 w-9 rounded-full"
+                  className="h-9 w-9 rounded-full shadow-none"
                   disabled={busy}
                   aria-label="Attach and tools"
                 >
                   <Plus className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64">
+              <DropdownMenuContent align="start" className="max-h-[min(60dvh,var(--radix-dropdown-menu-content-available-height))] w-[min(17rem,85vw)] overflow-y-auto">
                 <DropdownMenuLabel>Attachments</DropdownMenuLabel>
-                <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                <DropdownMenuItem disabled={!!file} onClick={() => setImportOpen(true)}>
                   <Library className="mr-2 h-4 w-4" />
                   Import from course
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
+                <DropdownMenuItem disabled={!!importedProblem} onClick={() => fileInputRef.current?.click()}>
                   <FileUp className="mr-2 h-4 w-4" />
-                  Upload PDF or image
+                  PDF or image to questions
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!!file} onClick={() => textInput.current?.click()}>
+                  <FileUp className="mr-2 size-4" /> Add text, code or CSV
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setPasteOpen(true)}>
                   <ClipboardPaste className="mr-2 h-4 w-4" />
@@ -962,7 +1099,10 @@ export function FacultyCoraWorkspacePanel({
                     key={intent.id}
                     onClick={() => {
                       const dispatched = dispatchFacultyCoraIntent(intent.id)
-                      if (dispatched) void send(dispatched.starterPrompt)
+                      if (dispatched) {
+                        setModeId(QUICK_MODES[intent.id])
+                        addText(dispatched.starterPrompt)
+                      }
                     }}
                   >
                     <Wand2 className="mr-2 h-4 w-4" />
@@ -983,7 +1123,7 @@ export function FacultyCoraWorkspacePanel({
                   }}
                 >
                   <Github className="mr-2 h-4 w-4" />
-                  Submit GitHub fix
+                  Prepare GitHub fix
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -992,9 +1132,10 @@ export function FacultyCoraWorkspacePanel({
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
+                  aria-label={"Chat mode: " + facultyCoraCapability(modeId).title}
                   variant="outline"
                   size="sm"
-                  className="mb-0.5 h-8 max-w-[5.5rem] shrink-0 truncate rounded-full px-2 text-[11px] font-medium sm:mb-1 sm:h-8 sm:max-w-none sm:px-2.5 sm:text-xs"
+                  className="shadow-none mb-0.5 h-8 max-w-[5.5rem] shrink-0 truncate rounded-full px-2 text-[11px] font-medium sm:mb-1 sm:h-8 sm:max-w-none sm:px-2.5 sm:text-xs"
                   disabled={busy}
                 >
                   {facultyCoraCapability(modeId).title}
@@ -1009,62 +1150,42 @@ export function FacultyCoraWorkspacePanel({
               </DropdownMenuContent>
             </DropdownMenu>
 
+            <Button variant="ghost" type="button" aria-label="Browse teaching tools" title="Teaching tools" className="size-9 rounded-full p-0" disabled={busy} onClick={() => setToolsOpen(true)}><Blocks className="size-4" /></Button>
+            <input ref={textInput} type="file" accept=".txt,.md,.csv,.cpp,.py,.js,.ts,.java,.c,.h,.json" className="hidden" onChange={e => { void selectFile(e.target.files?.[0]); e.target.value = "" }} />
             <input
               ref={fileInputRef}
               type="file"
-              accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp"
+              accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp"
               className="hidden"
-              onChange={(e) => void handleFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => void selectFile(e.target.files?.[0])}
             />
 
-            <Textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault()
-                  void send(input)
-                }
-              }}
-              placeholder={messages.length > 0 ? "Ask a follow-up..." : "Ask Cora to draft questions, announcements, analysis…"}
-              rows={1}
-              disabled={busy}
-              className="min-h-[36px] min-w-0 max-h-36 flex-1 resize-none border-0 bg-transparent p-1.5 text-sm shadow-none focus-visible:ring-0 sm:min-h-[40px] sm:p-2"
-            />
             <Button
               type="button"
               size="icon"
-              className="mb-0.5 h-8 w-8 shrink-0 rounded-full sm:mb-1 sm:h-9 sm:w-9"
-              disabled={busy || (!input.trim() && !importedProblem)}
-              onClick={() => void send(input)}
+              className="ml-auto size-9 shrink-0 rounded-full shadow-none"
+              aria-label={file ? "Extract questions" : "Send message"}
+              disabled={busy || input.length > 8000 || (!input.trim() && !importedProblem && !file)}
+              onClick={submit}
             >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+              {busy && !failedSave ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
             </Button>
+              </div>
+              {input.length >= 7500 && <p role="status" className="px-2 text-xs">{input.length} / 8,000 characters</p>}
             </div>
           </div>
         </div>
       </div>
 
-      {historyOpen ? (
-        <div className="hidden w-[280px] shrink-0 lg:block">
-          <FacultyCoraSessionSidebar
-            threads={activeThreads}
-            archivedThreads={archivedThreads}
-            activeThreadId={activeThreadId}
-            syncing={historySyncing}
-            onSelect={selectThread}
-            onNew={startNewConversation}
-            onRename={(id, title) => void renameThread(id, title)}
-            onArchive={(id) => void archiveThread(id)}
-            onRestore={(id) => void restoreThread(id)}
-            onDelete={(id) => void removeThread(id)}
-            onClose={() => setHistoryOpen(false)}
-          />
-        </div>
-      ) : null}
-
-      <Sheet open={historyOpen && isBelowLg} onOpenChange={setHistoryOpen}>
-        <SheetContent side="right" className="w-[min(100vw-1rem,320px)] p-0 lg:hidden">
+      <Dialog open={toolsOpen && visible} onOpenChange={setToolsOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader><DialogTitle>Teaching tools</DialogTitle></DialogHeader>
+          <div className="max-h-[66dvh] overflow-y-auto px-1"><FacultyCoraToolPicker onPick={prompt => { setToolsOpen(false); setModeId("assistant"); addText(prompt) }} /></div>
+        </DialogContent>
+      </Dialog>
+      <Sheet open={historyOpen && visible && !busy} onOpenChange={setHistoryOpen}>
+        <SheetContent side="right" className="w-[min(100vw-1rem,320px)] p-0">
+          <SheetTitle className="sr-only">Chat history</SheetTitle>
           <FacultyCoraSessionSidebar
             threads={activeThreads}
             archivedThreads={archivedThreads}
@@ -1088,11 +1209,12 @@ export function FacultyCoraWorkspacePanel({
       </Sheet>
 
       <FacultyCoraQuestionBankDraftModal
-        open={draftModalOpen}
+        open={draftModalOpen && visible}
         drafts={drafts}
         onClose={() => setDraftModalOpen(false)}
         onSaved={() => {
           const threadId = ensureThreadId()
+          invalidateFacultyReads(scope, ["context", "question-import"])
           setFacultyCoraPending({
             kind: "question_bank_drafts",
             drafts,
@@ -1175,10 +1297,10 @@ export function FacultyCoraWorkspacePanel({
                 const text = pasteText.trim()
                 setPasteOpen(false)
                 setPasteText("")
-                void send(`Use the following course content to help me teach:\n\n${text}`)
+                addText(text)
               }}
             >
-              Send to Cora
+              Insert into message
             </Button>
           </DialogFooter>
         </DialogContent>

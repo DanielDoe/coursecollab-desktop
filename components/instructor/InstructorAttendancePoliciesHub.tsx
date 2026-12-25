@@ -1,4 +1,6 @@
 "use client"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
+import { PolicyWorkspace } from "./PolicyWorkspace"
 
 import { useEffect, useState, type ReactNode } from "react"
 import { Loader2, Save } from "lucide-react"
@@ -9,7 +11,6 @@ import { Textarea } from "@/components/ui/textarea"
 import {
   InstructorAdminQuickLink,
   InstructorPolicyDividedList,
-  InstructorPolicySurfaceCard,
   InstructorPolicyToggleRow,
 } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
@@ -84,7 +85,7 @@ function NumField({
 }
 
 export function InstructorAttendancePoliciesHub() {
-  const { policies, setPolicies, loading, saving, save } = useInstructorCoursePolicies()
+  const { policies, setPolicies, failed, reload, loading, saving, save } = useInstructorCoursePolicies()
   const { courseScopeVersion } = useInstructorDashboardV2()
   const [sessionCount, setSessionCount] = useState(0)
   const chrome = facultyEmbedChrome("attendance-policies")
@@ -102,6 +103,7 @@ export function InstructorAttendancePoliciesHub() {
       .catch(() => setSessionCount(0))
   }, [courseScopeVersion])
 
+  if (!loading && failed) return <PolicyRetry retry={reload} />
   if (loading) {
     return <InstructorPolicyLoadingState moduleId="attendance-policies" />
   }
@@ -117,139 +119,130 @@ export function InstructorAttendancePoliciesHub() {
   const handleSave = () => void save({ attendance_policy: p })
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
-      <InstructorPolicySurfaceCard
-        className="w-full"
-        title="Attendance policy"
-        description={`Defaults for sessions, thresholds, and excused absences.${sessionCount > 0 ? ` ${sessionCount} session${sessionCount === 1 ? "" : "s"} recorded for this course.` : ""}`}
+    <PolicyWorkspace
+      moduleId="attendance-policies"
+      summary={`Defaults for sessions, thresholds, and excused absences.${sessionCount > 0 ? ` ${sessionCount} session${sessionCount === 1 ? "" : "s"} recorded for this course.` : ""}`}
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
+          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+            {p.require_location_default ? "Location on" : "Location off"} · {p.qr_expiry_minutes_default}m QR ·{" "}
+            {p.late_arrival_grace_minutes}m grace
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saving}
+            className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
+            onClick={handleSave}
+          >
+            {saving ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Save className="h-4 w-4" />}
+            Save attendance policy
+          </Button>
+        </div>
+      }
+    >
+      <PolicyBlock
+        title="Requirements"
+        description="Course-wide attendance expectations shown to students and used in grade reports."
       >
-        <PolicyBlock
-          title="Requirements"
-          description="Course-wide attendance expectations shown to students and used in grade reports."
-        >
+        <NumField
+          id="min-attendance"
+          label="Minimum attendance (%)"
+          hint="Students below this threshold may be flagged in attendance reports."
+          value={p.minimum_attendance_percent}
+          onChange={(n) => patch({ minimum_attendance_percent: n })}
+          min={0}
+          max={100}
+        />
+      </PolicyBlock>
+
+      <PolicyBlock title="Session defaults" description="Applied when you create new attendance sessions.">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <NumField
-            id="min-attendance"
-            label="Minimum attendance (%)"
-            hint="Students below this threshold may be flagged in attendance reports."
-            value={p.minimum_attendance_percent}
-            onChange={(n) => patch({ minimum_attendance_percent: n })}
+            id="late-grace"
+            label="Late arrival grace (minutes)"
+            hint="Check-ins within this window count as on time."
+            value={p.late_arrival_grace_minutes}
+            onChange={(n) => patch({ late_arrival_grace_minutes: n })}
             min={0}
-            max={100}
+            max={120}
           />
-        </PolicyBlock>
-
-        <PolicyBlock
-          title="Session defaults"
-          description="Applied when you create new attendance sessions."
-        >
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            <NumField
-              id="late-grace"
-              label="Late arrival grace (minutes)"
-              hint="Check-ins within this window count as on time."
-              value={p.late_arrival_grace_minutes}
-              onChange={(n) => patch({ late_arrival_grace_minutes: n })}
-              min={0}
-              max={120}
-            />
-            <NumField
-              id="qr-expiry"
-              label="QR code expiry (minutes)"
-              hint="How long session QR codes stay valid."
-              value={p.qr_expiry_minutes_default}
-              onChange={(n) => patch({ qr_expiry_minutes_default: n })}
-              min={1}
-              max={240}
-            />
-            <NumField
-              id="radius"
-              label="Location radius (meters)"
-              hint="GPS check-in must fall within this distance."
-              value={p.radius_meters_default}
-              onChange={(n) => patch({ radius_meters_default: n })}
-              min={10}
-              max={5000}
-            />
-          </div>
-
-          <InstructorPolicyDividedList>
-            <InstructorPolicyToggleRow
-              label="Require location by default"
-              hint="New sessions prompt for GPS verification when enabled."
-              checked={p.require_location_default}
-              onCheckedChange={(v) => patch({ require_location_default: v })}
-              switchClass={switchClass}
-            />
-          </InstructorPolicyDividedList>
-        </PolicyBlock>
-
-        <PolicyBlock
-          title="Excused absences"
-          description="Share how students should request excused absences and what documentation you require."
-        >
-          <Textarea
-            id="excused-notes"
-            rows={4}
-            placeholder="e.g. Email the instructor before the session with documentation for medical or university-sanctioned absences…"
-            value={p.excused_absence_notes}
-            onChange={(e) => patch({ excused_absence_notes: e.target.value })}
-            className={TEXTAREA}
+          <NumField
+            id="qr-expiry"
+            label="QR code expiry (minutes)"
+            hint="How long session QR codes stay valid."
+            value={p.qr_expiry_minutes_default}
+            onChange={(n) => patch({ qr_expiry_minutes_default: n })}
+            min={1}
+            max={240}
           />
-        </PolicyBlock>
+          <NumField
+            id="radius"
+            label="Location radius (meters)"
+            hint="GPS check-in must fall within this distance."
+            value={p.radius_meters_default}
+            onChange={(n) => patch({ radius_meters_default: n })}
+            min={10}
+            max={5000}
+          />
+        </div>
 
-        <PolicyBlock
-          title="Rankings privacy"
-          description="When enabled, students only see their own name on the attendance leaderboard. Leave off when the roster has agreed to share names for rankings."
-        >
-          <InstructorPolicyDividedList>
-            <InstructorPolicyToggleRow
-              label="Blur peer names on ranks"
-              hint="Hides classmates' names on the student attendance leaderboard (FERPA)."
-              checked={p.blur_leaderboard_peer_names}
-              onCheckedChange={(v) => patch({ blur_leaderboard_peer_names: v })}
-              switchClass={switchClass}
-            />
-          </InstructorPolicyDividedList>
-        </PolicyBlock>
+        <InstructorPolicyDividedList>
+          <InstructorPolicyToggleRow
+            label="Require location by default"
+            hint="New sessions prompt for GPS verification when enabled."
+            checked={p.require_location_default}
+            onCheckedChange={(v) => patch({ require_location_default: v })}
+            switchClass={switchClass}
+          />
+        </InstructorPolicyDividedList>
+      </PolicyBlock>
 
-        <PolicyBlock title="Related">
-          <InstructorPolicyDividedList>
-            <InstructorAdminQuickLink
-              href={`${FACULTY_DASHBOARD_BASE}/assessments/attendance`}
-              label="Open Attendance"
-              description="Record sessions, QR codes, and student check-ins"
-              variant="row"
-            />
-            <InstructorAdminQuickLink
-              href={`${FACULTY_DASHBOARD_BASE}/administration/grading-policies`}
-              label="Grade weights"
-              description="Set how attendance counts toward the final grade"
-              variant="row"
-            />
-          </InstructorPolicyDividedList>
-        </PolicyBlock>
-      </InstructorPolicySurfaceCard>
+      <PolicyBlock
+        title="Excused absences"
+        description="Share how students should request excused absences and what documentation you require."
+      >
+        <Textarea
+          id="excused-notes"
+          rows={4}
+          placeholder="e.g. Email the instructor before the session with documentation for medical or university-sanctioned absences…"
+          value={p.excused_absence_notes}
+          onChange={(e) => patch({ excused_absence_notes: e.target.value })}
+          className={TEXTAREA}
+        />
+      </PolicyBlock>
 
-      <div className="flex w-full flex-wrap items-center justify-between gap-3">
-        <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-          {p.require_location_default ? "Location on" : "Location off"} · {p.qr_expiry_minutes_default}m QR ·{" "}
-          {p.late_arrival_grace_minutes}m grace
-        </p>
-        <Button
-          type="button"
-          size="sm"
-          disabled={saving}
-          className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
-          onClick={handleSave}
-        >
-          {saving ? (
-            <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} />
-          ) : (
-            <Save className="h-4 w-4" />
-          )}
-          Save attendance policy
-        </Button>
-      </div>
-    </div>
+      <PolicyBlock
+        title="Rankings privacy"
+        description="When enabled, students only see their own name on the attendance leaderboard. Leave off when the roster has agreed to share names for rankings."
+      >
+        <InstructorPolicyDividedList>
+          <InstructorPolicyToggleRow
+            label="Blur peer names on ranks"
+            hint="Hides classmates' names on the student attendance leaderboard (FERPA)."
+            checked={p.blur_leaderboard_peer_names}
+            onCheckedChange={(v) => patch({ blur_leaderboard_peer_names: v })}
+            switchClass={switchClass}
+          />
+        </InstructorPolicyDividedList>
+      </PolicyBlock>
+
+      <PolicyBlock title="Related">
+        <InstructorPolicyDividedList>
+          <InstructorAdminQuickLink
+            href={`${FACULTY_DASHBOARD_BASE}/assessments/attendance`}
+            label="Open Attendance"
+            description="Record sessions, QR codes, and student check-ins"
+            variant="row"
+          />
+          <InstructorAdminQuickLink
+            href={`${FACULTY_DASHBOARD_BASE}/administration/grading-policies`}
+            label="Grade weights"
+            description="Set how attendance counts toward the final grade"
+            variant="row"
+          />
+        </InstructorPolicyDividedList>
+      </PolicyBlock>
+    </PolicyWorkspace>
   )
 }

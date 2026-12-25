@@ -1,48 +1,66 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import { Download, FileText, ImageOff, Maximize2 } from "lucide-react"
+import {Dialog,DialogContent,DialogTitle,DialogTrigger} from "@/components/ui/dialog"
+import { useState } from "react"
+import { Download, FileText, ImageOff } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { openDesktopUrl } from "@/lib/desktop-open-url"
-import { isHeicMimeOrName, solutionImageDisplayUrl } from "@/lib/heic-image"
-import { mediaDisplayUrl } from "@/lib/media/display-url"
+import { solutionImageDisplayUrl } from "@/lib/heic-image"
 import {
   isMessageImageAttachment,
   isPersistedMessageAttachmentUrl,
 } from "@/lib/direct-messages/attachments"
 import type { MessageAttachment } from "@/lib/direct-messages/types"
-import { MessageImageLightbox } from "@/components/messages/MessageImageLightbox"
 
 type MessageAttachmentViewProps = {
   attachment: MessageAttachment
   isMine: boolean
 }
 
-function messageImageFullUrl(
-  fileUrl: string,
-  mimeType: string | null | undefined,
-  fileName: string,
-): string {
-  if (isHeicMimeOrName(mimeType, fileName) || isHeicMimeOrName(null, fileUrl)) {
-    return `/api/solution-image?url=${encodeURIComponent(fileUrl)}`
-  }
-  return mediaDisplayUrl(fileUrl, "full")
+function MessageImagePreview({ attachment, isMine }: MessageAttachmentViewProps) {
+  const sized = solutionImageDisplayUrl(attachment.fileUrl, attachment.mimeType, attachment.fileName)
+  const [src, setSrc] = useState(sized)
+  const [missing,setMissing]=useState(false)
+
+  return (
+    <Dialog><DialogTrigger asChild><button
+      type="button"
+      className={cn(
+        "block max-w-full rounded-lg overflow-hidden border text-left transition-opacity hover:opacity-95",
+        isMine ? "border-white/20" : "border-slate-200/80 dark:border-white/10",
+      )}
+    >
+      {missing?<span className="flex items-center gap-2 p-3"><ImageOff size={16}/>Preview unavailable</span>:<img
+        src={src}
+        alt={attachment.fileName || "Image attachment"}
+        className="max-h-72 max-w-full w-auto object-contain bg-black/5 dark:bg-black/20"
+        loading="lazy"
+        onError={() => {
+          if (src !== attachment.fileUrl) setSrc(attachment.fileUrl);else setMissing(true)
+        }}
+      />}
+      {attachment.fileName ? (
+        <span
+          className={cn(
+            "block px-2 py-1 text-[11px] truncate",
+            isMine ? "text-white/80" : "text-slate-600 dark:text-slate-300",
+          )}
+        >
+          {attachment.fileName}
+        </span>
+      ) : null}
+    </button></DialogTrigger>
+    <DialogContent className="max-w-3xl">
+      <DialogTitle className="truncate pr-8">{attachment.fileName}</DialogTitle>
+      {!missing&&<img className="max-h-[65dvh] w-full object-contain" src={attachment.fileUrl} alt={attachment.fileName}/>}
+      <button className="inline-flex items-center gap-2 text-sm font-medium" onClick={()=>void openDesktopUrl(attachment.fileUrl)}><Download size={16}/>Open original</button>
+    </DialogContent></Dialog>
+  )
 }
 
 export function MessageAttachmentView({ attachment, isMine }: MessageAttachmentViewProps) {
-  const [previewOpen, setPreviewOpen] = useState(false)
   const valid = isPersistedMessageAttachmentUrl(attachment.fileUrl)
   const isImage = isMessageImageAttachment(attachment.mimeType, attachment.fileName)
-
-  const thumbnailSrc = useMemo(
-    () =>
-      solutionImageDisplayUrl(attachment.fileUrl, attachment.mimeType, attachment.fileName),
-    [attachment.fileUrl, attachment.mimeType, attachment.fileName],
-  )
-  const fullSrc = useMemo(
-    () => messageImageFullUrl(attachment.fileUrl, attachment.mimeType, attachment.fileName),
-    [attachment.fileUrl, attachment.mimeType, attachment.fileName],
-  )
 
   if (!valid) {
     return (
@@ -61,56 +79,7 @@ export function MessageAttachmentView({ attachment, isMine }: MessageAttachmentV
   }
 
   if (isImage) {
-    return (
-      <>
-        <button
-          type="button"
-          onClick={() => setPreviewOpen(true)}
-          className={cn(
-            "group/att relative block max-w-full rounded-lg overflow-hidden border text-left transition-[opacity,box-shadow] hover:opacity-[0.98] hover:shadow-md",
-            isMine ? "border-white/25" : "border-slate-200/80 dark:border-white/10",
-          )}
-        >
-          <img
-            src={thumbnailSrc}
-            alt={attachment.fileName || "Image attachment"}
-            className="max-h-72 max-w-full w-auto object-contain bg-black/5 dark:bg-black/20"
-            loading="lazy"
-          />
-          <span
-            className={cn(
-              "pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover/att:bg-black/25",
-            )}
-            aria-hidden
-          >
-            <span className="flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/att:opacity-100 group-focus-visible/att:opacity-100">
-              <Maximize2 className="h-3.5 w-3.5" />
-              View full size
-            </span>
-          </span>
-          {attachment.fileName ? (
-            <span
-              className={cn(
-                "block px-2 py-1 text-[11px] truncate border-t",
-                isMine
-                  ? "border-white/15 text-white/85 bg-black/10"
-                  : "border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300 bg-black/[0.03] dark:bg-white/[0.04]",
-              )}
-            >
-              {attachment.fileName}
-            </span>
-          ) : null}
-        </button>
-        <MessageImageLightbox
-          open={previewOpen}
-          onOpenChange={setPreviewOpen}
-          src={fullSrc}
-          alt={attachment.fileName || "Image attachment"}
-          fileName={attachment.fileName}
-          downloadUrl={attachment.fileUrl}
-        />
-      </>
-    )
+    return <MessageImagePreview attachment={attachment} isMine={isMine} />
   }
 
   return (

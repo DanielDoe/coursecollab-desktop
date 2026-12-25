@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo } from 'react'
+import { prefetchPageModule } from '../router/page-resolver'
+import { createContext, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   useNavigate,
   useLocation,
@@ -10,17 +11,20 @@ export const RouteParamsContext = createContext<Record<string, string>>({})
 
 export function useRouter() {
   const navigate = useNavigate()
+  // BrowserRouter changes navigate on each location. Keep shared layout effects stable.
+  const current = useRef(navigate)
+  useLayoutEffect(() => { current.current = navigate }, [navigate])
 
   return useMemo(
     () => ({
-      push: (href: string) => navigate(href),
-      replace: (href: string) => navigate(href, { replace: true }),
-      back: () => navigate(-1),
-      forward: () => navigate(1),
+      push: (href: string, options?: { scroll?: boolean }) => current.current(href, { preventScrollReset: options?.scroll === false }),
+      replace: (href: string, options?: { scroll?: boolean }) => current.current(href, { replace: true, preventScrollReset: options?.scroll === false }),
+      back: () => current.current(-1),
+      forward: () => current.current(1),
       refresh: () => window.location.reload(),
-      prefetch: async () => {},
+      prefetch: async (href: string) => prefetchPageModule(href),
     }),
-    [navigate],
+    [],
   )
 }
 

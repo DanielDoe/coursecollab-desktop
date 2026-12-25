@@ -22,11 +22,12 @@ export function FacultyCoraPlatformNav({ activeTab, onNavigate, chrome, classNam
       moduleId="cora-copilot"
       className={cn("lg:border-r lg:border-[var(--border)] lg:pr-4", className)}
       accent={{ soft: chrome.soft, ink: chrome.ink }}
-      title="Browse"
+      title="Copilot"
       activeId={activeTab}
       onSelect={(id) => onNavigate(id as FacultyCoraPlatformTab)}
       items={FACULTY_CORA_PLATFORM_NAV.map((item) => ({
         id: item.id,
+        section: item.section,
         label: item.label,
         icon: item.icon,
       }))}

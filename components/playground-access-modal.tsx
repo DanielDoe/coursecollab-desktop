@@ -10,7 +10,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
@@ -230,7 +229,7 @@ export function PlaygroundAccessModal({
                 transition={{ delay: 0.3 }}
                 className="relative group"
               >
-                <div className="relative rounded-2xl border-2 border-[var(--cc-accent)] bg-[var(--cc-accent-soft)]/40 p-6">
+                <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--cc-accent-soft)]/40 p-6">
                   <Badge className="absolute -top-3 right-4 bg-[var(--cc-accent)] px-4 py-1 text-sm font-semibold text-white">
                     <Sparkles className="mr-1 inline h-3 w-3" />
                     Best Value

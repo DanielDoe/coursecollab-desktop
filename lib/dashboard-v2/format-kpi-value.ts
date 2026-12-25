@@ -79,7 +79,7 @@ export function formatDashboardKpiValue(
   kind: KpiValueKind = "auto",
   label?: string,
 ): string | number {
-  if (typeof value === "string" && isPassThroughLabel(value)) return value
+  if (typeof value === "string" && (isPassThroughLabel(value) || value.includes("/"))) return value
 
   const resolved =
     kind === "auto" && label ? inferKpiValueKind(label, value) : kind === "auto" ? resolveAutoKind(value) : kind

@@ -1,3 +1,5 @@
+import { isAttendedAttendanceStatus, isMissedAttendanceStatus } from "../attendance-status"
+
 /** Common syllabus attendance floor — used for student-facing goal copy. */
 export const DEFAULT_ATTENDANCE_GOAL_PCT = 90
 
@@ -20,7 +22,7 @@ export function sessionsNeededForGoal(
   const goal = goalPct / 100
   const current = attended / scoredSessions
   if (current >= goal) return 0
-  const needed = (goal * scoredSessions - attended) / (1 - goal)
+  const needed = (goalPct * scoredSessions - 100 * attended) / (100 - goalPct)
   return Math.ceil(Math.max(0, needed))
 }
 
@@ -39,7 +41,7 @@ export function buildAttendanceGoalInsight(
   } else if (scoredSessions > 0 && sessionsNeeded === 1) {
     message = `Attend your next class to reach ${goalPct}%.`
   } else if (scoredSessions > 0 && sessionsNeeded > 1) {
-    message = `Attend the next ${sessionsNeeded} classes (if marked present) to reach ${goalPct}%.`
+    message = `You attended ${attended} of ${scoredSessions} scored sessions. Check the session log for missed classes.`
   } else if (scoredSessions > 0) {
     message = `You're at ${currentPct.toFixed(1)}% — every check-in counts.`
   }
@@ -67,32 +69,19 @@ export function buildRecentWeekStrip(
   records: { startTime: string; status: string }[],
   days = 5,
 ): { label: string; status: WeekDayStatus }[] {
-  const dayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  const dates = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Chicago" })
   const byDay = new Map<string, WeekDayStatus>()
-
-  for (const record of records) {
-    const d = new Date(record.startTime)
-    if (Number.isNaN(d.getTime())) continue
-    const key = d.toDateString()
-    const prev = byDay.get(key)
-    if (record.status === "present") {
-      byDay.set(key, "present")
-    } else if (record.status === "absent" && prev !== "present") {
-      byDay.set(key, "absent")
-    }
+  for (const { startTime, status } of records) {
+    const time = new Date(startTime)
+    if (!Number.isFinite(time.getTime())) continue
+    const key = dates.format(time)
+    if (isAttendedAttendanceStatus(status)) byDay.set(key, "present")
+    else if (isMissedAttendanceStatus(status) && !byDay.has(key)) byDay.set(key, "absent")
   }
-
-  const out: { label: string; status: WeekDayStatus }[] = []
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(today)
-    d.setDate(today.getDate() - i)
-    const status = byDay.get(d.toDateString()) ?? "none"
-    out.push({ label: dayLabels[d.getDay()] ?? "?", status })
-  }
-  return out
+  return [...byDay.keys()].sort().slice(-days).map(key => ({
+    label: key.slice(5).replace("-", "/"),
+    status: byDay.get(key)!,
+  }))
 }
 
 export function rankClimbHint(

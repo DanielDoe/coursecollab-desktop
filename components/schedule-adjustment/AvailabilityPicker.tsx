@@ -243,7 +243,7 @@ export function AvailabilityPicker({
     <div className="space-y-4">
       {!readOnly ? (
         <p className="text-xs text-[var(--cc-text-muted)] sm:text-sm">
-          Tap a day to select every time, or press and drag down a column. Gray cells overlap another lecture or lab you teach this term. Office hours are flexible and do not block options.
+          Tap a day to select every time, or press and drag down a column. Gray cells mark unavailable times. All times are Central.
         </p>
       ) : null}
 

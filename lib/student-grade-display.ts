@@ -76,6 +76,7 @@ const CATEGORY_META = [
 ]
 
 export type StudentGradeCategoryRow = {
+  key: (typeof CATEGORY_META)[number]["key"]
   name: string
   score: number
   weight: number
@@ -99,9 +100,9 @@ export function buildStudentGradeCategories(data: {
     const provScore = p?.scores?.[cat.key]
     let score = pending ? 0 : Number(g[cat.scoreField]) || 0
     if (cat.isEngagement) score = Math.min(score, 100)
-    if (provScore != null && !pending) score = Number(provScore) || score
+    if (provScore != null && !pending && Number.isFinite(Number(provScore))) score = Number(provScore)
 
-    const weight = Number(w[cat.weightField]) || 0
+    const weight = Number(w[cat.weightField] ?? w[cat.key]) || 0
     let contribution = Number(g[cat.contribField]) || 0
     if (p?.contributions && p.contributions[cat.key] != null && !pending) {
       contribution = Number(p.contributions[cat.key]) || 0
@@ -110,6 +111,7 @@ export function buildStudentGradeCategories(data: {
     }
 
     return {
+      key: cat.key,
       name: cat.name,
       score,
       weight,
@@ -175,6 +177,38 @@ export function studentGradeCategoryColor(name: string): string {
   return CATEGORY_COLORS[name] ?? "var(--cc-accent)"
 }
 
+const COURSE_WEIGHT_FIELDS = [
+  ["quiz_weight", "quiz"],
+  ["homework_weight", "homework"],
+  ["midterm_weight", "midterm"],
+  ["final_weight", "final"],
+  ["attendance_weight", "attendance"],
+  ["project_weight", "project"],
+  ["classroom_weight", "classroom"],
+  ["engagement_weight", "engagement"],
+] as const
+
+/** Sum of the course allocation. A 150-point policy stays out of 150. */
+export function coursePointScale(weights: Record<string, unknown> | null | undefined): number {
+  if (!weights) return 0
+  let sum = 0
+  for (const [dbKey, altKey] of COURSE_WEIGHT_FIELDS) {
+    const raw = weights[dbKey] ?? weights[altKey]
+    const n = Number(raw)
+    if (Number.isFinite(n) && n > 0) sum += n
+  }
+  return Math.round(sum * 100) / 100
+}
+
+export function formatCoursePoints(total: number, scale: number): string {
+  const points = (Number.isFinite(total) ? total : 0).toFixed(1)
+  if (scale > 0) {
+    const denom = Number.isInteger(scale) ? String(scale) : scale.toFixed(1)
+    return `${points} / ${denom}`
+  }
+  return points
+}
+
 export function formatStudentCategoryScore(
   score: number,
   categoryName: string,
@@ -186,4 +220,13 @@ export function formatStudentCategoryScore(
   }
   if (categoryName === "Engagement") return `${Math.min(100, score).toFixed(0)} cr`
   return `${score.toFixed(1)}%`
+}
+
+/** Keep the published total and replace only contributions with a simulated score. */
+export function projectCoursePoints(total:number, rows:StudentGradeCategoryRow[], edits:Partial<Record<StudentGradeCategoryRow["key"], number>>) {
+  return rows.reduce((sum, row) => {
+    const next = edits[row.key]
+    if (next == null || !Number.isFinite(next) || !row.weight) return sum
+    return sum + (Math.max(0, Math.min(100,next)) - row.score) * row.weight / 100
+  },total)
 }

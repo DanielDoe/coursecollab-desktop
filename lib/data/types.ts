@@ -9,6 +9,8 @@ export type ClientScope = {
   userId: string | null
   courseId: number | null
   section: string | null
+  sessionId?: number | null
+  academicTermId?: number | null
 }
 
 export type OptimisticEntity = {

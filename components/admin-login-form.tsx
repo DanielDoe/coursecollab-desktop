@@ -15,6 +15,8 @@ import { MfaLoginStep, parseMfaLoginResponse, type MfaLoginState } from "@/compo
 import { appendNativeAppQuery } from "@/lib/mobile-native-app"
 import { useNativeApp } from "@/hooks/use-native-app"
 import { cn } from "@/lib/utils"
+import { desktopAuth } from "@/components/auth/desktop-auth-primitives"
+import { UniversitySsoLink } from "@/components/auth/UniversitySsoLink"
 
 const loginSchema = z.object({
   username: z.string().min(1, "Username is required"),
@@ -134,13 +136,18 @@ export function AdminLoginForm({ idPrefix = "", className, nativeApp = false }: 
     if (submitError) setSubmitError("")
   }
 
-  const inputClass =
-    "rounded-xl border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800/50 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:ring-2 focus:ring-violet-500/30 focus:border-violet-400 dark:focus:border-violet-500 transition-colors"
-  const labelClass = "text-sm font-medium text-slate-700 dark:text-slate-300"
+  const inputClass = cn(desktopAuth.input, "h-11 rounded-xl")
+  const labelClass = desktopAuth.label
 
   if (mfaState) {
     return (
-      <div className={cn("w-full rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-slate-900/60 backdrop-blur-xl p-6 sm:p-8", className)}>
+      <div
+        data-auth-card
+        className={cn(
+          "w-full rounded-2xl sm:rounded-3xl border border-[var(--border)] bg-[var(--cc-surface)] p-6 sm:p-8 text-[var(--cc-text)] shadow-[0_8px_32px_rgba(15,10,40,0.08)]",
+          className,
+        )}
+      >
         <MfaLoginStep
           state={mfaState}
           portalLabel="CourseCollab Admin"
@@ -162,17 +169,18 @@ export function AdminLoginForm({ idPrefix = "", className, nativeApp = false }: 
 
   return (
     <div
+      data-auth-card
       className={cn(
-        "w-full rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-slate-900/60 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] dark:shadow-none overflow-hidden",
+        "w-full overflow-hidden rounded-2xl sm:rounded-3xl border border-[var(--border)] bg-[var(--cc-surface)] text-[var(--cc-text)] shadow-[0_8px_32px_rgba(15,10,40,0.08)]",
         className,
       )}
     >
-      <div className="px-6 sm:px-8 pt-8 pb-6 border-b border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/5">
-        <div className="flex justify-center mb-4">
+      <div className="border-b border-[var(--border)] bg-[var(--cc-background)] px-6 sm:px-8 pt-8 pb-6">
+        <div className="mb-4 flex justify-center">
           <CourseCollabLogo size="sm" />
         </div>
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white text-center">Admin sign in</h1>
-        <p className="text-slate-600 dark:text-slate-400 text-center text-sm mt-1">
+        <h1 className="text-center text-xl font-bold sm:text-2xl text-[var(--cc-text)]">Admin sign in</h1>
+        <p className="mt-1 text-center text-sm text-[var(--cc-text-secondary)]">
           Secure access to CourseCollab administration
         </p>
       </div>
@@ -197,7 +205,7 @@ export function AdminLoginForm({ idPrefix = "", className, nativeApp = false }: 
               Username
             </Label>
             <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+              <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
               <Input
                 id={`${idPrefix}username`}
                 name="username"
@@ -223,7 +231,7 @@ export function AdminLoginForm({ idPrefix = "", className, nativeApp = false }: 
               Password
             </Label>
             <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+              <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
               <Input
                 id={`${idPrefix}password`}
                 name="password"
@@ -238,7 +246,7 @@ export function AdminLoginForm({ idPrefix = "", className, nativeApp = false }: 
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]"
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 disabled={isLocked}
               >
@@ -256,7 +264,7 @@ export function AdminLoginForm({ idPrefix = "", className, nativeApp = false }: 
           <Button
             type="submit"
             disabled={loading || isLocked}
-            className="w-full rounded-xl bg-violet-600 hover:bg-violet-700 dark:bg-violet-500 dark:hover:bg-violet-600 text-white shadow-lg shadow-violet-900/20 py-4 text-base font-semibold transition-all hover:shadow-violet-900/30"
+            className="w-full rounded-xl bg-[var(--cc-accent)] py-4 text-base font-semibold text-white shadow-lg shadow-[color-mix(in_srgb,var(--cc-accent)_28%,transparent)] transition-all hover:bg-[var(--cc-accent-hover)]"
           >
             {loading ? (
               <span className="flex items-center justify-center gap-2">
@@ -270,6 +278,7 @@ export function AdminLoginForm({ idPrefix = "", className, nativeApp = false }: 
               </span>
             )}
           </Button>
+          <UniversitySsoLink portal="admin" />
         </form>
       </div>
     </div>

@@ -7,7 +7,7 @@ import {
   createAuthRoutePushVariants,
   routeTransitionTiming,
   type RouteTransitionDirection,
-} from "@/src/router/route-transition"
+} from "@/src/router/transition-variants"
 
 export const desktopAuthEase = [0.22, 1, 0.36, 1] as const
 

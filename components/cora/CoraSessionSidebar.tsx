@@ -1,5 +1,14 @@
 "use client"
 
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogCancel,
+  AlertDialogAction,
+  AlertDialogFooter,
+} from "@/components/ui/alert-dialog"
 import { useState } from "react"
 import {
   Archive,
@@ -72,6 +81,7 @@ export function CoraSessionSidebar({
   onClose,
 }: Props) {
   const [expandedKind, setExpandedKind] = useState<CoraArtifactKind | null>(null)
+  const [removal, setRemoval] = useState<{ id: string; title: string } | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState("")
@@ -109,7 +119,7 @@ export function CoraSessionSidebar({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-7 w-7 shrink-0 rounded-md text-neutral-500 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-white/[0.06]"
+              className="h-7 w-7 shrink-0 rounded-md text-[var(--cc-text-muted)] hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-white/[0.06]"
               onClick={onClose}
               aria-label="Hide chat history"
             >
@@ -117,7 +127,7 @@ export function CoraSessionSidebar({
             </Button>
           ) : null}
         </div>
-        <p className="mt-1.5 text-xs leading-relaxed text-neutral-500 dark:text-[var(--cc-text-muted)]">
+        <p className="mt-1.5 text-xs leading-relaxed text-[var(--cc-text-muted)]">
           Each chat is saved automatically. Select a title to open its complete thread.
         </p>
 
@@ -171,7 +181,13 @@ export function CoraSessionSidebar({
                       autoFocus
                       aria-label="Rename conversation"
                     />
-                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={commitRename}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      onClick={commitRename}
+                    >
                       <Check className="h-3.5 w-3.5" />
                     </Button>
                     <Button
@@ -194,9 +210,14 @@ export function CoraSessionSidebar({
                       <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-55" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-medium">{conversation.title}</span>
-                        <span className="mt-0.5 block text-[10px] text-neutral-500 dark:text-neutral-400">
+                        <span className="mt-0.5 block text-[10px] text-[var(--cc-text-muted)]">
                           {conversation.messageCount} messages ·{" "}
-                          {new Date(conversation.lastUpdated).toLocaleDateString()}
+                          {new Date(conversation.lastUpdated).toLocaleDateString("en-US", {
+                            timeZone: "America/Chicago",
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          })}
                         </span>
                         {badge ? (
                           <span className="mt-1 inline-flex max-w-full truncate rounded-full bg-violet-500/10 px-1.5 py-0.5 text-[9px] font-medium text-violet-700 dark:text-violet-200">
@@ -236,7 +257,7 @@ export function CoraSessionSidebar({
           })}
         </div>
       ) : (
-        <p className="mt-3 shrink-0 rounded-xl border border-dashed border-neutral-200/80 px-3 py-3 text-[11px] leading-relaxed text-neutral-500 dark:border-[var(--border)]/60">
+        <p className="mt-3 shrink-0 rounded-xl border border-dashed border-neutral-200/80 px-3 py-3 text-[11px] leading-relaxed text-[var(--cc-text-muted)] dark:border-[var(--border)]/60">
           Start a conversation and it will appear here automatically.
         </p>
       )}
@@ -283,7 +304,7 @@ export function CoraSessionSidebar({
                       size="icon"
                       className="h-7 w-7 text-red-500"
                       title="Delete permanently"
-                      onClick={() => onDeleteConversation(conversation.id)}
+                      onClick={() => setRemoval({ id: conversation.id, title: conversation.title })}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -298,17 +319,23 @@ export function CoraSessionSidebar({
       {!hideArtifacts ? (
         <div className="mt-5 shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400">Session artifacts</p>
+            <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400">
+              Session artifacts
+            </p>
             {onExportToNotes && snapshot.messages.length > 0 ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 gap-1 rounded-lg px-2 text-[10px] font-medium text-neutral-500"
+                className="h-7 gap-1 rounded-lg px-2 text-[10px] font-medium text-[var(--cc-text-muted)]"
                 disabled={isExporting}
                 onClick={onExportToNotes}
               >
-                {isExporting ? <Loader2 className="h-3 w-3 animate-spin" /> : <NotebookPen className="h-3 w-3" />}
+                {isExporting ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <NotebookPen className="h-3 w-3" />
+                )}
                 Export
               </Button>
             ) : null}
@@ -343,7 +370,9 @@ export function CoraSessionSidebar({
                               <span className="block truncate text-[11px] font-medium text-neutral-800 dark:text-neutral-100">
                                 {artifact.title}
                               </span>
-                              <span className="block truncate text-[10px] text-neutral-500">{artifact.preview}</span>
+                              <span className="block truncate text-[10px] text-[var(--cc-text-muted)]">
+                                {artifact.preview}
+                              </span>
                             </button>
                           </li>
                         ))}
@@ -356,6 +385,34 @@ export function CoraSessionSidebar({
           </div>
         </div>
       ) : null}
+      <AlertDialog
+        open={!!removal}
+        onOpenChange={(open) => {
+          if (!open) setRemoval(null)
+        }}
+      >
+        <AlertDialogContent className="cora-surface w-[min(92vw,420px)] rounded-2xl">
+          <span className="grid size-10 place-items-center rounded-xl bg-rose-500/10 text-rose-600">
+            <Trash2 size={19} />
+          </span>
+          <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
+          <AlertDialogDescription className="break-words">
+            “{removal?.title}” and its attachment previews will be permanently deleted. Your exported notes
+            and decks will stay in your library.
+          </AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep chat</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-rose-600 text-white hover:bg-rose-700"
+              onClick={() => {
+                if (removal) onDeleteConversation?.(removal.id)
+              }}
+            >
+              Delete chat
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </aside>
   )
 }

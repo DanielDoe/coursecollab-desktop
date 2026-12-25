@@ -11,6 +11,7 @@ import {
   CartesianGrid,
   Cell,
 } from "recharts"
+import { DashboardChartView } from "./DashboardChartView"
 import { CardWrapper } from "./CardWrapper"
 import { useTheme } from "@/hooks/use-theme"
 import { resolveStudentDatabaseId, resolveStudentDisplayId, resolveStudentSection } from "@/lib/auth"
@@ -56,9 +57,9 @@ export function PerformanceComparisonChart() {
         ])
 
         let quizYou = 0
-        let quizClass = 80
+        let quizClass: number | null = null
         let hwYou = 0
-        let hwClass = 80
+        let hwClass: number | null = null
         let attYou = 0
 
         if (gradePayload && typeof gradePayload === "object") {
@@ -105,9 +106,9 @@ export function PerformanceComparisonChart() {
         }
 
         setData([
-          { name: "Quiz Avg", you: quizYou, benchmark: quizClass },
-          { name: "Homework Avg", you: hwYou, benchmark: hwClass },
-          { name: "Attendance", you: attYou, benchmark: 90 },
+          { name: quizClass == null ? "Quiz target" : "Quizzes", you: quizYou, benchmark: quizClass ?? 80 },
+          { name: hwClass == null ? "HW target" : "Homework", you: hwYou, benchmark: hwClass ?? 80 },
+          { name: "Attendance target", you: attYou, benchmark: 90 },
         ])
       } catch (e) {
         console.error("[PerformanceComparisonChart] Failed:", e)
@@ -157,12 +158,12 @@ export function PerformanceComparisonChart() {
             <span className="text-sm font-semibold" style={{ color: "var(--cc-accent)" }}>{you?.value ?? 0}%</span>
           </div>
           <div className="flex items-center justify-between gap-4">
-            <span className="text-sm text-slate-600 dark:text-slate-300">Class Avg</span>
+            <span className="text-sm text-slate-600 dark:text-slate-300">{label?.endsWith("target") ? "Target" : "Class average"}</span>
             <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">{bench?.value ?? 0}%</span>
           </div>
           {diff !== 0 && (
             <p className={`text-xs font-medium pt-1 ${diff > 0 ? "text-emerald-500" : "text-amber-500"}`}>
-              {diff > 0 ? "+" : ""}{diff}% vs class
+              {diff > 0 ? "+" : ""}{Number(diff.toFixed(1))} pp
             </p>
           )}
         </div>
@@ -173,56 +174,55 @@ export function PerformanceComparisonChart() {
   const BENCH_COLORS = ["rgb(148 163 184 / 0.4)", "rgb(148 163 184 / 0.35)", "rgb(148 163 184 / 0.3)"]
 
   return (
-    <CardWrapper delay={0.15}>
-      <div className="dashboard-v2-chart-card p-4 sm:p-6">
-        <h3 className="dashboard-v2-chart-title mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)] sm:mb-6">
-          Performance vs Class Average
-        </h3>
-        <div className="dashboard-v2-chart-bar h-[220px] min-h-0 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} layout="vertical" margin={{ top: 4, right: 12, left: 4, bottom: 0 }} barCategoryGap="18%">
-              <CartesianGrid strokeDasharray="3 3" stroke="rgb(148 163 184 / 0.15)" horizontal={false} />
-              <XAxis
-                type="number"
-                domain={[0, 100]}
-                tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(v) => `${v}%`}
-              />
-              <YAxis
-                dataKey="name"
-                type="category"
-                width={58}
-                tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
-                tickLine={false}
-                axisLine={false}
-              />
-              <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgb(148 163 184 / 0.06)" }} />
-              <Bar dataKey="you" name="You" radius={[0, 4, 4, 0]} maxBarSize={22} barSize={16}>
-                {data.map((_, i) => (
-                  <Cell key={`you-${i}`} fill="var(--cc-accent)" />
-                ))}
-              </Bar>
-              <Bar dataKey="benchmark" name="Class Avg" radius={[0, 4, 4, 0]} maxBarSize={22} barSize={16}>
-                {data.map((_, i) => (
-                  <Cell key={`bench-${i}`} fill={BENCH_COLORS[i % 3]} stroke="rgb(148 163 184 / 0.25)" strokeWidth={1} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+    <DashboardChartView
+      title="Performance comparison"
+      columns={["Category", "You", "Benchmark"]}
+      rows={data.map(row => [row.name, row.you, row.benchmark])}
+    >
+      <div className="dashboard-v2-chart-bar h-[220px] min-h-0 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} layout="vertical" margin={{ top: 4, right: 12, left: 4, bottom: 0 }} barCategoryGap="18%">
+            <CartesianGrid strokeDasharray="3 3" stroke="rgb(148 163 184 / 0.15)" horizontal={false} />
+            <XAxis
+              type="number"
+              domain={[0, 100]}
+              tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
+              tickLine={false}
+              axisLine={false}
+              tickFormatter={(v) => `${v}%`}
+            />
+            <YAxis
+              dataKey="name"
+              type="category"
+              width={76}
+              tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
+              tickLine={false}
+              axisLine={false}
+            />
+            <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgb(148 163 184 / 0.06)" }} />
+            <Bar dataKey="you" name="You" radius={[0, 4, 4, 0]} maxBarSize={22} barSize={16}>
+              {data.map((_, i) => (
+                <Cell key={`you-${i}`} fill="var(--cc-accent)" />
+              ))}
+            </Bar>
+            <Bar dataKey="benchmark" name="Benchmark" radius={[0, 4, 4, 0]} maxBarSize={22} barSize={16}>
+              {data.map((_, i) => (
+                <Cell key={`bench-${i}`} fill={BENCH_COLORS[i % 3]} stroke="rgb(148 163 184 / 0.25)" strokeWidth={1} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="mt-3 flex min-h-9 flex-wrap items-center justify-center gap-x-3 gap-y-1">
+        <div className="flex items-center gap-2">
+          <div className="h-2.5 w-4 rounded-sm" style={{ backgroundColor: "var(--cc-accent)" }} />
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">You</span>
         </div>
-        <div className="mt-2 sm:mt-4 flex flex-wrap items-center gap-4 sm:gap-6">
-          <div className="flex items-center gap-2">
-            <div className="h-2.5 w-4 rounded-sm" style={{ backgroundColor: "var(--cc-accent)" }} />
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">You</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="h-2.5 w-4 rounded-sm bg-slate-300/60 dark:bg-slate-500/40" />
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Class Avg</span>
-          </div>
+        <div className="flex items-center gap-2">
+          <div className="h-2.5 w-4 rounded-sm bg-slate-300/60 dark:bg-slate-500/40" />
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Class average or target</span>
         </div>
       </div>
-    </CardWrapper>
+    </DashboardChartView>
   )
 }

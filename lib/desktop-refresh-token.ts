@@ -45,21 +45,12 @@ export function captureRefreshTokenFromResponse(response: Response): void {
 }
 
 function isSameOriginApiRequest(input: RequestInfo | URL): boolean {
-  if (typeof input === "string") {
-    return input.startsWith("/api/") || input.includes("/api/")
+  try {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href)
+    return url.origin === window.location.origin && url.pathname.startsWith("/api/")
+  } catch {
+    return false
   }
-  if (input instanceof URL) {
-    return input.pathname.startsWith("/api/")
-  }
-  if (typeof Request !== "undefined" && input instanceof Request) {
-    try {
-      const url = new URL(input.url, window.location.origin)
-      return url.pathname.startsWith("/api/")
-    } catch {
-      return false
-    }
-  }
-  return false
 }
 
 export function applyDesktopRefreshHeader(headers: Headers): void {
@@ -86,11 +77,12 @@ export function installDesktopRefreshFetchBridge(): void {
 
   const originalFetch = window.fetch.bind(window)
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const nextInit = isSameOriginApiRequest(input) ? withDesktopRefreshInit(init) : init
+    if (!isSameOriginApiRequest(input)) return originalFetch(input, init)
+    const nextInit = withDesktopRefreshInit(input instanceof Request && !init?.headers
+      ? { ...init, headers: input.headers }
+      : init)
     const response = await originalFetch(input, nextInit)
-    if (isSameOriginApiRequest(input)) {
-      captureRefreshTokenFromResponse(response)
-    }
+    captureRefreshTokenFromResponse(response)
     return response
   }
 }

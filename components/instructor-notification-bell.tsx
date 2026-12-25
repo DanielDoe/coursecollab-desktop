@@ -1,354 +1,305 @@
 "use client"
 
-
-import { instructorApiFetch } from "@/lib/instructor-api-headers"
-import { useState, useEffect, useRef } from "react"
-import { Bell, BellRing, CheckCircle2, Clock, ArrowRight, AlertCircle, TrendingUp, Users, BookOpen, FileText, MessageSquare, CalendarClock } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { formatDistanceToNow } from "date-fns"
+import { useEffect, useId, useState } from "react"
+import { motion, useReducedMotion } from "framer-motion"
+import {
+  ArrowRight,
+  Bell,
+  BellRing,
+  BookOpen,
+  CalendarClock,
+  CheckCheck,
+  CheckCircle2,
+  Clock,
+  FileText,
+  MessageSquare,
+  TrendingUp,
+  Users,
+  X,
+} from "lucide-react"
+import { formatDistanceToNowStrict, isValid } from "date-fns"
 import Link from "next/link"
-import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+import { useInbox, safeInboxLink } from "@/hooks/data/use-faculty-inbox"
 import { PORTAL_NOTIFICATION_BADGE } from "@/lib/appearance/portal-nav-classes"
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 import { INSTRUCTOR_NOTIFICATIONS_INVALIDATE_EVENT } from "@/lib/instructor-notification-events"
-import { motion, AnimatePresence } from "framer-motion"
+import { cn } from "@/lib/utils"
 
-interface InstructorNotification {
-  id: number
-  type: string
-  title: string
-  message: string
-  link: string | null
-  is_read: boolean
-  created_at: string
-  read_at?: string | null
-  source_type?: string | null
-  source_id?: string | null
-  source_name?: string | null
+const inboxUrl = FACULTY_DASHBOARD_BASE + "/communication/notifications"
+
+function noticeStyle(type: string): [typeof Bell, string] {
+  if (/message|question|comment|discussion/.test(type))
+    return [MessageSquare, "bg-violet-500/15 text-violet-700 dark:text-violet-300"]
+  if (/office_hour|schedule|appointment/.test(type))
+    return [CalendarClock, "bg-teal-500/15 text-teal-700 dark:text-teal-300"]
+  if (/deadline|reminder/.test(type)) return [Clock, "bg-rose-500/15 text-rose-700 dark:text-rose-300"]
+  if (/quiz|submission|exam/.test(type)) return [CheckCircle2, "bg-blue-500/15 text-blue-700 dark:text-blue-300"]
+  if (/group|registration/.test(type)) return [Users, "bg-cyan-500/15 text-cyan-700 dark:text-cyan-300"]
+  if (/project|homework/.test(type)) return [FileText, "bg-amber-500/15 text-amber-800 dark:text-amber-300"]
+  if (/lecture/.test(type)) return [BookOpen, "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300"]
+  if (/analytics|completion/.test(type))
+    return [TrendingUp, "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"]
+  return [Bell, "bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]"]
 }
 
-const notificationIcons: Record<string, { icon: any; color: string; bgColor: string }> = {
-  quiz_submission: { icon: CheckCircle2, color: "text-blue-600", bgColor: "bg-blue-100 dark:bg-blue-900/30" },
-  student_question: { icon: MessageSquare, color: "text-purple-600", bgColor: "bg-purple-100 dark:bg-purple-900/30" },
-  low_completion: { icon: TrendingUp, color: "text-orange-600", bgColor: "bg-orange-100 dark:bg-orange-900/30" },
-  deadline_reminder: { icon: Clock, color: "text-rose-600", bgColor: "bg-rose-100 dark:bg-rose-900/30" },
-  analytics: { icon: TrendingUp, color: "text-emerald-600", bgColor: "bg-emerald-100 dark:bg-emerald-900/30" },
-  student_registration: { icon: Users, color: "text-cyan-600", bgColor: "bg-cyan-100 dark:bg-cyan-900/30" },
-  lecture: { icon: BookOpen, color: "text-indigo-600", bgColor: "bg-indigo-100 dark:bg-indigo-900/30" },
-  project: { icon: FileText, color: "text-amber-600", bgColor: "bg-amber-100 dark:bg-amber-900/30" },
-  group: { icon: Users, color: "text-teal-600", bgColor: "bg-teal-100 dark:bg-teal-900/30" },
-  exam: { icon: AlertCircle, color: "text-red-600", bgColor: "bg-red-100 dark:bg-red-900/30" },
-  homework: { icon: FileText, color: "text-violet-600", bgColor: "bg-violet-100 dark:bg-violet-900/30" },
-  schedule_adjustment: { icon: CalendarClock, color: "text-emerald-600", bgColor: "bg-emerald-100 dark:bg-emerald-900/30" },
-  default: { icon: Bell, color: "text-gray-600", bgColor: "bg-gray-100 dark:bg-gray-900/30" },
+type Inbox = ReturnType<typeof useInbox>
+type ListProps = { inbox: Inbox; close: () => void; unread: boolean }
+
+function NoticeList({ inbox: { feed, change }, close, unread }: ListProps) {
+  const reduced = useReducedMotion()
+  const notices = feed.data?.notifications ?? []
+  if (feed.isLoading)
+    return (
+      <div role="status" className="space-y-6 p-5 motion-safe:animate-pulse">
+        <span className="sr-only">Loading notifications</span>
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="flex gap-3">
+            <div className="size-9 rounded-xl bg-[var(--muted)]" />
+            <div className="flex-1 space-y-2">
+              <div className="h-3 w-2/3 rounded bg-[var(--muted)]" />
+              <div className="h-3 rounded bg-[var(--muted)]" />
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  return (
+    <>
+      {feed.isError && (
+        <div role="alert" className="flex items-center justify-between gap-2 px-4 py-3 text-sm">
+          {feed.data ? "Couldn’t refresh notifications" : "Couldn’t load notifications"}
+          <Button size="sm" variant="outline" onClick={() => void feed.refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {!notices.length && !feed.isError && (
+        <motion.div
+          role="status"
+          initial={reduced ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex flex-col items-center gap-3 py-10 text-sm font-medium"
+        >
+          <span className="rounded-full bg-[var(--cc-accent-soft)] p-3 text-[var(--cc-accent-dark)]">
+            <CheckCheck className="size-5" />
+          </span>
+          {unread ? "You’re all caught up" : "No notifications yet"}
+        </motion.div>
+      )}
+      <ul className="space-y-0.5 px-2 py-1">
+        {notices.map((notice, i) => {
+          const [Icon, tone] = noticeStyle(notice.type)
+          const target = safeInboxLink(notice.link)
+          const date = new Date(notice.created_at)
+          return (
+            <motion.li
+              key={notice.id}
+              initial={reduced ? false : { opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, delay: Math.min(i, 4) * 0.025 }}
+            >
+              <Link
+                prefetch={false}
+                href={target || inboxUrl + "?notice=" + notice.id}
+                onClick={() => {
+                  if (!notice.is_read && target) change.mutate({ action: "read", id: notice.id })
+                  close()
+                }}
+                className={cn(
+                  "group flex items-start gap-3 rounded-xl px-3 py-3 text-[var(--cc-text)] hover:bg-[var(--muted)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--cc-accent)] motion-safe:transition-colors",
+                  !notice.is_read && "bg-[var(--cc-accent-soft)]",
+                )}
+              >
+                <span
+                  className={cn(
+                    "relative grid size-9 shrink-0 place-items-center rounded-xl motion-safe:transition-transform motion-safe:group-hover:scale-105",
+                    tone,
+                  )}
+                >
+                  <Icon aria-hidden className="size-[18px]" />
+                  {!notice.is_read && (
+                    <span className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-[var(--cc-accent)] ring-2 ring-[var(--card)]">
+                      <span className="sr-only">Unread</span>
+                    </span>
+                  )}
+                </span>
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <span className="line-clamp-2 text-sm font-semibold leading-5">{notice.title}</span>
+                  <span className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-[var(--cc-text-secondary)]">
+                    {notice.message}
+                  </span>
+                  <span className="mt-1 flex items-center gap-2 text-xs text-[var(--cc-text-secondary)]">
+                    {notice.source_name && !notice.title.includes(notice.source_name) && (
+                      <span className="truncate">{notice.source_name}</span>
+                    )}
+                    {isValid(date) && (
+                      <time className="shrink-0" dateTime={date.toISOString()} title={date.toLocaleString()}>
+                        {formatDistanceToNowStrict(date, { addSuffix: true })}
+                      </time>
+                    )}
+                  </span>
+                </span>
+              </Link>
+            </motion.li>
+          )
+        })}
+      </ul>
+    </>
+  )
+}
+
+function UnreadList({ close }: Pick<ListProps, "close">) {
+  const inbox = useInbox("unread")
+  return <NoticeList inbox={inbox} unread close={close} />
 }
 
 export function InstructorNotificationBell({ variant = "default" }: { variant?: "default" | "app-bar" }) {
-  const [notifications, setNotifications] = useState<InstructorNotification[]>([])
-  const [unreadCount, setUnreadCount] = useState(0)
-  const [isLoading, setIsLoading] = useState(true)
-  const [isOpen, setIsOpen] = useState(false)
-  const dropdownRef = useRef<HTMLDivElement>(null)
-
-  // Fetch notifications
-  const fetchNotifications = async () => {
-    try {
-      const response = await instructorApiFetch("/api/instructor/notifications?limit=50", {
-        signal: AbortSignal.timeout(10000), // 10 second timeout
-      })
-      if (response.ok) {
-        const data = await response.json()
-        setNotifications(data.notifications || [])
-        setUnreadCount(data.unread_count || 0)
-      } else if (response.status === 429) {
-        // Rate limited - silently skip this fetch
-        console.log("[Instructor Notifications] Rate limited, will retry on next interval")
-      } else {
-        console.warn("[Instructor Notifications] Failed to fetch:", response.status, response.statusText)
-        // Don't clear existing notifications on transient errors
-      }
-    } catch (error) {
-      if (error instanceof Error) {
-        if (error.name === 'TimeoutError') {
-          console.warn("[Instructor Notifications] Request timed out")
-        } else if (error.name === 'AbortError') {
-          console.warn("[Instructor Notifications] Request aborted")
-        } else {
-          console.warn("[Instructor Notifications] Fetch error:", error.message)
-        }
-      }
-      // Don't clear existing notifications on fetch errors
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
+  useInstructorDashboardV2()
+  const inbox = useInbox("all", "", "", 1, true)
+  const { feed, change, markAll } = inbox
+  const count = feed.data?.unread_count ?? 0
+  const [open, setOpen] = useState(false)
+  const [unread, setUnread] = useState(false)
+  const id = useId()
+  const reduced = useReducedMotion()
+  const refresh = feed.refetch
   useEffect(() => {
-    fetchNotifications()
-    
-    // Set up polling with visibility awareness
-    let interval: NodeJS.Timeout | null = null
-
-    const startPolling = () => {
-      if (interval) clearInterval(interval)
-      interval = setInterval(() => {
-        fetchNotifications()
-      }, 30000)
+    const update = () => {
+      if (feed.isEnabled) void refresh()
     }
-
-    const stopPolling = () => {
-      if (interval) {
-        clearInterval(interval)
-        interval = null
-      }
-    }
-
-    // Handle visibility change - pause polling when tab is hidden
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        stopPolling()
-      } else {
-        // Fetch immediately when tab becomes visible, then resume polling
-        fetchNotifications()
-        startPolling()
-      }
-    }
-
-    // Start initial polling
-    startPolling()
-
-    // Listen for visibility changes
-    document.addEventListener("visibilitychange", handleVisibilityChange)
-
-    const onInvalidate = () => {
-      fetchNotifications()
-    }
-    window.addEventListener(INSTRUCTOR_NOTIFICATIONS_INVALIDATE_EVENT, onInvalidate)
-
-    return () => {
-      stopPolling()
-      document.removeEventListener("visibilitychange", handleVisibilityChange)
-      window.removeEventListener(INSTRUCTOR_NOTIFICATIONS_INVALIDATE_EVENT, onInvalidate)
-    }
-  }, [])
-
-  // Handle click outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false)
-      }
-    }
-    if (isOpen) document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
-  }, [isOpen])
-
-  const markAsRead = async (id: number) => {
-    try {
-      await instructorApiFetch("/api/instructor/notifications", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notification_id: id }),
-      })
-
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true, read_at: new Date().toISOString() } : n))
-      )
-      setUnreadCount((prev) => Math.max(0, prev - 1))
-    } catch (error) {
-      console.error("Failed to mark notification as read:", error)
-    }
-  }
-
-  const markAllAsRead = async () => {
-    try {
-      await instructorApiFetch("/api/instructor/notifications/mark-all-read", {
-        method: "POST",
-      })
-
-      setNotifications((prev) =>
-        prev.map((n) => ({ ...n, is_read: true, read_at: new Date().toISOString() }))
-      )
-      setUnreadCount(0)
-    } catch (error) {
-      console.error("Failed to mark all notifications as read:", error)
-    }
-  }
-
-  const handleNotificationClick = (id: number) => {
-    markAsRead(id)
-    setIsOpen(false)
-  }
+    window.addEventListener(INSTRUCTOR_NOTIFICATIONS_INVALIDATE_EVENT, update)
+    return () => window.removeEventListener(INSTRUCTOR_NOTIFICATIONS_INVALIDATE_EVENT, update)
+  }, [refresh, feed.isEnabled])
+  const close = () => setOpen(false)
+  const TriggerIcon = count ? BellRing : Bell
 
   return (
-    <div className="relative shrink-0" ref={dropdownRef}>
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={() => setIsOpen(!isOpen)}
-        aria-label={
-          unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"
-        }
-        className={cn(
-          "relative overflow-visible transition-all duration-300",
-          variant === "app-bar"
-            ? cn(
-                "size-9 rounded-xl text-[var(--cc-text-muted)] hover:bg-[var(--muted)] hover:text-[var(--cc-text)]",
-                isOpen && "ring-2 ring-[var(--border)]",
-              )
-            : cn(
-                "rounded-xl sm:rounded-2xl size-9 sm:size-10 md:size-11 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] md:min-w-[44px] md:min-h-[44px]",
-                "text-[var(--cc-text-secondary)] hover:text-[var(--cc-text)]",
-                "hover:bg-[var(--sidebar-accent)]",
-                isOpen && "bg-[var(--sidebar-accent)] text-[var(--cc-text)] ring-2 ring-[var(--cc-accent-border)]",
-              ),
-        )}
-        style={{
-          boxShadow: "none",
-          outline: "none",
-          WebkitTapHighlightColor: "transparent",
-        }}
+    <Popover
+      open={open}
+      onOpenChange={(value) => {
+        if (value) setUnread(false)
+        setOpen(value)
+      }}
+    >
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={count ? `Notifications, ${count} unread` : "Notifications"}
+          className={cn(
+            "relative shrink-0 overflow-visible rounded-xl text-[var(--cc-text-secondary)] hover:bg-[var(--sidebar-accent)] motion-safe:transition-colors",
+            variant === "app-bar" ? "size-9" : "size-10 md:size-11",
+            open && "bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]",
+          )}
+        >
+          <motion.span
+            className="origin-top"
+            animate={{ rotate: open && !reduced ? [0, -14, 12, -6, 0] : 0 }}
+            transition={{ duration: 0.38 }}
+          >
+            <TriggerIcon className="size-5" aria-hidden />
+          </motion.span>
+          {count > 0 && (
+            <span
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold tabular-nums",
+                PORTAL_NOTIFICATION_BADGE,
+              )}
+            >
+              {count > 99 ? "99+" : count}
+            </span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        sideOffset={10}
+        collisionPadding={10}
+        aria-labelledby={id}
+        className="z-[110] flex max-h-[min(34rem,var(--radix-popover-content-available-height))] w-[min(24rem,calc(100vw-20px))] flex-col overflow-hidden rounded-2xl bg-[var(--card)] p-0 shadow-xl motion-reduce:!animate-none data-[state=open]:slide-in-from-top-2 data-[state=closed]:slide-out-to-top-1"
       >
-        {unreadCount > 0 ? (
-          <BellRing className="h-5 w-5 pointer-events-none" strokeWidth={2.25} />
-        ) : (
-          <Bell className="h-5 w-5 pointer-events-none" strokeWidth={2} />
-        )}
-
-        {unreadCount > 0 && (
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute -top-0.5 -right-0.5 z-10 flex h-4 min-w-4 items-center justify-center rounded-full px-0.5",
-              unreadCount > 9 && "min-w-[17px] px-1",
-              PORTAL_NOTIFICATION_BADGE,
-              "text-[9px] font-bold tabular-nums leading-none",
-            )}
-          >
-            {unreadCount > 99 ? "99+" : unreadCount > 9 ? "9+" : unreadCount}
-          </span>
-        )}
-      </Button>
-
-      {/* Notification Dropdown */}
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: 10, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.95 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-            className="absolute right-0 mt-3 w-96 max-h-[500px] overflow-hidden rounded-2xl shadow-2xl border border-[var(--border)] backdrop-blur-xl bg-[var(--popover)]/95 z-50"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-5 border-b border-[var(--border)] bg-[var(--cc-accent-soft)]/40">
-              <div className="flex items-center gap-3">
-                <div className="h-8 w-8 rounded-lg bg-[var(--cc-accent-soft)] flex items-center justify-center">
-                  <Bell className="h-4 w-4 text-[var(--cc-accent-dark)]" />
-                </div>
-                <h3 className="font-bold text-lg tracking-tight text-[var(--cc-text)]">Notifications</h3>
-              </div>
-              {unreadCount > 0 && (
+        <div className="shrink-0 border-b border-[var(--border)] px-4 pb-3 pt-3">
+          <div className="flex items-center justify-between">
+            <h2 id={id} className="text-lg font-semibold tracking-tight">
+              Notifications
+            </h2>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 rounded-full"
+              aria-label="Close notifications"
+              onClick={close}
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Filter notifications"
+              className="inline-flex rounded-full bg-[var(--muted)] p-1 text-[13px] font-medium"
+            >
+              {[false, true].map((value) => (
                 <button
-                  onClick={markAllAsRead}
-                  className="text-xs text-[var(--cc-accent-dark)] hover:underline font-medium px-2 py-1 rounded-md hover:bg-[var(--cc-accent-soft)] transition-all"
+                  key={String(value)}
+                  type="button"
+                  aria-pressed={unread === value}
+                  onClick={() => setUnread(value)}
+                  className="relative rounded-full px-3 py-1.5 focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)]"
                 >
-                  Mark all as read
+                  {value === unread && (
+                    <motion.span
+                      layoutId={reduced ? undefined : id + "-filter"}
+                      className="absolute inset-0 rounded-full bg-[var(--card)] shadow-sm"
+                      transition={{ type: "spring", stiffness: 490, damping: 37 }}
+                    />
+                  )}
+                  <span
+                    className={cn(
+                      "relative flex items-center gap-1.5",
+                      value === unread ? "text-[var(--cc-text)]" : "text-[var(--cc-text-secondary)]",
+                    )}
+                  >
+                    {value ? "Unread" : "All"}
+                    {value && count > 0 && (
+                      <span className="rounded-full bg-[var(--cc-accent-soft)] px-1.5 text-xs font-semibold text-[var(--cc-accent-dark)]">
+                        {count}
+                      </span>
+                    )}
+                  </span>
                 </button>
-              )}
+              ))}
             </div>
-
-            {/* Content */}
-            <div className="max-h-[400px] overflow-y-auto scrollbar-thin scrollbar-thumb-gray-300 dark:scrollbar-thumb-gray-600 scrollbar-track-transparent">
-              {isLoading ? (
-                <div className="flex items-center justify-center py-12">
-                  <div className="inline-flex items-center gap-2 text-[var(--cc-text-muted)] text-sm">
-                    <div className="h-4 w-4 border-2 border-[var(--cc-accent)] border-t-transparent rounded-full animate-spin" />
-                    Loading notifications...
-                  </div>
-                </div>
-              ) : notifications.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 px-6 text-center">
-                  <div className="h-16 w-16 rounded-full bg-[var(--muted)] flex items-center justify-center mb-4">
-                    <Bell className="h-8 w-8 text-[var(--cc-text-muted)]" />
-                  </div>
-                  <h4 className="font-semibold text-[var(--cc-text)] mb-2">All caught up!</h4>
-                  <p className="text-sm text-[var(--cc-text-muted)]">
-                    You have no new notifications at the moment.
-                  </p>
-                </div>
-              ) : (
-                <div className="divide-y divide-[var(--border)]">
-                  {notifications.map((n, index) => {
-                    const iconConfig = notificationIcons[n.type] || notificationIcons.default
-                    const IconComponent = iconConfig.icon
-                    
-                    return (
-                      <motion.div
-                        key={n.id}
-                        initial={{ opacity: 0, x: -20 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: index * 0.05 }}
-                      >
-                        <Link
-                          href={n.link || "#"}
-                          onClick={() => handleNotificationClick(n.id)}
-                          className={cn(
-                            "block p-5 transition-all duration-200 hover:bg-[var(--sidebar-accent)] group",
-                            "hover:translate-x-1",
-                            !n.is_read && "bg-[var(--cc-accent-soft)]/50 border-l-4 border-[var(--cc-accent)]"
-                          )}
-                        >
-                          <div className="flex gap-4 items-start">
-                            <div className={cn("p-2 rounded-lg flex-shrink-0", iconConfig.bgColor)}>
-                              <IconComponent className={cn("h-5 w-5", iconConfig.color)} />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-start justify-between gap-2 mb-1">
-                                <h4 className="font-semibold text-sm text-[var(--cc-text)] line-clamp-1">
-                                  {n.title}
-                                </h4>
-                                {!n.is_read && (
-                                  <div className="h-2 w-2 rounded-full bg-[var(--cc-accent)] flex-shrink-0 mt-1" />
-                                )}
-                              </div>
-                              <p className="text-sm text-[var(--cc-text-secondary)] line-clamp-2 mb-2">
-                                {n.message}
-                              </p>
-                              {n.source_name && (
-                                <p className="text-xs text-[var(--cc-text-muted)] mb-2">
-                                  From: {n.source_name}
-                                </p>
-                              )}
-                              <div className="flex items-center justify-between text-xs text-[var(--cc-text-muted)]">
-                                <span>{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</span>
-                                {n.link && (
-                                  <ArrowRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </Link>
-                      </motion.div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="border-t border-[var(--border)] bg-[var(--muted)]/50">
-              <Link
-                href={`${FACULTY_DASHBOARD_BASE}/communication/notifications`}
-                onClick={() => setIsOpen(false)}
-                className="block text-center py-3 text-sm font-medium text-[var(--cc-accent-dark)] hover:bg-[var(--cc-accent-soft)]/50 transition-colors"
+            {count > 0 && (
+              <button
+                type="button"
+                disabled={change.isPending}
+                onClick={markAll}
+                className="flex min-h-9 items-center gap-1 text-xs font-medium text-[var(--cc-accent-dark)] hover:underline disabled:opacity-60"
               >
-                View all notifications
-              </Link>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+                <CheckCheck className="size-4" />
+                Mark all as read
+              </button>
+            )}
+          </div>
+        </div>
+        <div key={String(unread)} className="min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
+          {unread ? <UnreadList close={close} /> : <NoticeList inbox={inbox} unread={false} close={close} />}
+        </div>
+        <Link
+          href={inboxUrl}
+          onClick={close}
+          prefetch={false}
+          className="group flex shrink-0 items-center justify-center gap-2 border-t border-[var(--border)] py-3.5 text-sm font-semibold text-[var(--cc-accent-dark)] hover:bg-[var(--cc-accent-soft)] motion-safe:transition-colors"
+        >
+          View all notifications{" "}
+          <ArrowRight className="size-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />
+        </Link>
+      </PopoverContent>
+    </Popover>
   )
 }

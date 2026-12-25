@@ -10,7 +10,7 @@
  * - When there is no due date, resume window = quiz duration + 15 min buffer, min 30 min, max 24 hours
  */
 
-import { formatCentralDateTime } from "@/lib/timezone"
+import { formatCentralDateTime, ensureUtcDate } from "@/lib/timezone"
 
 const RESUME_BUFFER_MINUTES = 15
 const RESUME_MIN_MINUTES = 30
@@ -37,7 +37,7 @@ export function getResumeGraceMinutes(
 
 function parseResumeDeadline(value: ResumeDeadlineInput): Date | null {
   if (value == null) return null
-  const deadline = value instanceof Date ? value : new Date(value)
+  const deadline = ensureUtcDate(value)
   return Number.isNaN(deadline.getTime()) ? null : deadline
 }
 

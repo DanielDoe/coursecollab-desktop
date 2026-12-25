@@ -181,19 +181,19 @@ export function PerformanceInsightsCard() {
 
   if (loading) {
     return (
-      <CardWrapper delay={0.2}>
+      <CardWrapper hover={false} className="h-full sm:rounded-2xl shadow-sm" contentClassName="h-full">
         <div className="p-6 h-48 animate-pulse bg-slate-200/30 dark:bg-white/5 rounded-2xl" />
       </CardWrapper>
     )
   }
 
   return (
-    <CardWrapper delay={0.2}>
-      <div className="flex h-full min-h-[280px] flex-col p-5 sm:p-6">
+    <CardWrapper hover={false} className="h-full sm:rounded-2xl shadow-sm" contentClassName="h-full">
+      <div className="flex h-full flex-col p-4 sm:p-5">
         <div className="mb-5 flex items-center gap-2">
           <Lightbulb className="h-4 w-4 text-[var(--cc-accent)]" />
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-            Academic Intelligence
+          <h3 className="text-base font-semibold tracking-tight text-[var(--cc-text)]">
+            Study priorities
           </h3>
         </div>
         <ul className="space-y-3">
@@ -204,8 +204,8 @@ export function PerformanceInsightsCard() {
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.1 * i }}
               className={cn(
-                "flex items-start gap-3 rounded-xl p-4",
-                insight.type === "warning" && "bg-amber-500/10 dark:bg-amber-500/5 border border-amber-500/20",
+                "flex items-start gap-3 rounded-xl p-3",
+                insight.type === "warning" && "bg-amber-500/[0.06] border border-amber-500/20",
                 insight.type === "tip" &&
                   cn(insightTheme.softBg, "border", insightTheme.border),
                 insight.type === "info" && "border border-[var(--border)] bg-[var(--muted)]/40"
@@ -222,7 +222,7 @@ export function PerformanceInsightsCard() {
                   <Link
                     href={insight.action.href}
                     className={cn(
-                      "inline-flex items-center gap-1 mt-2 text-sm font-medium hover:underline",
+                      "inline-flex items-center gap-1 mt-1 text-sm font-medium hover:underline",
                       insightTheme.iconText,
                     )}
                   >

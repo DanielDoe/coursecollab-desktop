@@ -63,14 +63,16 @@ export type FacultyDashboardStats = {
   pendingIssues: number
   upcomingAssessments: number
   recentSubmissions24h: number
-  classAverageScore: number
+  classAverageScore: number | null
   /** e.g. "Fall 2026" — KPI activity is scoped to this academic term row, not all Fall semesters. */
   scopeTermLabel?: string | null
   scopeSessionCode?: string | null
 }
 
 export type StudentDashboardStats = {
+  unavailable?: Record<string, boolean>
   overallGrade: number
+  gradeScale: number
   letterGrade: string
   quizAverage: number
   classQuizAverage: number

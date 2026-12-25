@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { BarChart3, AlertTriangle, Sparkles, Users, TrendingUp, Award } from "lucide-react";
 import { Tooltip, ResponsiveContainer, PieChart as RechartsPie, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers";
+import { instructorApiFetch } from "@/lib/instructor-api-headers";
 
 interface InstructorGradesOverviewProps {
   instructorId: number;
@@ -23,9 +23,7 @@ export function InstructorGradesOverview({ instructorId, session = "ALL", dataRe
   const fetchAnalytics = async () => {
     try {
       const params = new URLSearchParams({ instructorId: String(instructorId), session });
-      const response = await studentApiFetch(`/api/grades/analytics?${params}`, {
-        headers: buildInstructorApiHeaders(),
-      });
+      const response = await instructorApiFetch(`/api/grades/analytics?${params}`);
       const data = await response.json();
 
       if (response.ok) {

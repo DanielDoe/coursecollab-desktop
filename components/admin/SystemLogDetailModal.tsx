@@ -40,9 +40,9 @@ function formatTimeFull(iso: string) {
 function DetailRow({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   if (value == null || value === "" || value === "—") return null
   return (
-    <div className="grid grid-cols-[7.5rem_1fr] gap-3 border-b border-slate-100 py-2.5 last:border-0 dark:border-white/5">
+    <div className="grid grid-cols-1 gap-1 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-3 border-b border-slate-100 py-2.5 last:border-0 dark:border-white/5">
       <dt className="pt-0.5 text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className={cn("min-w-0 break-all text-sm", mono && "font-mono text-xs")}>{value}</dd>
+      <dd className={cn("min-w-0 [overflow-wrap:anywhere] text-sm", mono && "font-mono text-xs")}>{value}</dd>
     </div>
   )
 }
@@ -73,7 +73,9 @@ export function SystemLogDetailModal({
   const { toast } = useToast()
   const [log, setLog] = useState<SystemLogRow | null>(null)
   const [related, setRelated] = useState<SystemLogRow[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     if (!open || logId == null) return
@@ -81,6 +83,9 @@ export function SystemLogDetailModal({
 
     async function load() {
       setLoading(true)
+      setFailed(false)
+      setLog(null)
+      setRelated([])
       try {
         const headers = buildPortalApiHeaders(portal)
         const res = await fetch(`/api/admin/system-logs/${logId}`, { headers })
@@ -91,7 +96,7 @@ export function SystemLogDetailModal({
           setRelated(data.related ?? [])
         }
       } catch {
-        if (!cancelled) toast({ title: "Could not load log details", variant: "destructive" })
+        if (!cancelled) setFailed(true)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -101,9 +106,9 @@ export function SystemLogDetailModal({
     return () => {
       cancelled = true
     }
-  }, [open, logId, portal, toast])
+  }, [open, logId, portal, retry])
 
-  const copyForClaude = () => {
+  const copyForClaude = async () => {
     if (!log) return
     const text = [
       `# CourseCollab Error Report`,
@@ -150,30 +155,42 @@ export function SystemLogDetailModal({
       "```",
     ].join("\n")
 
-    void navigator.clipboard.writeText(text)
-    toast({ title: "Copied diagnostic report for Claude" })
+    try {
+      await navigator.clipboard.writeText(text)
+      toast({ title: "Diagnostic report copied" })
+    } catch {
+      toast({ title: "Clipboard unavailable", variant: "destructive" })
+    }
   }
 
   if (!open) return null
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-2xl gap-0 overflow-hidden p-0">
-        {loading || !log ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-          </div>
+      <DialogContent className="max-h-[90dvh] gap-0 overflow-y-auto rounded-2xl p-0 sm:max-w-2xl">
+        {failed || loading || !log || log.id !== logId ? (
+          <DialogHeader className="p-6">
+            <DialogTitle>Event details</DialogTitle>
+            <DialogDescription role="status">
+              {failed ? "Unable to load this event." : "Loading event details…"}
+            </DialogDescription>
+            {failed ? (
+              <Button variant="outline" onClick={() => setRetry((n) => n + 1)}>Try again</Button>
+            ) : (
+              <Loader2 className="my-8 h-6 w-6 animate-spin self-center text-muted-foreground" />
+            )}
+          </DialogHeader>
         ) : (
           <>
-            <DialogHeader className="space-y-3 border-b border-slate-200/80 px-6 pb-4 pt-6 dark:border-white/10">
-              <div className="flex flex-wrap items-center gap-2">
+            <DialogHeader className="min-w-0 space-y-3 border-b border-slate-200/80 px-6 pb-4 pt-6 dark:border-white/10">
+              <div className="flex flex-wrap items-center gap-2 pr-6">
                 <Badge variant={log.severity === "critical" || log.severity === "error" ? "destructive" : "secondary"}>
                   {severityLabel(log.severity)}
                 </Badge>
                 <Badge variant="outline">{categoryLabel(log.category)}</Badge>
                 {log.module_name && <Badge variant="outline">{log.module_name}</Badge>}
               </div>
-              <DialogTitle className="pr-6 text-left text-lg leading-snug">
+              <DialogTitle className="[overflow-wrap:anywhere] text-left text-lg leading-snug">
                 {log.title ?? log.error_message ?? "System log"}
               </DialogTitle>
               <DialogDescription className="flex items-center gap-1.5 text-left">
@@ -182,11 +199,11 @@ export function SystemLogDetailModal({
               </DialogDescription>
               <Button variant="outline" size="sm" className="w-fit" onClick={copyForClaude}>
                 <Copy className="mr-2 h-3.5 w-3.5" />
-                Copy for Claude
+                Copy report
               </Button>
             </DialogHeader>
 
-            <Tabs defaultValue="overview" className="overflow-y-auto px-6 py-4">
+            <Tabs defaultValue="overview" className="min-w-0 px-4 py-4 sm:px-6">
               <TabsList className="mb-4 h-auto w-full flex-wrap gap-1 bg-muted/50 p-1">
                 <TabsTrigger value="overview" className="min-w-[4.5rem] flex-1 text-xs sm:text-sm">
                   Overview

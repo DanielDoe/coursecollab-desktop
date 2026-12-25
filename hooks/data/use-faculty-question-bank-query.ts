@@ -1,60 +1,69 @@
 "use client"
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { refetchOnFocusFor, staleMsFor } from "@/lib/data/cache-times"
 import { queryKeys } from "@/lib/data/query-keys"
-import {
-  fetchFacultyQuestionBank,
-  fetchFacultyQuestionBankDeleted,
-  fetchFacultyQuestionBankTopics,
-} from "@/lib/data/resources/faculty-reads"
+import { fetchFacultyQuestionBank, fetchFacultyQuestionBankDeleted } from "@/lib/data/resources/faculty-reads"
+import { instructorApiFetch } from "@/lib/instructor-api-headers"
+import { facultyReadScope } from "@/lib/data/faculty-read"
 import { useClientScope } from "@/lib/data/scope"
 
-export function useFacultyQuestionBankQuery() {
+const empty: unknown[] = []
+export function useBankInvalidation() {
+  const client = useQueryClient()
   const scope = useClientScope()
-  const queryClient = useQueryClient()
+  return () => {
+    for (const queryKey of [
+      queryKeys.faculty.questionBank(scope),
+      queryKeys.faculty.questionBankTopics(scope),
+      queryKeys.faculty.questionBankDeleted(scope),
+      facultyReadScope("assessment-bank"),
+    ])
+      void client.invalidateQueries({ queryKey })
+  }
+}
+export function useFacultyQuestionBankQuery(menu: string) {
+  const scope = useClientScope()
+  const invalidate = useBankInvalidation()
   const enabled = scope.role === "faculty"
 
+  const settings = { staleTime: 90000, gcTime: 300000, refetchOnWindowFocus: false, retry: 1 }
   const questions = useQuery({
+    ...settings,
+    enabled: enabled && menu !== "ecourses" && menu !== "deleted",
     queryKey: queryKeys.faculty.questionBank(scope),
     queryFn: fetchFacultyQuestionBank,
-    staleTime: staleMsFor("normal"),
-    refetchOnWindowFocus: refetchOnFocusFor("normal"),
-    enabled,
   })
-
-  const topics = useQuery({
-    queryKey: queryKeys.faculty.questionBankTopics(scope),
-    queryFn: fetchFacultyQuestionBankTopics,
-    staleTime: staleMsFor("normal"),
-    refetchOnWindowFocus: refetchOnFocusFor("normal"),
-    enabled,
-  })
-
   const deleted = useQuery({
+    ...settings,
+    enabled: enabled && menu === "deleted",
     queryKey: queryKeys.faculty.questionBankDeleted(scope),
     queryFn: fetchFacultyQuestionBankDeleted,
-    staleTime: staleMsFor("dynamic"),
-    refetchOnWindowFocus: refetchOnFocusFor("dynamic"),
-    enabled,
   })
-
+  const stats = useQuery({
+    ...settings,
+    enabled: enabled && menu === "topics",
+    queryKey: [...queryKeys.faculty.questionBankTopics(scope), "verification"],
+    queryFn: async () => {
+      const response = await instructorApiFetch("/api/instructor/question-bank/topics/verification-stats")
+      if (!response.ok) throw new Error("Could not load verification history")
+      return (await response.json()).stats as Record<string, { verifiedCount: number; lastVerified: string }>
+    },
+  })
+  const active = menu === "deleted" ? [deleted] : menu === "ecourses" ? [] : [questions]
   return {
-    questions: questions.data ?? [],
-    topics: topics.data ?? [],
-    deleted: deleted.data ?? [],
-    isLoading: questions.isLoading && !questions.data,
-    isRefreshing: questions.isFetching,
-    refreshFailed: questions.isError && Boolean(questions.data),
+    questions: questions.data ?? empty,
+
+    deleted: deleted.data ?? empty,
+    stats: stats.data ?? {},
+    isLoading: active.some((q) => q.isPending),
+    isRefreshing: active.some((q) => q.isFetching),
+    error: active.some((q) => q.isError && !q.data),
+    refreshFailed: active.some((q) => q.isError && q.data),
     refetchAll: () => {
-      void questions.refetch()
-      void topics.refetch()
-      void deleted.refetch()
+      active.forEach((q) => void q.refetch())
+      if (menu === "topics") void stats.refetch()
     },
-    invalidate: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.faculty.questionBank(scope) })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.faculty.questionBankTopics(scope) })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.faculty.questionBankDeleted(scope) })
-    },
+    invalidate,
+    key: queryKeys.faculty.questionBank(scope),
   }
 }

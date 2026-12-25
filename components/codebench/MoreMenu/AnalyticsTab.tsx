@@ -1,15 +1,10 @@
 "use client"
+import { appendStudentCatalogScopeToUrl } from "@/lib/student-catalog-scope-client"
+import { readCodebenchStats } from "@/lib/codebench-student-stats"
 
 import type { ReactNode } from "react"
-import { useEffect, useMemo, useState } from "react"
-import {
-  BarChart3,
-  Sparkles,
-  Activity,
-  TrendingUp,
-  ListTree,
-  CalendarDays,
-} from "lucide-react"
+import { memo, useEffect, useMemo, useState } from "react"
+import { BarChart3, Sparkles, Activity, TrendingUp, ListTree, CalendarDays } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { EMBED_MATERIAL_PANEL } from "@/components/student/dashboard-v2/embed-module-ui"
@@ -62,7 +57,9 @@ type AnalyticsPayload = {
   }
 }
 
-function normalizePerformance(raw: AnalyticsPayload["performance"] | undefined): AnalyticsPayload["performance"] {
+function normalizePerformance(
+  raw: AnalyticsPayload["performance"] | undefined,
+): AnalyticsPayload["performance"] {
   return {
     submissionCount: raw?.submissionCount ?? 0,
     avgScore: raw?.avgScore ?? 0,
@@ -77,60 +74,19 @@ function normalizePerformance(raw: AnalyticsPayload["performance"] | undefined):
   }
 }
 
-export function AnalyticsTab({
-  studentId,
-  embedInDashboard,
-  refreshKey = 0,
-  onOpenEditor,
-}: AnalyticsTabProps) {
+const Section = ({
+  title,
+  icon: Icon,
+  thumbIndex = 0,
+  children,
+}: {
+  title: string
+  icon: typeof BarChart3
+  thumbIndex?: number
+  children: ReactNode
+}) => {
   const { roles } = useCodebenchChrome()
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [data, setData] = useState<AnalyticsPayload | null>(null)
-  const studio = useStudioSnapshot(studentId)
-
-  useEffect(() => {
-    const load = async () => {
-      if (!studentId) {
-        setLoading(false)
-        return
-      }
-      setLoading(true)
-      setError(null)
-      try {
-        const res = await fetch(`/api/codebench/analytics?studentId=${encodeURIComponent(studentId)}`)
-        const payload = await parseCodebenchCoraJson<{ performance?: AnalyticsPayload["performance"] }>(
-          res,
-          "Failed to load analytics",
-        )
-        setData({ performance: normalizePerformance(payload.performance) })
-      } catch (err) {
-        console.error(err)
-        setError(err instanceof Error ? err.message : "Failed to load analytics")
-      } finally {
-        setLoading(false)
-      }
-    }
-    load()
-  }, [studentId, refreshKey])
-
-  const studioSnapshot = studio ?? getStudioSnapshot(studentId ?? "local")
-  const cora = useMemo<CodebenchCoraRead | null>(() => {
-    if (!data?.performance) return null
-    return buildCodebenchCoraRead(data.performance, studioSnapshot)
-  }, [data, studioSnapshot])
-
-  const Section = ({
-    title,
-    icon: Icon,
-    thumbIndex = 0,
-    children,
-  }: {
-    title: string
-    icon: typeof BarChart3
-    thumbIndex?: number
-    children: ReactNode
-  }) => (
+  return (
     <section className={cn(EMBED_MATERIAL_PANEL, "p-4 sm:p-5")}>
       <div className="mb-4 flex items-center gap-2.5">
         <SolidListThumbTile thumb={codebenchChromeKpi(thumbIndex, roles)} icon={Icon} size="compact" />
@@ -139,6 +95,85 @@ export function AnalyticsTab({
       {children}
     </section>
   )
+}
+let analyticsCache: { key: string; at: number; data: AnalyticsPayload } | null = null
+const requests = new Map<string, Promise<{ key: string; at: number; data: AnalyticsPayload }>>()
+export function warmAnalytics(studentId: string, force = false) {
+  const path = `/api/codebench/analytics?summary=1&studentId=${encodeURIComponent(studentId)}`
+  const key = appendStudentCatalogScopeToUrl(path)
+  if (!force && analyticsCache?.key === key && Date.now() - analyticsCache.at < 30000)
+    return Promise.resolve(analyticsCache)
+  const running = requests.get(key)
+  if (running) return running
+  const request = readCodebenchStats(path)
+    .then((res) =>
+      parseCodebenchCoraJson<{ performance?: AnalyticsPayload["performance"] }>(
+        res,
+        "Could not load analytics",
+      ),
+    )
+    .then((payload) => {
+      if (!payload.performance) throw Error("Missing performance data")
+      const report = { key, at: Date.now(), data: { performance: normalizePerformance(payload.performance) } }
+      analyticsCache = report
+      return report
+    })
+    .finally(() => requests.delete(key))
+  requests.set(key, request)
+  return request
+}
+const SteadyTrend = memo(ScoreTrendChart)
+const SteadyWeek = memo(ActivityWeekChart)
+const SteadyMix = memo(StatusMixChart)
+const SteadyWorkshop = memo(WorkshopMixChart)
+export const AnalyticsTab = memo(function AnalyticsTab({
+  studentId,
+  embedInDashboard,
+  refreshKey = 0,
+  onOpenEditor,
+}: AnalyticsTabProps) {
+  const { roles } = useCodebenchChrome()
+  const path = studentId
+    ? `/api/codebench/analytics?summary=1&studentId=${encodeURIComponent(studentId)}`
+    : ""
+  const key = path ? appendStudentCatalogScopeToUrl(path) : ""
+  const [attempt, retry] = useState(0)
+  const [result, setResult] = useState<{ key: string; data: AnalyticsPayload } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const studio = useStudioSnapshot(studentId)
+  const cached = analyticsCache?.key === key && Date.now() - analyticsCache.at < 60000 ? analyticsCache : null
+  const data = result?.key === key ? result.data : cached?.data
+  const loading = !data && !error && !!path
+  useEffect(() => {
+    let active = true
+    if (!path) return
+    setError(null)
+    if (!attempt && !refreshKey && analyticsCache?.key === key && Date.now() - analyticsCache.at < 30000) {
+      setResult(analyticsCache)
+      return
+    }
+    setBusy(true)
+    void warmAnalytics(studentId!, Boolean(attempt || refreshKey))
+      .then((report) => {
+        if (active && report.key === key) setResult(report)
+      })
+      .catch(() => {
+        if (active) setError("Could not refresh your progress.")
+      })
+      .finally(() => {
+        if (active) setBusy(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [key, path, studentId, attempt, refreshKey])
+
+  const studioSnapshot = studio ?? getStudioSnapshot(studentId ?? "local")
+  const cora = useMemo<CodebenchCoraRead | null>(() => {
+    if (!data?.performance) return null
+    return buildCodebenchCoraRead(data.performance, studioSnapshot)
+  }, [data, studioSnapshot])
 
   const coach = studentId ? (
     <CodebenchStudioCoach studentId={studentId} variant="full" onOpenEditor={onOpenEditor} />
@@ -148,7 +183,7 @@ export function AnalyticsTab({
     return <CodebenchAnalyticsSkeleton />
   }
 
-  if (error || !data || !cora) {
+  if (!data || !cora) {
     return (
       <div className="space-y-5">
         {coach}
@@ -156,6 +191,9 @@ export function AnalyticsTab({
           <SolidListThumbTile thumb={roles.tool} icon={Sparkles} />
           <div>
             <p className={cn("font-semibold", PORTAL_TEXT)}>Analytics unavailable</p>
+            <Button variant="outline" onClick={() => retry((n) => n + 1)}>
+              Retry
+            </Button>
             <p className={cn("mt-1 text-sm", PORTAL_TEXT_MUTED)}>{error || "Try again in a moment."}</p>
           </div>
         </div>
@@ -172,11 +210,16 @@ export function AnalyticsTab({
 
   return (
     <div className="space-y-5">
-      <CodebenchStudentInsight
-        rows={studioSnapshot.runRows}
-        errorCount={studioSnapshot.compileErrors}
-        cleanCount={studioSnapshot.compileSuccesses}
-      />
+      <div className="cb-head">
+        <div>
+          <h2>Progress report</h2>
+          <p>Recent submissions, practice and daily challenges</p>
+        </div>
+        <Button variant="outline" disabled={busy} onClick={() => retry((n) => n + 1)}>
+          {busy ? "Refreshing…" : "Refresh"}
+        </Button>
+      </div>
+      {error && <p role="alert">{error} Showing your last report.</p>}
       {!hasWorkshop && performance.submissionCount === 0 && onOpenEditor ? (
         <Button
           className="h-11 w-full rounded-xl border-0 shadow-sm hover:opacity-90 sm:w-auto"
@@ -187,45 +230,46 @@ export function AnalyticsTab({
         </Button>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[
-          { label: "Submissions", value: performance.submissionCount },
-          { label: "Avg score", value: performance.submissionCount ? `${performance.avgScore}%` : "—" },
-          { label: "Approved", value: performance.approvedCount },
-          { label: "Streak", value: performance.streakDays ? `${performance.streakDays}d` : "—" },
-        ].map((kpi, i) => (
-          <div key={kpi.label} className={cn(EMBED_MATERIAL_PANEL, "p-3 text-center")}>
-            <div className="mb-1 flex justify-center">
-              <SolidListThumbTile thumb={codebenchChromeKpi(i, roles)} icon={Activity} size="compact" />
-            </div>
-            <div className={cn("text-xl font-bold tabular-nums", PORTAL_TEXT)}>{kpi.value}</div>
-            <div className={cn("text-[10px] font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
-              {kpi.label}
+      <div className="cb-metrics">
+        {(
+          [
+            ["Submissions", performance.submissionCount, ListTree],
+            ["Average score", hasScoreTrend ? `${performance.avgScore}%` : "—", TrendingUp],
+            ["Approved", performance.approvedCount, BarChart3],
+            ["Submission streak", performance.streakDays || 0, CalendarDays],
+          ] as const
+        ).map(([label, value, Icon], i) => (
+          <div key={label} className="cb-metric" data-tone={i}>
+            <span className="cb-glyph">
+              <Icon size={19} />
+            </span>
+            <div>
+              <small>{label}</small>
+              <strong>{value}</strong>
             </div>
           </div>
         ))}
       </div>
-
       {(hasWorkshop || hasScoreTrend || hasActivity || hasStatus) && (
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid gap-4 lg:grid-cols-2 [&>section:only-child]:col-span-full">
           {hasWorkshop ? (
             <Section title="Workshop mix" icon={BarChart3} thumbIndex={3}>
-              <WorkshopMixChart data={workshopBars} />
+              <SteadyWorkshop data={workshopBars} />
             </Section>
           ) : null}
           {hasScoreTrend ? (
             <Section title="Score trend" icon={TrendingUp} thumbIndex={0}>
-              <ScoreTrendChart data={performance.scoreTrend} />
+              <SteadyTrend data={performance.scoreTrend} />
             </Section>
           ) : null}
           {hasActivity ? (
             <Section title="Weekly activity" icon={CalendarDays} thumbIndex={1}>
-              <ActivityWeekChart data={performance.activityByDay} />
+              <SteadyWeek data={performance.activityByDay} />
             </Section>
           ) : null}
           {hasStatus ? (
             <Section title="Submission status" icon={Activity} thumbIndex={4}>
-              <StatusMixChart data={performance.statusMix} />
+              <SteadyMix data={performance.statusMix} />
               <div className={cn("mt-3 grid grid-cols-3 gap-2 text-center text-xs", PORTAL_TEXT_MUTED)}>
                 <div className="rounded-lg bg-[var(--muted)]/30 px-2 py-2">
                   <div className={cn("text-base font-bold tabular-nums", PORTAL_TEXT)}>
@@ -251,6 +295,11 @@ export function AnalyticsTab({
         </div>
       )}
 
+      <CodebenchStudentInsight
+        rows={studioSnapshot.runRows}
+        errorCount={studioSnapshot.compileErrors}
+        cleanCount={studioSnapshot.compileSuccesses}
+      />
       {performance.recent.length > 0 ? (
         <Section title="Recent submissions" icon={ListTree} thumbIndex={0}>
           <ul className="space-y-2">
@@ -280,4 +329,4 @@ export function AnalyticsTab({
       ) : null}
     </div>
   )
-}
+})

@@ -1,14 +1,8 @@
 "use client"
 
-import { Files, Loader2, Play, Save, Send, Square, BookOpenCheck } from "lucide-react"
+import { BookOpenCheck, Files, ImagePlus, Loader2, Play, Save, Send, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useNativeApp } from "@/hooks/use-native-app"
 import { useCodebenchChrome } from "@/hooks/use-codebench-chrome"
 import { CODEBENCH_LANGUAGE_OPTIONS, type CodebenchLanguageId } from "@/lib/codebench-languages"
@@ -42,18 +36,26 @@ interface ToolbarProps {
     evaluate?: boolean
     submit: boolean
   }
-  classroomSubmissions?: { id: string | number; title: string }[]
+  syncStatus?: string
+  classroomSubmissions?: { attempted?: boolean; id: string | number; title: string }[]
   classroomSubmissionId?: string
   onAssignmentChange?: (submissionId: string) => void
   assignmentSelectionConfirmed?: boolean
+  practiceOnly?: boolean
   onClassroomSubmit?: () => void
   classroomSubmitLoading?: boolean
+  showPlotAttach?: boolean
+  plotAttached?: boolean
+  onAttachPlot?: () => void
+  onClearPlot?: () => void
   moreMenu?: ReactNode
   embedded?: boolean
   onLocalRun?: () => void
   onLocalStop?: () => void
   localRunState?: "idle" | "checking" | "compiling" | "running" | "stopping"
   localRunEnabled?: boolean
+  /** Shown on Run when disabled (e.g. web app has no compiler). */
+  localRunDisabledHint?: string
   explorerOpen?: boolean
   onToggleExplorer?: () => void
   onSave?: () => void
@@ -75,16 +77,23 @@ export function Toolbar({
   onLocalStop,
   localRunState = "idle",
   localRunEnabled = true,
+  localRunDisabledHint,
   explorerOpen = false,
   onToggleExplorer,
   onSave,
   canSave = false,
   projectName,
+  syncStatus,
   classroomSubmissions = [],
   classroomSubmissionId = "",
   onAssignmentChange,
   onClassroomSubmit,
+  practiceOnly = false,
   classroomSubmitLoading = false,
+  showPlotAttach = false,
+  plotAttached = false,
+  onAttachPlot,
+  onClearPlot,
   questionOpen = false,
   onToggleQuestion,
   liveClassroomTitle,
@@ -97,7 +106,7 @@ export function Toolbar({
   const busy = localRunState === "compiling" || localRunState === "running" || localRunState === "stopping"
 
   const selectTrigger = cn(
-    "h-7 min-w-0 w-[6.75rem] rounded-md border shadow-none text-[11px] font-medium gap-1 px-2",
+    "h-9 min-w-0 w-[6.1rem] rounded-md border shadow-none text-xs font-medium gap-1 px-2",
     "border-[var(--border)] bg-[var(--card)] text-[var(--cc-text)]",
   )
   const selectContent =
@@ -105,6 +114,7 @@ export function Toolbar({
   const selectItemClass =
     "text-[var(--cc-text)] focus:text-[var(--cc-text)] data-[highlighted]:text-[var(--cc-text)]"
 
+  const submitted = classroomSubmissions.some((s) => String(s.id) === classroomSubmissionId && s.attempted)
   return (
     <div
       data-codebench-toolbar={compact ? "compact" : "full"}
@@ -112,13 +122,13 @@ export function Toolbar({
     >
       <div
         data-codebench-toolbar-top
-        className="flex h-10 min-w-0 items-center gap-2 px-2.5"
+        className="cb-editor-bar flex min-h-10 min-w-0 flex-wrap items-center gap-1.5 px-2 py-1.5"
       >
         {onToggleExplorer ? (
           <button
             type="button"
             className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium",
+              "inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium",
               explorerOpen
                 ? "bg-[var(--muted)] text-[var(--cc-text)]"
                 : "text-[var(--cc-text-muted)] hover:bg-[var(--muted)] hover:text-[var(--cc-text)]",
@@ -132,17 +142,18 @@ export function Toolbar({
           </button>
         ) : (
           <div className="min-w-0 max-w-[160px] shrink">
-            <p className="truncate text-sm font-semibold text-[var(--cc-text)]">
-              CodeBench
-            </p>
-            <p className="truncate text-[10px] text-[var(--cc-text-muted)]">
-              {subtitleLanguage}
-            </p>
+            <p className="truncate text-sm font-semibold text-[var(--cc-text)]">CodeBench</p>
+            <p className="truncate text-[10px] text-[var(--cc-text-muted)]">{subtitleLanguage}</p>
           </div>
         )}
 
+        {syncStatus && (
+          <span role="status" className="text-xs text-[var(--cc-text-muted)]">
+            {syncStatus}
+          </span>
+        )}
         {projectName ? (
-          <span className="hidden min-w-0 max-w-[9rem] truncate text-[12px] font-medium text-[var(--cc-text-muted)] sm:inline">
+          <span className="hidden min-w-0 max-w-[7rem] truncate text-[12px] font-medium text-[var(--cc-text-muted)] xl:inline">
             {projectName}
           </span>
         ) : null}
@@ -156,7 +167,10 @@ export function Toolbar({
         <div className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border)]" aria-hidden />
 
         {onLanguageChange ? (
-          <Select value={languageId} onValueChange={(value) => onLanguageChange(value as CodebenchLanguageId)}>
+          <Select
+            value={languageId}
+            onValueChange={(value) => onLanguageChange(value as CodebenchLanguageId)}
+          >
             <SelectTrigger className={selectTrigger} aria-label="Language">
               <SelectValue placeholder="Language" />
             </SelectTrigger>
@@ -177,10 +191,7 @@ export function Toolbar({
             onValueChange={onAssignmentChange}
             disabled={classroomSubmitLoading}
           >
-            <SelectTrigger
-              className={cn(selectTrigger, "w-[8.75rem]")}
-              aria-label="Classroom assignment"
-            >
+            <SelectTrigger className={cn(selectTrigger, "w-[11rem]")} aria-label="Classroom assignment">
               <SelectValue placeholder={classroomSubmissions.length ? "Assignment" : "No assignments"} />
             </SelectTrigger>
             <SelectContent className={selectContent}>
@@ -199,14 +210,34 @@ export function Toolbar({
           </Select>
         ) : null}
 
-        <div className="flex shrink-0 items-center gap-1">
-          {onClassroomSubmit ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {showPlotAttach && onAttachPlot ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={plotAttached ? onClearPlot : onAttachPlot}
+              disabled={classroomSubmitLoading}
+              className="h-9 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold text-[var(--cc-text)]"
+              title={plotAttached ? "Remove the attached plot" : "Attach a plot image (PNG or JPEG)"}
+            >
+              {plotAttached ? <X className="h-3.5 w-3.5" /> : <ImagePlus className="h-3.5 w-3.5" />}
+              {plotAttached ? "Plot added" : "Plot"}
+            </Button>
+          ) : null}
+          {practiceOnly ? (
+            <span
+              className="rounded-md bg-muted px-2 py-1.5 text-xs font-medium text-muted-foreground"
+              title="Live sharing is available. This session has no points deadline."
+            >
+              Practice only
+            </span>
+          ) : onClassroomSubmit ? (
             <Button
               type="button"
               variant="outline"
               onClick={onClassroomSubmit}
-              disabled={!classroomSubmissionId || classroomSubmitLoading}
-              className="h-7 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold text-[var(--cc-text)]"
+              disabled={submitted || !classroomSubmissionId || classroomSubmitLoading}
+              className="h-9 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold text-[var(--cc-text)]"
               title="Submit editor code to the selected classroom assignment"
             >
               {classroomSubmitLoading ? (
@@ -214,7 +245,7 @@ export function Toolbar({
               ) : (
                 <Send className="h-3.5 w-3.5" />
               )}
-              Submit
+              {submitted ? "Submitted" : "Submit"}
             </Button>
           ) : null}
           {onSave ? (
@@ -223,7 +254,7 @@ export function Toolbar({
               variant="outline"
               onClick={onSave}
               disabled={!canSave}
-              className="h-7 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold text-[var(--cc-text)]"
+              className="h-9 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold text-[var(--cc-text)]"
             >
               <Save className="h-3.5 w-3.5" />
               Save
@@ -234,7 +265,15 @@ export function Toolbar({
               <Button
                 onClick={onLocalRun}
                 disabled={!localRunEnabled || busy}
-                className="h-7 rounded-md border-0 px-2.5 text-[12px] font-semibold shadow-none hover:opacity-90"
+                title={
+                  !localRunEnabled && localRunDisabledHint
+                    ? localRunDisabledHint
+                    : localRunState === "compiling"
+                      ? "Building…"
+                      : "Run locally"
+                }
+                aria-disabled={!localRunEnabled || busy}
+                className="h-9 rounded-md border-0 px-2.5 text-[12px] font-semibold shadow-none hover:opacity-90 disabled:opacity-50"
                 style={{ backgroundColor: roles.cta.fill, color: roles.cta.icon }}
               >
                 {localRunState === "compiling" ? (
@@ -249,7 +288,7 @@ export function Toolbar({
                   variant="outline"
                   onClick={onLocalStop}
                   disabled={localRunState === "stopping"}
-                  className="h-7 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold"
+                  className="h-9 rounded-md border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-semibold"
                 >
                   <Square className="h-3 w-3" />
                 </Button>
@@ -261,7 +300,7 @@ export function Toolbar({
               type="button"
               variant={questionOpen ? "secondary" : "outline"}
               onClick={onToggleQuestion}
-              className="h-7 rounded-md px-2 text-[12px] font-semibold text-[var(--cc-text)]"
+              className="h-9 rounded-md px-2 text-[12px] font-semibold text-[var(--cc-text)]"
             >
               <BookOpenCheck className="mr-1 h-3.5 w-3.5" />
               Question
@@ -271,7 +310,11 @@ export function Toolbar({
 
         <div className="min-w-0 flex-1" />
 
-        {moreMenu ? <div data-codebench-xp-slot className="shrink-0">{moreMenu}</div> : null}
+        {moreMenu ? (
+          <div data-codebench-xp-slot className="shrink-0">
+            {moreMenu}
+          </div>
+        ) : null}
       </div>
     </div>
   )

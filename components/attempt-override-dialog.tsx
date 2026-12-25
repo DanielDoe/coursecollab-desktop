@@ -165,7 +165,7 @@ export function AttemptOverrideDialog({
                   selected={expiresAt}
                   onSelect={setExpiresAt}
                   disabled={(date) => date < new Date()}
-                  initialFocus
+                  autoFocus
                 />
               </PopoverContent>
             </Popover>

@@ -323,7 +323,7 @@ export function AssessmentAiModelPicker({
       {!compact ? (
         <p className={cn("text-xs", portalTheme ? PORTAL_TEXT_MUTED : "text-slate-500")}>
           Selected: <strong className={portalTheme ? PORTAL_TEXT : undefined}>{selected.label}</strong>.
-          Circuit submissions use gpt-5.4-mini under OpenAI routing.
+          Circuit submissions use GPT-6.2 Sol under OpenAI routing.
         </p>
       ) : null}
     </div>

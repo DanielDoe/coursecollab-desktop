@@ -4,7 +4,7 @@ import type { ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { BrandSurfaceChromeSync } from "@/components/brand-surface-chrome-sync"
 import { CourseCollabLogo } from "@/components/course-collab-logo"
-import { desktopAuthLayout } from "@/components/auth/desktop-auth-primitives"
+import { desktopAuthLayout } from "@/components/auth/desktop-auth-styles"
 import { cn } from "@/lib/utils"
 
 type DesktopAuthShellProps = {

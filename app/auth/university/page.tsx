@@ -4,12 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { UniversityLogo, universityHasFullWordmark } from "@/components/auth/UniversityLogo"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
+import { SignInBrand } from "@/components/auth/PortalSignIn"
 import { AuthGlassCard, AuthShell } from "@/components/auth/AuthShell"
 import { useAuth } from "@/lib/auth-context"
 import { isOtherUniversity, type UniversityRecord } from "@/lib/universities-shared"
 import { readRememberedUniversity } from "@/lib/remembered-auth"
 import { cn } from "@/lib/utils"
-import { Loader2, Search } from "lucide-react"
+import { ArrowLeft, Loader2, Search } from "lucide-react"
 import { useRememberedStudentAuthRedirect } from "@/components/auth/useRememberedStudentAuthRedirect"
 import { useRememberedFacultyAuthRedirect } from "@/components/auth/useRememberedFacultyAuthRedirect"
 
@@ -55,7 +56,7 @@ function UniversityOptionButton({
             {uni.short_name}
           </span>
         ) : null}
-        <span className="block truncate font-semibold text-[var(--cc-text)]">{uni.name}</span>
+        <span className="block break-words font-semibold text-[var(--cc-text)]">{uni.name}</span>
         {isOtherUniversity(uni) ? (
           <span className="mt-0.5 block text-xs text-[var(--cc-text-secondary)]">
             Independent, company, or school not listed
@@ -85,6 +86,7 @@ export default function AuthUniversityPage() {
   const { setSelectedUniversity } = useAuth()
   const [universities, setUniversities] = useState<UniversityRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [attempt, setAttempt] = useState(0)
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<UniversityRecord[]>([])
   const [searching, setSearching] = useState(false)
@@ -102,19 +104,24 @@ export default function AuthUniversityPage() {
   }
 
   useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    setError("")
     void (async () => {
       try {
-        const res = await fetch("/api/auth/universities")
+        const res = await fetch("/api/auth/universities", { signal: controller.signal })
         const data = await res.json()
+        if (controller.signal.aborted) return
         if (!res.ok) throw new Error(data.error || "Failed to load universities")
         setUniversities(data.universities ?? [])
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load universities")
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Failed to load universities")
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     })()
-  }, [])
+    return () => controller.abort()
+  }, [attempt])
 
   useEffect(() => {
     if (loading || selected) return
@@ -131,21 +138,27 @@ export default function AuthUniversityPage() {
       setSearching(false)
       return
     }
+    const controller = new AbortController()
+    setSearching(true)
+    setResults([])
     const handle = window.setTimeout(() => {
       void (async () => {
-        setSearching(true)
         try {
-          const res = await fetch(`/api/auth/universities/search?q=${encodeURIComponent(q)}`)
+          const res = await fetch(`/api/auth/universities/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
           const data = await res.json()
+          if (controller.signal.aborted) return
           setResults(Array.isArray(data.universities) ? data.universities : [])
         } catch {
-          setResults([])
+          if (!controller.signal.aborted) setResults([])
         } finally {
-          setSearching(false)
+          if (!controller.signal.aborted) setSearching(false)
         }
       })()
     }, 280)
-    return () => window.clearTimeout(handle)
+    return () => {
+      window.clearTimeout(handle)
+      controller.abort()
+    }
   }, [query])
 
   const featured = useMemo(
@@ -201,8 +214,9 @@ export default function AuthUniversityPage() {
   }
 
   return (
-    <AuthShell backHref="/">
+    <AuthShell showBack={false} showHeader={false}>
       <AuthGlassCard className="space-y-6">
+        <div className="flex justify-center"><SignInBrand /></div>
         <div className="space-y-2 text-center">
           <h1 className="text-2xl font-bold text-[var(--cc-text)]">Choose Your University</h1>
           <p className="text-sm text-[var(--cc-text-secondary)]">
@@ -215,7 +229,12 @@ export default function AuthUniversityPage() {
             <Loader2 className="h-8 w-8 animate-spin text-[var(--cc-accent)]" />
           </div>
         ) : error && universities.length === 0 ? (
-          <p className="text-center text-sm text-[var(--cc-danger)]">{error}</p>
+          <div className="text-center text-sm" role="alert">
+            <p>{error}</p>
+            <button type="button" className="min-h-11 font-semibold text-[var(--cc-accent)]" onClick={() => setAttempt(n => n + 1)}>
+              Try again
+            </button>
+          </div>
         ) : (
           <div className="space-y-3">
             <label className="relative block">
@@ -223,6 +242,7 @@ export default function AuthUniversityPage() {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                aria-label="Search universities"
                 placeholder="Search universities…"
                 className="h-12 w-full rounded-2xl border border-[var(--border)] bg-[var(--cc-surface)] pl-10 pr-10 text-sm text-[var(--cc-text)] outline-none placeholder:text-[var(--cc-text-muted)] focus:border-[var(--cc-accent)]"
                 autoComplete="off"
@@ -287,17 +307,26 @@ export default function AuthUniversityPage() {
           <p className="text-center text-sm text-[var(--cc-danger)]">{error}</p>
         ) : null}
 
-        <button
-          type="button"
-          disabled={!selected || saving}
-          onClick={() => void handleContinue()}
-          className="h-12 w-full rounded-2xl font-semibold text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
-          style={{
-            backgroundColor: selected?.primary_color ?? "var(--cc-accent)",
-          }}
-        >
-          {saving ? "Saving…" : "Continue"}
-        </button>
+        <div className="flex items-center gap-3">
+          <Link
+            href="/auth/welcome?change=1"
+            className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-[var(--border)] px-3 text-sm font-medium text-[var(--cc-text)] transition-colors hover:bg-[var(--cc-accent-soft)] sm:px-4"
+          >
+            <ArrowLeft size={16} aria-hidden />
+            Back
+          </Link>
+          <button
+            type="button"
+            disabled={!selected || saving}
+            onClick={() => void handleContinue()}
+            className="h-12 min-w-0 flex-1 rounded-2xl font-semibold text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+            style={{
+              backgroundColor: selected?.primary_color ?? "var(--cc-accent)",
+            }}
+          >
+            {saving ? "Saving…" : "Continue"}
+          </button>
+        </div>
 
         <p className="text-center text-xs text-[var(--cc-text-secondary)]">
           Platform admin?{" "}

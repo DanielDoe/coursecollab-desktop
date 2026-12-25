@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import { motion } from "framer-motion"
 import {
@@ -16,7 +16,8 @@ import {
 } from "lucide-react"
 import { getInstructorData } from "@/lib/auth"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+import { useQuery } from "@tanstack/react-query"
+import { facultyReadQuery } from "@/lib/data/faculty-read"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -68,7 +69,13 @@ function GuestCourseMetricsCard({
   }[] = [
     { icon: FileText, label: "Letters", sub: "In this course", value: lettersTotal, emphasis: "default" },
     { icon: CheckCircle2, label: "Done", sub: "Exported or finalized", value: lettersDone, emphasis: "emerald" },
-    { icon: Activity, label: "Pipeline", sub: "In progress", value: inPipeline, emphasis: inPipeline > 0 ? "amber" : "default" },
+    {
+      icon: Activity,
+      label: "Pipeline",
+      sub: "In progress",
+      value: inPipeline,
+      emphasis: inPipeline > 0 ? "amber" : "default",
+    },
   ]
 
   return (
@@ -78,10 +85,14 @@ function GuestCourseMetricsCard({
       aria-label="Recommendation letter metrics for this course"
     >
       <div className="border-b border-slate-100 pb-3 dark:border-white/[0.08]">
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">Letter metrics · this course only</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+          Letter metrics · this course only
+        </p>
         <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-          Counts use this Career Member&apos;s email with <span className="font-medium text-slate-800 dark:text-slate-200">you</span> in the{" "}
-          <span className="font-medium text-slate-800 dark:text-slate-200">selected course</span>—not other instructors, sections, or courses.
+          Counts use this Career Member&apos;s email with{" "}
+          <span className="font-medium text-slate-800 dark:text-slate-200">you</span> in the{" "}
+          <span className="font-medium text-slate-800 dark:text-slate-200">selected course</span>—not other
+          instructors, sections, or courses.
         </p>
       </div>
       <div className="mt-3 rounded-lg bg-slate-50/90 px-2 py-3 dark:bg-white/[0.04] sm:px-3 sm:py-3.5">
@@ -93,7 +104,12 @@ function GuestCourseMetricsCard({
                 <span className="min-w-0 leading-snug">{label}</span>
               </div>
               <p className="mt-0.5 pl-5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">{sub}</p>
-              <p className={cn("mt-1 pl-5 tabular-nums text-xl font-semibold leading-none tracking-tight sm:text-2xl", valueTone(emphasis))}>
+              <p
+                className={cn(
+                  "mt-1 pl-5 tabular-nums text-xl font-semibold leading-none tracking-tight sm:text-2xl",
+                  valueTone(emphasis),
+                )}
+              >
                 {value}
               </p>
             </div>
@@ -103,7 +119,9 @@ function GuestCourseMetricsCard({
               <Clock className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden />
               <span className="min-w-0 leading-snug">Awaiting</span>
             </div>
-            <p className="mt-0.5 pl-5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">Who owes the next step</p>
+            <p className="mt-0.5 pl-5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+              Who owes the next step
+            </p>
             <div className="mt-2 grid grid-cols-2 gap-2 pl-5">
               <div className="min-w-0">
                 <div className="flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
@@ -124,7 +142,12 @@ function GuestCourseMetricsCard({
                   <UserPlus className="h-3 w-3 shrink-0 opacity-80" aria-hidden />
                   <span>Them</span>
                 </div>
-                <p className={cn("tabular-nums text-xl font-semibold leading-none tracking-tight sm:text-2xl", valueTone("default"))}>
+                <p
+                  className={cn(
+                    "tabular-nums text-xl font-semibold leading-none tracking-tight sm:text-2xl",
+                    valueTone("default"),
+                  )}
+                >
                   {awaitingThem}
                 </p>
               </div>
@@ -216,10 +239,19 @@ function matchesSearch(r: RecommendationGuestInsightRow, q: string): boolean {
 }
 
 export default function GuestRecommendationAccountRequestsPage() {
-  const { courseScopeVersion } = useInstructorDashboardV2()
   const { toast } = useToast()
-  const [rows, setRows] = useState<RecommendationGuestInsightRow[]>([])
-  const [busy, setBusy] = useState(false)
+  const members = useQuery(
+    facultyReadQuery<{ requests: RecommendationGuestInsightRow[] }>(
+      "letter-members",
+      "instructor/recommendation-guest-account-requests",
+      20000,
+    ),
+  )
+  const rows = useMemo(() => members.data?.requests ?? [], [members.data]),
+    busy = members.isLoading
+  const [page, setPage] = useState(1)
+  const [target, setTarget] = useState<RecommendationGuestInsightRow | null>(null)
+  const load = () => members.refetch()
   const [actionBusy, setActionBusy] = useState<number | null>(null)
   const [rejectId, setRejectId] = useState<number | null>(null)
   const [rejectReason, setRejectReason] = useState("")
@@ -229,33 +261,6 @@ export default function GuestRecommendationAccountRequestsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [sort, setSort] = useState<SortKey>("submitted_desc")
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid")
-
-  const load = useCallback(async () => {
-    const inst = getInstructorData()
-    if (!inst?.id) return
-    setBusy(true)
-    try {
-      const res = await instructorApiFetch("/api/instructor/recommendation-guest-account-requests", {
-        headers: buildInstructorAuthorizedApiHeaders({ "x-instructor-id": String(inst.id) }),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error || "Failed to load requests")
-      setRows(Array.isArray(j.requests) ? j.requests : [])
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        title: "Could not load requests",
-        description: e instanceof Error ? e.message : "Unknown error",
-      })
-      setRows([])
-    } finally {
-      setBusy(false)
-    }
-  }, [courseScopeVersion, toast])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   const filtered = useMemo(() => {
     let out = rows.filter((r) => matchesSearch(r, search))
@@ -286,7 +291,8 @@ export default function GuestRecommendationAccountRequestsPage() {
     return copy
   }, [rows, search, statusFilter, sort])
 
-
+  const pages = Math.max(1, Math.ceil(filtered.length / 8)),
+    current = Math.min(page, pages)
   const approve = async (id: number) => {
     const inst = getInstructorData()
     if (!inst?.id) return
@@ -303,8 +309,11 @@ export default function GuestRecommendationAccountRequestsPage() {
       if (!res.ok) throw new Error(data.error || "Approve failed")
       toast({
         title: "Career Member approved",
-        description: String(data.message ?? "They can sign in with the Career Member page using their email and password."),
+        description: String(
+          data.message ?? "They can sign in with the Career Member page using their email and password.",
+        ),
       })
+      setTarget(null)
       await load()
     } catch (e) {
       toast({
@@ -336,6 +345,7 @@ export default function GuestRecommendationAccountRequestsPage() {
       toast({ title: "Request rejected" })
       setRejectId(null)
       setRejectReason("")
+      setTarget(null)
       await load()
     } catch (e) {
       toast({
@@ -372,7 +382,7 @@ export default function GuestRecommendationAccountRequestsPage() {
             "flex-1 border-emerald-500/70 bg-emerald-600 text-white hover:bg-emerald-700 hover:text-white dark:border-emerald-500/50 dark:bg-emerald-600 dark:hover:bg-emerald-500",
           )}
           disabled={!pending || b}
-          onClick={() => void approve(r.id)}
+          onClick={() => setTarget(r)}
         >
           {b ? <Loader2 className="animate-spin" aria-hidden /> : "Approve"}
         </Button>
@@ -397,11 +407,20 @@ export default function GuestRecommendationAccountRequestsPage() {
 
     const detailsBlock = (
       <div className="mt-3 flex min-w-0 flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-start sm:gap-2">
-        <Badge variant="outline" className={cn("inline-flex max-w-full justify-start whitespace-normal rounded-md px-2 py-0.5 text-left font-normal capitalize", statusBadgeClass(r.status))}>
+        <Badge
+          variant="outline"
+          className={cn(
+            "inline-flex max-w-full justify-start whitespace-normal rounded-md px-2 py-0.5 text-left font-normal capitalize",
+            statusBadgeClass(r.status),
+          )}
+        >
           {r.status}
         </Badge>
         {hasProfile ? (
-          <Badge variant="outline" className="inline-flex max-w-full gap-1 rounded-md border-green-600/35 bg-green-600/10 text-left font-normal text-green-900 dark:border-green-500/35 dark:bg-green-500/15 dark:text-green-300">
+          <Badge
+            variant="outline"
+            className="inline-flex max-w-full gap-1 rounded-md border-green-600/35 bg-green-600/10 text-left font-normal text-green-900 dark:border-green-500/35 dark:bg-green-500/15 dark:text-green-300"
+          >
             <CheckCircle2 className="mt-px h-3 w-3 shrink-0" aria-hidden />
             <span className="leading-snug">
               <span className="sm:hidden">Profile linked</span>
@@ -409,7 +428,10 @@ export default function GuestRecommendationAccountRequestsPage() {
             </span>
           </Badge>
         ) : (
-          <Badge variant="outline" className="inline-flex max-w-full justify-start whitespace-normal rounded-md border-slate-300/80 bg-slate-400/10 text-left font-normal text-slate-700 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-300">
+          <Badge
+            variant="outline"
+            className="inline-flex max-w-full justify-start whitespace-normal rounded-md border-slate-300/80 bg-slate-400/10 text-left font-normal text-slate-700 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-300"
+          >
             <span className="leading-snug">
               <span className="sm:hidden">Awaiting signup</span>
               <span className="hidden sm:inline">No platform profile · stats populate after signup</span>
@@ -417,7 +439,10 @@ export default function GuestRecommendationAccountRequestsPage() {
           </Badge>
         )}
         {(awaitInstr > 0 || pipe > 0 || done > 0) && nr > 0 ? (
-          <Badge variant="outline" className="inline-flex max-w-full gap-1 rounded-md border-violet-500/30 bg-violet-500/[0.08] text-left font-normal text-violet-900 dark:text-violet-200">
+          <Badge
+            variant="outline"
+            className="inline-flex max-w-full gap-1 rounded-md border-violet-500/30 bg-violet-500/[0.08] text-left font-normal text-violet-900 dark:text-violet-200"
+          >
             <FileText className="mt-px h-3 w-3 shrink-0" aria-hidden />
             <span>
               <span className="font-semibold tabular-nums">{nr}</span> letters tracked
@@ -442,18 +467,22 @@ export default function GuestRecommendationAccountRequestsPage() {
         <p className="break-words">
           Applied{" "}
           <span className="font-medium text-slate-700 dark:text-slate-200">
-            {fmtDate(r.created_at)} <span className="tabular-nums opacity-75">({fmtRelativeHint(r.created_at)})</span>
+            {fmtDate(r.created_at)}{" "}
+            <span className="tabular-nums opacity-75">({fmtRelativeHint(r.created_at)})</span>
           </span>
         </p>
         {!pending && String(r.status).toLowerCase() === "approved" ? (
           <p>
-            Approved <span className="font-medium text-slate-700 dark:text-slate-200">{fmtDate(r.approved_at)}</span>
+            Approved{" "}
+            <span className="font-medium text-slate-700 dark:text-slate-200">{fmtDate(r.approved_at)}</span>
           </p>
         ) : null}
         {String(r.status).toLowerCase() === "rejected" ? (
           <p className="break-words text-red-700/90 dark:text-red-300">
             Rejected {fmtDate(r.rejected_at)}
-            {r.rejection_reason ? <span className="mt-1 block italic opacity-95">Reason: {String(r.rejection_reason)}</span> : null}
+            {r.rejection_reason ? (
+              <span className="mt-1 block italic opacity-95">Reason: {String(r.rejection_reason)}</span>
+            ) : null}
           </p>
         ) : null}
         {nr > 0 ? (
@@ -467,14 +496,15 @@ export default function GuestRecommendationAccountRequestsPage() {
             </p>
             {r.newest_deadline ? (
               <p className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 break-words text-amber-800 dark:text-amber-300">
-                <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden />{" "}
-                <span>Deadline on file:</span>
+                <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden /> <span>Deadline on file:</span>
                 <span className="font-medium">{fmtDate(r.newest_deadline)}</span>
               </p>
             ) : null}
           </div>
         ) : (
-          <p className="text-[11px] italic leading-relaxed opacity-95">Letter activity appears after they submit a request with this email.</p>
+          <p className="text-[11px] italic leading-relaxed opacity-95">
+            Letter activity appears after they submit a request with this email.
+          </p>
         )}
       </div>
     )
@@ -504,7 +534,7 @@ export default function GuestRecommendationAccountRequestsPage() {
             <div className="flex w-full min-w-0 flex-col gap-3 border-t border-slate-100 pt-4 dark:border-slate-800 sm:w-auto sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0 md:max-w-[12rem]">
               {actions}
               <Link
-                href="/instructor/dashboard-v2/recommendations/pending"
+                href="/faculty/dashboard/recommendations/pending"
                 className="mt-3 block text-center text-[10px] text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
               >
                 Open pending letters queue →
@@ -520,17 +550,34 @@ export default function GuestRecommendationAccountRequestsPage() {
         <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:p-5">
           <div className="flex min-w-0 items-start gap-3 border-b border-slate-100 pb-3 dark:border-white/[0.08]">
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">{r.full_name}</p>
-              <p className="break-words text-xs leading-snug text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">{r.email}</p>
+              <p className="text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                {r.full_name}
+              </p>
+              <p className="break-words text-xs leading-snug text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">
+                {r.email}
+              </p>
             </div>
-            <Badge variant="outline" className={cn("ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 capitalize text-[10px] sm:text-xs", statusBadgeClass(r.status))}>
+            <Badge
+              variant="outline"
+              className={cn(
+                "ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 capitalize text-[10px] sm:text-xs",
+                statusBadgeClass(r.status),
+              )}
+            >
               {r.status}
             </Badge>
           </div>
           <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
             <p className="flex min-w-0 gap-2">
               <span className="shrink-0 text-slate-400">Org</span>
-              <span className={cn("min-w-0 break-words leading-snug", !String(r.organization ?? "").trim() && "italic text-slate-400")}>{String(r.organization ?? "").trim() || "—"}</span>
+              <span
+                className={cn(
+                  "min-w-0 break-words leading-snug",
+                  !String(r.organization ?? "").trim() && "italic text-slate-400",
+                )}
+              >
+                {String(r.organization ?? "").trim() || "—"}
+              </span>
             </p>
           </div>
           {detailsBlock}
@@ -538,7 +585,7 @@ export default function GuestRecommendationAccountRequestsPage() {
           {timelineRow}
           <div className="mt-auto border-t border-slate-100 pt-4 dark:border-white/[0.08]">{actions}</div>
           <Link
-            href="/instructor/dashboard-v2/recommendations/pending"
+            href="/faculty/dashboard/recommendations/pending"
             className="block text-center text-[10px] leading-snug text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
           >
             Pending letters queue →
@@ -550,15 +597,34 @@ export default function GuestRecommendationAccountRequestsPage() {
 
   const organizer = (
     <FacultyIntegratedToolbar
+      wrapControls
+      className="@container/practice [&_.order-last]:basis-full [&_.order-last]:grow [&_.order-last]:order-last! @[850px]/practice:[&_.order-last]:basis-[32rem] @[850px]/practice:[&_.order-last]:order-none! [&_button[role=combobox]]:flex-[1_1_9.5rem]!"
       moduleId="recommendations"
       search={search}
-      onSearchChange={setSearch}
-      onSearchClear={() => setSearch("")}
-      searchPlaceholder="Search name, email, organization…"
+      onSearchChange={(v) => {
+        setSearch(v)
+        setPage(1)
+      }}
+      onSearchClear={() => {
+        setSearch("")
+        setPage(1)
+      }}
+      searchPlaceholder="Search applicants…"
       filters={
         <>
-          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
-            <SelectTrigger className={cn(facultyToolbarFilterButtonClass(statusFilter !== "all"), "h-9 min-w-[9rem] shadow-none")}>
+          <Select
+            value={statusFilter}
+            onValueChange={(v) => {
+              setPage(1)
+              setStatusFilter(v as StatusFilter)
+            }}
+          >
+            <SelectTrigger
+              className={cn(
+                facultyToolbarFilterButtonClass(statusFilter !== "all"),
+                "h-9 min-w-[9rem] shadow-none",
+              )}
+            >
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -568,7 +634,13 @@ export default function GuestRecommendationAccountRequestsPage() {
               <SelectItem value="rejected">Rejected</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
+          <Select
+            value={sort}
+            onValueChange={(v) => {
+              setPage(1)
+              setSort(v as SortKey)
+            }}
+          >
             <SelectTrigger className={cn(facultyToolbarFilterButtonClass(), "h-9 min-w-[10rem] shadow-none")}>
               <SelectValue placeholder="Sort" />
             </SelectTrigger>
@@ -596,40 +668,98 @@ export default function GuestRecommendationAccountRequestsPage() {
   )
 
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="w-full min-w-0 max-w-full space-y-3 overflow-x-hidden pb-4">
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="w-full min-w-0 max-w-full space-y-3 overflow-x-hidden pb-4"
+    >
+      <header className="flex items-center flex-wrap justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">Career members</h1>
+          <p className="text-xs text-[var(--cc-text-muted)]">Applications for the selected course</p>
+        </div>
+        <Button variant="outline" size="sm" disabled={members.isFetching} onClick={() => void load()}>
+          Refresh
+        </Button>
+      </header>
+      {members.isError && <p role="alert">Unable to refresh applications. Check your course and try again.</p>}
       {organizer}
 
       {busy ? (
-        <CardWrapper hover={false} delay={0} className="flex items-center gap-3 p-8 text-sm text-slate-600 dark:text-slate-300">
-          <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
-          Loading requests…
+        <CardWrapper
+          hover={false}
+          delay={0}
+          className="flex items-center gap-3 p-8 text-sm text-slate-600 dark:text-slate-300"
+        >
+          <span role="status" className="h-16 w-full rounded-xl bg-[var(--muted)] motion-safe:animate-pulse">
+            <span className="sr-only">Loading requests</span>
+          </span>
         </CardWrapper>
-      ) : rows.length === 0 ? (
+      ) : members.isError && !members.data ? null : rows.length === 0 ? (
         <CardWrapper hover={false} delay={0} className="p-10 text-center">
           <FileText className="mx-auto mb-3 h-8 w-8 text-slate-400" aria-hidden />
-          <p className="text-sm font-medium text-slate-800 dark:text-slate-100">No Career Member recommendation-letter requests</p>
+          <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
+            No Career Member recommendation-letter requests
+          </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-            When someone sends you a recommendation request from a Career Member account, it appears in Letters. Account creation is open — you gate the letter, not the platform.
+            Requests for letters appear in All letters. This view shows career membership applications for the
+            selected course.
           </p>
         </CardWrapper>
       ) : filtered.length === 0 ? (
-        <CardWrapper hover={false} delay={0} className="p-10 text-center text-sm text-slate-600 dark:text-slate-300">
+        <CardWrapper
+          hover={false}
+          delay={0}
+          className="p-10 text-center text-sm text-slate-600 dark:text-slate-300"
+        >
           No rows match your search or filters. Clear the search box or set status to &quot;All&quot;.
         </CardWrapper>
       ) : (
         <div
           className={cn(
             "grid gap-4",
-            viewMode === "grid" && "grid-cols-1 md:grid-cols-2 xl:grid-cols-2 2xl:grid-cols-3",
+            viewMode === "grid" && "grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]",
             viewMode === "list" && "grid-cols-1",
           )}
         >
-          {filtered.map((r) => (
+          {filtered.slice((current - 1) * 8, current * 8).map((r) => (
             <GuestRowCard key={r.id} r={r} layout={viewMode} />
           ))}
         </div>
       )}
 
+      {pages > 1 && (
+        <nav aria-label="Application pages" className="flex items-center justify-between text-xs">
+          <Button variant="outline" size="sm" disabled={current === 1} onClick={() => setPage(current - 1)}>
+            Previous
+          </Button>
+          Page {current} of {pages}
+          <Button variant="outline" size="sm" disabled={current === pages} onClick={() => setPage(current + 1)}>
+            Next
+          </Button>
+        </nav>
+      )}
+      <AlertDialog
+        open={!!target}
+        onOpenChange={(v) => {
+          if (!v && !actionBusy) setTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Approve {target?.full_name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This grants access to a Career Member account. Letter requests are reviewed separately.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={actionBusy !== null}>Cancel</AlertDialogCancel>
+            <Button disabled={actionBusy !== null} onClick={() => target && void approve(target.id)}>
+              Approve account
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={rejectId != null} onOpenChange={(o) => !o && !rejectSubmitting && setRejectId(null)}>
         <AlertDialogContent className="rounded-2xl">
           <AlertDialogHeader>

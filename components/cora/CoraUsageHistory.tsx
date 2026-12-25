@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -66,9 +66,15 @@ export function CoraUsageHistory({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const retryPage = useRef(1)
+  const pending = useRef<AbortController | null>(null)
   const load = useCallback(
     async (nextPage: number, q: string) => {
       if (!userId) return
+      retryPage.current = nextPage
+      pending.current?.abort()
+      const request = new AbortController()
+      pending.current = request
       setLoading(true)
       setError(null)
       try {
@@ -80,6 +86,7 @@ export function CoraUsageHistory({
         if (q.trim()) params.set("q", q.trim())
         const res = await fetch(`/api/cora/usage/activity?${params}`, {
           headers: authHeaders(role, userId),
+          signal: request.signal,
         })
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Failed to load")
         const data = (await res.json()) as {
@@ -88,15 +95,17 @@ export function CoraUsageHistory({
           totalPages?: number
           total?: number
         }
+        if (request.signal.aborted) return
         setRows(data.activity ?? [])
         setPage(data.page ?? nextPage)
         setTotalPages(data.totalPages ?? 1)
         setTotal(data.total ?? 0)
       } catch (e) {
+        if (request.signal.aborted) return
         setError(e instanceof Error ? e.message : "Failed to load history")
         setRows([])
       } finally {
-        setLoading(false)
+        if (!request.signal.aborted) setLoading(false)
       }
     },
     [userId, role],
@@ -104,7 +113,14 @@ export function CoraUsageHistory({
 
   useEffect(() => {
     if (!userId) return
-    void load(1, committedQuery)
+    let current = true
+    queueMicrotask(() => {
+      if (current) void load(1, committedQuery)
+    })
+    return () => {
+      current = false
+      pending.current?.abort()
+    }
   }, [userId, committedQuery, load])
 
   if (!userId) return null
@@ -116,16 +132,15 @@ export function CoraUsageHistory({
     <Card className={cn("border-border/60", className)}>
       <CardHeader className="pb-3">
         <CardTitle className="text-lg">Cora usage history</CardTitle>
-        <CardDescription>
-          Search and review Cora activity — what you asked Cora to do, and credits used.
-        </CardDescription>
+        <CardDescription>Review your activity and see how many credits each tool used.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <form
           className="flex flex-col gap-2 sm:flex-row"
           onSubmit={(e) => {
             e.preventDefault()
-            setCommittedQuery(query.trim())
+            if (query.trim() === committedQuery) void load(1, committedQuery)
+            else setCommittedQuery(query.trim())
             setPage(1)
           }}
         >
@@ -134,11 +149,12 @@ export function CoraUsageHistory({
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search tool, module, model…"
-              className="pl-9"
+              aria-label="Search Cora usage"
+              placeholder="Search activity…"
+              className="min-h-11 pl-9"
             />
           </div>
-          <Button type="submit" variant="secondary">
+          <Button type="submit" className="min-h-11" variant="secondary">
             Search
           </Button>
           {committedQuery ? (
@@ -155,29 +171,58 @@ export function CoraUsageHistory({
           ) : null}
         </form>
 
-        <p className="text-xs text-muted-foreground">
-          {total === 0 ? "No matching events" : `${fmt(total)} event${total === 1 ? "" : "s"}`}
-        </p>
-
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        {loading ? (
+        {!loading && !error && total > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {fmt(total)} {total === 1 ? "event" : "events"}
+          </p>
+        )}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => void load(retryPage.current, committedQuery)}
+            >
+              Retry
+            </button>
+          </p>
+        ) : loading ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No matching activity.</p>
         ) : (
-          <ul className="divide-y divide-border/60 text-sm">
+          <ul className="divide-y divide-[var(--border)] text-sm">
             {rows.map((row) => (
               <li key={row.id} className="flex items-start justify-between gap-3 py-2.5">
                 <div className="min-w-0">
-                  <p className="font-medium capitalize">{activityLabel(row)}</p>
+                  <p className="font-medium capitalize">
+                    {activityLabel(row)
+                      .replace(/^[A-Z_]+$/, (text) => text.toLowerCase())
+                      .replace(/_/g, " ")}
+                  </p>
                   <p className="text-xs text-muted-foreground">
-                    {[row.module, row.model, new Date(row.createdAt).toLocaleString()]
+                    {[
+                      row.module,
+                      row.model,
+                      new Date(row.createdAt).toLocaleString("en-US", {
+                        timeZone: "America/Chicago",
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        timeZoneName: "short",
+                      }),
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <p className="font-medium">{row.creditsCharged} cr</p>
+                  <p className="rounded-lg bg-[var(--cc-accent)]/10 px-2 py-1 font-medium tabular-nums">
+                    {row.creditsCharged} cr
+                  </p>
                   <p className="text-xs text-muted-foreground">{fmt(row.tokens.total)} tok</p>
                 </div>
               </li>
@@ -185,11 +230,12 @@ export function CoraUsageHistory({
           </ul>
         )}
 
-        {totalPages > 1 ? (
-          <div className="flex items-center justify-between gap-2 pt-1">
+        {!error && totalPages > 1 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button
               type="button"
               variant="outline"
+              className="min-h-11"
               size="sm"
               disabled={!canPrev || loading}
               onClick={() => void load(page - 1, committedQuery)}
@@ -202,6 +248,7 @@ export function CoraUsageHistory({
             <Button
               type="button"
               variant="outline"
+              className="min-h-11"
               size="sm"
               disabled={!canNext || loading}
               onClick={() => void load(page + 1, committedQuery)}

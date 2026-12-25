@@ -1,0 +1,434 @@
+{
+  "app/auth/student/page.tsx": [
+    "0d600a35ed8e33dac242ec508fbd6daa097e14175d8217a51afa3565c0ed26ba",
+    "0c0d3c4cfba675a310e99bc38c5e4ed4cf2aa70f4f16b38d386be4386ae9c410"
+  ],
+  "app/auth/student/select-course/page.tsx": [
+    "cb037ce2fab845e3bf0dc1395a91398551e97be9f3771b7666a6bb3b3609dc09",
+    "930a6522c02ddd5d626784a2a0626e97c0322d7ab50c9e71c2be885ed1fd2427"
+  ],
+  "app/auth/university/page.tsx": [
+    "399bb069c4981613a2b43b3be69297475289cf6ca4bc5ca5e2a5a53358a719c7",
+    "9b5db630609415e58be70edd761ec621128b6e5df4a12354142d5651fb40f928"
+  ],
+  "app/auth/welcome/page.tsx": [
+    "f2ad4c0ef16fcd7f0e0e820764db6e99fc31a3a81e4b579abe1ae250a5ac5cda",
+    "997148459c32b2f20ed2e6e5ebbf75e20b29811c0be2f20c4e133ff7633cb9d5"
+  ],
+  "app/globals.css": [
+    "5306fae57376169dfe00c61947b41fceae5abd4f37aadd79da91af7f10f4ea47",
+    "e12d3fb28ad89c41c8078db1bd0cd96731128b20f94f0857f6b7cffa579a2a4c"
+  ],
+  "app/student/[assessmentType]/report/[attemptId]/page.tsx": [
+    "588eba6248a5aba7bdfdf7bdf37d70756e8eb37b1ba3841a01181b592d0ce951",
+    "df7e7ccb7e79a5144cd768ab1896b41a1eefe961af8b46b8b6358eb50427b32d"
+  ],
+  "app/student/ai-notetaker/page.tsx": [
+    "8d6d98da4bdc9f045399d60d7736515bf93194e00850fc2f38f2306829564f96",
+    "93a06fb90d4078d38a262e393f8aedbda89fc9452d6f4740c69b5b902825a5d4"
+  ],
+  "app/student/attendance/analytics/page.tsx": [
+    "ff46733357bc37225858b65f7b266e6dd20e76c77506be1010d7cb8b2468d29d",
+    "094735a012a321e15e3172b13d6d693ef2b524ff78e8d85da168d703db026f7d"
+  ],
+  "app/student/attendance/history/page.tsx": [
+    "6aad8c58e2f56f684655b6324ed9b4a7ea9514228868f6c3bf716cfe9f14cb96",
+    "ec06310c2328c3828e319ca7f1f601ff424f19cd509313f04225d758c23d2062"
+  ],
+  "app/student/codebench/route-content.tsx": [
+    "9cf5d7f937f99620e6b6d75cfdd523c0ebbc4d61debc55943cbbde77d8a1bd89",
+    "2ae38de1f8918cc69480e3704d57a36a3bba4731125688f685fd87529f719215"
+  ],
+  "app/student/create-quiz/page.tsx": [
+    "9dacd7816c52c1d7c47ade628c8bc7182981c65e6b62bb838b2aaaa915ac46f4",
+    "c9f6f77a7c503fbfa5278278ef5e4b66f1c53acdc1f5a7adfd1573a4e4ecd1b2"
+  ],
+  "app/student/dashboard-v2/codebench/page.tsx": [
+    "98591f2ed39a69537234e414347a731d763c0b8f73737bc22caa77776efc449f",
+    "875ac522f48518edd2b0adfbe1bacf157ce5fe80f3e5a8144f2d2087dfd8df0a"
+  ],
+  "app/student/dashboard-v2/create-quiz/page.tsx": [
+    "1d5c3b6af99d3a2a49e18802128d9e8d94a7cf81d3d33d911c639ae250bfc695",
+    "07409a1a608f7c16b089a118c3957d3be3d0566e7d90f95fe5c38c8f062b20bf"
+  ],
+  "app/student/dashboard-v2/homework/history/page.tsx": [
+    "458469a1dbd25ee4d73c6c26daeba88b23eb622368a2a338967fc82af9cef854",
+    "7a1d8e39ccfd6bad4741d6d05755a987d894fd079547b0dae3e2b40052db9864"
+  ],
+  "app/student/dashboard-v2/my-quizzes/page.tsx": [
+    "3312075e05d170dc1d43f40265faf60d842df50f65a7cb954d6cdc3764697690",
+    "a1ba70964abfde8d4d45628c546c0a92bb249b25d035fa30a0dc597f41e93943"
+  ],
+  "app/student/dashboard-v2/page.tsx": [
+    "e912fd4d7fd98f3e76780b8d80894b755a3b609911f1921be4691013528faa16",
+    "f602f2f5f92fdfdc42d0a19f9b9b3dfb74b222a0787e2d260158be9f84c38a04"
+  ],
+  "app/student/dashboard-v2/projects/grade/page.tsx": [
+    "7097b040307eb453aaaed55e000c5708ca4913c31a4ba06b03cc045a4103c317",
+    "338304ac90cf10484072f77d2f9ceb348f4e0d7d7430065492aec42cbe268110"
+  ],
+  "app/student/dashboard-v2/projects/workspace/page.tsx": [
+    "abab6eed7e3c96669654352c44833c63c94e241a3a033da08924921264de383e",
+    "d4f15f263b07c05c723455db68b5bc36dc65386d40dda0491647748132159d71"
+  ],
+  "app/student/dashboard-v2/quiz-history/[id]/page.tsx": [
+    "4f4a6c6ed15ab615156d24fb1ca4c7fe8eb8466b1e45e7d844cd2700a644bf09",
+    "7538da9a334693a3188a2e58eea55cca3b9fde2cc95f16937b0dec3f113861f9"
+  ],
+  "app/student/dashboard-v2/schedule-adjustment/[id]/page.tsx": [
+    "35481a3276a847e89bd8940006d4f926340d9810b72997415e0df0c28ab26797",
+    "fe91f6f5fa8dd0ce14d64889c0bdb9ddd55b9a7de2fac4a0023cb44fedf3a015"
+  ],
+  "app/student/dashboard-v2/summer-camp/help/page.tsx": [
+    "f689b4a2c5d60e84fad495b623a4a3b7ce435b6d304e1c22438349386469c659",
+    "1cbfd148626ebb7949d3a09ccd40b482bed98786858e1e1b6b9059a81e81b37a"
+  ],
+  "app/student/dashboard-v2/summer-camp/programs/page.tsx": [
+    "abe72791164f012578931c9fb3128a7f531445ddc824c280a3eec5f3a66b6c27",
+    "d7d8d21c8c78c3d1a62894033f95dcf8f32168d5927968c85fcc6c4315d8f7ec"
+  ],
+  "app/student/dashboard/page.tsx": [
+    "c45262e4b3b33d58a4a27c5d5ff05332e9648eebe82e96bfb11ab4e52cbaae8f",
+    "12ed2f598bb84e2959c15752f0dfd7ba8586e804de3407fba3031cd0fdfce762"
+  ],
+  "app/student/donate/cancelled/page.tsx": [
+    "d956cb2bb86d11adeaf29f395b31d18c6094e3dd2443c71b7b78b28b3fdb8d72",
+    "ddc3c5bfb3f4f3e6538b94641c5ab199a488759b36d84afbffc7cdc8890416ca"
+  ],
+  "app/student/donate/page.tsx": [
+    "3039f16aa1632a834eafe686232955eef330c3c2ce6fa7b8b256eb2f71bcfba3",
+    "3eeba383a393e5b579b6837d66d9bc51e74be6fbfff4c4a72eb7b50db82d0b9a"
+  ],
+  "app/student/my-quizzes/page.tsx": [
+    "9a4c5b84ecaeb8ca1d298b52e2405d449cefce12ad2db2789d1fa25cc23fdc20",
+    "4bdb2e753b7a93d8aeb19b62deedb9dc7177c5cfe45a56ca5fc33122258af758"
+  ],
+  "app/student/quiz/report/page.tsx": [
+    "61c32756019fe16dace83a2fed629c5942e44eeba4c69976f500c288e89af214",
+    "f2abe57cbdacc9569f9de01ddf86a2dd6e53339e9a9044b9baf91d36a3b5ec7c"
+  ],
+  "app/student/recommendations/[requestId]/page.tsx": [
+    "891a079d6d09fe70fdc7861375cce3dbb421b6f662e8267449f58add6a8317d4",
+    "f3f390a3de236e22b6ff675f6ea9448023f23797d933edb8807d6cf4447b0bba"
+  ],
+  "app/student/recommendations/page.tsx": [
+    "c65c58bcdbc4bd4214dfd47b81a748950572f6c365bb305360b69cb9d87dc674",
+    "765f88e778b6a5e668b2404469b96b27e878035f4896b5f6f2e7dc6bdccaef19"
+  ],
+  "app/student/recommendations/request/page.tsx": [
+    "6a6cc61cd0cd6ef2ac121332dfb90ae84fdf678ffb00b24f5aeea8b30bfcbe89",
+    "f12a189bef1f4e3ceb072b406287e8e84343fce250db256708b9e7deaee3b4d7"
+  ],
+  "app/student/results/[id]/page.tsx": [
+    "a8dc66143c444a3349233aa0bc771fdff33fd6ea369fae8cb6855b18a358215d",
+    "fdb4c2dda28b62e12fc4d140bb093da5a49a664214a806fb1950427c340c167d"
+  ],
+  "app/student/review/[attemptId]/page.tsx": [
+    "bb2f08604ed7e87a04085884ca7fb32bf11aaa78ed7f02fb8ef50db786dc727f",
+    "67a08999f882f7f9742f93f9b786a96563ede5ceefd3d88b732092c64bd3b17e"
+  ],
+  "components/admin-login-form.tsx": [
+    "09fe5fc3bdbee9404ddf6ef15b577ecc647947245e403bbf1e58424b8b3b4d33",
+    "295502f6bbf32ce5f889b2801dc497519e21eab80086d4ca7f8f1af18d6ee6f1"
+  ],
+  "components/announcements/announcement-editor.css": [
+    "bef2099b3a3ebdafb28a684535609724084133f0be06dc9f8ab04276acc007d3",
+    "781c61a3f52b1d4816610eee3d6f674464df4e706f4e852f201f7a0131efcc51"
+  ],
+  "components/appearance/AppearanceProvider.tsx": [
+    "bc0a711fadb47dc3fd7d6cd5714ccfe3a186084e0c8a9bbd912b3af0527de657",
+    "db33f2da2c2df29ddee3b099f2b3ab5fcbf747111d49c4d2c222df7638760d12"
+  ],
+  "components/auth/AuthShell.tsx": [
+    "c19e504c7625d62c706ae960dc2a70c586238d96f8ccaaf099b7ce35fa50bd8e",
+    "8273ef9d5beebbc8edf15eb15fabeb323d6f6765dcf7f7a6911eda4e771f77c9"
+  ],
+  "components/auth/DesktopAuthShell.tsx": [
+    "f6bf03ea97ee9ce1feeb259b554c3aa041d7fbb5555566994928adb3993545dc",
+    "16da60ce3a8ce8aef061d6b2b4283094563c91aeba02e55b6bebc7022b110801"
+  ],
+  "components/auth/FacultyAuthForm.tsx": [
+    "100349d8ea08a893d338248ccf5cd6b00866b82cfd04c3e26da1823eb78096cd",
+    "ff15504a822e317ae08ea1814a9e0d9c6982066ecca60694486c255ead258f4c"
+  ],
+  "components/auth/PortalSignIn.tsx": [
+    "7ec3eb263756494622001fe88a7ca7adf012bafba78e5d89ab4accf3ac943747",
+    "c098a36ee582d3846552e5fbdfa10f5d99d75b74c2e1ed7e26d59647d0c6fd11"
+  ],
+  "components/auth/StudentAuthForm.tsx": [
+    "2effa1a1785c63cba91852b5fee60444d0aba382ae4f42a3acd71b58b759787f",
+    "ab90b4e425a3eeba459c62b5183738160f9ee586905664a4c1cee9599277bc5d"
+  ],
+  "components/auth/StudentSelectCoursePanel.tsx": [
+    "ace4b00c4e47f8b3883f9b9bf7cad1e3f98cb884401ecc40d8e8aaf3330bfe56",
+    "336a3da571cfe00677c3001cb669e33c2a859944fb0bb004798f949c317c726e"
+  ],
+  "components/codebench/CodebenchEditorCoraSplit.tsx": [
+    "3c72ad3e056747317e198da18d871e6558275b1b928295e57596a943db0a6f08",
+    "b73f9f9db7caa40c865b25e5eed6acdf2caf254d308c6678b38c8a7dc0c77ae2"
+  ],
+  "components/codebench/StudentLiveClassroomBanner.tsx": [
+    "d7274b055975a1d76403fb7ad09f7094e17c8d4e96730f3dcd7db404293b8087",
+    "1415020be3350c1ab43c8997a7ce89a722233624c154eaa2ae251188bfefa9c7"
+  ],
+  "components/cora/CoraAskDrawer.tsx": [
+    "511a7cda071e8d998524b239443610468b905c630a97e31d2495b35dcfd677d9",
+    "50da8e6d9bcd1236364c2a865dde5202a141dc416778decb46230c9a83379c10"
+  ],
+  "components/cora/CoraRichReply.tsx": [
+    "a0155fd800d45813c3d0e9dc7a5393ebfbd21c1d2296cec98e8dc7750fee7207",
+    "5c2ee77c6fa2e2bcb5ce14ba9c82db9f867d77b436bd7a2d8724ea68a2f4a1dd"
+  ],
+  "components/cora/CoraThinkingIndicator.tsx": [
+    "7c482796b65b174f8d7965f28e9a6166f9bcc1561a052818ce6fd328a7375afc",
+    "61bf037a3ad43d9b89530633090c9c800eff11875b22da84cf95c554e70f6339"
+  ],
+  "components/cora/platform/CoraDashboard.tsx": [
+    "5d1ac9628d199f031cf0f85a94d201c9a24ec13e2e470fd7ca973ffb2714ced2",
+    "4f0dd661971c4a5ae8132ec343aaada399a95f0c71f8ceb88a4058e280fc2c6b"
+  ],
+  "components/dashboard-v2/CheckForUpdatesButton.tsx": [
+    "8ba252eeb1efb1fdffe0d5a8e97598f48c0192b280705576bd4f97f342e732f6",
+    "ea0cf88faad9ad6b397415a0a63ba280b4621a451178cba4107c7cdd0e839b8a"
+  ],
+  "components/dashboard-v2/DashboardChromeTitlePortal.tsx": [
+    "ddc2abcd5fef25635b598c77f9cfc258bc269171f718d52efe14b245a30caf5b",
+    "058d18e3a9269039375ecbb84c33f7f4e5cb3b1ad0c07825b635779baa5ca9a2"
+  ],
+  "components/dashboard-v2/ShellSidebarFooter.tsx": [
+    "cbf68ca3049aeb930ab2bedfe2e514e37610ffa5c4baf70a1a46272286f451ad",
+    "dbff7c6691c7ec02113394a90e103c3e426087d132a3e716f7a6280eaf4fa768"
+  ],
+  "components/dashboard-v2/ShellSidebarHeader.tsx": [
+    "791de18980797d0c2e0067abf9b10998a44952e1427223e1a9f5addd0c79bd45",
+    "188de1799bcefa9188ac5e4014f16e101157366a002536a77b83ea5cb82a2f09"
+  ],
+  "components/final-exam-taker.tsx": [
+    "4d9263b530fa62abc8f0ca0109ddfdd6611c8a6d7e0d8f0f5edf2083c69463bd",
+    "1f47246356df5aabe278d4eb574c1fb5f5cf5c44c0ab74200bbfd649c8f46fab"
+  ],
+  "components/fullscreen-requirement.tsx": [
+    "9f1d3ad3432b2a322f1a7963d73a837dbb511d47b30cc05f5497596835232bec",
+    "0353e831586ebbdd5e6bb6873514f99430cc6725d2967e26c3f75b317ea8b316"
+  ],
+  "components/student/dashboard-v2/CodeBenchHubDashboardV2.tsx": [
+    "26ea9cd7d4230072190603b0e3b08e4f48792d52a0e175371651023be4bfefa4",
+    "c23a91a52fccd32f7fee273dfc5815a07af8b597ef2f3a313cfd84aba9f490a4"
+  ],
+  "components/student/dashboard-v2/DashboardBreadcrumbs.tsx": [
+    "ed3371174d1cf259443ca74bebb1f9a5dd7e753e69e56b9bcd87a9ef8c75c72f",
+    "57db3e3f085ba50e52eac4968fe562211ec1d7d48a28454117dbda7ccd40ce19"
+  ],
+  "components/student/dashboard-v2/PlaygroundLobbyDashboardV2.tsx": [
+    "38bed0adda0eb8d747e9839d10250b25a105ef4b783ae8043a02e1285db61d48",
+    "362ab2e28bca48c225d2047d5c901f701a30e34cd47e476d8488d4f3fa5c6688"
+  ],
+  "components/student/dashboard-v2/PracticeHubDashboardV2.tsx": [
+    "539ac2ca8682a9ce16dc08767720db2c64cdde52f6b51a6ef932907d5923bb7a",
+    "0bf3dd4c7b40cecbee146986b8bdd20c67e64e2437809a14326b9e65d61cc75f"
+  ],
+  "components/student/dashboard-v2/SemesterTimelineSchedule.tsx": [
+    "b67f5daa76b039452671a330d9eacc17c7f9e564b39706d34a3688e87d7ebbe3",
+    "40a4510a14d01532d1fb4e142013595448fdf8066376bdef9f636c7a2aa4fa8a"
+  ],
+  "components/student/dashboard-v2/Sidebar.tsx": [
+    "299d799c72a0b42c5eebd0864b8c33c47d27be93b325d2d7d6d8bbfb77c5a80f",
+    "a0674f7f6fde01bc8400dfbb8cbd3f0fde711517a6d5012eb684838687312d9b"
+  ],
+  "components/student/dashboard-v2/Topbar.tsx": [
+    "2e46f43fec744ccdcf0c516bf3b74a88e93fc6052c0e23d8cb6a2f9fdc9c06be",
+    "e0689d29a14941e16f0e0b6a5ecf67d9d4e6e88c3136a06c57433209959a4cb1"
+  ],
+  "components/system-error-boundary.tsx": [
+    "41e6f2669e754fc0345330f007bf9ccd6ae539b77d87d1389c81fc825c1a4868",
+    "afab0f6359288c6320dc56934930cc910848d0631200929101f32ef318c94cfa"
+  ],
+  "components/ui/resizable.tsx": [
+    "a11e4bb057e6c5fff70d5e26cf22b2dfe2ff4a8d9e8a65c35278f1b7b183e98a",
+    "5457fe77f015dc5bfa486cab4cab576229d0251cdf45978643f1fbc3913e7f36"
+  ],
+  "hooks/data/use-intent-prefetch.ts": [
+    "2efd5d908866617b1de240b1d0db8c23f2c7bc7e845b38d33ba9c5fed7ffcea0",
+    "50e23917c134e515d4509423856c78cf7d5b92dd08361d22fd4cea36989fbbd9"
+  ],
+  "hooks/use-ai-protection.ts": [
+    "e117e510fdf68501d4ae40462f2793839e110ec50f65d2e3141eceb7299ab9d1",
+    "b4e21783cbd264a21169fb3b568e5b45f771ba02d6af570152e7131326844ea5"
+  ],
+  "hooks/use-codebench-live-snapshot.ts": [
+    "bda6910c13814d0be7cc84c403b4115c014b2266fe257bbda5b39e7ffa7fbc4d",
+    "ea407bee2c11a956d867343a433f8ee9cd8266ed6084a1ecda437cf0918460a3"
+  ],
+  "hooks/use-gemini-detector.ts": [
+    "772b65332f895963d03053cdecf58cecb2afbfc36d3b10dff0bacf28ae04cef2",
+    "8e10c07136ec029e95f156aefcde41ee5fede621e9dc919cc4dbcd2df5782325"
+  ],
+  "hooks/use-immediate-live-poll.ts": [
+    "fdf4fd8073907f72748656b61e2e2bda63fbe0738b39f446031e219d3a3db0f7",
+    "3b825ef7c45721c75e2d71d3f49efd978a512ef49274717bd9ddc24e0f91fcfa"
+  ],
+  "hooks/use-student-live-classroom-sessions.ts": [
+    "4995767a694f0fc24faddff0bbe898029f78d60ff879b671fd703581034309f3",
+    "46ce209f71cf3e3d2cf27d8ede611a9f6695f0cb1fa461b5ea8fbfda90c2135a"
+  ],
+  "lib/antiCheatConfig.ts": [
+    "e27eacabdedb3a2f949966cb480d11f1f8dc43230b0074baea8e8a45a0578771",
+    "170153d0741406faea8755b86b25a9a880adbee96665570a7b3a800e4d1f001b"
+  ],
+  "lib/assessment-timer.ts": [
+    "8c8b30bdfed992eb90705f5276446622d7e9278a40799371cf071d80aa794e1a",
+    "abac0dc3bfb4408145584be7741b423d9b8ba17faad8b6076309b49d2045ff28"
+  ],
+  "lib/auth.ts": [
+    "a37490ed89235f0a9041565fd6d6d0bd3b84ec876189b5357bf09eb2fe9b84bc",
+    "65738149e5829ffa557ab479681e13a5004a282e8f18e03d3cd9af3d3a4b3c46"
+  ],
+  "lib/codebench-instructor-classroom.ts": [
+    "7c691e104fdd3644e85e45483b75302be9510b6457e336fa6ccc2603e5b0c7b6",
+    "b238390bbcab137111db2e45a46e2d419c8f455c81d80669cf0f8227af0ad81a"
+  ],
+  "lib/codebench-live-student-ui.ts": [
+    "46305631c66727e7b026b9f77879d08d75724853c76f6dbb4900de4680292e7c",
+    "f515746b2d1011fc12d9d816c10305422a42c2111f990319cbcd146d36b37fa1"
+  ],
+  "lib/codebench-monaco-themes.ts": [
+    "69fb921dc50e766a8facd93766a5959d8ecf1e717e601febeb0abf6bbbc72329",
+    "f0f46fa376c766fa80f6fea811c7f334d7019d61098a95a7644888b6f6851d6d"
+  ],
+  "lib/codebench-web-compiler.ts": [
+    "a31bb81c3d0a00269f355efd7e38dc1e831368cd9a260ec97111d37b1b5ad5df",
+    "50e385077117216c872dc503d4a5d435525b63f10675b267837ffbf4522fd934"
+  ],
+  "lib/compliance/account-deletion-policy.ts": [
+    "477049d236620ac987db0030f58e7ac61388ffe9b2cdff24e1760c30ea564de3",
+    "648cdd719fb70cbab47b4885977e9b95cff6513e7172712ebeca46c7ffb35e97"
+  ],
+  "lib/compliance/environment.ts": [
+    "5357e5e38f39ad25bd3907e5674ffbed5c49d4e9aa95b73cbc1db5a39f8ad1ae",
+    "91d478e079c4be6d4f28c58c44152d256590bef51678d8c6ad7ec8a0765e6880"
+  ],
+  "lib/data/fetch-json.ts": [
+    "b7ac8bd7bb50a407248d03ba8bd8e25d5b97d9aad7a77365a7c2a513a9be7475",
+    "fe7ad845f4c0a8bf42e148189a61cb15e4485b03499faa523f953723cfa6b006"
+  ],
+  "lib/data/prefetch.ts": [
+    "9b52520c6d77b190a373dd09f4b52535779a8bbae12e5bd4ef7ea7332d8ede9e",
+    "63b1b7723fa35a09657c9638db8cbe664d37ba31f0ed7f708e65874651ea8b94"
+  ],
+  "lib/data/query-keys.ts": [
+    "e5d3cabaf6a663c1d6306d0d350d80bb4747025dc1642b71b950704433df37fb",
+    "981efa176e845ce94630f0d7a7dee3dee91ac021a2d6f6bb63fa860e814aa09f"
+  ],
+  "lib/data/scope.ts": [
+    "7fd6ca454635953dd933e5eaef06fb5dca5668e752d5009efc1793260006a035",
+    "d3df3ccd591b5549a5b1410bf444808c68d306c734e0f6506bde812a51b57df6"
+  ],
+  "lib/data/types.ts": [
+    "c2803dcee28ddd5cfb83ce15d9e18588dc83de14fa71438b5197c3db0a64cba2",
+    "0c9452c3ddf38a455b20e6368f62575d571680f76e3c6b8fe23c369c95396ba0"
+  ],
+  "lib/desktop-anticheat-policy.ts": [
+    "b8cebabf9ae3446f449d79f0b522428d17b8d95b61444f830b25e68d19d8e747",
+    "4a7641a44e023a899c9e016fcf5fe78ac84a1216bfaf05f7972ab0daf50851d7"
+  ],
+  "lib/desktop-assessment-lockdown-active.ts": [
+    "acfa03fb5a544967b4e9a350fe3ab825c5e2280added8f825695859206aa55b1",
+    "e38f354eb76ef15ed514a3e1d3fc41921cab61286d01448c7bba237d481077bd"
+  ],
+  "lib/desktop-downloads.ts": [
+    "437b109570e0d622f04f190d109d1bfab794ea29a4d8b300f53b2cf5c2d7485c",
+    "b3f22bb64411bbf2dd8b23bf11cb510126f9c40c2990891036bbeff776e33444"
+  ],
+  "lib/desktop-refresh-token.ts": [
+    "8b08ea39c3fb6cfc7068c6f60b7c573f5dc1bc97f155fd99cd259fdcc9543199",
+    "5ead748aa2e503d1e231f17a69dfa61401fdc5ee3ca513e12e9e083007933d7a"
+  ],
+  "lib/desktop-session-resume.ts": [
+    "5ed833ee0975909858d537dabeb6396524a5a056d47f2854a9532230d96874ae",
+    "db7de805d84d7dc260009395b91ff0510ae5e0068fdf217290878a87c34f70e9"
+  ],
+  "lib/desktop-updates.ts": [
+    "df6c94d33c3ff900d00a8fe0d0d1815df0facf231818e9a8bd97429b1a9e064e",
+    "84ffafa54bfce4127c421dba9ec1be4e3216c923bc7288a83b90667742fd6a63"
+  ],
+  "lib/device-utils.ts": [
+    "ff1629626fcf643065158044bc4d22956d6e6b523b765f75604de6da794f89ff",
+    "d2762b8e57e855b67781d1303393ada1bb5a2bde218fc86eacbcdecd3ff4d888"
+  ],
+  "lib/direct-messages/client.ts": [
+    "2a75389377ce363c25a8646976fa51bbf934a0e54576d49f349654767b0c123a",
+    "4bf2dead7e556276c531830def0ef1f6ae4b37eed505f3b39849f218dcae2a53"
+  ],
+  "lib/direct-messages/upload-message-attachment-client.ts": [
+    "eefba9e3e9de6d9193b66549eddb671bd26cbef527712b813347a5e74bfc82f1",
+    "2b03fd12bd81c5e3a3712b4bf1d91abf830ea4dacf499a4c3bf8edbba1eb5652"
+  ],
+  "lib/document-fullscreen.ts": [
+    "325741928a1c946c6d5a1fc101aca2a8a0606f06ea1cc99d4ae438f350be4ebf",
+    "4ac6de8535402f46003d7dab96a528cd4690214360db45aca79ba0ce1678d037"
+  ],
+  "lib/faculty-course-session-sync.ts": [
+    "22f1f3dfa7495b6d593fa383ea9611561ae23d7ba4ce265d836ce48b82a037e1",
+    "d7af2a8a3c2b809b67b713bab05e7e37625afc1ab4222add5954b21b988413ec"
+  ],
+  "lib/faculty-membership-cache.ts": [
+    "7e004a8c5280787e9d1c87b8221a10fb4d637c7a62cb2cf7a0d8486b97498ab0",
+    "d26203339bd40d85ea439dd68b474c6d5ef0ae5bfabddd8a88abf8b99089da1d"
+  ],
+  "lib/faculty-session-restore-client.ts": [
+    "b3373cadc809144098a8a866da068db8f18731abfe2f946c00c6cb515b045fe1",
+    "2434c30909cd35b7d4dec809e75834acced8bd1fa52a418d0c20b03556f1d317"
+  ],
+  "lib/notetaker-client.ts": [
+    "5ce1213f99b07e106425fe8b8fbdc37f7d7367c58c7f3f82145c1df50643f465",
+    "d0eef221bf25c34b9117814096e9e976384199f73beb0685b7412936f2341113"
+  ],
+  "lib/pdfjs-browser-loader.ts": [
+    "6cbab2f4916b5e86a7119ac8fa503b84d68dbc4236501c8ad648f3fb030c6f73",
+    "b142b50ba77145b8c6fe7cab08551b3eb5314f5b1736c70e765dd61f45257ae4"
+  ],
+  "lib/playground-join-guard.ts": [
+    "04d265f1b51726d1bc068a7074b25b4b988b60898f78c2283dee18d30d8fd02c",
+    "bd02fe08e983d003f985a9c88d45b98a059cb2fea42aa26a5a788996faa127d8"
+  ],
+  "lib/session-code-aliases.ts": [
+    "c194c5e7784397dfe8f5445375b020d4b35468b4a0dc3a7302abc8d09044b302",
+    "90a80e5130653903ec5cf24df55e6bff2edf71dfd31a97457f903661843c010f"
+  ],
+  "lib/session-expiry-logout.ts": [
+    "661409cdca40c64cb06a9abe472ed7ce645c4039db27a2bb7c94cb99213e6dd6",
+    "86ea3e2de7eae3409bb06cf66ee24166051effe9073a53fa06efe02a09fc96ff"
+  ],
+  "lib/session-keepalive.ts": [
+    "7b3e05ee6051049c2de11173f5f192ff41b527079bdfae39ca77f47c836f1d7f",
+    "a11899ad92e3b102b9ff8b7a889dcf8b1a8cc0ebc2e82463c102363ef463a05b"
+  ],
+  "lib/student-client-cache.ts": [
+    "1d935e32370843b730857af5719a4e30a252e1e2942f9efebf1ea7353b94d712",
+    "e115148daee86d85919af1cedd821b1fae14bfb1f847dea7c3d0346cda8f26ef"
+  ],
+  "lib/student-session-ids.ts": [
+    "72579f99a55322603ba430e67f4807ed7748aa11756eaa2d31fcc5221382d1ff",
+    "d51e000e85f5c11a9af764b17531aba543e4b996cd3584d56f51222fdaa42ae8"
+  ],
+  "lib/system-log-client.ts": [
+    "a3e9f034274993d130632e1cc7436151c1aa72f26cf3565c3754fbc7b62e4630",
+    "60dc8e4d211a9347ecf4411983980235a608d0220a2a0355d1cabffbe34be656"
+  ],
+  "src/features/codebench/components/CodeBenchExecutionDock.tsx": [
+    "e8e408fa537364b09ae048679428d3b25ea16a572ca81262063091d5a7320086",
+    "c1df1f57f5b29a34f99b9cbd9b999fdaf9732f779ec1c4f09733b8849ab41af1"
+  ],
+  "src/features/codebench/components/CodebenchToolchainSetupOverlay.tsx": [
+    "ddd73838e082f5a4a15667f010bd4a5fe4c27168c4626070b1cc5976962c6c6e",
+    "7035c9f28e6143af33fff4cdcd7d44cab71d2e170a0163015319bcf7ccf82098"
+  ],
+  "src/features/codebench/components/Terminal.tsx": [
+    "0008b4c62f762753dbd230d7656fc2891d76a3bafefada0fec35b5f1778ae768",
+    "f94e56320b42f764d8c46b840ffdebb9d18dceee34f27a97d6757916d7472c27"
+  ],
+  "src/features/codebench/hooks/useCodeRunner.ts": [
+    "873abda045da72dcb4c79620788ee64446157e1995284e7e0f286dee46ea9ff6",
+    "c5373f76be5732b39807a51c114fa2ae1b99d26d900ed9b2d84b23fe22c0efa7"
+  ]
+}

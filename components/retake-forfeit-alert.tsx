@@ -27,8 +27,8 @@ export function RetakeForfeitAlert({
       <AlertDialogContent>
         <AlertDialogHeader>
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-amber-100 dark:bg-amber-900/30 rounded-full">
-              <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+            <div className="p-2 bg-[var(--muted)] rounded-full">
+              <AlertCircle className="h-5 w-5 text-[var(--cc-warning)]" />
             </div>
             <AlertDialogTitle>Retake Forfeited</AlertDialogTitle>
           </div>
@@ -36,7 +36,7 @@ export function RetakeForfeitAlert({
             You have forfeited your retake by viewing the {assessmentLabel} report. Viewing the report reveals the correct answers, so retakes are no longer available for this {assessmentLabel}.
             <br />
             <br />
-            <span className="font-medium text-slate-700 dark:text-slate-300">
+            <span className="font-medium text-[var(--cc-text)]">
               Contact your instructor if you need another attempt.
             </span>
           </AlertDialogDescription>

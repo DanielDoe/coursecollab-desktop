@@ -1,28 +1,16 @@
 "use client"
 
-import { useState, useEffect, useCallback, useMemo, type ReactNode } from "react"
+import { useState, useMemo, type ReactNode } from "react"
 import Link from "next/link"
-import {
-  RefreshCw,
-  AlertTriangle,
-  CheckCircle2,
-  Search,
-  X,
-} from "lucide-react"
+import { RefreshCw, AlertTriangle, CheckCircle2, Search, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { InstructorPolicySurfaceCard } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { useQuery } from "@tanstack/react-query"
+import { facultyReadQuery } from "@/lib/data/faculty-read"
 import { getInstructorData } from "@/lib/auth"
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 import { CC_FIELD } from "@/lib/appearance/ui-primitives"
@@ -79,7 +67,8 @@ interface ByAssessment {
 const SEARCH_FIELD = cn("h-10 rounded-lg border pl-9 pr-9 shadow-none", CC_FIELD.base, CC_FIELD.focus)
 const SELECT_FIELD = cn("h-10 w-full rounded-lg border shadow-none sm:w-[9.5rem]", CC_FIELD.base, CC_FIELD.focus)
 const TABLE_WRAP = "overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]"
-const TABLE_HEAD = "bg-[var(--muted)]/40 text-left text-xs font-medium uppercase tracking-wide text-[var(--cc-text-muted)]"
+const TABLE_HEAD =
+  "bg-[var(--muted)]/40 text-left text-xs font-medium uppercase tracking-wide text-[var(--cc-text-muted)]"
 const TABLE_ROW = "border-t border-[var(--border)]"
 
 function PolicyBlock({
@@ -124,51 +113,19 @@ function formatAssessmentType(type: string): string {
 }
 
 export function InstructorSubmissionIssuesPanel({ embedInAdmin }: { embedInAdmin?: boolean } = {}) {
-  const { courseScopeVersion } = useInstructorDashboardV2()
   const selectedCourseId = getInstructorData()?.selectedCourseId ?? null
-  const [data, setData] = useState<DiagnosticsData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [days, setDays] = useState(7)
   const [search, setSearch] = useState("")
 
-  const load = useCallback(async () => {
-    if (!selectedCourseId) {
-      setData(null)
-      setError("Select a course from the top bar to view submission issues for that offering.")
-      setLoading(false)
-      return
-    }
-
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await instructorApiFetch(`/api/instructor/submission-diagnostics?days=${days}`, {
-        headers: buildInstructorApiHeaders(),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (res.ok) {
-        setData(body as DiagnosticsData)
-      } else {
-        setData(null)
-        setError(
-          typeof body.error === "string"
-            ? body.error
-            : `Could not load diagnostics (${res.status})`,
-        )
-      }
-    } catch (e) {
-      console.error("[SubmissionDiagnostics] Failed to load:", e)
-      setData(null)
-      setError("Network error while loading submission diagnostics.")
-    } finally {
-      setLoading(false)
-    }
-  }, [days, selectedCourseId])
-
-  useEffect(() => {
-    void load()
-  }, [load, courseScopeVersion])
+  const options = facultyReadQuery<DiagnosticsData>(
+    "faculty-submission-diagnostics",
+    "instructor/submission-diagnostics?days=" + days,
+    30000,
+    !!selectedCourseId,
+  )
+  const { data, isFetching: loading, error: failure, refetch } = useQuery({ ...options, meta: { persist: false } })
+  const error = !options.enabled ? "Select a course to view submission issues." : failure?.message
+  const load = () => options.enabled && refetch()
 
   const totalIssues = data?.summary.totalIssues ?? 0
   const affectedStudents = data?.byStudent.length ?? 0
@@ -179,9 +136,7 @@ export function InstructorSubmissionIssuesPanel({ embedInAdmin }: { embedInAdmin
     const q = search.trim().toLowerCase()
     if (!q) return items
     return items.filter(
-      (r) =>
-        r.studentName.toLowerCase().includes(q) ||
-        r.studentIdDisplay.toLowerCase().includes(q),
+      (r) => r.studentName.toLowerCase().includes(q) || r.studentIdDisplay.toLowerCase().includes(q),
     )
   }, [data?.recentItems, search])
 
@@ -255,9 +210,7 @@ export function InstructorSubmissionIssuesPanel({ embedInAdmin }: { embedInAdmin
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className={cn("text-sm font-medium", PORTAL_TEXT)}>{error}</p>
-                <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>
-                  Check your course selection and try again.
-                </p>
+                <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>Check your course selection and try again.</p>
               </div>
               <Button
                 type="button"
@@ -390,7 +343,12 @@ export function InstructorSubmissionIssuesPanel({ embedInAdmin }: { embedInAdmin
                     </div>
                   </PolicyBlock>
                 ) : search.trim() ? (
-                  <p className={cn("rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-3.5 py-4 text-sm", PORTAL_TEXT_MUTED)}>
+                  <p
+                    className={cn(
+                      "rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-3.5 py-4 text-sm",
+                      PORTAL_TEXT_MUTED,
+                    )}
+                  >
                     No recent submissions match &ldquo;{search.trim()}&rdquo;.
                   </p>
                 ) : null}

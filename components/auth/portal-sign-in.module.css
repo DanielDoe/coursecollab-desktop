@@ -1,0 +1,57 @@
+/* The web sign-in surface stays light even when the dashboard is dark. */
+.form {
+  --cc-ui-tabs-list-bg: var(--cc-background);
+  --cc-ui-tabs-active-bg: var(--cc-surface);
+  --cc-ui-tabs-active-text: var(--cc-accent);
+  --cc-ui-border: var(--border);
+  --muted-foreground: var(--cc-text-secondary);
+  --foreground: var(--cc-text);
+}
+
+.form input:not([type="checkbox"]):not([type="radio"]) {
+  font-size: 1rem;
+}
+
+.form button[type="submit"] {
+  min-height: 3rem;
+}
+
+.form [data-slot="tabs-list"] {
+  min-height: 3rem;
+}
+
+.form [data-slot="tabs-trigger"] {
+  min-height: 2.625rem;
+}
+
+/* Legacy roster components also render outside this shell in the native app. */
+.form [data-roster-login] :is(h1, h2, h3, label, [class~="dark:text-white"]) {
+  color: var(--cc-text);
+}
+
+.form [data-roster-login] :is([class~="dark:text-slate-400"], [class~="dark:text-slate-300"], [class~="dark:text-slate-200"]) {
+  color: var(--cc-text-secondary);
+}
+
+.form [data-roster-login] :is(input, [role="combobox"]) {
+  background-color: var(--cc-background);
+  color: var(--cc-text);
+  border-color: var(--border);
+}
+
+.home {
+  margin: 0 0 1rem auto;
+}
+
+/* Keep the link above steps without a heading, including verification. */
+.form:has(h1) .home {
+  float: right;
+  margin: 0 0 0 0.75rem;
+}
+
+.form h1 {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  overflow-wrap: anywhere;
+}

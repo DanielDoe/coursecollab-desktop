@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, useRef } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { CalendarClock, CheckCircle2, Clock3, Loader2, Plus, ShieldCheck } from "lucide-react"
@@ -39,7 +39,15 @@ function defaultDeadlineDate() {
 import { formatPollColumnLabel } from "@/lib/schedule-adjustment/poll-scope"
 import { cn } from "@/lib/utils"
 import { portalListStripe } from "@/lib/portal-module-themes"
-import { ScheduleStatusPill, scheduleChoiceCardClass, scheduleDayPillClass, scheduleFormHelp, scheduleFormLabel, scheduleFormSelect, scheduleFormSelectCompact } from "@/components/schedule-adjustment/schedule-adjustment-ui"
+import {
+  ScheduleStatusPill,
+  scheduleChoiceCardClass,
+  scheduleDayPillClass,
+  scheduleFormHelp,
+  scheduleFormLabel,
+  scheduleFormSelect,
+  scheduleFormSelectCompact,
+} from "@/components/schedule-adjustment/schedule-adjustment-ui"
 import { ProposedArrangementCard } from "@/components/schedule-adjustment/ProposedArrangementCard"
 import { ConsentRosterPanel } from "@/components/schedule-adjustment/ConsentRosterPanel"
 import { isDirectProposal } from "@/lib/schedule-adjustment/types"
@@ -160,7 +168,11 @@ export function InstructorScheduleAdjustmentPanel() {
     confirmed: false,
   })
 
+  const requestNumber = useRef(0)
+  const [listError, setListError] = useState(false)
   const loadList = useCallback(async () => {
+    const token = ++requestNumber.current
+    setListError(false)
     setLoading(true)
     try {
       const qs = showArchived ? "?includeArchived=1" : ""
@@ -168,9 +180,12 @@ export function InstructorScheduleAdjustmentPanel() {
         headers: buildInstructorApiHeaders(),
       })
       const data = await res.json()
-      setRequests(data.requests ?? [])
+      if (!res.ok || !Array.isArray(data.requests)) throw Error("Invalid response")
+      if (token === requestNumber.current) setRequests(data.requests)
+    } catch {
+      if (token === requestNumber.current) setListError(true)
     } finally {
-      setLoading(false)
+      if (token === requestNumber.current) setLoading(false)
     }
   }, [showArchived])
 
@@ -207,8 +222,8 @@ export function InstructorScheduleAdjustmentPanel() {
   }, [])
 
   useEffect(() => {
-    void loadList()
-  }, [loadList, courseScopeVersion])
+    if (!isCreate && !selectedId) void loadList()
+  }, [loadList, courseScopeVersion, isCreate, selectedId])
 
   useEffect(() => {
     if (!selectedId) {
@@ -249,8 +264,7 @@ export function InstructorScheduleAdjustmentPanel() {
       setFinalizing(false)
       setSaving(false)
       appToast.success("Schedule finalized", {
-        description:
-          "Students were notified, the announcement was posted, and calendars/attendance were updated.",
+        description: "Students were notified, the announcement was posted, and calendars/attendance were updated.",
         duration: 15000,
       })
       window.dispatchEvent(new Event(INSTRUCTOR_CALENDAR_INVALIDATE_EVENT))
@@ -427,10 +441,21 @@ export function InstructorScheduleAdjustmentPanel() {
   }
 
   const request = detail?.request as Record<string, unknown> | undefined
-  const consent = detail?.consent as { total: number; agreed: number; pending: number; declined: number } | undefined
-  const enrollmentDelta = detail?.enrollmentDelta as { changed: boolean; added: unknown[]; dropped: unknown[] } | undefined
+  const consent = detail?.consent as
+    { total: number; agreed: number; pending: number; declined: number } | undefined
+  const enrollmentDelta = detail?.enrollmentDelta as
+    { changed: boolean; added: unknown[]; dropped: unknown[] } | undefined
 
-  if ((loading && !detail) || (selectedId && !detail && !isCreate)) {
+  if (!selectedId && !isCreate && listError)
+    return (
+      <div role="alert" className="p-4 text-sm">
+        Could not load adjustments.{" "}
+        <button className="underline" onClick={() => void loadList()}>
+          Try again
+        </button>
+      </div>
+    )
+  if ((loading && !detail && !isCreate) || (selectedId && !detail && !isCreate)) {
     return (
       <div className="flex min-h-[40vh] w-full items-center justify-center gap-2 text-sm text-[var(--muted-foreground)]">
         <Loader2 className="h-4 w-4 animate-spin" /> Loading schedule adjustments…
@@ -443,226 +468,225 @@ export function InstructorScheduleAdjustmentPanel() {
       <ScheduleAdjustmentNoticeBanner audience="faculty" />
 
       {isCreate ? (
-            <div className={cn("space-y-4 rounded-xl border border-[var(--cc-ui-border,var(--border))] p-4", chrome.card)}>
-              <h3 className="font-semibold text-[var(--cc-text)]">Create schedule adjustment</h3>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <button
-                  type="button"
-                  className={scheduleChoiceCardClass(form.pollKind === "recurring")}
-                  onClick={() => setForm((f) => ({ ...f, pollKind: "recurring" }))}
-                >
-                  <p className="font-semibold text-[var(--cc-text)]">Weekly meeting change</p>
-                  <p className={cn("mt-1 text-xs", scheduleFormHelp)}>
-                    Poll weekdays such as Mondays 8:00 AM–5:00 PM. Changes the regular class time.
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  className={scheduleChoiceCardClass(form.pollKind === "one_off")}
-                  onClick={() => setForm((f) => ({ ...f, pollKind: "one_off" }))}
-                >
-                  <p className="font-semibold text-[var(--cc-text)]">Makeup / missed class</p>
-                  <p className={cn("mt-1 text-xs", scheduleFormHelp)}>
-                    Poll specific dates to reschedule one missed meeting. Weekly time stays the same.
-                  </p>
-                </button>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label className={scheduleFormLabel}>Meeting type</Label>
-                  <select
-                    className={scheduleFormSelect}
-                    value={form.meetingType}
-                    onChange={(e) => setForm((f) => ({ ...f, meetingType: e.target.value }))}
-                  >
-                    <option value="lecture">Lecture</option>
-                    <option value="laboratory">Laboratory</option>
-                    <option value="both">Both</option>
-                  </select>
-                </div>
-                <div>
-                  <Label className={scheduleFormLabel}>Poll deadline</Label>
-                  <div className="mt-1 grid grid-cols-2 gap-2">
-                    <Input
-                      type="date"
-                      value={form.deadlineDate}
-                      onChange={(e) => setForm((f) => ({ ...f, deadlineDate: e.target.value }))}
-                    />
-                    <select
-                      className={scheduleFormSelectCompact}
-                      value={form.deadlineTime}
-                      onChange={(e) => setForm((f) => ({ ...f, deadlineTime: e.target.value }))}
-                    >
-                      {TIME_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <Label className={scheduleFormLabel}>Earliest start</Label>
-                  <select
-                    className={scheduleFormSelect}
-                    value={form.candidateStartTime}
-                    onChange={(e) => setForm((f) => ({ ...f, candidateStartTime: e.target.value }))}
-                  >
-                    {TIME_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <Label className={scheduleFormLabel}>Latest end</Label>
-                  <select
-                    className={scheduleFormSelect}
-                    value={form.candidateEndTime}
-                    onChange={(e) => setForm((f) => ({ ...f, candidateEndTime: e.target.value }))}
-                  >
-                    {TIME_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <Label className={scheduleFormLabel}>Class length</Label>
-                  <select
-                    className={scheduleFormSelect}
-                    value={form.meetingDurationMinutes}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, meetingDurationMinutes: Number(e.target.value) }))
-                    }
-                  >
-                    {DURATION_OPTIONS.map((mins) => (
-                      <option key={mins} value={mins}>
-                        {mins} minutes
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <Label className={scheduleFormLabel}>Time slots</Label>
-                  <select
-                    className={scheduleFormSelect}
-                    value={form.slotIncrementMinutes}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, slotIncrementMinutes: Number(e.target.value) }))
-                    }
-                  >
-                    <option value={15}>15 minutes</option>
-                    <option value={30}>30 minutes</option>
-                    <option value={60}>60 minutes</option>
-                  </select>
-                </div>
-                {form.pollKind === "recurring" ? (
-                  <div className="sm:col-span-2">
-                    <Label className={scheduleFormLabel}>Weekdays to poll</Label>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {POLL_DAY_CODES.map((day) => {
-                        const on = form.candidateDays.includes(day)
-                        return (
-                          <button
-                            key={day}
-                            type="button"
-                            className={scheduleDayPillClass(on)}
-                            onClick={() =>
-                              setForm((f) => ({
-                                ...f,
-                                candidateDays: on
-                                  ? f.candidateDays.filter((d) => d !== day)
-                                  : [...f.candidateDays, day],
-                              }))
-                            }
-                          >
-                            {DAY_CODE_LABELS[day]}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div>
-                      <Label className={scheduleFormLabel}>Missed class date</Label>
-                      <Input
-                        type="date"
-                        value={form.missedClassDate}
-                        onChange={(e) => setForm((f) => ({ ...f, missedClassDate: e.target.value }))}
-                      />
-                    </div>
-                    <div>
-                      <Label className={scheduleFormLabel}>Makeup dates to poll</Label>
-                      <div className="mt-1 flex gap-2">
-                        <Input
-                          type="date"
-                          value={form.pendingMakeupDate}
-                          onChange={(e) => setForm((f) => ({ ...f, pendingMakeupDate: e.target.value }))}
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => {
-                            if (!form.pendingMakeupDate || form.makeupDates.includes(form.pendingMakeupDate)) return
-                            setForm((f) => ({
-                              ...f,
-                              makeupDates: [...f.makeupDates, f.pendingMakeupDate].sort(),
-                              pendingMakeupDate: "",
-                            }))
-                          }}
-                        >
-                          Add
-                        </Button>
-                      </div>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {form.makeupDates.map((date) => (
-                          <button
-                            key={date}
-                            type="button"
-                            className={cn(
-                              scheduleDayPillClass(true),
-                              "hover:opacity-80",
-                            )}
-                            onClick={() =>
-                              setForm((f) => ({ ...f, makeupDates: f.makeupDates.filter((d) => d !== date) }))
-                            }
-                          >
-                            {formatPollColumnLabel(date)} ×
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-              <div>
-                <Label className={scheduleFormLabel}>Reschedule name</Label>
-                <Textarea
-                  value={form.reason}
-                  onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
-                  placeholder="e.g. Move lecture to a later afternoon window"
+        <div
+          className={cn("space-y-4 rounded-xl border border-[var(--cc-ui-border,var(--border))] p-4", chrome.card)}
+        >
+          <h3 className="font-semibold text-[var(--cc-text)]">Create schedule adjustment</h3>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              className={scheduleChoiceCardClass(form.pollKind === "recurring")}
+              onClick={() => setForm((f) => ({ ...f, pollKind: "recurring" }))}
+            >
+              <p className="font-semibold text-[var(--cc-text)]">Weekly meeting change</p>
+              <p className={cn("mt-1 text-xs", scheduleFormHelp)}>
+                Poll weekdays such as Mondays 8:00 AM–5:00 PM. Changes the regular class time.
+              </p>
+            </button>
+            <button
+              type="button"
+              className={scheduleChoiceCardClass(form.pollKind === "one_off")}
+              onClick={() => setForm((f) => ({ ...f, pollKind: "one_off" }))}
+            >
+              <p className="font-semibold text-[var(--cc-text)]">Makeup / missed class</p>
+              <p className={cn("mt-1 text-xs", scheduleFormHelp)}>
+                Poll specific dates to reschedule one missed meeting. Weekly time stays the same.
+              </p>
+            </button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label className={scheduleFormLabel}>Meeting type</Label>
+              <select
+                className={scheduleFormSelect}
+                value={form.meetingType}
+                onChange={(e) => setForm((f) => ({ ...f, meetingType: e.target.value }))}
+              >
+                <option value="lecture">Lecture</option>
+                <option value="laboratory">Laboratory</option>
+                <option value="both">Both</option>
+              </select>
+            </div>
+            <div>
+              <Label className={scheduleFormLabel}>Poll deadline</Label>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <Input
+                  type="date"
+                  value={form.deadlineDate}
+                  onChange={(e) => setForm((f) => ({ ...f, deadlineDate: e.target.value }))}
                 />
-              </div>
-              <div>
-                <Label className={scheduleFormLabel}>Instructor notes (optional)</Label>
-                <Textarea
-                  value={form.instructorNotes}
-                  onChange={(e) => setForm((f) => ({ ...f, instructorNotes: e.target.value }))}
-                />
-              </div>
-              <div className="flex gap-2">
-                <Button className={cn(chrome.solid, "!text-white")} disabled={creating} onClick={() => void createRequest()}>
-                  {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save draft"}
-                </Button>
-                <Button variant="outline" onClick={goList}>
-                  Cancel
-                </Button>
+                <select
+                  className={scheduleFormSelectCompact}
+                  value={form.deadlineTime}
+                  onChange={(e) => setForm((f) => ({ ...f, deadlineTime: e.target.value }))}
+                >
+                  {TIME_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
+            <div>
+              <Label className={scheduleFormLabel}>Earliest start</Label>
+              <select
+                className={scheduleFormSelect}
+                value={form.candidateStartTime}
+                onChange={(e) => setForm((f) => ({ ...f, candidateStartTime: e.target.value }))}
+              >
+                {TIME_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label className={scheduleFormLabel}>Latest end</Label>
+              <select
+                className={scheduleFormSelect}
+                value={form.candidateEndTime}
+                onChange={(e) => setForm((f) => ({ ...f, candidateEndTime: e.target.value }))}
+              >
+                {TIME_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label className={scheduleFormLabel}>Class length</Label>
+              <select
+                className={scheduleFormSelect}
+                value={form.meetingDurationMinutes}
+                onChange={(e) => setForm((f) => ({ ...f, meetingDurationMinutes: Number(e.target.value) }))}
+              >
+                {DURATION_OPTIONS.map((mins) => (
+                  <option key={mins} value={mins}>
+                    {mins} minutes
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label className={scheduleFormLabel}>Time slots</Label>
+              <select
+                className={scheduleFormSelect}
+                value={form.slotIncrementMinutes}
+                onChange={(e) => setForm((f) => ({ ...f, slotIncrementMinutes: Number(e.target.value) }))}
+              >
+                <option value={15}>15 minutes</option>
+                <option value={30}>30 minutes</option>
+                <option value={60}>60 minutes</option>
+              </select>
+            </div>
+            {form.pollKind === "recurring" ? (
+              <div className="sm:col-span-2">
+                <Label className={scheduleFormLabel}>Weekdays to poll</Label>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {POLL_DAY_CODES.map((day) => {
+                    const on = form.candidateDays.includes(day)
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        className={scheduleDayPillClass(on)}
+                        onClick={() =>
+                          setForm((f) => ({
+                            ...f,
+                            candidateDays: on
+                              ? f.candidateDays.filter((d) => d !== day)
+                              : [...f.candidateDays, day],
+                          }))
+                        }
+                      >
+                        {DAY_CODE_LABELS[day]}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <Label className={scheduleFormLabel}>Missed class date</Label>
+                  <Input
+                    type="date"
+                    value={form.missedClassDate}
+                    onChange={(e) => setForm((f) => ({ ...f, missedClassDate: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label className={scheduleFormLabel}>Makeup dates to poll</Label>
+                  <div className="mt-1 flex gap-2">
+                    <Input
+                      type="date"
+                      value={form.pendingMakeupDate}
+                      onChange={(e) => setForm((f) => ({ ...f, pendingMakeupDate: e.target.value }))}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        if (!form.pendingMakeupDate || form.makeupDates.includes(form.pendingMakeupDate)) return
+                        setForm((f) => ({
+                          ...f,
+                          makeupDates: [...f.makeupDates, f.pendingMakeupDate].sort(),
+                          pendingMakeupDate: "",
+                        }))
+                      }}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {form.makeupDates.map((date) => (
+                      <button
+                        key={date}
+                        type="button"
+                        className={cn(scheduleDayPillClass(true), "hover:opacity-80")}
+                        onClick={() =>
+                          setForm((f) => ({ ...f, makeupDates: f.makeupDates.filter((d) => d !== date) }))
+                        }
+                      >
+                        {formatPollColumnLabel(date)} ×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+          <div>
+            <Label className={scheduleFormLabel}>Reschedule name</Label>
+            <Textarea
+              value={form.reason}
+              onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
+              placeholder="e.g. Move lecture to a later afternoon window"
+            />
+          </div>
+          <div>
+            <Label className={scheduleFormLabel}>Instructor notes (optional)</Label>
+            <Textarea
+              value={form.instructorNotes}
+              onChange={(e) => setForm((f) => ({ ...f, instructorNotes: e.target.value }))}
+            />
+          </div>
+          <div className="flex gap-2">
+            <Button
+              className={cn(chrome.solid, "!text-white")}
+              disabled={creating}
+              onClick={() => void createRequest()}
+            >
+              {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save draft"}
+            </Button>
+            <Button variant="outline" onClick={goList}>
+              Cancel
+            </Button>
+          </div>
+        </div>
       ) : selectedId ? (
         <div className="space-y-6">
           {request ? (
@@ -714,7 +738,8 @@ export function InstructorScheduleAdjustmentPanel() {
                     </Button>
                   </>
                 ) : null}
-                {String(request.status) === "COLLECTING_AVAILABILITY" && !isDirectProposal(request.adjustment_mode) ? (
+                {String(request.status) === "COLLECTING_AVAILABILITY" &&
+                !isDirectProposal(request.adjustment_mode) ? (
                   <>
                     <Button
                       className={cn(chrome.solid, "w-full !text-white sm:w-auto")}
@@ -723,7 +748,11 @@ export function InstructorScheduleAdjustmentPanel() {
                     >
                       Close poll and analyze
                     </Button>
-                    <Button variant="outline" disabled={saving} onClick={() => void postAction({ action: "remind_availability" })}>
+                    <Button
+                      variant="outline"
+                      disabled={saving}
+                      onClick={() => void postAction({ action: "remind_availability" })}
+                    >
                       Remind students
                     </Button>
                   </>
@@ -731,7 +760,12 @@ export function InstructorScheduleAdjustmentPanel() {
               </div>
 
               {String(request.status) === "DRAFT" ? (
-                <div className={cn("space-y-4 rounded-xl border border-[var(--cc-ui-border,var(--border))] p-4", chrome.card)}>
+                <div
+                  className={cn(
+                    "space-y-4 rounded-xl border border-[var(--cc-ui-border,var(--border))] p-4",
+                    chrome.card,
+                  )}
+                >
                   <div>
                     <h3 className="font-semibold text-[var(--cc-text)]">Edit draft settings</h3>
                     <p className={cn("mt-1 text-sm", scheduleFormHelp)}>
@@ -828,9 +862,7 @@ export function InstructorScheduleAdjustmentPanel() {
                       <select
                         className={scheduleFormSelect}
                         value={form.slotIncrementMinutes}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, slotIncrementMinutes: Number(e.target.value) }))
-                        }
+                        onChange={(e) => setForm((f) => ({ ...f, slotIncrementMinutes: Number(e.target.value) }))}
                       >
                         <option value={15}>15 minutes</option>
                         <option value={30}>30 minutes</option>
@@ -911,7 +943,13 @@ export function InstructorScheduleAdjustmentPanel() {
                   const Icon = stat.icon
                   return (
                     <div key={stat.label} className={cn("rounded-xl border p-4", chrome.card)}>
-                      <div className={cn("mb-3 flex size-9 items-center justify-center rounded-xl", stripe.iconBg, stripe.iconText)}>
+                      <div
+                        className={cn(
+                          "mb-3 flex size-9 items-center justify-center rounded-xl",
+                          stripe.iconBg,
+                          stripe.iconText,
+                        )}
+                      >
                         <Icon className="h-4 w-4" />
                       </div>
                       <p className="text-xs text-[var(--cc-text-muted)]">{stat.label}</p>
@@ -921,14 +959,15 @@ export function InstructorScheduleAdjustmentPanel() {
                 })}
               </div>
 
-              {((request.original_schedules as { lecture?: { scheduleText?: string } } | undefined)?.lecture
-                ?.scheduleText ||
-                request.instructor_notes) ? (
-                <div className={cn("rounded-xl border p-4 text-sm", chrome.card, chrome.p.softBg, chrome.p.border)}>
+              {(request.original_schedules as { lecture?: { scheduleText?: string } } | undefined)?.lecture
+                ?.scheduleText || request.instructor_notes ? (
+                <div
+                  className={cn("rounded-xl border p-4 text-sm", chrome.card, chrome.p.softBg, chrome.p.border)}
+                >
                   <p className={cn("font-semibold", chrome.p.iconText)}>Current schedule</p>
                   <p className="mt-1 whitespace-pre-line">
-                    {(request.original_schedules as { lecture?: { scheduleText?: string } })?.lecture?.scheduleText ||
-                      "See course syllabus"}
+                    {(request.original_schedules as { lecture?: { scheduleText?: string } })?.lecture
+                      ?.scheduleText || "See course syllabus"}
                   </p>
                   {request.instructor_notes ? (
                     <p className="mt-2 text-[var(--muted-foreground)]">{String(request.instructor_notes)}</p>
@@ -936,13 +975,14 @@ export function InstructorScheduleAdjustmentPanel() {
                 </div>
               ) : null}
 
-              {String(request.status) === "COLLECTING_AVAILABILITY" && !isDirectProposal(request.adjustment_mode) ? (
+              {String(request.status) === "COLLECTING_AVAILABILITY" &&
+              !isDirectProposal(request.adjustment_mode) ? (
                 <div className={cn("space-y-3 rounded-xl border p-4", chrome.card)}>
                   <h3 className="font-semibold">Convert to Direct Proposal</h3>
                   <p className="text-sm text-[var(--cc-text-muted)]">
-                    This will close the current availability poll and replace it with an instructor selected proposed
-                    schedule. Existing availability responses will be archived but will not determine the proposed
-                    meeting time.
+                    This will close the current availability poll and replace it with an instructor selected
+                    proposed schedule. Existing availability responses will be archived but will not determine the
+                    proposed meeting time.
                   </p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
@@ -965,7 +1005,9 @@ export function InstructorScheduleAdjustmentPanel() {
                         <select
                           className={scheduleFormSelect}
                           value={directForm.instructorLedStartTime}
-                          onChange={(e) => setDirectForm((f) => ({ ...f, instructorLedStartTime: e.target.value }))}
+                          onChange={(e) =>
+                            setDirectForm((f) => ({ ...f, instructorLedStartTime: e.target.value }))
+                          }
                         >
                           {TIME_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -1009,7 +1051,9 @@ export function InstructorScheduleAdjustmentPanel() {
                         <select
                           className={scheduleFormSelect}
                           value={directForm.structuredSessionStartTime}
-                          onChange={(e) => setDirectForm((f) => ({ ...f, structuredSessionStartTime: e.target.value }))}
+                          onChange={(e) =>
+                            setDirectForm((f) => ({ ...f, structuredSessionStartTime: e.target.value }))
+                          }
                         >
                           {TIME_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -1023,7 +1067,9 @@ export function InstructorScheduleAdjustmentPanel() {
                         <select
                           className={scheduleFormSelect}
                           value={directForm.structuredSessionEndTime}
-                          onChange={(e) => setDirectForm((f) => ({ ...f, structuredSessionEndTime: e.target.value }))}
+                          onChange={(e) =>
+                            setDirectForm((f) => ({ ...f, structuredSessionEndTime: e.target.value }))
+                          }
                         >
                           {TIME_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -1090,7 +1136,9 @@ export function InstructorScheduleAdjustmentPanel() {
                 </div>
               ) : null}
 
-              {String(request.status) === "COLLECTING_AVAILABILITY" && liveAggregate && !isDirectProposal(request.adjustment_mode) ? (
+              {String(request.status) === "COLLECTING_AVAILABILITY" &&
+              liveAggregate &&
+              !isDirectProposal(request.adjustment_mode) ? (
                 <div className="space-y-3">
                   <h3 className="font-semibold">Live availability heatmap</h3>
                   <p className="text-sm text-[var(--cc-text-muted)]">
@@ -1105,7 +1153,10 @@ export function InstructorScheduleAdjustmentPanel() {
                     value={{}}
                     onChange={() => {}}
                     readOnly
-                    slotHeatmap={(liveAggregate.slotHeatmap as Record<string, { available: number; preferred: number }>) ?? null}
+                    slotHeatmap={
+                      (liveAggregate.slotHeatmap as Record<string, { available: number; preferred: number }>) ??
+                      null
+                    }
                     totalEnrolled={Number(liveAggregate.totalEnrolled ?? 0)}
                     topWindows={(liveAggregate.topWindows as never[]) ?? null}
                     meetingDurationMinutes={Number(liveAggregate.meetingDurationMinutes ?? 60)}
@@ -1292,13 +1343,21 @@ export function InstructorScheduleAdjustmentPanel() {
 
               {request.archived_at ? (
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" disabled={saving} onClick={() => void postAction({ action: "unarchive" })}>
+                  <Button
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => void postAction({ action: "unarchive" })}
+                  >
                     Restore from archive
                   </Button>
                 </div>
               ) : !["COLLECTING_AVAILABILITY", "COLLECTING_CONSENT"].includes(String(request.status)) ? (
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" disabled={saving} onClick={() => void postAction({ action: "archive" })}>
+                  <Button
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => void postAction({ action: "archive" })}
+                  >
                     Archive
                   </Button>
                 </div>
@@ -1337,30 +1396,38 @@ export function InstructorScheduleAdjustmentPanel() {
               requests.map((r, index) => {
                 const stripe = portalListStripe(index, chrome.theme.family)
                 return (
-                <button
-                  key={r.id}
-                  type="button"
-                  className="flex w-full items-start justify-between gap-3 px-3 py-3 text-left hover:bg-[var(--muted)]/40 sm:items-center sm:py-2.5"
-                  onClick={() => goDetail(r.id)}
-                >
-                  <div className="flex min-w-0 items-start gap-3">
-                    <span className={cn("mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl", stripe.iconBg, stripe.iconText)}>
-                      <CalendarClock className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="font-medium capitalize text-[var(--cc-text)]">{requestTitle(r)}</p>
-                      <p className="truncate text-sm text-[var(--cc-text-muted)]">{r.reason || "No name provided"}</p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
-                    {r.archived_at ? (
-                      <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] uppercase tracking-wide text-[var(--muted-foreground)]">
-                        Archived
+                  <button
+                    key={r.id}
+                    type="button"
+                    className="flex w-full items-start justify-between gap-3 px-3 py-3 text-left hover:bg-[var(--muted)]/40 sm:items-center sm:py-2.5"
+                    onClick={() => goDetail(r.id)}
+                  >
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span
+                        className={cn(
+                          "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl",
+                          stripe.iconBg,
+                          stripe.iconText,
+                        )}
+                      >
+                        <CalendarClock className="h-4 w-4" />
                       </span>
-                    ) : null}
-                    <ScheduleStatusPill status={r.status} />
-                  </div>
-                </button>
+                      <div className="min-w-0">
+                        <p className="font-medium capitalize text-[var(--cc-text)]">{requestTitle(r)}</p>
+                        <p className="truncate text-sm text-[var(--cc-text-muted)]">
+                          {r.reason || "No name provided"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {r.archived_at ? (
+                        <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] uppercase tracking-wide text-[var(--muted-foreground)]">
+                          Archived
+                        </span>
+                      ) : null}
+                      <ScheduleStatusPill status={r.status} />
+                    </div>
+                  </button>
                 )
               })
             )}
@@ -1381,8 +1448,7 @@ export function ScheduleAdjustmentDashboardCard() {
       .then((data) => {
         const active = (data?.requests ?? []).find(
           (r: RequestSummary) =>
-            !r.archived_at &&
-            !["FINALIZED", "COMPLETED", "CANCELLED", "REJECTED"].includes(r.status),
+            !r.archived_at && !["FINALIZED", "COMPLETED", "CANCELLED", "REJECTED"].includes(r.status),
         )
         setItem(active ?? null)
       })

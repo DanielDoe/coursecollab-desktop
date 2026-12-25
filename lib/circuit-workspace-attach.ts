@@ -12,15 +12,19 @@ function readBlobAsDataUrl(blob: Blob): Promise<string> {
 export async function renderPdfBytesToDataUrl(data: ArrayBuffer, scale = 1.5): Promise<string> {
   const pdfjs = await loadPdfJsBrowser()
   const doc = await pdfjs.getDocument({ data }).promise
-  const page = await doc.getPage(1)
-  const viewport = page.getViewport({ scale })
-  const canvas = document.createElement("canvas")
-  canvas.width = Math.ceil(viewport.width)
-  canvas.height = Math.ceil(viewport.height)
-  const ctx = canvas.getContext("2d")
-  if (!ctx) throw new Error("Canvas unavailable")
-  await page.render({ canvas, canvasContext: ctx, viewport }).promise
-  return canvas.toDataURL("image/png")
+  try {
+    const page = await doc.getPage(1)
+    const viewport = page.getViewport({ scale })
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.ceil(viewport.width)
+    canvas.height = Math.ceil(viewport.height)
+    const ctx = canvas.getContext("2d")
+    if (!ctx) throw new Error("Canvas unavailable")
+    await page.render({ canvas, canvasContext: ctx, viewport }).promise
+    return canvas.toDataURL("image/png")
+  } finally {
+    if ("destroy" in doc && typeof doc.destroy === "function") await doc.destroy()
+  }
 }
 
 export async function workspaceAttachFileToDataUrl(file: File): Promise<string> {
@@ -48,7 +52,7 @@ export async function workspaceAttachUrlToDataUrl(rawUrl: string): Promise<strin
     throw new Error("Link must use http, https, or data")
   }
 
-  const res = await fetch(url)
+  const res = await fetch(url, { signal: AbortSignal.timeout(12_000) })
   if (!res.ok) throw new Error(`Could not load link (${res.status})`)
 
   const contentType = (res.headers.get("content-type") ?? "").toLowerCase()

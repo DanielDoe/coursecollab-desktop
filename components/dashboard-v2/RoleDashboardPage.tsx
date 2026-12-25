@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useMemo, useState } from "react"
 import { motion } from "@/components/student/dashboard-v2/light-motion"
 import { Settings2 } from "lucide-react"
@@ -37,7 +38,7 @@ import { FacultyDashboardHero } from "@/components/instructor/dashboard-v2/Facul
 
 function RoleDashboardInner({ portal }: { portal: DashboardPortal }) {
   const role = resolveDashboardRole(portal)
-  const { loading } = useDashboardData()
+  const { loading, studentStats, needsCourse, statsError, retryStats, facultyStats } = useDashboardData()
   const kpiGrid = useDashboardKpiGrid()
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const storageKey = layoutStorageKey(portal, role)
@@ -57,8 +58,8 @@ function RoleDashboardInner({ portal }: { portal: DashboardPortal }) {
     [visibleWidgets],
   )
   const visibleKpiWidgets = useMemo(
-    () => sliceKpisForGrid(kpiWidgets, kpiGrid),
-    [kpiWidgets, kpiGrid],
+    () => portal === "faculty" ? kpiWidgets : sliceKpisForGrid(kpiWidgets, kpiGrid),
+    [portal, kpiWidgets, kpiGrid],
   )
   const hiddenKpiCount = countHiddenKpis(kpiWidgets.length, visibleKpiWidgets.length)
   const kpiOverflowMessage = kpiOverflowHint(hiddenKpiCount, kpiGrid.tier)
@@ -66,6 +67,13 @@ function RoleDashboardInner({ portal }: { portal: DashboardPortal }) {
     () => visibleWidgets.filter((w) => w.kind !== "kpi"),
     [visibleWidgets],
   )
+  const studentRows = portal === "student" ? [
+    ["chart-student-grade-trend", "chart-student-performance-comparison"],
+    ["list-student-semester-timeline"],
+    ["list-student-insights", "list-student-deadlines"],
+    ["list-student-engagement", "actions-student-quick"],
+  ].map(ids => contentWidgets.filter(widget => ids.includes(widget.id))) : []
+  const extraWidgets = contentWidgets.filter(widget => !studentRows.flat().includes(widget))
   const fullContentWidgets = useMemo(
     () => contentWidgets.filter((w) => w.size === "full"),
     [contentWidgets],
@@ -146,7 +154,24 @@ function RoleDashboardInner({ portal }: { portal: DashboardPortal }) {
         </div>
       )}
 
-      {visibleWidgets.length === 0 ? (
+      {portal === "student" && !loading && (!studentStats || Object.values(studentStats.unavailable ?? {}).some(Boolean)) && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm">
+          <span>{studentStats ? "Some dashboard data is unavailable." : "Dashboard data could not load. Your course links are still available."}</span>
+          <Button size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event("student-data-refresh"))}>Retry</Button>
+        </div>
+      )}
+      {portal === "faculty" && statsError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm">
+          <span>{facultyStats ? "Showing the last available metrics." : "Course metrics could not load."}</span>
+          <Button variant="outline" onClick={retryStats}>Retry metrics</Button>
+        </div>
+      )}
+      {portal === "faculty" && needsCourse ? (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 text-center">
+          <p>Select a course to see class metrics and activity.</p>
+          <Button asChild className="mt-4"><Link href="/faculty/select-course">Choose course</Link></Button>
+        </div>
+      ) : visibleWidgets.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center dark:border-white/15">
           <p className="font-medium text-slate-800 dark:text-slate-200">No widgets selected</p>
           <p className="text-sm text-slate-500 mt-1">Use the gear button to choose a template or enable widgets.</p>
@@ -158,7 +183,9 @@ function RoleDashboardInner({ portal }: { portal: DashboardPortal }) {
         <div className="space-y-4 sm:space-y-5">
           {kpiWidgets.length > 0 ? (
             <div className="space-y-2">
-              <div className={kpiGrid.gridClass}>
+              <div className={portal === "faculty" ? "grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4" : kpiGrid.gridClass}
+                aria-busy={loading}>
+                {loading && portal === "faculty" && <span role="status" className="sr-only">Loading course metrics</span>}
                 {visibleKpiWidgets.map((widget, i) => (
                   <motion.div
                     key={widget.id}
@@ -179,7 +206,32 @@ function RoleDashboardInner({ portal }: { portal: DashboardPortal }) {
             </div>
           ) : null}
 
-          {contentWidgets.length > 0 ? (
+          {portal === "student" ? (
+            <div className="@container space-y-4">
+              {[...studentRows, ...extraWidgets.map(widget => [widget])].map(row => row.length ? (
+                <div key={row[0].id} className={cn("grid min-w-0 gap-4", row.length === 2 && "@[760px]:grid-cols-2")}>
+                  {row.map(widget => (
+                    <LazyMount key={widget.id} minHeight={widget.kind === "chart" ? 360 : 250}
+                      className="min-w-0 [&>div]:h-full [&>div]:rounded-2xl [&>div]:shadow-sm">
+                      <DashboardWidgetRenderer widgetId={widget.id} />
+                    </LazyMount>
+                  ))}
+                </div>
+              ) : null)}
+            </div>
+          ) : portal === "faculty" ? (
+            <div className="@container">
+              <div className="grid min-w-0 gap-4 @[740px]:grid-cols-2">
+                {[...fullContentWidgets, ...halfContentWidgets].map(widget => (
+                  <LazyMount key={widget.id} minHeight={widget.kind === "chart" ? 336 : 280}
+                    className={cn("min-w-0", widget.size === "full" && "col-span-full",
+                      halfContentWidgets.length % 2 === 1 && "last:col-span-full")}>
+                    <DashboardWidgetRenderer widgetId={widget.id} />
+                  </LazyMount>
+                ))}
+              </div>
+            </div>
+          ) : contentWidgets.length > 0 ? (
             <div className="space-y-3 sm:space-y-4">
               {fullContentWidgets.map((widget, i) => (
                 <LazyMount key={widget.id} minHeight={280} className="lg:col-span-2">

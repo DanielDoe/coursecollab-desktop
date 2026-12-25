@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "framer-motion"
-import { UniversityLogo, universityHasFullWordmark } from "@/components/auth/UniversityLogo"
+import { SignInHeading } from "./SignInHeading"
+import { UniversityLogo } from "@/components/auth/UniversityLogo"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -19,7 +20,6 @@ import { ctaInkOnFill } from "@/lib/appearance/chrome-ink"
 import {
   ArrowRight,
   BookOpen,
-  Building2,
   ChevronRight,
   Eye,
   EyeOff,
@@ -43,7 +43,7 @@ import {
   facultyOfferingKey,
 } from "@/lib/faculty-course-session-sync"
 import type { FacultyCourseOffering } from "@/lib/faculty-course-offerings-shared"
-import { staffRoleLabel } from "@/lib/faculty-portal-nav-config"
+import { courseStaffRoleLabel as staffRoleLabel } from "@/lib/roles"
 import { appendNativeAppQuery } from "@/lib/mobile-native-app"
 import {
   enterFacultyDashboard,
@@ -64,7 +64,6 @@ import {
 } from "@/components/auth/desktop-auth-primitives"
 import { DesktopWebSignupLink } from "@/components/auth/DesktopWebSignupLink"
 import { MfaLoginStep, parseMfaLoginResponse, type MfaLoginState } from "@/components/auth/MfaLoginStep"
-import { useDesktopAppChrome } from "@/hooks/use-desktop-app-chrome"
 
 type WizardStep = "login" | "course"
 
@@ -171,6 +170,8 @@ export function FacultyAuthForm({
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const [openingCourses, setOpeningCourses] = useState(false)
+  const [query, setQuery] = useState("")
   const [offerings, setOfferings] = useState<FacultyCourseOffering[]>([])
   const [activeTermLabel, setActiveTermLabel] = useState<string | null>(null)
   const [selectedKey, setSelectedKey] = useState("")
@@ -179,14 +180,13 @@ export function FacultyAuthForm({
 
   const accent = university.primary_color || "#582c83"
   const accentInk = ctaInkOnFill(accent)
-  const desktopChrome = useDesktopAppChrome()
-  const isDesktop = variant === "desktop" || desktopChrome
+  const isDesktop = variant === "desktop"
   const hideSignup = isDesktopAuthLoginOnly(variant)
   const signupHref = nativeApp ? appendNativeAppQuery("/faculty/signup") : "/faculty/signup"
   const loginRememberMe = effectiveRememberMeForClient(rememberMe)
   const inputClass = isDesktop
     ? desktopAuth.input
-    : "h-12 rounded-xl border-[var(--border)] bg-[var(--cc-background)] pl-11 text-[var(--cc-text)] placeholder:text-[var(--cc-text-muted)] shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/35"
+    : "h-12 rounded-xl border-[var(--border)] bg-[#faf9fc] pl-11 text-[var(--cc-text)] placeholder:text-[var(--cc-text-muted)] shadow-none focus-visible:ring-1 focus-visible:ring-[var(--cc-accent)]/35"
   const inputWithIconClass = isDesktop
     ? inputClass
     : cn(inputClass, "pl-11")
@@ -200,7 +200,11 @@ export function FacultyAuthForm({
     if (signedOut) setPassword("")
   }, [signedOut])
 
-  const loadCourseStep = useCallback(async () => {
+  const matching = query.trim() ? offerings.filter(o =>
+    [o.course_title, formatFacultyOfferingLabel(o)].join(" ").toLowerCase().includes(query.trim().toLowerCase())
+  ) : offerings
+
+  const loadCourseStep = useCallback(async (loaded?: Awaited<ReturnType<typeof fetchFacultyOfferingsForSession>>) => {
     const session = readFacultySession()
     if (!session) {
       setStep("login")
@@ -209,7 +213,7 @@ export function FacultyAuthForm({
     setCoursesLoading(true)
     setError("")
     try {
-      const data = await fetchFacultyOfferingsForSession()
+      const data = loaded ?? await fetchFacultyOfferingsForSession()
       setOfferings(data.offerings)
       setActiveTermLabel(data.activeTermLabel)
       const rememberedKey = readRememberedFacultyCourseKey() ?? facultyCourseSelectValue(session)
@@ -270,6 +274,7 @@ export function FacultyAuthForm({
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (loading) return
     if (!username.trim() || !password) {
       setError("Enter your username and password.")
       return
@@ -306,14 +311,17 @@ export function FacultyAuthForm({
       }
       persistRemembered(readRememberedFacultyCourseKey())
 
+      setOpeningCourses(true)
+      void router.prefetch("/faculty/dashboard")
       const outcome = await tryAutoProceedAfterFacultyLogin(router, sessionWithUniversity, { nativeApp })
-      if (outcome === "course") {
+      if (typeof outcome === "object") {
         setStep("course")
-        await loadCourseStep()
+        await loadCourseStep(outcome)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed")
     } finally {
+      setOpeningCourses(false)
       setLoading(false)
     }
   }
@@ -369,9 +377,9 @@ export function FacultyAuthForm({
     }
     persistRemembered(readRememberedFacultyCourseKey())
     const outcome = await tryAutoProceedAfterFacultyLogin(router, sessionWithUniversity, { nativeApp })
-    if (outcome === "course") {
+    if (typeof outcome === "object") {
       setStep("course")
-      await loadCourseStep()
+      await loadCourseStep(outcome)
     }
   }
 
@@ -397,31 +405,19 @@ export function FacultyAuthForm({
           : cn("space-y-4", isDesktop && "space-y-5"),
       )}
     >
-      {!isDesktop ? (
-      <div className="flex flex-col items-center gap-2 text-center">
-        <UniversityLogo university={university} size="sm" variant="full" />
-        <div className="space-y-1">
-          <span
-            className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
-            style={{ backgroundColor: `${accent}18`, color: accent }}
-          >
-            Faculty portal
-          </span>
-          {!universityHasFullWordmark(university) ? (
-            <p className="text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>
-              {university.short_name}
-            </p>
-          ) : null}
-          <h2 className="text-xl font-semibold tracking-tight text-[var(--cc-text)]">Faculty sign in</h2>
-          <p className="text-xs text-[var(--cc-text-secondary)]">
-            {universityHasFullWordmark(university)
-              ? "Continue to your courses and teaching tools."
-              : university.name}
-          </p>
-        </div>
-      </div>
+      {!isDesktop && nativeApp ? (
+        <SignInHeading
+          university={university}
+          title={step === "login" ? "Faculty sign in" : "Choose a course"}
+          changeHref="/auth/university?change=1&next=faculty"
+        />
       ) : null}
 
+      {!isDesktop && !nativeApp ? (
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          {step === "login" ? "Faculty sign in" : "Choose a course"}
+        </h1>
+      ) : null}
       {isDesktop ? (
         <DesktopAuthUniversityHeader
           className={step === "course" ? "mb-0 shrink-0" : undefined}
@@ -487,7 +483,7 @@ export function FacultyAuthForm({
                   ) : null}
                   <Input
                     id="faculty-username"
-                    autoComplete="username"
+                    autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Username"
@@ -529,7 +525,7 @@ export function FacultyAuthForm({
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--cc-text-muted)] hover:text-[var(--cc-text-secondary)]"
+                    className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-xl text-[var(--cc-text-muted)] hover:text-[var(--cc-text-secondary)]"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -560,7 +556,7 @@ export function FacultyAuthForm({
                     className={cn(actionButtonClass, "rounded-md")}
                     style={{ backgroundColor: accent, color: accentInk }}
                   >
-                    {loading ? <Spinner size="sm" /> : "Continue"}
+                    {loading ? <span role="status" className="flex items-center gap-2"><Spinner size="sm" />{openingCourses ? "Opening courses…" : "Signing in…"}</span> : "Continue"}
                   </Button>
                   {backHref ? (
                     <DesktopAuthBackLink href={backHref} label={backLabel} className="mt-0" />
@@ -573,13 +569,13 @@ export function FacultyAuthForm({
                   className={actionButtonClass}
                   style={{ backgroundColor: accent, color: accentInk }}
                 >
-                  {loading ? <Spinner size="sm" /> : "Continue"}
+                  {loading ? <span role="status" className="flex items-center gap-2"><Spinner size="sm" />{openingCourses ? "Opening courses…" : "Signing in…"}</span> : "Continue"}
                   {!loading ? <ArrowRight className="h-4 w-4" aria-hidden /> : null}
                 </Button>
               )}
             </form>
 
-            {!isDesktop ? (
+            {!hideSignup ? (
               <div className="space-y-3 border-t border-[var(--border)] pt-5">
                 <p className="text-center text-sm text-[var(--cc-text-secondary)]">
                   New faculty member?{" "}
@@ -588,14 +584,6 @@ export function FacultyAuthForm({
                   </Link>
                 </p>
                 <nav aria-label="Other sign-in options" className="space-y-2">
-                  <Link
-                    href="/auth/university?change=1&next=faculty"
-                    className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--cc-background)] px-3.5 py-3 text-sm font-medium text-[var(--cc-text)] transition-colors hover:bg-[var(--cc-accent-soft)]"
-                  >
-                    <Building2 className="h-4 w-4 shrink-0 text-[var(--cc-accent)]" strokeWidth={2.25} aria-hidden />
-                    <span className="min-w-0 flex-1 text-left">Change university</span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--cc-text-muted)]" aria-hidden />
-                  </Link>
                   <Link
                     href="/auth/student"
                     className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--cc-background)] px-3.5 py-3 text-sm font-medium text-[var(--cc-text)] transition-colors hover:bg-[var(--cc-accent-soft)]"
@@ -606,9 +594,9 @@ export function FacultyAuthForm({
                   </Link>
                 </nav>
               </div>
-            ) : hideSignup ? (
+            ) : (
               <DesktopWebSignupLink path={DESKTOP_WEB_SIGNUP_PATHS.faculty} label="Request an account on web" />
-            ) : null}
+            )}
           </motion.div>
         ) : (
           <motion.div
@@ -621,7 +609,11 @@ export function FacultyAuthForm({
             )}
           >
             <div className="shrink-0 space-y-1 text-center">
-              <h3 className="text-lg font-bold text-[var(--cc-text)]">Select a course</h3>
+              {offerings.length > 4 && (
+                <Input type="search" aria-label="Search courses" placeholder="Search by course, section or term" value={query}
+                  onChange={event => { setQuery(event.target.value); setSelectedKey("") }} className="mb-3 h-11 rounded-xl" />
+              )}
+              {error && !coursesLoading && <button type="button" className="min-h-11 font-medium text-[var(--cc-accent)]" onClick={() => void loadCourseStep()}>Reload courses</button>}
               <p className="text-sm text-[var(--cc-text-secondary)]">
                 {coursesLoading
                   ? "Loading your courses…"
@@ -646,7 +638,8 @@ export function FacultyAuthForm({
                     <CcBookLoader size="md" label="Loading courses" />
                   </div>
                 ) : (
-                  offerings.map((offering) => {
+                  offerings.length && !matching.length ? <p role="status">No matching courses</p> :
+                  matching.map((offering) => {
                     const key = facultyOfferingKey(
                       offering.course_id,
                       offering.academic_term_id ?? null,
@@ -657,19 +650,7 @@ export function FacultyAuthForm({
                       <motion.button
                         key={key}
                         type="button"
-                        layout
-                        whileHover={
-                          active
-                            ? { y: -1, scale: 1.005 }
-                            : {
-                                y: -3,
-                                scale: 1.015,
-                                boxShadow:
-                                  "0 10px 28px -12px color-mix(in srgb, var(--cc-accent) 55%, transparent), 0 0 0 1px color-mix(in srgb, var(--cc-accent) 28%, transparent)",
-                              }
-                        }
-                        whileTap={{ y: 0, scale: 0.985 }}
-                        transition={{ type: "spring", stiffness: 420, damping: 28, mass: 0.7 }}
+                        aria-pressed={active}
                         disabled={loading}
                         onClick={() => setSelectedKey(key)}
                         className={cn(

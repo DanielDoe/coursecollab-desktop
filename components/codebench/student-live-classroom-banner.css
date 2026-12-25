@@ -7,26 +7,18 @@
   overflow: hidden;
   isolation: isolate;
   color: var(--live-ink);
-  background:
-    linear-gradient(
-      105deg,
-      color-mix(in srgb, var(--cc-accent) 12%, var(--card)) 0%,
-      var(--card) 42%,
-      var(--card) 100%
-    );
+  background: var(--card);
   border: 1px solid color-mix(in srgb, var(--cc-text) 12%, var(--border));
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--cc-text) 6%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--cc-text) 6%, transparent);
+}
+
+.student-live-banner--playground {
+  --live-dot: #d97706;
 }
 
 .student-live-banner--on-air {
   --live-dot: #ef4444;
-  background:
-    linear-gradient(
-      105deg,
-      color-mix(in srgb, #ef4444 10%, var(--card)) 0%,
-      var(--card) 48%,
-      var(--card) 100%
-    );
+  background: var(--card);
   border-color: color-mix(in srgb, #ef4444 22%, var(--border));
 }
 
@@ -283,7 +275,7 @@
   }
   100% {
     transform: scale(1);
-    box-shadow: 0 8px 22px color-mix(in srgb, var(--cc-text) 6%, transparent);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--cc-text) 6%, transparent);
   }
 }
 

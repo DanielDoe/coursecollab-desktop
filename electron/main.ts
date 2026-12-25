@@ -1,3 +1,4 @@
+import { installWindowRecovery } from './window-recovery'
 import { config as loadEnv } from 'dotenv'
 import { app, BrowserWindow, ipcMain, session, shell } from 'electron'
 import { join } from 'node:path'
@@ -26,6 +27,7 @@ import {
   shouldRunFirstRunSetup,
 } from './first-run-setup'
 import { registerUpdater } from './updater'
+import { applyRendererFeed } from './renderer-feed'
 import { applyNativeAppIcon, resolveAppIcon, resolveAppIconPath } from './icon-utils'
 import { setDesktopWindowGetter } from './desktop-window'
 import { installApplicationMenu } from './menu'
@@ -195,17 +197,10 @@ function createWindow() {
       }, 4000)
     }
   })
-  contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
-    console.error('[desktop] failed to load', { errorCode, errorDescription, validatedURL })
-  })
-
   const startPath = resolveInitialStartPath(readLastDesktopRoute, app.isPackaged)
-  if (usePackagedRenderer()) {
-    void contents.loadURL(`${getAppOrigin()}${startPath}`)
-    return
-  }
-
-  void contents.loadURL(`${viteDevServerUrl}${startPath}`)
+  const origin = usePackagedRenderer() ? getAppOrigin() : viteDevServerUrl
+  const recovery = installWindowRecovery(window, origin + startPath, isAssessmentLockdownActive, isAppQuitting)
+  recovery.start()
 }
 
 app.whenReady().then(async () => {
@@ -234,6 +229,9 @@ app.whenReady().then(async () => {
   registerCodebenchIpc()
   registerFirstRunSetupIpc()
   registerUpdater()
+  if (usePackagedRenderer()) {
+    await applyRendererFeed()
+  }
   scheduleWindowsShortcutRepair()
   if (wantsShortcutCreation(process.argv)) void createWindowsShortcutsFromLauncher()
   registerNotificationHandlers()
@@ -246,6 +244,16 @@ app.whenReady().then(async () => {
     await runFirstRunSetupWindow()
   }
   createWindow()
+  if (usePackagedRenderer()) {
+    const RECHECK_MS = 30 * 60 * 1000
+    setInterval(() => {
+      void applyRendererFeed().then((result) => {
+        if (!result.updated || isAssessmentLockdownActive()) return
+        const window = getMainWindow()
+        if (window && !window.isDestroyed()) window.webContents.reload()
+      })
+    }, RECHECK_MS)
+  }
   if (app.isPackaged && isFirstRunSetupComplete()) {
     void ensureCppToolchain({ installIfMissing: true, mode: 'startup' })
   }

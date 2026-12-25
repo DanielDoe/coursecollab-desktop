@@ -280,7 +280,7 @@ export function GamifiedLeaderboard({ studentId, className }: GamifiedLeaderboar
         </TabsList>
 
         <TabsContent value="global">
-          <LeaderboardList 
+          <LeaderboardList studentId={studentId}
             leaderboard={leaderboard} 
             type="global"
             getRankIcon={getRankIcon}
@@ -290,7 +290,7 @@ export function GamifiedLeaderboard({ studentId, className }: GamifiedLeaderboar
         </TabsContent>
 
         <TabsContent value="weekly">
-          <LeaderboardList 
+          <LeaderboardList studentId={studentId}
             leaderboard={leaderboard} 
             type="weekly"
             getRankIcon={getRankIcon}
@@ -331,7 +331,7 @@ export function GamifiedLeaderboard({ studentId, className }: GamifiedLeaderboar
                 Functions
               </Button>
             </div>
-            <LeaderboardList 
+            <LeaderboardList studentId={studentId}
               leaderboard={leaderboard} 
               type="topic"
               getRankIcon={getRankIcon}
@@ -346,14 +346,15 @@ export function GamifiedLeaderboard({ studentId, className }: GamifiedLeaderboar
 }
 
 interface LeaderboardListProps {
+  studentId: string
   leaderboard: LeaderboardEntry[]
   type: string
-  getRankIcon: (rank: number) => JSX.Element
+  getRankIcon: (rank: number) => React.JSX.Element
   getRankBadgeColor: (rank: number) => string
   getLevelProgress: (xp: number, level: number) => number
 }
 
-function LeaderboardList({ leaderboard, type, getRankIcon, getRankBadgeColor, getLevelProgress }: LeaderboardListProps) {
+function LeaderboardList({ studentId, leaderboard, type, getRankIcon, getRankBadgeColor, getLevelProgress }: LeaderboardListProps) {
   if (leaderboard.length === 0) {
     return (
       <Card>

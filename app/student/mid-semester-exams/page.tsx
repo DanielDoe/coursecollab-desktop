@@ -1,4 +1,5 @@
 "use client"
+import { ensureUtcDate } from "@/lib/timezone"
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
@@ -30,6 +31,7 @@ import { studentResultsPdfGateSatisfied } from "@/lib/student-results-pdf-gate"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
 
 interface MidSemester {
+  attempts_used?: number
   id: number
   title: string
   description: string
@@ -99,7 +101,7 @@ export default function StudentMidSemesterExamsPage() {
       }
 
       const now = new Date().getTime()
-      const examStart = new Date(firstExam.available_from).getTime()
+      const examStart = ensureUtcDate(firstExam.available_from).getTime()
       const distance = examStart - now
 
       if (distance < 0) {

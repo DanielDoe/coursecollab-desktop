@@ -5,7 +5,8 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { CourseExchangeProvenanceBanner } from "@/components/instructor/course-exchange/CourseExchangeProvenanceBanner"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { useQueryClient } from "@tanstack/react-query"
+import { facultyOfferingsQuery } from "@/lib/data/faculty-offerings"
 import { getInstructorData } from "@/lib/auth"
 import {
   parseExchangeProvenance,
@@ -17,6 +18,7 @@ import { cn } from "@/lib/utils"
 export function FacultyExchangeProvenanceStrip({ className }: { className?: string }) {
   const { courseScopeVersion, portal } = useInstructorDashboardV2()
   const pathname = usePathname()
+  const client = useQueryClient()
   const [provenance, setProvenance] = useState<ExchangeProvenance | null>(null)
 
   useEffect(() => {
@@ -32,16 +34,11 @@ export function FacultyExchangeProvenanceStrip({ className }: { className?: stri
     }
 
     let cancelled = false
-    void instructorApiFetch("/api/instructor/courses", { headers: buildInstructorApiHeaders() })
-      .then((res) => res.json())
-      .then((data) => {
+    setProvenance(null)
+    void client.fetchQuery(facultyOfferingsQuery())
+      .then(({ offerings }) => {
         if (cancelled) return
-        const list = (data?.offerings ?? data?.courses ?? []) as Array<{
-          id?: number
-          course_id?: number
-          exchange_provenance?: unknown
-        }>
-        const course = list.find((c) => Number(c.id ?? c.course_id) === Number(selectedId))
+        const course = offerings.find((c) => Number(c.id ?? c.course_id) === Number(selectedId))
         setProvenance(parseExchangeProvenance(course?.exchange_provenance))
       })
       .catch(() => {
@@ -51,7 +48,7 @@ export function FacultyExchangeProvenanceStrip({ className }: { className?: stri
     return () => {
       cancelled = true
     }
-  }, [courseScopeVersion, portal])
+  }, [courseScopeVersion, portal, client])
 
   if (!provenance) return null
 

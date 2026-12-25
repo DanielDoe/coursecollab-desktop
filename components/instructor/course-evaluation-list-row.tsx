@@ -40,7 +40,7 @@ export function CourseEvaluationListRow({
   const isPending = row.status === "pending"
 
   return (
-    <div className={CE_ROW}>
+    <div className={cn(CE_ROW, "flex-col @[480px]:flex-row")}>
       <button
         type="button"
         onClick={onSelect}
@@ -56,10 +56,10 @@ export function CourseEvaluationListRow({
           {rowInitials(row.full_name)}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex justify-between gap-2">
+          <div className="flex flex-wrap justify-between gap-2">
             <div className="min-w-0">
               <p className={cn("truncate text-sm font-semibold", PORTAL_TEXT)}>{row.full_name}</p>
-              <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+              <p className={cn("text-xs break-all", PORTAL_TEXT_MUTED)}>
                 {row.student_code} · {row.section}
               </p>
             </div>
@@ -78,7 +78,7 @@ export function CourseEvaluationListRow({
                 : row.feature_to_improve}
             </p>
           ) : null}
-          <p className={cn("mt-1.5 line-clamp-2 text-sm", PORTAL_TEXT_MUTED)}>
+          <p className={cn("mt-1.5 break-words line-clamp-2 text-sm", PORTAL_TEXT_MUTED)}>
             {row.improvement_suggestions}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
@@ -88,7 +88,7 @@ export function CourseEvaluationListRow({
               </span>
             ) : null}
             {row.actual_letter_grade ? (
-              <span className="rounded-md bg-muted px-2 py-0.5 text-[var(--cc-text-muted)]">
+              <span className="rounded-md bg-[var(--sidebar-accent)]/40 px-2 py-0.5 text-[var(--cc-text-secondary)]">
                 Current: {row.actual_letter_grade}
               </span>
             ) : null}
@@ -105,7 +105,7 @@ export function CourseEvaluationListRow({
         </div>
       </button>
 
-      <div className="flex shrink-0 flex-col items-center justify-center gap-1 py-1 pl-1">
+      <div className="flex shrink-0 items-center justify-end @[480px]:flex-col @[480px]:justify-center gap-1 py-1 pl-1">
         {isPending && onQuickApprove ? (
           <Button
             type="button"
@@ -131,7 +131,7 @@ export function CourseEvaluationListRow({
           type="button"
           onClick={onSelect}
           className={cn(
-            "rounded-lg p-1.5 text-[var(--cc-text-muted)] transition-colors hover:bg-muted/50",
+            "rounded-lg p-1.5 text-[var(--cc-text-secondary)] transition-colors hover:bg-[var(--sidebar-accent)]/40",
             chrome.accentIcon,
           )}
           aria-label="View full report"

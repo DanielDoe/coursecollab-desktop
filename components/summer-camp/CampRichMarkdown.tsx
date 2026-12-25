@@ -6,7 +6,6 @@ import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { motion } from "framer-motion"
 import {
-  Award,
   BookOpen,
   Target,
   Zap,
@@ -34,7 +33,10 @@ import { useCampPresentation } from "@/components/summer-camp/camp-presentation-
 import { CAMP_PRESENTATION_DARK_RESET } from "@/lib/summer-camp/camp-presentation-styles"
 
 function stripLeadingSectionHeading(markdown: string): string {
-  return markdown.replace(/^## .+\n+/, "").replace(/^### .+\n+/, "").trim()
+  return markdown
+    .replace(/^## .+\n+/, "")
+    .replace(/^### .+\n+/, "")
+    .trim()
 }
 
 type SectionVariant =
@@ -135,16 +137,17 @@ function detectVariant(title: string | null): SectionVariant {
   if (!title) return "default"
   const t = title.toLowerCase()
   if (t.includes("learning objectives") || t.includes("module goal")) return "objectives"
-  if (t.includes("program overview") || t.includes("module overview") || t.includes("software stack") || t.includes("recommended software"))
+  if (
+    t.includes("program overview") ||
+    t.includes("module overview") ||
+    t.includes("software stack") ||
+    t.includes("recommended software")
+  )
     return "overview"
   if (t.includes("opening challenge") || t.startsWith("challenge") || t.includes("opening story"))
     return "challenge"
   if (t.includes("deliverable")) return "deliverable"
-  if (
-    t.includes("key concept") ||
-    t.includes("explanation card") ||
-    t.includes("what eye tracking measures")
-  )
+  if (t.includes("key concept") || t.includes("explanation card") || t.includes("what eye tracking measures"))
     return "concepts"
   if (
     t.includes("device comparison") ||
@@ -163,11 +166,7 @@ function detectVariant(title: string | null): SectionVariant {
   )
     return "build"
   if (t.includes("camp community") || t.includes("camp expectations")) return "community"
-  if (
-    t.includes("program completion") ||
-    t.includes("congratulations") ||
-    t.includes("you did it")
-  )
+  if (t.includes("program completion") || t.includes("congratulations") || t.includes("you did it"))
     return "completion"
   if (
     t.includes("certification requirements") ||
@@ -214,7 +213,7 @@ function isDefinitionParagraph(children: ReactNode): boolean {
 
 function DefinitionCard({ children }: { children?: ReactNode }) {
   const text = String(children ?? "").trim()
-  const match = text.match(/^\*\*([^*]+)\*\*\s*[—–-]\s*(.+)$/s)
+  const match = text.match(/^\*\*([^*]+)\*\*\s*[—–-]\s*([\s\S]+)$/)
   if (!match) {
     return (
       <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed mb-3 last:mb-0">
@@ -266,9 +265,7 @@ function ConceptListItem({ children }: { children?: ReactNode }) {
 }
 
 function paragraphContainsImage(node?: Element): boolean {
-  return Boolean(
-    node?.children?.some((child) => child.type === "element" && child.tagName === "img"),
-  )
+  return Boolean(node?.children?.some((child) => child.type === "element" && child.tagName === "img"))
 }
 
 function markdownComponents(variant: SectionVariant) {
@@ -283,8 +280,7 @@ function markdownComponents(variant: SectionVariant) {
       if (isDefinitionParagraph(children)) {
         return <DefinitionCard>{children}</DefinitionCard>
       }
-      const className =
-        "text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed mb-3 last:mb-0"
+      const className = "text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed mb-3 last:mb-0"
       if (paragraphContainsImage(node)) {
         return <div className={className}>{children}</div>
       }
@@ -299,11 +295,7 @@ function markdownComponents(variant: SectionVariant) {
       )
     },
     h4({ children }: { children?: ReactNode }) {
-      return (
-        <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mt-3 mb-1.5">
-          {children}
-        </h4>
-      )
+      return <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mt-3 mb-1.5">{children}</h4>
     },
     ul({ children }: { children?: ReactNode }) {
       if (isCommunity) {
@@ -385,8 +377,8 @@ function markdownComponents(variant: SectionVariant) {
         </blockquote>
       )
     },
-    img({ src, alt }: { src?: string; alt?: string }) {
-      if (!src) return null
+    img({ src, alt }: { src?: string | Blob; alt?: string }) {
+      if (!src || typeof src !== "string") return null
       const isDocScreenshot =
         src.includes("/unity-docs/") || src.includes("/vive-docs/") || src.includes("/engine-docs/")
       return (
@@ -396,10 +388,7 @@ function markdownComponents(variant: SectionVariant) {
           className={cn(
             "my-4 w-full overflow-hidden rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 shadow-sm",
           )}
-          imgClassName={cn(
-            "w-full",
-            isDocScreenshot ? "object-contain max-h-[520px] p-2" : "object-cover",
-          )}
+          imgClassName={cn("w-full", isDocScreenshot ? "object-contain max-h-[520px] p-2" : "object-cover")}
         />
       )
     },
@@ -425,7 +414,11 @@ function markdownComponents(variant: SectionVariant) {
       )
     },
     tbody({ children }: { children?: ReactNode }) {
-      return <tbody className="divide-y divide-slate-200/80 dark:divide-white/10 bg-white/70 dark:bg-white/[0.02]">{children}</tbody>
+      return (
+        <tbody className="divide-y divide-slate-200/80 dark:divide-white/10 bg-white/70 dark:bg-white/[0.02]">
+          {children}
+        </tbody>
+      )
     },
     tr({ children }: { children?: ReactNode }) {
       return <tr className="even:bg-slate-50/80 dark:even:bg-white/[0.02]">{children}</tr>
@@ -473,7 +466,8 @@ function SectionCard({
     "rounded-xl border bg-gradient-to-br overflow-hidden",
     style.border,
     style.bg,
-    inPresentation && cn("!bg-white !from-white !to-white !bg-none border-white/20 shadow-lg", CAMP_PRESENTATION_DARK_RESET),
+    inPresentation &&
+      cn("!bg-white !from-white !to-white !bg-none border-white/20 shadow-lg", CAMP_PRESENTATION_DARK_RESET),
   )
 
   if (!section.title) {
@@ -520,10 +514,7 @@ function SectionCard({
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.05, duration: 0.35 }}
     >
-      <Collapsible
-        defaultOpen={defaultOpen}
-        className={cardClass}
-      >
+      <Collapsible defaultOpen={defaultOpen} className={cardClass}>
         <CollapsibleTrigger className="flex w-full items-start gap-3 px-4 sm:px-5 py-4 text-left hover:bg-white/30 dark:hover:bg-white/[0.03] transition-colors [&[data-state=open]>svg.chevron]:rotate-180">
           <div className="size-10 rounded-lg bg-white/70 dark:bg-white/10 flex items-center justify-center shrink-0 shadow-sm">
             <Icon className={cn("h-4 w-4", style.iconColor)} />
@@ -569,7 +560,8 @@ export function CampRichMarkdown({
       <div
         className={cn(
           "rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/50 dark:bg-white/[0.02] p-4 sm:p-5",
-          inPresentation && cn("!bg-white !from-white !to-white !bg-none border-white/20 shadow-lg", CAMP_PRESENTATION_DARK_RESET),
+          inPresentation &&
+            cn("!bg-white !from-white !to-white !bg-none border-white/20 shadow-lg", CAMP_PRESENTATION_DARK_RESET),
         )}
       >
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents("default")}>

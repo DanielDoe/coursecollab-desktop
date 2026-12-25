@@ -27,6 +27,10 @@ export type SurveySummaryData = {
   ai_tutor_usage?: string | null
   nps_score?: number | null
   missing_features?: string | null
+  gender?: string | null
+  gender_detail?: string | null
+  ethnicity?: string | null
+  ethnicity_detail?: string | null
 }
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
@@ -63,6 +67,14 @@ export function CourseEvaluationSurveySummary({
       )}
     >
       {variant === "instructor" ? <p className={CE_LABEL}>Survey responses</p> : null}
+      <Row
+        label="Gender"
+        value={data.gender === "Another gender" && data.gender_detail?.trim() ? data.gender_detail : data.gender || "—"}
+      />
+      <Row
+        label="Ethnicity"
+        value={data.ethnicity === "Another ethnicity" && data.ethnicity_detail?.trim() ? data.ethnicity_detail : data.ethnicity || "—"}
+      />
       <Row
         label="Overall course experience"
         value={likertLabel(LIKERT_5, data.course_rating)}

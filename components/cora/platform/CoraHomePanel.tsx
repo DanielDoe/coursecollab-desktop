@@ -1,29 +1,19 @@
 "use client"
 
+import { CoraBotMark } from "../CoraBotMark"
+import { greetingForNow } from "@/lib/cora/study-plan-workspace"
 import { useState } from "react"
-import {
-  ArrowRight,
-  Calendar,
-  Flame,
-  Sparkles,
-  Trophy,
-} from "lucide-react"
+import { ArrowRight, Calendar, Flame, Sparkles, Trophy } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
 import { EMBED_MATERIAL_PANEL } from "@/components/student/dashboard-v2/embed-module-ui"
 import { CoraCapabilityCard } from "@/components/cora/platform/CoraCapabilityCard"
 import { StudentCoraCapabilitySheet } from "@/components/cora/platform/StudentCoraCapabilitySheet"
-import {
-  coraChromeCapabilityThumb,
-  type CoraChrome,
-} from "@/lib/cora/cora-chrome-theme"
+import { coraChromeCapabilityThumb, type CoraChrome } from "@/lib/cora/cora-chrome-theme"
 import type { CoraPlatformTab } from "@/lib/cora/platform-nav"
 import { CORA_MOTTO, CORA_NAME } from "@/lib/cora/constants"
 import type { StudentCoraCapability } from "@/lib/cora/student-capabilities"
-import {
-  resolveCoraTodayLink,
-  type CoraTodayRecommendation,
-} from "@/lib/cora/today-recommendations"
+import { resolveCoraTodayLink, type CoraTodayRecommendation } from "@/lib/cora/today-recommendations"
 import { cn } from "@/lib/utils"
 
 type Props = {
@@ -39,12 +29,6 @@ type Props = {
   onRecommendationNavigate?: (rec: CoraTodayRecommendation) => void
 }
 
-function greetingForHour(hour: number) {
-  if (hour < 12) return "Good morning"
-  if (hour < 17) return "Good afternoon"
-  return "Good evening"
-}
-
 export function CoraHomePanel({
   studentName,
   recommendations,
@@ -58,7 +42,7 @@ export function CoraHomePanel({
   onRecommendationNavigate,
 }: Props) {
   const firstName = studentName?.split(" ")[0] ?? "there"
-  const greeting = greetingForHour(new Date().getHours())
+  const greeting = greetingForNow()
   const [sheetCapability, setSheetCapability] = useState<StudentCoraCapability | null>(null)
   const sheetThumb = sheetCapability
     ? coraChromeCapabilityThumb(sheetCapability.id, chrome.roles)
@@ -76,42 +60,24 @@ export function CoraHomePanel({
 
   return (
     <div className="space-y-6">
-      <div
-        className={cn(
-          EMBED_MATERIAL_PANEL,
-          "relative overflow-hidden p-6 sm:p-8",
-        )}
-        style={{
-          background: `linear-gradient(135deg, color-mix(in srgb, ${chrome.soft} 42%, var(--card)), color-mix(in srgb, ${chrome.mid} 22%, var(--card)) 55%, var(--card))`,
-        }}
-      >
-        <div className="relative z-10">
-          <p className="text-sm font-medium text-[var(--cc-text-muted)]">
+      <header className="flex items-center gap-3 pt-2 sm:gap-4">
+        <CoraBotMark size="md" className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm text-[var(--cc-text-secondary)]">
             {greeting}, {firstName}
           </p>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-[var(--cc-text)] sm:text-3xl">
-            What would you like to accomplish today?
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--cc-text)] sm:text-2xl">
+            What would you like to study?
           </h1>
-          <p className="mt-2 max-w-xl text-sm text-[var(--cc-text-secondary)]">
-            {CORA_NAME} orchestrates your learning — not just answers, but guided problem-solving across your entire course.
-          </p>
-          {creditsLabel ? (
-            <p className="mt-3 text-xs font-medium text-[var(--cc-text-muted)]">{creditsLabel}</p>
-          ) : null}
+          {creditsLabel && <p className="text-xs text-[var(--cc-text-muted)]">{creditsLabel}</p>}
         </div>
-        <Sparkles
-          className="pointer-events-none absolute -right-4 -top-4 h-32 w-32 opacity-20"
-          style={{ color: chrome.accent }}
-        />
-      </div>
+      </header>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {capabilities.map((action, i) => (
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
+        {capabilities.map((action) => (
           <CoraCapabilityCard
             key={action.id}
             capability={action}
-            thumb={coraChromeCapabilityThumb(action.id, chrome.roles)}
-            index={i}
             onClick={() => setSheetCapability(action)}
           />
         ))}
@@ -156,9 +122,9 @@ export function CoraHomePanel({
               </div>
             ) : (
               <p className="mt-3 text-sm text-[var(--cc-text-muted)]">
-                Start with <span className="font-medium text-[var(--cc-text)]">Solve</span> or open a lecture in{" "}
-                <span className="font-medium text-[var(--cc-text)]">Learn</span> — {CORA_NAME} will personalize
-                recommendations as you go.
+                Start with <span className="font-medium text-[var(--cc-text)]">Solve</span> or open a lecture
+                in <span className="font-medium text-[var(--cc-text)]">Learn</span> — {CORA_NAME} will
+                personalize recommendations as you go.
               </p>
             )}
           </div>

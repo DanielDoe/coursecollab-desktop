@@ -1,5 +1,7 @@
 "use client"
 
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { facultyReadScope, facultyReadQuery } from "@/lib/data/faculty-read"
 import { useState, useEffect } from "react"
 import { usePersistedState } from "@/hooks/use-persisted-state"
 import { useRouter } from "next/navigation"
@@ -7,22 +9,18 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { 
-  Download, 
-  Users, 
-  AlertTriangle,
-  RefreshCw,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-} from "lucide-react"
+import { Download, Users, AlertTriangle, RefreshCw, ChevronLeft, ChevronRight, Clock } from "lucide-react"
 import { GrantExtensionModal } from "@/components/grant-extension-modal"
 import { dbTimeToCDT } from "@/lib/timezone"
 import { cn } from "@/lib/utils"
 import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
-import { AM_PANEL, PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/assessments/assessment-management-surface-classes"
+import {
+  AM_PANEL,
+  PORTAL_CARD,
+  PORTAL_TEXT,
+  PORTAL_TEXT_MUTED,
+} from "@/lib/assessments/assessment-management-surface-classes"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { useToast } from "@/components/ui/use-toast"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
@@ -54,7 +52,7 @@ interface Result {
 }
 
 interface Props {
-  assessmentType: 'quiz' | 'mid_semester' | 'final' | 'homework' | 'practice' | 'playground'
+  assessmentType: "quiz" | "mid_semester" | "final" | "homework" | "practice" | "playground"
   embedInDashboard?: boolean
   /** When true, show only flagged attempts (score_pending, evaluation_failed, submission_stalled, anti-cheat) */
   showFlaggedOnly?: boolean
@@ -118,47 +116,95 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
   const router = useRouter()
   const { toast } = useToast()
   const { courseScopeVersion } = useInstructorDashboardV2()
-  const scopedHeaders = buildInstructorAuthorizedApiHeaders()
-  const [results, setResults] = useState<Result[]>([])
-  const [loading, setLoading] = useState(true)
-  const [sessions, setSessions] = useState<any[]>([])
-  const [assessments, setAssessments] = useState<any[]>([])
+  const client = useQueryClient()
+  const sessionsQuery = useQuery(
+    facultyReadQuery<{ sessions: { id: number; code: string }[] }>(
+      "faculty-assessments",
+      "instructor/sessions",
+      120000,
+    ),
+  )
+  const quizzesQuery = useQuery(
+    facultyReadQuery<{ quizzes: { id: number; title: string; total_attempts?: number }[] }>(
+      "faculty-assessments",
+      "instructor/quizzes?assessmentType=" +
+        encodeURIComponent(instructorQuizzesAssessmentTypeParam(assessmentType)),
+      45000,
+    ),
+  )
+  const sessions = sessionsQuery.data?.sessions ?? []
+  const assessments = quizzesQuery.data?.quizzes ?? []
   const persistPrefix = `instructor-assessment-results-${assessmentType}-${embedInDashboard ? "dash" : "legacy"}`
-  const [selectedSession, setSelectedSession] = usePersistedState<string>(`${persistPrefix}-session`, "all", "local")
+  const [selectedSession, setSelectedSession] = usePersistedState<string>(
+    `${persistPrefix}-session`,
+    "all",
+    "local",
+  )
   const [selectedAssessment, setSelectedAssessment] = usePersistedState<string>(
     `${persistPrefix}-assessment`,
     "all",
-    "local"
+    "local",
   )
   // For homework, show all attempts by default since they typically don't have is_final_grade set
   const [showAllAttempts, setShowAllAttempts] = usePersistedState<boolean>(
     `${persistPrefix}-showAllAttempts`,
     assessmentType === "homework",
-    "local"
+    "local",
   )
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = usePersistedState<number>(`${persistPrefix}-itemsPerPage`, 10, "local")
   const [grantExtensionOpen, setGrantExtensionOpen] = useState(false)
-  const [incompleteAttempts, setIncompleteAttempts] = useState<any[]>([])
-  const [incompleteLoading, setIncompleteLoading] = useState(false)
-  
+  const params = new URLSearchParams({
+    ...(selectedSession !== "all" && { sessionId: selectedSession }),
+    ...(selectedAssessment !== "all" && {
+      [assessmentType === "mid_semester" || assessmentType === "final" ? "examId" : "quizId"]: selectedAssessment,
+    }),
+    ...(showAllAttempts && { showAll: "true" }),
+    assessmentType,
+  })
+  const route =
+    assessmentType === "mid_semester"
+      ? "midsemester-results"
+      : assessmentType === "final"
+        ? "final-results"
+        : "quiz-results"
+  const attempts = useQuery(
+    facultyReadQuery<{ results: Result[] }>("faculty-assessments", "instructor/" + route + "?" + params, 20000),
+  )
+  const incomplete = useQuery(
+    facultyReadQuery<{
+      incomplete: { attempt_id: number; student_id: number; full_name: string; answers_with_content: number }[]
+    }>(
+      "faculty-assessments",
+      "instructor/incomplete-attempts?" +
+        new URLSearchParams({
+          quizId: selectedAssessment,
+          ...(selectedSession !== "all" && { sessionId: selectedSession }),
+        }),
+      15000,
+      selectedAssessment !== "all" && route === "quiz-results",
+    ),
+  )
+  const incompleteAttempts = incomplete.data?.incomplete ?? []
+  const all = attempts.data?.results ?? []
+  const results = showFlaggedOnly ? all.filter((row) => row.isFlagged) : all
+  const loading = attempts.isLoading
+  const fetchResults = () => void client.invalidateQueries({ queryKey: facultyReadScope("faculty-assessments") })
   // Calculate pagination
   const totalPages = Math.ceil(results.length / itemsPerPage)
+  useEffect(() => {
+    if (!loading && currentPage > Math.max(1, totalPages)) setCurrentPage(Math.max(1, totalPages))
+  }, [totalPages, currentPage, loading])
   const startIndex = (currentPage - 1) * itemsPerPage
   const endIndex = startIndex + itemsPerPage
   const paginatedResults = results.slice(startIndex, endIndex)
-  
+
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1)
   }, [selectedSession, selectedAssessment, assessmentType, showAllAttempts])
-
-  useEffect(() => {
-    fetchSessions()
-    fetchAssessments()
-  }, [assessmentType, courseScopeVersion])
 
   useEffect(() => {
     if (!embedInDashboard || courseScopeVersion === 0) return
@@ -179,177 +225,55 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
   }, [courseScopeVersion, embedInDashboard, setSelectedSession, setSelectedAssessment])
 
   useEffect(() => {
-    fetchResults()
-  }, [selectedSession, selectedAssessment, assessmentType, showAllAttempts, showFlaggedOnly, courseScopeVersion])
-
-  useEffect(() => {
-    if (selectedAssessment !== "all" && assessmentType !== "mid_semester" && assessmentType !== "final") {
-      setIncompleteLoading(true)
-      const params = new URLSearchParams({
-        quizId: selectedAssessment,
-        ...(selectedSession !== "all" && { sessionId: selectedSession }),
-      })
-      instructorApiFetch(`/api/instructor/incomplete-attempts?${params}`, {
-        headers: scopedHeaders,
-      })
-        .then((r) => r.json())
-        .then((res) => setIncompleteAttempts(res.incomplete || []))
-        .catch(() => setIncompleteAttempts([]))
-        .finally(() => setIncompleteLoading(false))
-    } else {
-      setIncompleteAttempts([])
-    }
-  }, [selectedAssessment, selectedSession, assessmentType, courseScopeVersion])
-
-  // Refetch when re-evaluate completes so scores update in the UI
-  useEffect(() => {
-    const handler = () => fetchResults()
-    window.addEventListener("instructor-re-evaluate-complete", handler)
-    return () => window.removeEventListener("instructor-re-evaluate-complete", handler)
-  }, [selectedSession, selectedAssessment, assessmentType, showAllAttempts, showFlaggedOnly, courseScopeVersion])
-
-  const fetchSessions = async () => {
-    try {
-      const response = await instructorApiFetch("/api/instructor/sessions", {
-        headers: scopedHeaders,
-      })
-      if (response.ok) {
-        const data = await response.json()
-        setSessions(data.sessions || [])
-      }
-    } catch (error) {
-      console.error("Error fetching sessions:", error)
-    }
-  }
-
-  const fetchAssessments = async () => {
-    try {
-      const typeParam = instructorQuizzesAssessmentTypeParam(assessmentType)
-      const response = await instructorApiFetch(`/api/instructor/quizzes?assessmentType=${encodeURIComponent(typeParam)}`, {
-        headers: scopedHeaders,
-      })
-      if (response.ok) {
-        const data = await response.json()
-        console.log(`[AssessmentResultsViewer] Fetched ${assessmentType} assessments:`, data.quizzes)
-        // API already filters by assessment_type, no need to filter again
-        const assessments = data.quizzes || []
-        console.log(`[AssessmentResultsViewer] Setting ${assessmentType} assessments:`, assessments)
-        setAssessments(assessments)
-      }
-    } catch (error) {
-      console.error("Error fetching assessments:", error)
-    }
-  }
-
-  const fetchResults = async () => {
-    try {
-      setLoading(true)
-      
-      console.log('[Assessment Results] Fetching for type:', assessmentType);
-      
-      const params = new URLSearchParams({
-        ...(selectedSession !== "all" && { sessionId: selectedSession }),
-        ...(selectedAssessment !== "all" && { 
-          [assessmentType === 'mid_semester' || assessmentType === 'final' ? 'examId' : 'quizId']: selectedAssessment 
-        }),
-        ...(showAllAttempts && { showAll: 'true' }),
-        assessmentType: assessmentType // Always pass the assessment type for filtering
-      })
-
-      // Map assessment types to API endpoints
-      let endpoint;
-      if (assessmentType === 'mid_semester') {
-        endpoint = `/api/instructor/midsemester-results?${params}`;
-      } else if (assessmentType === 'final') {
-        endpoint = `/api/instructor/final-results?${params}`;
-      } else {
-        // Use quiz-results endpoint for quiz, homework, and other types
-        endpoint = `/api/instructor/quiz-results?${params}`;
-      }
-
-      console.log('[Assessment Results] Assessment type:', assessmentType);
-      console.log('[Assessment Results] Endpoint:', endpoint);
-
-      const response = await fetch(endpoint, {
-        headers: scopedHeaders,
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        let rawResults = data.results || []
-        if (showFlaggedOnly) {
-          rawResults = rawResults.filter((r: Result) => r.isFlagged === true)
-        }
-        setResults(rawResults)
-      } else {
-        // Try to parse error response, but handle empty or invalid JSON
-        let errorData: any = {}
-        const responseText = await response.text()
-        if (responseText) {
-          try {
-            errorData = JSON.parse(responseText)
-          } catch (e) {
-            // Not JSON, use the text as error message
-            errorData = { error: responseText || `Server error: ${response.status}` }
-          }
-        } else {
-          errorData = { error: `Server error: ${response.status} ${response.statusText}` }
-        }
-        
-        console.error('[Assessment Results] Error response:', errorData);
-        toast({
-          title: "Error",
-          description: errorData.error || errorData.message || `Failed to fetch results (${response.status})`,
-          variant: "destructive"
-        })
-      }
-    } catch (error) {
-      console.error("[Assessment Results] Error fetching results:", error)
-      toast({
-        title: "Error",
-        description: "An unexpected error occurred",
-        variant: "destructive"
-      })
-    } finally {
-      setLoading(false)
-    }
-  }
-
+    const refresh = () => void client.invalidateQueries({ queryKey: facultyReadScope("faculty-assessments") })
+    window.addEventListener("instructor-re-evaluate-complete", refresh)
+    return () => window.removeEventListener("instructor-re-evaluate-complete", refresh)
+  }, [client])
   const exportToCSV = () => {
     if (results.length === 0) {
       toast({
         title: "No Data",
         description: "No results to export",
-        variant: "destructive"
+        variant: "destructive",
       })
       return
     }
 
-    const headers = ["Student Name", "Student ID", "Section", assessmentType === 'quiz' ? "Quiz" : "Exam", "Score", "Percentage", "Completed At", "Time (min)", "Flagged"]
-    const rows = results.map(r => [
+    const headers = [
+      "Student Name",
+      "Student ID",
+      "Section",
+      assessmentType === "quiz" ? "Quiz" : "Exam",
+      "Score",
+      "Percentage",
+      "Completed At",
+      "Time (min)",
+      "Flagged",
+    ]
+    const rows = results.map((r) => [
       r.studentName,
       r.studentNumber,
       r.section,
-      r.quizTitle || r.examTitle || '',
+      r.quizTitle || r.examTitle || "",
       `${r.score.toFixed(2)}/${r.totalPoints}`,
       `${r.percentage}%`,
       dbTimeToCDT(r.completedAt),
       Math.round(r.timeTakenSeconds / 60),
-      r.isFlagged ? "Yes" : "No"
+      r.isFlagged ? "Yes" : "No",
     ])
 
-    const csvContent = [headers, ...rows].map(row => row.join(",")).join("\n")
+    const csvContent = [headers, ...rows].map((row) => row.join(",")).join("\n")
     const blob = new Blob([csvContent], { type: "text/csv" })
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `${assessmentType}-results-${new Date().toISOString().split('T')[0]}.csv`
+    a.download = `${assessmentType}-results-${new Date().toISOString().split("T")[0]}.csv`
     a.click()
     URL.revokeObjectURL(url)
 
     toast({
       title: "Success",
-      description: "Results exported to CSV"
+      description: "Results exported to CSV",
     })
   }
 
@@ -369,6 +293,12 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
     return "F"
   }
 
+  if (attempts.isError || sessionsQuery.isError || quizzesQuery.isError)
+    return (
+      <div role="alert" className="p-4">
+        Results could not be loaded. <Button onClick={fetchResults}>Retry</Button>
+      </div>
+    )
   if (loading && results.length === 0) {
     return (
       <div className="flex items-center justify-center min-h-[320px]">
@@ -380,12 +310,22 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
     )
   }
 
-  const assessmentLabel = assessmentType === 'mid_semester' ? 'Mid-Semester Exam' : 
-                           assessmentType === 'final' ? 'Final Exam' :
-                           assessmentType === 'homework' ? 'Homework' : 'Quiz';
-  const assessmentPluralLabel = assessmentType === 'mid_semester' ? 'Mid-Semester Exams' : 
-                                 assessmentType === 'final' ? 'Final Exams' :
-                                 assessmentType === 'homework' ? 'Homeworks' : 'Quizzes';
+  const assessmentLabel =
+    assessmentType === "mid_semester"
+      ? "Mid-Semester Exam"
+      : assessmentType === "final"
+        ? "Final Exam"
+        : assessmentType === "homework"
+          ? "Homework"
+          : "Quiz"
+  const assessmentPluralLabel =
+    assessmentType === "mid_semester"
+      ? "Mid-Semester Exams"
+      : assessmentType === "final"
+        ? "Final Exams"
+        : assessmentType === "homework"
+          ? "Homeworks"
+          : "Quizzes"
   const facultyModuleId =
     assessmentType === "homework"
       ? "homeworks"
@@ -396,14 +336,28 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
           : "quizzes"
   const chrome = embedInDashboard ? facultyEmbedChrome(facultyModuleId) : null
   const outlineBtn = embedInDashboard && chrome ? chrome.quiet : undefined
-  const tableCard = embedInDashboard ? PORTAL_CARD : "min-w-0 max-w-full overflow-hidden border border-slate-200 dark:border-slate-800"
-  const theadClass = embedInDashboard ? "border-b border-[var(--border)] bg-muted/40" : "bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800"
-  const thClass = embedInDashboard ? cn("text-left px-4 sm:px-6 py-3 text-xs sm:text-sm font-semibold", PORTAL_TEXT_MUTED) : "text-left px-4 sm:px-6 py-3 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300"
-  const tbodyClass = embedInDashboard ? "divide-y divide-[var(--border)] bg-[var(--card)]" : "bg-white dark:bg-slate-950 divide-y divide-slate-200 dark:divide-slate-800"
-  const rowHover = embedInDashboard ? "hover:bg-muted/40 transition-colors" : "hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors"
-  const rowStripe = embedInDashboard ? "bg-muted/20" : "bg-slate-50/30 dark:bg-slate-900/30"
-  const cellPrimary = embedInDashboard ? cn("text-xs sm:text-sm", PORTAL_TEXT) : "text-xs sm:text-sm text-slate-900 dark:text-slate-100"
-  const cellMuted = embedInDashboard ? cn("text-xs sm:text-sm", PORTAL_TEXT_MUTED) : "text-xs sm:text-sm text-slate-600 dark:text-slate-400"
+  const tableCard = embedInDashboard
+    ? PORTAL_CARD
+    : "min-w-0 max-w-full overflow-hidden border border-slate-200 dark:border-slate-800"
+  const theadClass = embedInDashboard
+    ? "border-b border-[var(--border)] bg-[var(--border)]"
+    : "bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800"
+  const thClass = embedInDashboard
+    ? cn("text-left px-4 sm:px-6 py-3 text-xs sm:text-sm font-semibold", PORTAL_TEXT_MUTED)
+    : "text-left px-4 sm:px-6 py-3 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300"
+  const tbodyClass = embedInDashboard
+    ? "divide-y divide-[var(--border)] bg-[var(--card)]"
+    : "bg-white dark:bg-slate-950 divide-y divide-slate-200 dark:divide-slate-800"
+  const rowHover = embedInDashboard
+    ? "hover:bg-[var(--border)] transition-colors"
+    : "hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors"
+  const rowStripe = embedInDashboard ? "bg-[var(--card)]" : "bg-slate-50/30 dark:bg-slate-900/30"
+  const cellPrimary = embedInDashboard
+    ? cn("text-xs sm:text-sm", PORTAL_TEXT)
+    : "text-xs sm:text-sm text-slate-900 dark:text-slate-100"
+  const cellMuted = embedInDashboard
+    ? cn("text-xs sm:text-sm", PORTAL_TEXT_MUTED)
+    : "text-xs sm:text-sm text-slate-600 dark:text-slate-400"
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-4 overflow-x-hidden">
@@ -434,7 +388,10 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
             <Button
               onClick={exportToCSV}
               size="sm"
-              className={cn("h-9 gap-1.5", embedInDashboard && chrome ? chrome.solid : "bg-green-600 hover:bg-green-700")}
+              className={cn(
+                "h-9 gap-1.5",
+                embedInDashboard && chrome ? chrome.solid : "bg-green-600 hover:bg-green-700",
+              )}
             >
               <Download className="h-4 w-4" />
               Export CSV
@@ -442,7 +399,12 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
           </div>
         </div>
 
-        <div className={cn("border-t pt-4", embedInDashboard ? "border-[var(--border)]" : "border-slate-200/70 dark:border-white/[0.08]")}>
+        <div
+          className={cn(
+            "border-t pt-4",
+            embedInDashboard ? "border-[var(--border)]" : "border-slate-200/70 dark:border-white/[0.08]",
+          )}
+        >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
             <div className="space-y-1.5 min-w-0">
               <Label className={cn("text-xs font-medium", PORTAL_TEXT_MUTED)}>Session</Label>
@@ -469,7 +431,9 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
                 <SelectContent>
                   <SelectItem value="all">All {assessmentPluralLabel}</SelectItem>
                   {assessments.length === 0 && (
-                    <SelectItem value="none" disabled>No {assessmentPluralLabel.toLowerCase()} found</SelectItem>
+                    <SelectItem value="none" disabled>
+                      No {assessmentPluralLabel.toLowerCase()} found
+                    </SelectItem>
                   )}
                   {assessments.map((assessment) => {
                     const n = Number(assessment.total_attempts ?? 0)
@@ -487,11 +451,7 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
               <Label htmlFor="show-all-attempts" className={cn("text-xs font-medium cursor-pointer", PORTAL_TEXT)}>
                 {assessmentType === "homework" ? "All attempts" : "Show all attempts"}
               </Label>
-              <Switch
-                id="show-all-attempts"
-                checked={showAllAttempts}
-                onCheckedChange={setShowAllAttempts}
-              />
+              <Switch id="show-all-attempts" checked={showAllAttempts} onCheckedChange={setShowAllAttempts} />
             </div>
           </div>
         </div>
@@ -506,10 +466,11 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
               Incomplete submissions ({incompleteAttempts.length})
             </h3>
             <p className="text-xs text-amber-800 dark:text-amber-300 mb-3">
-              Students who worked but did not click Submit. Click &quot;Submit on behalf&quot; to finalize their attempt (answers preserved). Then manually grade each question in the results view.
+              Students who worked but did not click Submit. Click &quot;Submit on behalf&quot; to finalize their
+              attempt (answers preserved). Then manually grade each question in the results view.
             </p>
             <div className="flex flex-wrap gap-2">
-              {incompleteAttempts.map((row: any) => (
+              {incompleteAttempts.map((row) => (
                 <IncompleteSubmitButton
                   key={row.attempt_id}
                   studentName={row.full_name}
@@ -529,9 +490,26 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
         <CardContent className="min-w-0 max-w-full p-0">
           {results.length === 0 ? (
             <div className="text-center py-16">
-              <Users className={cn("h-12 w-12 mx-auto mb-4", embedInDashboard ? "text-[var(--cc-text-muted)] opacity-50" : "text-slate-300")} />
-              <p className={cn("font-medium", embedInDashboard ? PORTAL_TEXT : "text-slate-600 dark:text-slate-400")}>No results found</p>
-              <p className={cn("text-sm mt-1", embedInDashboard ? PORTAL_TEXT_MUTED : "text-slate-500 dark:text-slate-500")}>
+              <Users
+                className={cn(
+                  "h-12 w-12 mx-auto mb-4",
+                  embedInDashboard ? "text-[var(--cc-text-muted)] opacity-50" : "text-slate-300",
+                )}
+              />
+              <p
+                className={cn(
+                  "font-medium",
+                  embedInDashboard ? PORTAL_TEXT : "text-slate-600 dark:text-slate-400",
+                )}
+              >
+                No results found
+              </p>
+              <p
+                className={cn(
+                  "text-sm mt-1",
+                  embedInDashboard ? PORTAL_TEXT_MUTED : "text-slate-500 dark:text-slate-500",
+                )}
+              >
                 Try adjusting your filters
               </p>
             </div>
@@ -541,43 +519,20 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
                 <table className="w-full min-w-[560px]">
                   <thead className={theadClass}>
                     <tr>
-                      <th className={thClass}>
-                        Student Name
-                      </th>
-                      <th className={thClass}>
-                        ID
-                      </th>
-                      <th className={thClass}>
-                        Section
-                      </th>
-                      <th className={thClass}>
-                        {assessmentLabel}
-                      </th>
-                      <th className={thClass}>
-                        Score
-                      </th>
-                      <th className={thClass}>
-                        Grade
-                      </th>
-                      <th className={thClass}>
-                        Completed
-                      </th>
-                      <th className={thClass}>
-                        Action
-                      </th>
+                      <th className={thClass}>Student Name</th>
+                      <th className={thClass}>ID</th>
+                      <th className={thClass}>Section</th>
+                      <th className={thClass}>{assessmentLabel}</th>
+                      <th className={thClass}>Score</th>
+                      <th className={thClass}>Grade</th>
+                      <th className={thClass}>Completed</th>
+                      <th className={thClass}>Action</th>
                     </tr>
                   </thead>
                   <tbody className={tbodyClass}>
                     {paginatedResults.map((result, idx) => (
-                      <tr 
-                        key={result.attemptId} 
-                        className={`${rowHover} ${
-                          idx % 2 === 0 ? '' : rowStripe
-                        }`}
-                      >
-                        <td className={cn("px-4 sm:px-6 py-3 sm:py-4", cellPrimary)}>
-                          {result.studentName}
-                        </td>
+                      <tr key={result.attemptId} className={`${rowHover} ${idx % 2 === 0 ? "" : rowStripe}`}>
+                        <td className={cn("px-4 sm:px-6 py-3 sm:py-4", cellPrimary)}>{result.studentName}</td>
                         <td className={cn("px-4 sm:px-6 py-3 sm:py-4 font-mono", cellMuted)}>
                           {result.studentNumber}
                         </td>
@@ -586,7 +541,13 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
                             {result.section}
                           </Badge>
                         </td>
-                        <td className={cn("px-4 sm:px-6 py-3 sm:py-4 max-w-[120px] sm:max-w-xs truncate", cellPrimary)} title={result.quizTitle || result.examTitle}>
+                        <td
+                          className={cn(
+                            "px-4 sm:px-6 py-3 sm:py-4 max-w-[120px] sm:max-w-xs truncate",
+                            cellPrimary,
+                          )}
+                          title={result.quizTitle || result.examTitle}
+                        >
                           {result.quizTitle || result.examTitle}
                         </td>
                         <td className={cn("px-4 sm:px-6 py-3 sm:py-4", cellPrimary)}>
@@ -606,16 +567,20 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
                           </div>
                         </td>
                         <td className={cn("px-4 sm:px-6 py-3 sm:py-4", cellMuted)}>
-                          {result.completedAt ? dbTimeToCDT(result.completedAt).split(',')[0] : "In Progress"}
+                          {result.completedAt ? dbTimeToCDT(result.completedAt).split(",")[0] : "In Progress"}
                         </td>
                         <td className="px-4 sm:px-6 py-3 sm:py-4">
                           <Button
                             size="sm"
                             variant="link"
-                            onClick={() => router.push(instructorResultDetailPath(result.attemptId, embedInDashboard))}
+                            onClick={() =>
+                              router.push(instructorResultDetailPath(result.attemptId, embedInDashboard))
+                            }
                             className={cn(
                               "p-0 h-auto font-normal text-xs sm:text-sm whitespace-nowrap",
-                              embedInDashboard ? "text-[var(--cc-accent)] hover:opacity-80" : "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300",
+                              embedInDashboard
+                                ? "text-[var(--cc-accent)] hover:opacity-80"
+                                : "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300",
                             )}
                           >
                             View Details
@@ -627,33 +592,45 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
                 </table>
               </div>
 
-              <div className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-t", embedInDashboard ? "border-[var(--border)] bg-[var(--card)]" : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950")}>
-                <p className={cn("text-xs", embedInDashboard ? PORTAL_TEXT_MUTED : "text-slate-500 dark:text-slate-400")}>
+              <div
+                className={cn(
+                  "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-t",
+                  embedInDashboard
+                    ? "border-[var(--border)] bg-[var(--card)]"
+                    : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950",
+                )}
+              >
+                <p
+                  className={cn(
+                    "text-xs",
+                    embedInDashboard ? PORTAL_TEXT_MUTED : "text-slate-500 dark:text-slate-400",
+                  )}
+                >
                   {startIndex + 1}–{Math.min(endIndex, results.length)} of {results.length}
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                     disabled={currentPage === 1}
                     className="h-8 w-8 p-0"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </Button>
-                  
+
                   {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-                    let pageNumber;
+                    let pageNumber
                     if (totalPages <= 5) {
-                      pageNumber = i + 1;
+                      pageNumber = i + 1
                     } else if (currentPage <= 3) {
-                      pageNumber = i + 1;
+                      pageNumber = i + 1
                     } else if (currentPage >= totalPages - 2) {
-                      pageNumber = totalPages - 4 + i;
+                      pageNumber = totalPages - 4 + i
                     } else {
-                      pageNumber = currentPage - 2 + i;
+                      pageNumber = currentPage - 2 + i
                     }
-                    
+
                     return (
                       <Button
                         key={pageNumber}
@@ -671,9 +648,9 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
                       >
                         {pageNumber}
                       </Button>
-                    );
+                    )
                   })}
-                  
+
                   {totalPages > 5 && currentPage < totalPages - 2 && (
                     <>
                       <span className="text-slate-400">...</span>
@@ -687,17 +664,17 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
                       </Button>
                     </>
                   )}
-                  
+
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                     disabled={currentPage === totalPages}
                     className="h-8 w-8 p-0"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </Button>
-                  
+
                   <Select value={itemsPerPage.toString()} onValueChange={(v) => setItemsPerPage(Number(v))}>
                     <SelectTrigger className="h-8 w-[70px] sm:w-[80px]">
                       <SelectValue />
@@ -725,8 +702,6 @@ export function AssessmentResultsViewer({ assessmentType, embedInDashboard, show
         assessments={assessments}
         sessions={sessions}
       />
-
     </div>
   )
 }
-

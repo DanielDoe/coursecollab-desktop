@@ -1,11 +1,21 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
+import { CoraStudyHeader } from "./CoraStudyHeader"
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import {
   ArrowRight,
   BookOpen,
-  Brain,
   Camera,
   Check,
   CheckCircle2,
@@ -26,7 +36,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
-import { CORA_MOTTO, CORA_NAME } from "@/lib/cora/constants"
+import { CORA_NAME } from "@/lib/cora/constants"
 import { coraContextFromQuestion } from "@/lib/cora/question-context"
 import type { CoraMode, CoraSession } from "@/lib/cora/step-engine/types"
 import type { CoraDomain, CoraProblemContext } from "@/lib/cora/types"
@@ -49,14 +59,11 @@ import {
   type CoraSolveAssessmentState,
   type CoraSolveLearningMode,
 } from "@/lib/cora/solve-workspace"
-import {
-  consumeSolveHandoff,
-  handoffToProblemContext,
-  type CoraSolveHandoff,
-} from "@/lib/cora/solve-handoff"
+import { consumeSolveHandoff, handoffToProblemContext, type CoraSolveHandoff } from "@/lib/cora/solve-handoff"
 import type { CoraImportableItem } from "@/lib/cora/question-import-types"
 
 type Props = {
+  onDraft?: (text: string, files?: import("@/lib/cora/chat-attachments").ChatAttachment[]) => void
   studentDatabaseId?: number | null
   studentId?: string
   initialDomain?: CoraDomain
@@ -67,12 +74,7 @@ type Props = {
 
 type Stage = "compose" | "session" | "complete"
 
-type ReflectionTag =
-  | "formula"
-  | "concept"
-  | "algebra"
-  | "careless"
-  | "didnt_understand"
+type ReflectionTag = "formula" | "concept" | "algebra" | "careless" | "didnt_understand"
 
 const DOMAIN_ACCENT: Record<CoraDomain, string> = {
   circuit: "from-emerald-500 to-teal-400",
@@ -99,13 +101,14 @@ type Provenance = {
 }
 
 export function CoraSolvePanel({
+  onDraft,
   studentDatabaseId,
   studentId,
   initialDomain = "generic",
   handoffNonce = 0,
   courseLabel,
 }: Props) {
-  const { cta, soft, mid, accent } = useCoraContentPalette()
+  const { cta } = useCoraContentPalette()
   const fileRef = useRef<HTMLInputElement>(null)
   const cameraRef = useRef<HTMLInputElement>(null)
   const [stage, setStage] = useState<Stage>("compose")
@@ -134,23 +137,26 @@ export function CoraSolvePanel({
     setLearningMode(loadSolveLearningMode(studentDatabaseId))
   }, [studentDatabaseId])
 
-  const applyHandoff = useCallback((handoff: CoraSolveHandoff) => {
-    setProblemText(handoff.questionText)
-    setImportedProblem(handoffToProblemContext(handoff, studentDatabaseId))
-    setProvenance({
-      source: handoff.sourceModule,
-      sourceLabel: handoff.sourceLabel ?? sourceLabelFor(handoff.sourceModule),
-      courseLabel: handoff.courseLabel ?? handoff.courseCode ?? courseLabel ?? undefined,
-      assessmentState: handoff.assessmentState ?? "practice",
-      allowWorkedSolution: handoff.allowWorkedSolution !== false && handoff.assessmentState !== "active",
-      title: handoff.title,
-    })
-    if (handoff.preferredMode) setLearningMode(handoff.preferredMode)
-    setAttachments([])
-    setStage("compose")
-    setSession(null)
-    setError(null)
-  }, [courseLabel, studentDatabaseId])
+  const applyHandoff = useCallback(
+    (handoff: CoraSolveHandoff) => {
+      setProblemText(handoff.questionText)
+      setImportedProblem(handoffToProblemContext(handoff, studentDatabaseId))
+      setProvenance({
+        source: handoff.sourceModule,
+        sourceLabel: handoff.sourceLabel ?? sourceLabelFor(handoff.sourceModule),
+        courseLabel: handoff.courseLabel ?? handoff.courseCode ?? courseLabel ?? undefined,
+        assessmentState: handoff.assessmentState ?? "practice",
+        allowWorkedSolution: handoff.allowWorkedSolution !== false && handoff.assessmentState !== "active",
+        title: handoff.title,
+      })
+      if (handoff.preferredMode) setLearningMode(handoff.preferredMode)
+      setAttachments([])
+      setStage("compose")
+      setSession(null)
+      setError(null)
+    },
+    [courseLabel, studentDatabaseId],
+  )
 
   useEffect(() => {
     const handoff = consumeSolveHandoff()
@@ -168,8 +174,7 @@ export function CoraSolvePanel({
     [problemText, provenance, courseLabel],
   )
 
-  const allowWorked =
-    (analysis?.integrity.allowWorkedSolution ?? provenance.allowWorkedSolution) !== false
+  const allowWorked = (analysis?.integrity.allowWorkedSolution ?? provenance.allowWorkedSolution) !== false
 
   useEffect(() => {
     if (!allowWorked && learningMode === "worked_solution") {
@@ -187,24 +192,36 @@ export function CoraSolvePanel({
     saveSolveLearningMode(next, studentDatabaseId)
   }
 
-  const addFiles = useCallback((files: FileList | File[]) => {
-    const list = Array.from(files).filter(
-      (f) => f.type.startsWith("image/") || f.type === "application/pdf",
-    )
-    if (!list.length) return
-    setAttachments((prev) => [...prev, ...list].slice(0, 4))
-    setProvenance((p) =>
-      p.source === "custom"
-        ? p
-        : {
-            source: "custom",
-            sourceLabel: "Your upload",
-            assessmentState: "none",
-            allowWorkedSolution: true,
-          },
-    )
-    setImportedProblem(null)
-  }, [])
+  const addFiles = useCallback(
+    (files: FileList | File[]) => {
+      const list = Array.from(files).filter(
+        (f) => f.type.startsWith("image/") || f.type === "application/pdf",
+      )
+      if (
+        list.length !== files.length ||
+        !list.length ||
+        list.some((file) => !file.size || file.size > 5242880) ||
+        list.length + attachments.length > 4
+      ) {
+        setError("Choose up to four images or searchable PDFs of 5 MB each.")
+        return
+      }
+      setError(null)
+      setAttachments((prev) => [...prev, ...list].slice(0, 4))
+      setProvenance((p) =>
+        p.source === "custom"
+          ? p
+          : {
+              source: "custom",
+              sourceLabel: "Your upload",
+              assessmentState: "none",
+              allowWorkedSolution: true,
+            },
+      )
+      setImportedProblem(null)
+    },
+    [attachments.length],
+  )
 
   const onCourseImport = (problem: CoraProblemContext, item: CoraImportableItem) => {
     setProblemText(problem.questionText)
@@ -233,6 +250,33 @@ export function CoraSolvePanel({
     setSession(null)
     engine.reset()
     try {
+      if (selectedMode === "check_work" && !studentAnswerDraft.trim()) {
+        setError("Add your solution before asking Cora to check it.")
+        return
+      }
+      if (selectedMode === "check_work" && !attachments.length && !importedProblem && onDraft) {
+        onDraft(
+          "Check my reasoning step by step for this problem.\n" + text + "\nMy work\n" + studentAnswerDraft,
+        )
+        return
+      }
+      if (attachments.length) {
+        const { processChatFiles } = await import("@/lib/cora/chat-attachments")
+        const files = await processChatFiles(attachments)
+        if (files.length !== attachments.length || !onDraft)
+          throw new Error("Could not read every file. Use a searchable PDF or a JPG, PNG, GIF or WebP photo.")
+        onDraft(
+          [
+            "Help me with the attached problem. Use " + selectedMode.replaceAll("_", " ") + " mode.",
+            text,
+            selectedMode === "check_work" ? studentAnswerDraft : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          files,
+        )
+        return
+      }
       const domain = analysis?.domain ?? importedProblem?.domain ?? initialDomain
       const ctx =
         importedProblem ??
@@ -240,9 +284,7 @@ export function CoraSolvePanel({
           source: "custom",
           domain,
           title: analysis?.topic ?? provenance.title ?? "Custom problem",
-          questionText:
-            text ||
-            `[Uploaded ${attachments.map((f) => f.name).join(", ")}] Please solve from the attached file(s).`,
+          questionText: text,
           questionType:
             domain === "circuit"
               ? "circuit_worked_solution"
@@ -253,7 +295,10 @@ export function CoraSolvePanel({
           courseCode: provenance.courseLabel,
           topic: analysis?.topic,
         })
-      const res = await fetch("/api/cora/session", {
+      const res = await (
+        await import("@/lib/auth")
+      ).studentApiFetch("/api/cora/session", {
+        signal: AbortSignal.timeout(50000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -287,43 +332,23 @@ export function CoraSolvePanel({
   }
 
   return (
-    <div className="space-y-6">
-      <header className="relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 sm:p-8">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-70"
-          style={{
-            backgroundImage: `radial-gradient(ellipse at 0% 0%, ${soft}40, transparent 55%), radial-gradient(ellipse at 100% 0%, ${mid}28, transparent 50%), radial-gradient(ellipse at 50% 100%, ${accent}16, transparent 45%)`,
-          }}
-        />
-        <div className="relative flex flex-wrap items-start gap-4">
-          <span
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-lg"
-            style={{ backgroundColor: cta.fill, color: cta.icon }}
-          >
-            <Brain className="h-6 w-6" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--cc-text-muted)]">
-              {stage === "session" ? "Interactive Step Engine" : "Solve"}
-            </p>
-            <h2 className="mt-1 text-2xl font-bold tracking-tight text-[var(--cc-text)] sm:text-3xl">
-              {stage === "session"
-                ? "Learn every step, not just the answer"
-                : "Give Cora any problem. Choose how you want to learn."}
-            </h2>
-            <p className="mt-2 max-w-2xl text-sm text-[var(--cc-text-secondary)]">
-              {stage === "compose"
-                ? `${CORA_NAME} turns the solution into an interactive lesson.`
-                : CORA_MOTTO}
-            </p>
-          </div>
-          {stage !== "compose" ? (
-            <Button type="button" variant="outline" className="rounded-full" onClick={resetWorkspace}>
+    <div className="space-y-4">
+      <CoraStudyHeader
+        section="solve"
+        title={stage === "session" ? "Work through the solution" : "Solve a problem"}
+        description={
+          stage === "compose"
+            ? "Share a question, then choose how much help you want."
+            : "Try each step and check your reasoning with Cora."
+        }
+        actions={
+          stage !== "compose" && (
+            <Button type="button" variant="outline" onClick={resetWorkspace}>
               New problem
             </Button>
-          ) : null}
-        </div>
-      </header>
+          )
+        }
+      />
 
       <AnimatePresence mode="wait">
         {stage === "compose" ? (
@@ -373,7 +398,7 @@ export function CoraSolvePanel({
             />
 
             {learningMode === "check_work" ? (
-              <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5">
+              <section className="rounded-2xl border bg-card p-4 sm:p-5">
                 <h3 className="text-sm font-semibold text-[var(--cc-text)]">Your work</h3>
                 <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
                   Paste your approach or final answer — {CORA_NAME} will verify it step by step.
@@ -387,7 +412,7 @@ export function CoraSolvePanel({
               </section>
             ) : null}
 
-            <div className="flex flex-col gap-3 rounded-3xl border border-[var(--border)] bg-[var(--card)] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div className="flex flex-col gap-3 rounded-2xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
               <div>
                 <p className="text-sm font-semibold text-[var(--cc-text)]">
                   {analysis ? "Ready when you are" : `Add a problem to begin with ${CORA_NAME}`}
@@ -411,7 +436,9 @@ export function CoraSolvePanel({
                 ) : (
                   <Sparkles className="mr-2 h-4 w-4" />
                 )}
-                Start with Cora
+                {attachments.length || (learningMode === "check_work" && !importedProblem)
+                  ? "Review in Tutor"
+                  : "Start with Cora"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </div>
@@ -425,7 +452,7 @@ export function CoraSolvePanel({
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)]"
+            className="overflow-hidden rounded-2xl border bg-card"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-5">
               <div className="min-w-0">
@@ -437,9 +464,7 @@ export function CoraSolvePanel({
                 </p>
                 {analysis ? (
                   <p className="mt-0.5 text-[11px] text-[var(--cc-text-muted)]">
-                    {[analysis.courseLabel, analysis.topic, analysis.difficulty]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {[analysis.courseLabel, analysis.topic, analysis.difficulty].filter(Boolean).join(" · ")}
                     {analysis.sourceLabel ? ` · From: ${analysis.sourceLabel}` : null}
                     {" · "}
                     {VISUALIZATION_LABEL[analysis.visualization]}
@@ -456,10 +481,7 @@ export function CoraSolvePanel({
                 >
                   Exit
                 </Button>
-                <CoraHintMenu
-                  step={engine.current}
-                  onHint={(level, text) => engine.useHint(level, text)}
-                />
+                <CoraHintMenu step={engine.current} onHint={(level, text) => engine.useHint(level, text)} />
                 <Button
                   type="button"
                   size="sm"
@@ -488,9 +510,7 @@ export function CoraSolvePanel({
                 accent={domainAccent}
                 activeHint={engine.activeHint}
                 reflection={engine.reflections[engine.current.id] ?? ""}
-                onReflectionChange={(v) =>
-                  engine.setReflections((r) => ({ ...r, [engine.current!.id]: v }))
-                }
+                onReflectionChange={(v) => engine.setReflections((r) => ({ ...r, [engine.current!.id]: v }))}
                 confidence={engine.confidence}
                 onConfidenceChange={engine.setConfidence}
                 checkpointResults={engine.checkpointResults}
@@ -566,7 +586,7 @@ function ComposeInput({
   analysis: CoraSolveAnalysis | null
 }) {
   return (
-    <section className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5">
+    <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-[var(--cc-text)]">Problem</h3>
         {analysis ? (
@@ -678,21 +698,13 @@ function ComposeInput({
   )
 }
 
-function AnalysisCard({
-  analysis,
-  accentFill,
-}: {
-  analysis: CoraSolveAnalysis
-  accentFill: string
-}) {
+function AnalysisCard({ analysis, accentFill }: { analysis: CoraSolveAnalysis; accentFill: string }) {
   const need = analysis.prerequisites.filter((p) => p.met).slice(0, 4)
   return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5">
+    <section className="rounded-2xl border bg-card p-4 sm:p-5">
       <div className="mb-3 flex items-center gap-2">
         <Sparkles className="h-4 w-4" style={{ color: accentFill }} />
-        <h3 className="text-sm font-semibold text-[var(--cc-text)]">
-          {CORA_NAME} understands this problem
-        </h3>
+        <h3 className="text-sm font-semibold text-[var(--cc-text)]">{CORA_NAME} understands this problem</h3>
       </div>
       <motion.div
         key={`${analysis.domain}-${analysis.topic}-${analysis.learningGoal}`}
@@ -702,15 +714,9 @@ function AnalysisCard({
       >
         <dl className="grid gap-3 sm:grid-cols-2">
           <Row label="Topic" value={analysis.topic} />
-          <Row
-            label="Concepts"
-            value={analysis.concepts.join(" · ") || analysis.domainLabel}
-          />
+          <Row label="Concepts" value={analysis.concepts.join(" · ") || analysis.domainLabel} />
           <Row label="Difficulty" value={analysis.difficulty} />
-          <Row
-            label="You'll need"
-            value={need.map((p) => p.label).join(" · ") || "Core foundations"}
-          />
+          <Row label="You'll need" value={need.map((p) => p.label).join(" · ") || "Core foundations"} />
         </dl>
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
@@ -812,13 +818,7 @@ function LearningModePicker({
   )
 }
 
-function SolveSideRail({
-  analysis,
-  session,
-}: {
-  analysis: CoraSolveAnalysis | null
-  session: CoraSession
-}) {
+function SolveSideRail({ analysis, session }: { analysis: CoraSolveAnalysis | null; session: CoraSession }) {
   const formulas = analysis?.formulas ?? []
   const known = analysis?.known ?? []
   const unknown = analysis?.unknown ?? []
@@ -869,7 +869,10 @@ function SolveSideRail({
         ) : (
           <ul className="space-y-1">
             {known.map((k) => (
-              <li key={k.symbol} className="flex justify-between rounded-lg bg-[var(--card)] px-2.5 py-1.5 text-xs">
+              <li
+                key={k.symbol}
+                className="flex justify-between rounded-lg bg-[var(--card)] px-2.5 py-1.5 text-xs"
+              >
                 <span className="font-semibold text-[var(--cc-text)]">{k.symbol}</span>
                 <span className="text-[var(--cc-text-muted)]">{k.value}</span>
               </li>
@@ -912,7 +915,11 @@ function SolveSideRail({
           ].map(([label, on]) => (
             <li key={String(label)} className="flex items-center justify-between">
               <span>{label}</span>
-              {on ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <span className="text-[var(--cc-text-muted)]">—</span>}
+              {on ? (
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
+              ) : (
+                <span className="text-[var(--cc-text-muted)]">—</span>
+              )}
             </li>
           ))}
         </ul>
@@ -929,7 +936,7 @@ function ReflectionCard({
   onToggle: (tag: ReflectionTag) => void
 }) {
   return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <section className="rounded-2xl border bg-card p-5">
       <h3 className="text-sm font-semibold text-[var(--cc-text)]">Reflection</h3>
       <p className="mt-1 text-xs text-[var(--cc-text-muted)]">What was most difficult?</p>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -959,7 +966,7 @@ function ReflectionCard({
 function MasteryCard({ topic, bump, fill }: { topic: string; bump: number; fill: string }) {
   const score = Math.min(99, 63 + bump)
   return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <section className="rounded-2xl border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
@@ -992,7 +999,7 @@ function RelatedLearning() {
     { href: "/student/dashboard-v2/homework", label: "Homework", meta: "Question 7", icon: ClipboardCheck },
   ]
   return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <section className="rounded-2xl border bg-card p-5">
       <h3 className="text-sm font-semibold text-[var(--cc-text)]">Related learning</h3>
       <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {items.map((item) => (
@@ -1017,7 +1024,7 @@ function RelatedLearning() {
 
 function ContinueLearning({ onNew }: { onNew: () => void }) {
   return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <section className="rounded-2xl border bg-card p-5">
       <h3 className="text-sm font-semibold text-[var(--cc-text)]">Continue learning</h3>
       <p className="mt-1 text-xs text-[var(--cc-text-muted)]">Practice a similar problem — no dead ends.</p>
       <div className="mt-3 flex flex-wrap gap-2">

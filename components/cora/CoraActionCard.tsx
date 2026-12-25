@@ -79,6 +79,7 @@ export function CoraActionCard({ proposal, portal, className, onConfirmed, onCan
   const [status, setStatus] = useState<"idle" | "confirming" | "done" | "cancelled" | "error">("idle")
   const [result, setResult] = useState<ConfirmCoraActionResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [undoNote, setUndoNote] = useState<string | null>(null)
 
   const Icon = entityIcon(proposal.preview.entityType)
   const confirmEndpoint =
@@ -147,6 +148,34 @@ export function CoraActionCard({ proposal, portal, className, onConfirmed, onCan
             {result.entity?.title ? (
               <p className="mt-1 text-xs text-[var(--cc-text-muted)]">{result.entity.title}</p>
             ) : null}
+            {result.changes?.length ? (
+              <ul className="mt-2 space-y-1 text-xs text-[var(--cc-text-muted)]">
+                {result.changes.map((change) => (
+                  <li key={change.label}>
+                    <span className="font-medium">{change.label}:</span> {change.after}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {result.undo ? (
+              <button
+                type="button"
+                className="mt-2 text-xs font-medium text-violet-700 underline dark:text-violet-300"
+                onClick={() => {
+                  void fetch(portal === "faculty" ? "/api/instructor/cora/actions/undo" : "/api/cora/actions/undo", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ undo: result.undo }),
+                  })
+                    .then((res) => res.json())
+                    .then((body: { message?: string }) => setUndoNote(body.message ?? "Undone."))
+                    .catch(() => setUndoNote("Undo failed."))
+                }}
+              >
+                Undo
+              </button>
+            ) : null}
+            {undoNote ? <p className="mt-1 text-xs text-[var(--cc-text-muted)]">{undoNote}</p> : null}
             {href ? (
               <Link
                 href={href}

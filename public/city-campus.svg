@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 275" fill="none">
+ <defs>
+  <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fff3bd"/><stop offset="1" stop-color="#ff9077"/></linearGradient>
+  <pattern id="glass" width="18" height="22" patternUnits="userSpaceOnUse"><rect width="18" height="22" fill="#16132c"/><path fill="#ffddae" d="M3 3h12v14H3z"/></pattern>
+  <g id="oak"><circle r="26" cy="-38" fill="#2a1a34"/><path stroke="#160f23" stroke-width="4" d="M0 0v-51m0 28 15-17M0-33l-10-10"/></g>
+ </defs>
+ <circle cx="116" cy="94" r="69" fill="url(#sun)"/>
+ <circle cx="116" cy="94" r="80" stroke="#fff" opacity=".3"/>
+ <path stroke="#ffe8ca" stroke-linecap="round" d="M9 71h111m-85-6h38m145-3h120m-64-6h36M98 101h123"/>
+ <path stroke="#ffecca" stroke-width="2" d="M191 35q6-2 12 5q2-7 10-9m6-9q5 0 8 4q2-6 7-7"/>
+ <path fill="#1b102a" opacity=".44" d="M0 110h16V84h24v51h22v-22h20v43h153V85h23V46h6V28h3v18h9v58h18V87h26v42h21V73h39v54h20v120H0z"/>
+ <path fill="#21152c" d="M0 151h400v99H0z"/>
+ <path fill="url(#glass)" d="M0 158h400v17H0zm0 23h400v17H0zm0 23h400v35H0z"/>
+ <path fill="#f6c5ab" d="M111 106h178v137H111z"/>
+ <path fill="#783c4f" d="M111 106h178v10H111zm8 16h162v121H119z"/>
+ <path fill="#27182f" d="M140 128h120v113H140z"/>
+ <path fill="url(#sun)" d="M178 185a22 22 0 0144 0v56h-44z"/>
+ <path stroke="#27182f" stroke-width="4" d="M200 161v79m-26-51h54"/>
+ <path stroke="#ffdfb6" stroke-width="9" d="M146 128v112m20-112v112m68-112v112m20-112v112"/>
+ <path fill="#fff0c9" d="M102 101h196v7H102zm17 21h162v8H119z"/>
+ <use href="#oak" x="36" y="233"/><use href="#oak" x="85" y="247"/><use href="#oak" x="327" y="240"/><use href="#oak" x="372" y="219"/>
+ <path fill="#150f24" d="M0 214q80 0 105 27h190q50-25 105-20v54H0z"/>
+ <path fill="#bc7980" d="M171 241h58l66 34H105z"/>
+ <path stroke="#f7c6ad" stroke-width="4" d="M126 240h148m-159 7h170m-181 7h192"/>
+</svg>

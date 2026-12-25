@@ -25,6 +25,8 @@ import {
   weekdayNameFromYmd,
 } from "@/lib/presentation-window-time";
 import { CENTRAL_TIMEZONE } from "@/lib/timezone";
+import { studentApiFetch } from "@/lib/auth";
+import { useAppConfirm } from "@/components/providers/app-confirm-provider";
 
 interface ProjectPresentationSchedulerProps {
   projectId: number;
@@ -39,8 +41,17 @@ interface TimeSlot {
   startTime: string;
   endTime: string;
   available: boolean;
+  projectId?: number;
+  groupId?: number;
   projectTitle?: string;
   groupName?: string;
+  owned?: boolean;
+}
+
+function clockKey(value?: string | null): string {
+  const match = String(value || "").trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return "";
+  return `${match[1].padStart(2, "0")}:${match[2]}`;
 }
 
 type SequentialMap = Record<
@@ -88,6 +99,7 @@ export function ProjectPresentationScheduler({
   onScheduled,
 }: ProjectPresentationSchedulerProps) {
   const { toast } = useToast();
+  const { confirm } = useAppConfirm();
   const [loading, setLoading] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedTime, setSelectedTime] = useState("");
@@ -101,8 +113,17 @@ export function ProjectPresentationScheduler({
   /** First calendar day in server `orderedDates` (Apr 20 before Apr 22, etc.) — authoritative for pending/fallback. */
   const [sequentialFirstYmdFromApi, setSequentialFirstYmdFromApi] = useState<string | null>(null);
   const [sequentialRefreshKey, setSequentialRefreshKey] = useState(0);
+  const [rescheduling, setRescheduling] = useState(false);
+  const [presentationReady, setPresentationReady] = useState(false);
 
   const sessionSchedule = SESSION_SCHEDULES[studentSession];
+  const configuredSlotMinutes = Number(sessionConfig?.slot_duration);
+  const slotMinutes =
+    configuredSlotMinutes > 0
+      ? configuredSlotMinutes
+      : sessionSchedule?.slotDurationMinutes && sessionSchedule.slotDurationMinutes > 0
+        ? sessionSchedule.slotDurationMinutes
+        : 0;
 
   /** First unlockable day: prefer API `orderedDates[0]`, else earliest client calendar date. */
   const effectiveFirstPresentationYmd = useMemo(() => {
@@ -114,8 +135,9 @@ export function ProjectPresentationScheduler({
   }, [sequentialFirstYmdFromApi, availableDates]);
 
   useEffect(() => {
+    setPresentationReady(false);
     fetchSessionConfig();
-    checkExistingPresentation();
+    void checkExistingPresentation();
   }, [projectId, studentSession]);
 
   useEffect(() => {
@@ -123,7 +145,7 @@ export function ProjectPresentationScheduler({
     setSequentialFirstYmdFromApi(null);
     (async () => {
       try {
-        const res = await fetch(
+        const res = await studentApiFetch(
           `/api/projects/presentations/sequential-status?session=${encodeURIComponent(studentSession)}`
         );
         const data = await res.json();
@@ -199,7 +221,7 @@ export function ProjectPresentationScheduler({
 
   const fetchSessionConfig = async () => {
     try {
-      const response = await fetch(`/api/projects/presentation-config?session=${studentSession}`);
+      const response = await studentApiFetch(`/api/projects/presentation-config?session=${studentSession}`);
       const data = await response.json();
       
       if (response.ok && data.config) {
@@ -280,7 +302,7 @@ export function ProjectPresentationScheduler({
     try {
       console.log("📋 Checking existing presentation for:", { projectId, session: studentSession });
       // IMPORTANT: Filter by BOTH projectId AND session to avoid cross-session conflicts
-      const response = await fetch(`/api/projects/presentations?projectId=${projectId}&session=${studentSession}`);
+      const response = await studentApiFetch(`/api/projects/presentations?projectId=${projectId}&session=${studentSession}`);
       const data = await response.json();
       
       console.log("✅ Presentations found:", {
@@ -304,6 +326,8 @@ export function ProjectPresentationScheduler({
       }
     } catch (error) {
       console.error("Error checking existing presentation:", error);
+    } finally {
+      setPresentationReady(true);
     }
   };
 
@@ -326,8 +350,7 @@ export function ProjectPresentationScheduler({
         return;
       }
 
-      const slotDur =
-        sessionConfig?.slot_duration != null ? Number(sessionConfig.slot_duration) : 20;
+      const slotDur = slotMinutes;
       const windowsFromConfig = sessionConfig
         ? resolvePresentationTimeWindowsForDate(sessionConfig, dateStr)
         : [];
@@ -354,9 +377,14 @@ export function ProjectPresentationScheduler({
               end_time: sessionSchedule?.endHour
                 ? `${sessionSchedule.endHour.toString().padStart(2, "0")}:${sessionSchedule.endMinute.toString().padStart(2, "0")}:00`
                 : "10:20:00",
-              slot_duration: 20,
+              slot_duration: slotDur,
             };
-      const response = await fetch(
+      if (slotDur <= 0) {
+        setAvailableSlots([]);
+        setCheckingSlots(false);
+        return;
+      }
+      const response = await studentApiFetch(
         `/api/projects/presentations/available-slots?date=${dateStr}&startTime=${config.start_time}&endTime=${config.end_time}&slotDuration=${config.slot_duration}&session=${studentSession}`
       );
       const data = await response.json();
@@ -372,12 +400,20 @@ export function ProjectPresentationScheduler({
           return;
         }
 
-        const slots = data.slots || [];
+        const currentStart = clockKey(existingPresentation?.start_time)
+        const slots = (data.slots || []).map((slot: TimeSlot) => {
+          const ownedByProject = Number(slot.projectId) === Number(projectId)
+          const ownedByTime = Boolean(currentStart) && clockKey(slot.startTime) === currentStart
+          if (ownedByProject || ownedByTime) {
+            return { ...slot, available: true, owned: true }
+          }
+          return slot
+        })
 
         if (slots.length === 0 && !sessionConfig) {
           const fallbackSlots = generateSessionTimeSlots(studentSession).map((time) => ({
             startTime: time,
-            endTime: calculateEndTime(time, 20),
+            endTime: calculateEndTime(time, slotMinutes),
             available: true,
           }));
           setAvailableSlots(fallbackSlots);
@@ -451,31 +487,47 @@ export function ProjectPresentationScheduler({
       const studentId = studentSessionData?.databaseId ?? null;
 
       const dateStr = formatLocalDateYmd(selectedDate);
+      const location =
+        sessionConfig?.location || sessionSchedule?.location || "ELEG 4325 classroom";
+      const updating =
+        Boolean(existingPresentation?.id) && existingPresentation.status !== "cancelled";
 
-      const response = await fetch("/api/projects/presentations", {
-        method: "POST",
+      const response = await studentApiFetch("/api/projects/presentations", {
+        method: updating ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId,
-          groupId,
-          scheduledDate: dateStr,
-          startTime: selectedSlot.startTime,
-          endTime: selectedSlot.endTime,
-          location: sessionConfig?.location || sessionSchedule?.location || "New Electrical Engineering Bldg 119",
-          notes,
-          createdBy: studentId,
-          session: studentSession, // Include session to prevent cross-session overwrites
-        }),
+        body: JSON.stringify(
+          updating
+            ? {
+                presentationId: existingPresentation.id,
+                scheduledDate: dateStr,
+                startTime: selectedSlot.startTime,
+                endTime: selectedSlot.endTime,
+                location,
+                notes,
+              }
+            : {
+                projectId,
+                groupId,
+                scheduledDate: dateStr,
+                startTime: selectedSlot.startTime,
+                endTime: selectedSlot.endTime,
+                location,
+                notes,
+                createdBy: studentId,
+                session: studentSession,
+              },
+        ),
       });
 
       const data = await response.json();
 
       if (response.ok) {
         toast({
-          title: "✅ Presentation Scheduled!",
-          description: `${formatTimeDisplay(selectedSlot.startTime)} on ${selectedDate.toLocaleDateString("en-US", { timeZone: CENTRAL_TIMEZONE, month: "short", day: "numeric", year: "numeric" })}`,
+          title: updating ? "Presentation time updated" : "Presentation scheduled",
+          description: `${formatTimeDisplay(selectedSlot.startTime)} on ${selectedDate.toLocaleDateString("en-US", { timeZone: CENTRAL_TIMEZONE, month: "short", day: "numeric", year: "numeric" })} CT`,
         });
         setExistingPresentation(data.presentation);
+        setRescheduling(false);
         setSequentialRefreshKey((k) => k + 1);
         if (onScheduled) onScheduled();
       } else {
@@ -499,6 +551,15 @@ export function ProjectPresentationScheduler({
 
   const handleCancel = async () => {
     if (!existingPresentation) return;
+
+    const ok = await confirm({
+      title: "Cancel this booking?",
+      description: "This frees the time slot so another group can reserve it.",
+      confirmLabel: "Cancel booking",
+      cancelLabel: "Keep booking",
+      variant: "destructive",
+    });
+    if (!ok) return;
 
     try {
       setLoading(true);
@@ -532,7 +593,7 @@ export function ProjectPresentationScheduler({
         "x-student-section": studentSection,
       });
 
-      const response = await fetch(
+      const response = await studentApiFetch(
         `/api/projects/presentations?presentationId=${existingPresentation.id}`,
         {
           method: "DELETE",
@@ -563,6 +624,7 @@ export function ProjectPresentationScheduler({
         
         console.log("\n🔄 Clearing component state:");
         setExistingPresentation(null);
+        setRescheduling(false);
         setSelectedDate(null);
         setSelectedTime("");
         setNotes("");
@@ -597,9 +659,17 @@ export function ProjectPresentationScheduler({
     }
   };
 
+  if (!presentationReady) {
+    return (
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-8 text-center text-sm text-[var(--cc-text-muted)]">
+        Loading your presentation slot…
+      </div>
+    );
+  }
+
   // If presentation already exists, show confirmation card
   // (Allow rescheduling from cancelled status)
-  if (existingPresentation && existingPresentation.status !== "cancelled") {
+  if (existingPresentation && existingPresentation.status !== "cancelled" && !rescheduling) {
     const ymd = toYmdFromDb(existingPresentation.scheduled_date);
     const presentationDate = ymd.length === 10 ? centralNoonOnYmd(ymd) : new Date(NaN);
 
@@ -609,35 +679,37 @@ export function ProjectPresentationScheduler({
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.3 }}
       >
-        <Card className="border-2 border-green-200 dark:border-green-800 bg-emerald-50 dark:bg-emerald-950 shadow-lg shadow-green-200/50">
+        <Card className="border border-[color-mix(in_srgb,var(--cc-sem-primary)_35%,var(--border))] bg-[var(--card)] text-[var(--cc-text)] shadow-sm">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="p-3 rounded-xl bg-green-500 shadow-lg">
-                  <CheckCircle className="h-6 w-6 text-white" />
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--cc-sem-primary)] text-white">
+                  <CheckCircle className="h-6 w-6" />
                 </div>
                 <div>
-                  <CardTitle className="text-green-900 dark:text-green-100">
+                  <CardTitle className="text-[var(--cc-text)]">
                     Presentation Confirmed!
                   </CardTitle>
-                  <CardDescription className="text-green-700 dark:text-green-300">
+                  <CardDescription className="text-[var(--cc-text-muted)]">
                     Your slot has been reserved
                   </CardDescription>
                 </div>
               </div>
-              <Badge className="bg-green-600 text-white">Scheduled</Badge>
+              <Badge className="bg-[var(--cc-sem-primary)] text-white">Scheduled</Badge>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid md:grid-cols-2 gap-4">
-              <div className="bg-white/80 dark:bg-slate-900/50 rounded-xl p-4 border border-green-200">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 p-4">
                 <div className="flex items-start gap-3">
-                  <Calendar className="h-5 w-5 text-green-600 mt-0.5" />
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--cc-sem-primary)_16%,transparent)] text-[var(--cc-sem-primary)]">
+                    <Calendar className="h-5 w-5" />
+                  </div>
                   <div>
-                    <p className="text-xs font-semibold text-green-800 dark:text-green-300 uppercase tracking-wide">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
                       Date
                     </p>
-                    <p className="font-semibold text-slate-800 dark:text-slate-200 mt-1">
+                    <p className="mt-1 font-semibold text-[var(--cc-text)]">
                       {Number.isNaN(presentationDate.getTime())
                         ? ymd || "—"
                         : presentationDate.toLocaleDateString("en-US", {
@@ -652,19 +724,21 @@ export function ProjectPresentationScheduler({
                 </div>
               </div>
 
-              <div className="bg-white/80 dark:bg-slate-900/50 rounded-xl p-4 border border-green-200">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 p-4">
                 <div className="flex items-start gap-3">
-                  <Clock className="h-5 w-5 text-green-600 mt-0.5" />
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--cc-sem-primary)_16%,transparent)] text-[var(--cc-sem-primary)]">
+                    <Clock className="h-5 w-5" />
+                  </div>
                   <div>
-                    <p className="text-xs font-semibold text-green-800 dark:text-green-300 uppercase tracking-wide">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
                       Time
                     </p>
-                    <p className="font-semibold text-slate-800 dark:text-slate-200 mt-1">
+                    <p className="mt-1 font-semibold text-[var(--cc-text)]">
                       {formatTimeDisplay(existingPresentation.start_time)} -{" "}
                       {formatTimeDisplay(existingPresentation.end_time)}
                     </p>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                      20 minutes total • US Central (Chicago)
+                    <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
+                      {slotMinutes} minutes • US Central (Chicago)
                     </p>
                   </div>
                 </div>
@@ -672,14 +746,16 @@ export function ProjectPresentationScheduler({
             </div>
 
             {existingPresentation.location && (
-              <div className="bg-white/80 dark:bg-slate-900/50 rounded-xl p-4 border border-green-200">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 p-4">
                 <div className="flex items-start gap-3">
-                  <MapPin className="h-5 w-5 text-green-600 mt-0.5" />
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--cc-sem-primary)_16%,transparent)] text-[var(--cc-sem-primary)]">
+                    <MapPin className="h-5 w-5" />
+                  </div>
                   <div>
-                    <p className="text-xs font-semibold text-green-800 dark:text-green-300 uppercase tracking-wide">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
                       Location
                     </p>
-                    <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">
+                    <p className="mt-1 text-sm font-medium text-[var(--cc-text)]">
                       {existingPresentation.location}
                     </p>
                   </div>
@@ -687,22 +763,34 @@ export function ProjectPresentationScheduler({
               </div>
             )}
 
-            <Alert className="bg-blue-50 dark:bg-blue-950/30 border-blue-200">
-              <Info className="h-4 w-4 text-blue-600" />
-              <AlertDescription className="text-blue-900 dark:text-blue-100">
-                <strong>Format:</strong> 15 minutes presentation + 5 minutes Q&A. Please arrive 5 minutes early to set up.
+            <Alert className="border-[var(--border)] bg-[var(--muted)]/30 text-[var(--cc-text)]">
+              <Info className="h-4 w-4 text-[var(--cc-sem-primary)]" />
+              <AlertDescription className="text-[var(--cc-text)]">
+                <strong>Format:</strong> {slotMinutes} minutes per group. Please arrive a few minutes early. Times are US Central.
               </AlertDescription>
             </Alert>
 
-            <Button
-              variant="outline"
-              onClick={handleCancel}
-              disabled={loading}
-              className="w-full border-red-200 text-red-600 hover:bg-red-50"
-            >
-              <X className="h-4 w-4 mr-2" />
-              Cancel Presentation
-            </Button>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button
+                onClick={() => {
+                  setRescheduling(true);
+                  setSelectedDate(null);
+                  setSelectedTime("");
+                }}
+                disabled={loading}
+              >
+                Change time slot
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleCancel}
+                disabled={loading}
+                className="text-[var(--cc-sem-danger)]"
+              >
+                <X className="h-4 w-4 mr-2" />
+                Cancel booking
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </motion.div>
@@ -715,18 +803,18 @@ export function ProjectPresentationScheduler({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4 }}
     >
-      <Card className="border-2 border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950 shadow-xl">
+      <Card className="border border-[color-mix(in_srgb,var(--cc-sem-primary)_35%,var(--border))] bg-[var(--card)] text-[var(--cc-text)] shadow-sm">
         <CardHeader>
           <div className="flex items-center gap-3">
-            <div className="p-3 rounded-xl bg-indigo-500 shadow-lg shadow-indigo-500/30">
-              <Presentation className="h-6 w-6 text-white" />
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--cc-sem-primary)] text-white">
+              <Presentation className="h-6 w-6" />
             </div>
             <div>
-              <CardTitle className="text-2xl text-indigo-800 dark:text-indigo-100">
+              <CardTitle className="text-[var(--cc-text)]">
                 Schedule Your Presentation
               </CardTitle>
-              <CardDescription className="text-slate-600 dark:text-slate-400">
-                Reserve a 20-minute slot during lecture time (US Central: Chicago, CST/CDT)
+              <CardDescription className="text-[var(--cc-text-muted)]">
+                Reserve an {slotMinutes}-minute slot during class (US Central: Chicago)
               </CardDescription>
             </div>
           </div>
@@ -734,26 +822,26 @@ export function ProjectPresentationScheduler({
         <CardContent className="space-y-6">
           {/* Session Info Banner */}
           {(sessionConfig || sessionSchedule) && (
-            <Alert className="bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800">
-              <Sparkles className="h-4 w-4 text-indigo-600" />
-              <AlertDescription>
+            <Alert className="border-[var(--border)] bg-[var(--muted)]/30 text-[var(--cc-text)]">
+              <Sparkles className="h-4 w-4 text-[var(--cc-sem-primary)]" />
+              <AlertDescription className="text-[var(--cc-text)]">
                 <div className="space-y-1">
-                  {sequentialGuard.status !== "inactive" && (
-                    <p className="text-xs text-amber-800 dark:text-amber-200 font-medium border border-amber-200/60 dark:border-amber-800/40 rounded-md px-2 py-1.5 bg-amber-50/80 dark:bg-amber-950/40">
+                  {sequentialGuard.status !== "inactive" && availableDates.length > 1 && (
+                    <p className="rounded-md border border-[color-mix(in_srgb,var(--cc-sem-warning)_45%,var(--border))] bg-[color-mix(in_srgb,var(--cc-sem-warning)_12%,var(--card))] px-2 py-1.5 text-xs font-medium text-[var(--cc-text)]">
                       Booking order: each day opens in sequence. The next day unlocks when the previous day is fully booked
                       or when that calendar day ends (US Central), whichever comes first. Past dates cannot be selected.
                     </p>
                   )}
-                  <p className="font-semibold text-indigo-900 dark:text-indigo-100">
+                  <p className="font-semibold text-[var(--cc-text)]">
                     {studentSession} - {sessionConfig ? `${formatTimeDisplay(sessionConfig.start_time)} – ${formatTimeDisplay(sessionConfig.end_time)}` : sessionSchedule.lectureTime}
                   </p>
-                  <p className="text-sm text-indigo-700 dark:text-indigo-300">
+                  <p className="text-sm text-[var(--cc-text-muted)]">
                     {sessionConfig
                       ? coerceLectureDays(sessionConfig.lecture_days).join(", ")
                       : sessionSchedule.days.join(", ")}{" "}
                     • {sessionConfig?.location || sessionSchedule.location}
                   </p>
-                  <p className="text-xs text-indigo-600 dark:text-indigo-400 mt-2">
+                  <p className="mt-2 text-xs text-[var(--cc-text-muted)]">
                     {sessionConfig
                       ? (() => {
                           const startYmd = toYmdFromDb(sessionConfig.presentation_start_date);
@@ -784,15 +872,15 @@ export function ProjectPresentationScheduler({
           {/* Date Selection */}
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-indigo-600" />
-              <h3 className="font-semibold text-slate-800 dark:text-slate-200">
+              <Calendar className="h-5 w-5 text-[var(--cc-sem-primary)]" />
+              <h3 className="font-semibold text-[var(--cc-text)]">
                 Step 1: Select Date
               </h3>
             </div>
             {availableDates.length === 0 ? (
-              <Alert className="bg-amber-50 border-amber-200 dark:bg-amber-950/30 dark:border-amber-800">
-                <AlertCircle className="h-4 w-4 text-amber-600" />
-                <AlertDescription className="text-amber-900 dark:text-amber-100">
+              <Alert className="border-[color-mix(in_srgb,var(--cc-sem-warning)_45%,var(--border))] bg-[color-mix(in_srgb,var(--cc-sem-warning)_12%,var(--card))] text-[var(--cc-text)]">
+                <AlertCircle className="h-4 w-4 text-[var(--cc-sem-warning)]" />
+                <AlertDescription className="text-[var(--cc-text)]">
                   <p className="font-semibold mb-1">No Available Dates</p>
                   <p className="text-sm">
                     No presentation dates are configured for this session. Please contact your instructor.
@@ -835,38 +923,38 @@ export function ProjectPresentationScheduler({
                       disabled={disabled}
                       className={`p-4 rounded-xl border-2 transition-all ${
                         disabled
-                          ? "border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900/60 cursor-not-allowed opacity-70"
+                          ? "cursor-not-allowed border-[var(--border)] bg-[var(--muted)]/50 opacity-70"
                           : isSelected
-                          ? "border-indigo-600 bg-indigo-100 dark:bg-indigo-900 shadow-lg"
+                          ? "border-[var(--cc-sem-primary)] bg-[color-mix(in_srgb,var(--cc-sem-primary)_18%,var(--card))]"
                           : isPast
-                          ? "border-slate-300 bg-slate-100 dark:bg-slate-800/50 hover:border-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700/50 opacity-75"
-                          : "border-slate-200 bg-white dark:bg-slate-800 hover:border-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-700"
+                          ? "border-[var(--border)] bg-[var(--muted)]/40 opacity-75"
+                          : "border-[var(--border)] bg-[var(--card)] hover:border-[color-mix(in_srgb,var(--cc-sem-primary)_55%,var(--border))] hover:bg-[var(--muted)]"
                       }`}
                     >
                       <div className="text-center">
                         <div className={`text-xs font-semibold uppercase tracking-wide ${
-                          isSelected ? "text-indigo-700 dark:text-indigo-300" : disabled ? "text-slate-400" : isPast ? "text-slate-400" : "text-slate-500"
+                          isSelected ? "text-[var(--cc-sem-primary)]" : "text-[var(--cc-text-muted)]"
                         }`}>
                           {dayName}
                         </div>
                         <div className={`text-lg font-bold mt-1 ${
-                          isSelected ? "text-indigo-900 dark:text-indigo-100" : disabled ? "text-slate-500" : isPast ? "text-slate-500" : "text-slate-800 dark:text-slate-200"
+                          isSelected ? "text-[var(--cc-text)]" : "text-[var(--cc-text-muted)]"
                         }`}>
                           {monthDay}
                         </div>
                         {lockedSequential && (
-                          <div className="text-[10px] text-amber-700 dark:text-amber-300 mt-1 font-medium flex items-center justify-center gap-0.5">
+                          <div className="mt-1 flex items-center justify-center gap-0.5 text-[10px] font-medium text-[var(--cc-sem-warning)]">
                             <Lock className="h-3 w-3 shrink-0" />
                             Locked
                           </div>
                         )}
                         {isToday && !lockedSequential && (
-                          <div className="text-xs text-indigo-600 dark:text-indigo-400 mt-1 font-medium">
+                          <div className="mt-1 text-xs font-medium text-[var(--cc-sem-primary)]">
                             Today
                           </div>
                         )}
                         {isPast && (
-                          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 italic">
+                          <div className="mt-1 text-xs italic text-[var(--cc-text-muted)]">
                             Closed
                           </div>
                         )}
@@ -888,21 +976,21 @@ export function ProjectPresentationScheduler({
                 className="space-y-3"
               >
                 <div className="flex items-center gap-2">
-                  <Clock className="h-5 w-5 text-purple-600" />
-                  <h3 className="font-semibold text-slate-800 dark:text-slate-200">
+                  <Clock className="h-5 w-5 text-[var(--cc-sem-primary)]" />
+                  <h3 className="font-semibold text-[var(--cc-text)]">
                     Step 2: Select Time Slot
                   </h3>
                 </div>
 
                 {checkingSlots ? (
                   <div className="text-center py-8">
-                    <div className="animate-spin h-8 w-8 border-4 border-indigo-600 border-t-transparent rounded-full mx-auto" />
-                    <p className="text-sm text-slate-600 mt-2">Loading available slots...</p>
+                    <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-[var(--cc-sem-primary)] border-t-transparent" />
+                    <p className="mt-2 text-sm text-[var(--cc-text-muted)]">Loading available slots...</p>
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <p className="text-xs text-slate-600 mb-2">
-                      Showing {availableSlots.length} time slots (20 minutes each, US Central time):
+                    <p className="mb-2 text-xs text-[var(--cc-text-muted)]">
+                      Showing {availableSlots.length} time slots ({slotMinutes} minutes each, US Central time):
                     </p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {availableSlots.map((slot, index) => {
@@ -916,40 +1004,37 @@ export function ProjectPresentationScheduler({
                             disabled={!slot.available}
                             className={`p-4 rounded-xl border-2 transition-all ${
                               isSelected
-                                ? "border-purple-600 bg-purple-100 dark:bg-purple-900 shadow-lg"
+                                ? "border-[var(--cc-sem-primary)] bg-[color-mix(in_srgb,var(--cc-sem-primary)_18%,var(--card))]"
                                 : slot.available
-                                ? "border-slate-200 bg-white dark:bg-slate-800 hover:border-purple-300 hover:bg-purple-50 dark:hover:bg-slate-700"
-                                : "border-slate-200 bg-slate-100 dark:bg-slate-900 cursor-not-allowed opacity-60"
+                                ? "border-[var(--border)] bg-[var(--card)] hover:border-[color-mix(in_srgb,var(--cc-sem-primary)_55%,var(--border))] hover:bg-[var(--muted)]"
+                                : "cursor-not-allowed border-[var(--border)] bg-[var(--muted)]/50 opacity-60"
                             }`}
                           >
                             <div className="text-center">
                               <div className={`font-bold text-sm ${
-                                isSelected ? "text-purple-900 dark:text-purple-100" : 
-                                slot.available ? "text-slate-800 dark:text-slate-200" : 
-                                "text-slate-400"
+                                isSelected || slot.available ? "text-[var(--cc-text)]" : "text-[var(--cc-text-muted)]"
                               }`}>
                                 {formatTimeDisplay(slot.startTime)}
                               </div>
                               <div className={`text-xs mt-0.5 ${
-                                isSelected ? "text-purple-700 dark:text-purple-300" : 
-                                slot.available ? "text-slate-600 dark:text-slate-400" : 
-                                "text-slate-400"
+                                isSelected ? "text-[var(--cc-sem-primary)]" : "text-[var(--cc-text-muted)]"
                               }`}>
                                 - {formatTimeDisplay(slot.endTime)}
                               </div>
                               <div className={`text-xs mt-1 font-medium ${
-                                isSelected ? "text-purple-700 dark:text-purple-300" : 
-                                slot.available ? "text-slate-500 dark:text-slate-500" : 
-                                "text-slate-400"
+                                isSelected ? "text-[var(--cc-sem-primary)]" : "text-[var(--cc-text-muted)]"
                               }`}>
-                                20 min
+                                {slotMinutes} min
                               </div>
-                              {!slot.available && (
+                              {slot.owned ? (
+                                <div className="mt-1 text-xs font-semibold text-[var(--cc-sem-primary)]">
+                                  Your slot
+                                </div>
+                              ) : !slot.available ? (
                                 <div className="text-xs text-red-600 dark:text-red-400 mt-1 font-semibold">
                                   Booked
                                 </div>
-                              )}
-                              {slot.available && (
+                              ) : (
                                 <div className="text-xs text-green-600 dark:text-green-400 mt-1">
                                   Available
                                 </div>
@@ -984,8 +1069,8 @@ export function ProjectPresentationScheduler({
                 className="space-y-3"
               >
                 <div className="flex items-center gap-2">
-                  <Info className="h-5 w-5 text-pink-600" />
-                  <h3 className="font-semibold text-slate-800 dark:text-slate-200">
+                  <Info className="h-5 w-5 text-[var(--cc-sem-primary)]" />
+                  <h3 className="font-semibold text-[var(--cc-text)]">
                     Step 3: Add Notes (Optional)
                   </h3>
                 </div>
@@ -995,21 +1080,20 @@ export function ProjectPresentationScheduler({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={3}
-                  className="border-slate-200 focus:border-pink-400"
+                  className="border-[var(--border)] focus:border-[var(--cc-sem-primary)]"
                 />
               </motion.div>
             )}
           </AnimatePresence>
 
           {/* Presentation Details Info */}
-          <Alert className="bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800">
-            <Info className="h-4 w-4 text-amber-700" />
-            <AlertDescription className="text-amber-900 dark:text-amber-100">
-              <p className="font-semibold mb-1">Presentation Format (20 minutes):</p>
-              <ul className="text-sm space-y-1 ml-4">
-                <li>• <strong>15 minutes:</strong> Project demo and presentation</li>
-                <li>• <strong>5 minutes:</strong> Questions and answers</li>
-              </ul>
+          <Alert className="border-[var(--border)] bg-[var(--muted)]/30 text-[var(--cc-text)]">
+            <Info className="h-4 w-4 text-[var(--cc-sem-primary)]" />
+            <AlertDescription className="text-[var(--cc-text)]">
+              <p className="font-semibold">Format: {slotMinutes} minutes per group.</p>
+              <p className="mt-1 text-sm text-[var(--cc-text-muted)]">
+                Please arrive a few minutes early. Times are US Central.
+              </p>
             </AlertDescription>
           </Alert>
 
@@ -1017,7 +1101,7 @@ export function ProjectPresentationScheduler({
           <Button
             onClick={handleSchedule}
             disabled={loading || !selectedDate || !selectedTime}
-            className="w-full h-12 text-base bg-[var(--cc-accent)] hover:opacity-90 shadow-lg hover:shadow-xl transition-all"
+            className="w-full h-12 text-base bg-[var(--cc-sem-primary)] hover:opacity-90 shadow-lg hover:shadow-xl transition-all"
           >
             {loading ? (
               <>

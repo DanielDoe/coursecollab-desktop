@@ -1,6 +1,9 @@
 "use client"
 
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { upload } from "@vercel/blob/client"
 import { studentApiFetch, getStudentAuthHeaders } from "@/lib/auth"
+import { compressUploadImageFile } from "@/lib/media/compress-image-client"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Upload,
@@ -14,7 +17,6 @@ import {
   ClipboardCheck,
   Sparkles,
   Target,
-  ExternalLink,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -29,13 +31,19 @@ import { useToast } from "@/components/ui/use-toast"
 import { cn } from "@/lib/utils"
 import { PASS_EXPECTATION_GRADE_OPTIONS } from "@/lib/grade-utils"
 import {
+  ANOTHER_ETHNICITY,
+  ANOTHER_GENDER,
+  isValidEthnicity,
+  isValidGender,
+} from "@/lib/course-evaluation-survey"
+import {
   CourseEvaluationSurveyFields,
   emptySurveyFormState,
   type SurveyFormState,
 } from "@/components/student/course-evaluation-survey-fields"
 import { CourseEvaluationProofPreview } from "@/components/course-evaluation-proof-preview"
 import { CourseEvaluationSubmissionDetail } from "@/components/student/course-evaluation-submission-detail"
-import { getStudentNavGroupTheme } from "@/lib/student-module-themes"
+import { CourseDesk } from "@/components/student/dashboard-v2/CourseDesk"
 import {
   createProofImagePreviewUrl,
   getPendingProofPreviewKind,
@@ -58,6 +66,10 @@ type Evaluation = {
   ai_tutor_usage?: string | null
   nps_score?: number | null
   missing_features?: string | null
+  gender?: string | null
+  gender_detail?: string | null
+  ethnicity?: string | null
+  ethnicity_detail?: string | null
   self_assessed_letter_grade?: string | null
   status: string
   instructor_note?: string | null
@@ -66,16 +78,9 @@ type Evaluation = {
   proofs?: Proof[]
 }
 
-const theme = getStudentNavGroupTheme("course-info")
 
-/** Light jeans card; dark keeps elevated module chrome. */
-const JEANS = cn(
-  "rounded-xl border bg-white border-gray-200 shadow-md",
-  "transition-shadow duration-300 hover:shadow-lg",
-  "dark:border-white/15 dark:bg-[color-mix(in_srgb,var(--card)_78%,white)]",
-  "dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_8px_22px_rgba(0,0,0,0.45)]",
-  "dark:hover:brightness-110",
-)
+
+const JEANS = "rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm"
 
 const TITLE = "text-gray-800 dark:text-[var(--cc-text)]"
 const BODY = "text-gray-700 dark:text-[var(--cc-text-muted)]"
@@ -120,6 +125,58 @@ function clearDraft(studentId: number, session: string) {
   }
 }
 
+function authHeaderRecord(): Record<string, string> {
+  const raw = getStudentAuthHeaders()
+  if (raw instanceof Headers) {
+    const headers: Record<string, string> = {}
+    raw.forEach((value, key) => {
+      headers[key] = value
+    })
+    return headers
+  }
+  if (Array.isArray(raw)) return Object.fromEntries(raw)
+  return { ...(raw as Record<string, string>) }
+}
+
+async function uploadEvaluationProof(file: File, studentId: number) {
+  const prepared = file.type.startsWith("image/") ? await compressUploadImageFile(file) : file
+  const safe = prepared.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "proof"
+  const pathname = `course-evaluations/student-${studentId}/${Date.now()}-${safe}`
+  const blob = await upload(pathname, prepared, {
+    access: "public",
+    handleUploadUrl: `${window.location.origin}/api/student/course-evaluation/blob`,
+    headers: authHeaderRecord(),
+    contentType:
+      prepared.type ||
+      (prepared.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream"),
+    multipart: prepared.size > 4 * 1024 * 1024,
+    clientPayload: JSON.stringify({ fileName: prepared.name, byteSize: prepared.size }),
+  })
+  if (!blob.url) throw new Error("The proof file did not upload. Choose it again.")
+  return { url: blob.url, name: prepared.name, mime: prepared.type || blob.contentType || "" }
+}
+
+function completeSurvey(survey: Partial<SurveyFormState> | null | undefined): SurveyFormState {
+  const base = emptySurveyFormState()
+  if (!survey) return base
+  return {
+    ...base,
+    ...survey,
+    favoriteFeatures: Array.isArray(survey.favoriteFeatures) ? survey.favoriteFeatures : [],
+    favoriteFeaturesOther: survey.favoriteFeaturesOther || "",
+    featureToImprove: survey.featureToImprove || "",
+    featureToImproveOther: survey.featureToImproveOther || "",
+    openFeedback: survey.openFeedback || "",
+    missingFeatures: survey.missingFeatures || "",
+    gender: survey.gender || "",
+    genderDetail: survey.genderDetail || "",
+    ethnicity: survey.ethnicity || "",
+    ethnicityDetail: survey.ethnicityDetail || "",
+    workload: survey.workload || "",
+    aiTutorUsage: survey.aiTutorUsage || "",
+  }
+}
+
 function evaluationToSurvey(e: Evaluation): SurveyFormState {
   return {
     overallExperience: e.course_rating || 0,
@@ -134,39 +191,12 @@ function evaluationToSurvey(e: Evaluation): SurveyFormState {
     aiTutorUsage: e.ai_tutor_usage || "",
     npsScore: e.nps_score ?? null,
     missingFeatures: e.missing_features || "",
+    gender: e.gender || "",
+    genderDetail: e.gender_detail || "",
+    ethnicity: e.ethnicity || "",
+    ethnicityDetail: e.ethnicity_detail || "",
+    demographicsConsent: false,
   }
-}
-
-function CrestKpi({
-  label,
-  value,
-  hint,
-  crestClass,
-  icon: Icon,
-}: {
-  label: string
-  value: string
-  hint: string
-  crestClass: string
-  icon: React.ComponentType<{ className?: string }>
-}) {
-  return (
-    <div className={cn(JEANS, "relative flex flex-col pb-4 pt-0")}>
-      <div
-        className={cn(
-          "relative mx-3 -mt-3 flex h-14 items-center justify-center overflow-hidden rounded-xl shadow-md",
-          crestClass,
-        )}
-      >
-        <Icon className="size-6 text-white drop-shadow-sm" />
-      </div>
-      <div className="space-y-1 px-4 pt-3">
-        <p className={cn("text-xs font-medium uppercase tracking-wide", BODY)}>{label}</p>
-        <p className={cn("text-lg font-semibold tabular-nums", TITLE)}>{value}</p>
-        <p className={cn("text-xs", BODY)}>{hint}</p>
-      </div>
-    </div>
-  )
 }
 
 export function CourseEvaluationPanel({
@@ -184,6 +214,8 @@ export function CourseEvaluationPanel({
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null)
   const [engagementCredits, setEngagementCredits] = useState(50)
   const [survey, setSurvey] = useState<SurveyFormState>(emptySurveyFormState())
+  const savedDemographics = useRef({ gender: "", genderDetail: "", ethnicity: "", ethnicityDetail: "" })
+  const demographicSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [selfAssessedGrade, setSelfAssessedGrade] = useState("")
   const [files, setFiles] = useState<File[]>([])
   const [previewGenerating, setPreviewGenerating] = useState(false)
@@ -192,39 +224,139 @@ export function CourseEvaluationPanel({
   >([])
   const previewUrlsRef = useRef<string[]>([])
 
-  const load = useCallback(async () => {
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const load = useCallback(async (signal: AbortSignal) => {
+    setLoadFailed(false)
     setLoading(true)
     try {
-      const res = await fetch(
+      const res = await studentApiFetch(
         `/api/student/course-evaluation?studentId=${studentId}&session=${encodeURIComponent(session)}`,
+        { signal, cache: "no-store" },
       )
+      if (!res.ok) throw new Error("Evaluation unavailable")
       const data = await res.json()
+      if (signal.aborted) return
       if (data.engagementCreditsOnApproval) setEngagementCredits(data.engagementCreditsOnApproval)
+      const saved = data.demographics as
+        | {
+            gender?: string | null
+            gender_detail?: string | null
+            ethnicity?: string | null
+            ethnicity_detail?: string | null
+            demographics_consent?: boolean
+          }
+        | null
+      const withSaved = (surveyState: SurveyFormState): SurveyFormState => {
+        const next: SurveyFormState = {
+          ...surveyState,
+          gender: surveyState.gender || saved?.gender || "",
+          genderDetail: surveyState.genderDetail || saved?.gender_detail || "",
+          ethnicity: surveyState.ethnicity || saved?.ethnicity || "",
+          ethnicityDetail: surveyState.ethnicityDetail || saved?.ethnicity_detail || "",
+          demographicsConsent: surveyState.demographicsConsent === true || saved?.demographics_consent === true,
+        }
+        savedDemographics.current = {
+          gender: next.gender,
+          genderDetail: next.genderDetail,
+          ethnicity: next.ethnicity,
+          ethnicityDetail: next.ethnicityDetail,
+        }
+        return next
+      }
       if (data.evaluation) {
         setEvaluation(data.evaluation)
-        setSurvey(evaluationToSurvey(data.evaluation))
+        setSurvey(withSaved(completeSurvey(evaluationToSurvey(data.evaluation))))
         setSelfAssessedGrade(data.evaluation.self_assessed_letter_grade || "")
       } else {
         const draft = readDraft(studentId, session)
-        if (draft) {
-          setSurvey(draft.survey)
-          setSelfAssessedGrade(draft.selfAssessedGrade)
-        }
+        setSurvey(withSaved(completeSurvey(draft?.survey)))
+        if (draft) setSelfAssessedGrade(draft.selfAssessedGrade)
       }
     } catch {
-      toastRef.current({
-        title: "Error",
-        description: "Could not load your evaluation",
-        variant: "destructive",
-      })
+      if (!signal.aborted) setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
   }, [studentId, session])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    const controller = new AbortController()
+    const timeout = setTimeout(() => {
+      controller.abort()
+      setLoadFailed(true)
+      setLoading(false)
+    }, 15000)
+    queueMicrotask(() => { if (!controller.signal.aborted) void load(controller.signal).finally(() => clearTimeout(timeout)) })
+    return () => {
+      clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [load, retry])
+
+  const persistDemographics = useCallback(
+    (next: SurveyFormState) => {
+      if (!next.demographicsConsent) return
+      if (evaluation?.status === "approved" || evaluation?.status === "pending") return
+      const genderReady =
+        isValidGender(next.gender) &&
+        (next.gender !== ANOTHER_GENDER || next.genderDetail.trim().length >= 2)
+      const ethnicityReady =
+        isValidEthnicity(next.ethnicity) &&
+        (next.ethnicity !== ANOTHER_ETHNICITY || next.ethnicityDetail.trim().length >= 2)
+      if (!genderReady && !ethnicityReady) return
+      const previous = savedDemographics.current
+      const genderChanged = genderReady && (next.gender !== previous.gender || next.genderDetail !== previous.genderDetail)
+      const ethnicityChanged =
+        ethnicityReady && (next.ethnicity !== previous.ethnicity || next.ethnicityDetail !== previous.ethnicityDetail)
+      if (!genderChanged && !ethnicityChanged) return
+      if (demographicSaveTimer.current) clearTimeout(demographicSaveTimer.current)
+      demographicSaveTimer.current = setTimeout(() => {
+        const body: Record<string, unknown> = { studentId, demographicsConsent: true }
+        if (genderChanged) {
+          body.gender = next.gender
+          body.genderDetail = next.genderDetail.trim()
+        }
+        if (ethnicityChanged) {
+          body.ethnicity = next.ethnicity
+          body.ethnicityDetail = next.ethnicityDetail.trim()
+        }
+        void studentApiFetch("/api/student/profile", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+          .then(async (res) => {
+            if (!res.ok) {
+              const data = await res.json().catch(() => ({}))
+              throw new Error(typeof data.error === "string" ? data.error : "Could not save demographics")
+            }
+            savedDemographics.current = {
+              gender: genderChanged ? next.gender : previous.gender,
+              genderDetail: genderChanged ? next.genderDetail.trim() : previous.genderDetail,
+              ethnicity: ethnicityChanged ? next.ethnicity : previous.ethnicity,
+              ethnicityDetail: ethnicityChanged ? next.ethnicityDetail.trim() : previous.ethnicityDetail,
+            }
+          })
+          .catch((error: unknown) => {
+            toastRef.current({
+              title: "Demographics not saved",
+              description: error instanceof Error ? error.message : "Try again.",
+              variant: "destructive",
+            })
+          })
+      }, 400)
+    },
+    [evaluation?.status, studentId],
+  )
+
+  const updateSurvey = useCallback(
+    (next: SurveyFormState) => {
+      setSurvey(next)
+      persistDemographics(next)
+    },
+    [persistDemographics],
+  )
 
   const locked = evaluation?.status === "approved" || evaluation?.status === "pending"
   const showSubmissionDetail =
@@ -234,13 +366,30 @@ export function CourseEvaluationPanel({
       evaluation?.status === "rejected")
 
   useEffect(() => {
-    if (locked) return
+    if (loading || loadFailed || locked) return
     writeDraft(studentId, session, { survey, selfAssessedGrade })
-  }, [studentId, session, survey, selfAssessedGrade, locked])
+  }, [studentId, session, survey, selfAssessedGrade, locked, loading, loadFailed])
 
   const appendFiles = (picked: File[]) => {
     if (picked.length === 0) return
-    setFiles((prev) => [...prev, ...picked].slice(0, 10))
+    const accepted = picked.filter((file) => {
+      const name = file.name.toLowerCase()
+      const type = (file.type || "").toLowerCase()
+      return (
+        type.startsWith("image/") ||
+        type === "application/pdf" ||
+        /\.(png|jpe?g|webp|gif|heic|heif|pdf)$/.test(name)
+      )
+    })
+    if (accepted.length === 0) {
+      toast({
+        title: "Use a screenshot or PDF",
+        description: "Choose a PNG, JPEG, or PDF of your Canvas course evaluation.",
+        variant: "destructive",
+      })
+      return
+    }
+    setFiles((prev) => [...prev, ...accepted].slice(0, 10))
   }
 
   const onImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -322,6 +471,34 @@ export function CourseEvaluationPanel({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (locked) return
+    if (!survey.gender || !survey.ethnicity) {
+      toast({ title: "Demographics required", description: "Select your gender and ethnicity.", variant: "destructive" })
+      return
+    }
+    if (survey.gender === "Another gender" && survey.genderDetail.trim().length < 2) {
+      toast({ title: "Gender required", description: "Describe your gender.", variant: "destructive" })
+      return
+    }
+    if (survey.ethnicity === "Another ethnicity" && survey.ethnicityDetail.trim().length < 2) {
+      toast({ title: "Ethnicity required", description: "Describe your ethnicity.", variant: "destructive" })
+      return
+    }
+    if (!survey.demographicsConsent) {
+      toast({ title: "Agreement required", description: "Agree to the demographic disclosure before submitting.", variant: "destructive" })
+      return
+    }
+    if (!survey.overallExperience || !survey.platformHelpfulness || !survey.instructorClarity) {
+      toast({ title: "Ratings required", description: "Answer every rating question.", variant: "destructive" })
+      return
+    }
+    if (survey.favoriteFeatures.length === 0 || !survey.featureToImprove || !survey.workload || !survey.aiTutorUsage) {
+      toast({ title: "All questions are required", description: "Select a feature, a workload, and AI Tutor use.", variant: "destructive" })
+      return
+    }
+    if (survey.npsScore == null || survey.openFeedback.trim().length < 10 || survey.missingFeatures.trim().length < 2) {
+      toast({ title: "Written answers required", description: "Complete the feedback, recommendation score, and missing-feature questions.", variant: "destructive" })
+      return
+    }
     if (!selfAssessedGrade) {
       toast({
         title: "Pass expectation required",
@@ -356,16 +533,31 @@ export function CourseEvaluationPanel({
       }
       form.append("openFeedback", survey.openFeedback)
       form.append("selfAssessedLetterGrade", selfAssessedGrade)
-      if (survey.instructorClarity > 0) form.append("instructorClarity", String(survey.instructorClarity))
-      if (survey.workload) form.append("workload", survey.workload)
-      if (survey.aiTutorUsage) form.append("aiTutorUsage", survey.aiTutorUsage)
-      if (survey.npsScore != null) form.append("npsScore", String(survey.npsScore))
-      if (survey.missingFeatures.trim()) form.append("missingFeatures", survey.missingFeatures.trim())
-      for (const f of files) form.append("files", f)
+      form.append("gender", survey.gender)
+      form.append("genderDetail", survey.genderDetail.trim())
+      form.append("ethnicity", survey.ethnicity)
+      form.append("ethnicityDetail", survey.ethnicityDetail.trim())
+      form.append("demographicsConsent", survey.demographicsConsent ? "true" : "false")
+      form.append("instructorClarity", String(survey.instructorClarity))
+      form.append("workload", survey.workload)
+      form.append("aiTutorUsage", survey.aiTutorUsage)
+      form.append("npsScore", String(survey.npsScore))
+      form.append("missingFeatures", survey.missingFeatures.trim())
+      if (files.length > 0) {
+        const uploaded = []
+        for (const file of files) uploaded.push(await uploadEvaluationProof(file, studentId))
+        form.append("proofUrls", JSON.stringify(uploaded))
+      }
 
       const res = await studentApiFetch("/api/student/course-evaluation", { method: "POST", body: form })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Submit failed")
+      const text = await res.text()
+      let data: { error?: string; evaluation?: Evaluation } = {}
+      try {
+        data = text ? JSON.parse(text) : {}
+      } catch {
+        throw new Error("The evaluation could not be sent. Choose the proof file again and submit.")
+      }
+      if (!res.ok || !data.evaluation) throw new Error(data.error || "Submit failed")
 
       setFiles([])
       clearDraft(studentId, session)
@@ -376,9 +568,12 @@ export function CourseEvaluationPanel({
         description: "Your instructor will acknowledge your Canvas evaluation proof.",
       })
     } catch (err) {
+      const message = err instanceof Error ? err.message : "Try again"
       toast({
         title: "Submit failed",
-        description: err instanceof Error ? err.message : "Try again",
+        description: /expected pattern/i.test(message)
+          ? "That file could not be sent from this browser. Choose a PNG, JPEG, or PDF and submit again."
+          : message,
         variant: "destructive",
       })
     } finally {
@@ -386,11 +581,14 @@ export function CourseEvaluationPanel({
     }
   }
 
-  if (loading) {
+  if (loading) return <ModuleListSkeleton rows={5} />
+  if (loadFailed) {
     return (
-      <div className="flex min-h-[280px] items-center justify-center gap-2 text-gray-700 dark:text-[var(--cc-text-muted)]">
-        <Loader2 className="h-5 w-5 animate-spin text-[var(--cc-accent-dark)]" />
-        Loading course evaluation…
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-5">
+        <p>Couldn’t load the course evaluation. Your saved draft hasn’t been changed.</p>
+        <Button variant="outline" className="h-11 rounded-xl" onClick={() => setRetry(n => n + 1)}>
+          Try again
+        </Button>
       </div>
     )
   }
@@ -422,48 +620,12 @@ export function CourseEvaluationPanel({
   const StatusIcon = statusTone?.icon
 
   return (
-    <div className="w-full min-w-0 space-y-5 pt-2 pb-2">
-      {/* Hero */}
-      <div className={cn(JEANS, "p-4 sm:p-5")}>
-        <div className="flex flex-wrap items-start gap-4">
-          <div
-            className={cn(
-              "flex size-14 shrink-0 items-center justify-center rounded-[14px] shadow-sm",
-              theme.page.iconBg,
-              theme.page.iconText,
-            )}
-          >
-            <ClipboardCheck className="size-6" strokeWidth={2} />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className={cn("text-lg font-semibold sm:text-xl", TITLE)}>Course Evaluation</h2>
-              {session && session !== "ALL" ? (
-                <span
-                  className={cn(
-                    "rounded-md px-2 py-0.5 text-xs font-medium",
-                    theme.page.badge,
-                  )}
-                >
-                  Section {session}
-                </span>
-              ) : null}
-            </div>
-            <p className={cn("max-w-2xl text-sm leading-relaxed", BODY)}>
-              Finish the official Canvas evaluation, share CourseCollab feedback, and upload
-              completion proof. Instructor acknowledgment earns{" "}
-              <span className="font-semibold text-gray-800 dark:text-[var(--cc-accent-dark)]">
-                {engagementCredits} engagement credits
-              </span>
-              .
-            </p>
-          </div>
-          <div className={cn("rounded-xl px-4 py-2.5 text-center", theme.page.softBg)}>
-            <p className={cn("text-2xl font-bold tabular-nums", TITLE)}>{engagementCredits}</p>
-            <p className={cn("text-[11px] font-medium", BODY)}>Credits on approval</p>
-          </div>
-        </div>
-
+    <div className="w-full min-w-0 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-5">
+      <CourseDesk kind="feedback">
+        {session && session !== "ALL" && <span className="rounded-lg bg-white/10 px-3 py-2 text-white">{session}</span>}
+        <span className="inline-flex items-center gap-1.5"><Sparkles className="size-4"/>{engagementCredits} credits on approval</span>
+      </CourseDesk>
+      <div>
         {statusTone && StatusIcon ? (
           <div className={cn("mt-4 flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium", statusTone.soft)}>
             <StatusIcon className="size-4 shrink-0" />
@@ -472,46 +634,34 @@ export function CourseEvaluationPanel({
         ) : null}
 
         {evaluation?.status === "rejected" && evaluation.instructor_note ? (
-          <div className="mt-3 rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm text-gray-800 dark:border-rose-500/30 dark:bg-transparent dark:text-[var(--cc-text)]">
+          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-sm text-[var(--cc-text)]">
             <strong className="font-semibold">Instructor note:</strong> {evaluation.instructor_note}
           </div>
         ) : null}
       </div>
 
-      {/* Step crests */}
-      {!locked ? (
-        <div className="grid grid-cols-1 gap-4 pt-3 sm:grid-cols-3">
-          <CrestKpi
-            label="Step 1"
-            value="Canvas"
-            hint="Complete the official course eval"
-            crestClass="bg-sky-500"
-            icon={ExternalLink}
-          />
-          <CrestKpi
-            label="Step 2"
-            value="Survey"
-            hint="Share CourseCollab feedback"
-            crestClass="bg-[var(--cc-accent)]"
-            icon={Sparkles}
-          />
-          <CrestKpi
-            label="Step 3"
-            value="Proof"
-            hint="Upload screenshots or PDF"
-            crestClass="bg-emerald-500"
-            icon={Upload}
-          />
-        </div>
-      ) : null}
+      {!locked && (
+        <nav aria-label="Evaluation steps" className="grid grid-cols-3 gap-1 rounded-2xl bg-[var(--muted)] p-1.5 sm:gap-2">
+          {([
+            ["Feedback","survey",ClipboardCheck,"Course survey"],
+            ["Goal","goal",Target,selfAssessedGrade || "Target grade"],
+            ["Proof","proof",Upload,totalProofCount ? totalProofCount+" attached" : "Canvas receipt"],
+          ] as const).map(([title,id,Icon,hint],index)=>(
+            <a key={id} href={"#evaluation-"+id} className="flex flex-col items-center gap-2 rounded-xl bg-[var(--card)] p-2 shadow-sm transition-colors hover:bg-indigo-500/10 sm:flex-row sm:p-4">
+              <Icon className="size-5 shrink-0 text-indigo-600 dark:text-indigo-300"/>
+              <span className="text-xs font-semibold sm:text-sm">{index+1}. {title}<span className="mt-0.5 hidden text-xs font-normal text-[var(--cc-text-muted)] sm:block">{hint}</span></span>
+            </a>
+          ))}
+        </nav>
+      )}
 
       {showSubmissionDetail && evaluation ? (
         <CourseEvaluationSubmissionDetail evaluation={evaluation} />
       ) : null}
 
       {!locked ? (
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div className={cn(JEANS, "p-4 sm:p-5")}>
+        <form noValidate onSubmit={handleSubmit} className="space-y-5">
+          <div id="evaluation-survey" tabIndex={-1} className={cn(JEANS, "scroll-mt-24 p-4 sm:p-5")}>
             <div className="mb-5">
               <h3 className={cn("text-base font-semibold sm:text-lg", TITLE)}>
                 {evaluation?.status === "rejected" ? "Revise and resubmit" : "Your feedback"}
@@ -522,14 +672,11 @@ export function CourseEvaluationPanel({
                   : "Answer the survey questions, then upload Canvas completion proof."}
               </p>
             </div>
-            <CourseEvaluationSurveyFields value={survey} onChange={setSurvey} />
+            <CourseEvaluationSurveyFields value={survey} onChange={updateSurvey} />
           </div>
 
-          <div className={cn(JEANS, "relative p-4 pt-0 sm:p-5 sm:pt-0")}>
-            <div className="relative mx-0 -mt-3 mb-4 flex h-12 w-fit items-center gap-2 overflow-hidden rounded-xl bg-sky-500 px-4 shadow-md">
-              <Target className="size-4 text-white" />
-              <span className="text-sm font-semibold text-white">Pass expectation</span>
-            </div>
+          <div id="evaluation-goal" tabIndex={-1} className={cn(JEANS, "scroll-mt-24 p-4 sm:p-5")}>
+            <h3 className="mb-3 flex items-center gap-2 font-semibold"><Target className="size-5 text-indigo-500"/>Your grade goal</h3>
             <Label htmlFor="self-grade" className={LABEL}>
               What does a pass look like for you in this course?
             </Label>
@@ -551,7 +698,7 @@ export function CourseEvaluationPanel({
             </Select>
           </div>
 
-          <div className={cn(JEANS, "p-4 sm:p-5")}>
+          <div id="evaluation-proof" tabIndex={-1} className={cn(JEANS, "scroll-mt-24 p-4 sm:p-5")}>
             <div className="mb-3 flex items-center gap-2">
               <span className="flex size-9 items-center justify-center rounded-lg bg-emerald-500 text-white shadow-sm">
                 <Upload className="size-4" />
@@ -577,8 +724,7 @@ export function CourseEvaluationPanel({
                 Add screenshots
                 <input
                   type="file"
-                  name="proofImages"
-                  accept="image/*,.heic,.heif"
+                  name="proofImages" accept="image/png,image/jpeg,image/webp,image/gif,.heic,.heif"
                   multiple
                   className="sr-only"
                   onChange={onImageChange}
@@ -595,8 +741,7 @@ export function CourseEvaluationPanel({
                 Upload PDF report
                 <input
                   type="file"
-                  name="proofPdf"
-                  accept="application/pdf,.pdf"
+                  name="proofPdf" accept=".pdf,application/pdf"
                   multiple
                   className="sr-only"
                   onChange={onPdfChange}
@@ -609,7 +754,7 @@ export function CourseEvaluationPanel({
                 <p className={cn("text-xs font-semibold uppercase tracking-wide", BODY)}>
                   Previously uploaded ({evaluation!.proofs!.length})
                 </p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:grid-cols-3">
                   {evaluation!.proofs!.map((p) => (
                     <a
                       key={p.id}
@@ -637,7 +782,7 @@ export function CourseEvaluationPanel({
                   Ready to upload ({files.length})
                   {previewGenerating ? " — preparing preview…" : ""}
                 </p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:grid-cols-3">
                   {pendingPreviews.map((preview, i) => (
                     <div
                       key={pendingProofFileKey(preview.file, i)}

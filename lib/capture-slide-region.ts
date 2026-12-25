@@ -1,4 +1,4 @@
-/** Capture a slide region for AI multimodal input (PDF.js via CDN). */
+/** Capture a slide region for AI multimodal input (local PDF.js). */
 
 import {
   fetchLecturePdfDocumentForStudent,
@@ -185,6 +185,32 @@ export async function captureSlideRegion(
     return { ok: false, reason: "too_small" }
   }
 
+  // The PDF scroll container can be many pages tall. Crop just the rendered pixels.
+  const pages = element.querySelectorAll<HTMLCanvasElement>("[data-page] canvas")
+  if (pages.length) {
+    const bounds = element.getBoundingClientRect()
+    const crop = document.createElement("canvas")
+    const scale = Math.min(window.devicePixelRatio || 1, 2)
+    crop.width = Math.ceil(region.width * scale)
+    crop.height = Math.ceil(region.height * scale)
+    const context = crop.getContext("2d")
+    if (!context) return { ok: false, reason: "failed" }
+    context.scale(scale, scale)
+    context.fillStyle = "white"
+    context.fillRect(0, 0, region.width, region.height)
+    let drew = false
+    pages.forEach(page => {
+      if (!page.width || !page.height) return
+      const rect = page.getBoundingClientRect()
+      const x = rect.left - bounds.left - region.x
+      const y = rect.top - bounds.top - region.y
+      if (x >= region.width || y >= region.height || x + rect.width <= 0 || y + rect.height <= 0) return
+      context.drawImage(page, x, y, rect.width, rect.height)
+      drew = true
+    })
+    return drew ? { ok: true, dataUrl: crop.toDataURL("image/jpeg", 0.9) } : { ok: false, reason: "blank" }
+  }
+
   const domCapture = await captureRegionFromDom(element, region)
   if (domCapture) return { ok: true, dataUrl: domCapture }
 
@@ -202,6 +228,10 @@ export async function captureFullSlideForAi(
   element: HTMLElement | null,
   ctx: SlideCaptureContext,
 ): Promise<{ dataUrl: string | null; slideText: string | null }> {
+  const canvas = element?.querySelector<HTMLCanvasElement>(`[data-page="${ctx.slideNumber}"] canvas`)
+  if (canvas && canvas.width >= 800 && canvasHasVisibleContent(canvas)) {
+    return { dataUrl: canvas.toDataURL("image/jpeg", 0.9), slideText: null }
+  }
   const viewportWidth =
     element?.offsetWidth && element.offsetWidth > 100 ? element.offsetWidth : 960
 

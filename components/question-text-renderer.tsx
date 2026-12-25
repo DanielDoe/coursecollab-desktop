@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, memo } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
@@ -77,17 +77,17 @@ function MarkdownMathBody({
     <div className={`prose prose-slate dark:prose-invert ${QUESTION_TEXT_ROOT_CLASS} ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { output: "htmlAndMathml", throwOnError: false, strict: "ignore" }]]}
+        rehypePlugins={[[rehypeKatex, { output: "htmlAndMathml" }]]}
         components={{
-          code({ node, inline, className, children, ...props }) {
+          code({ node, className, children, ...props }) {
             const match = /language-(\w+)/.exec(className || "")
             const language = match ? match[1] : "cpp"
             const raw = String(children).replace(/\n$/, "")
-            const isBlock = inline === true ? false : Boolean(match) || raw.includes("\n")
+            const isBlock = Boolean(match) || raw.includes("\n")
 
             return isBlock ? (
               <div
-                className="my-4 max-w-full overflow-x-auto rounded-lg [&>pre]:!m-0 [&>pre]:!rounded-lg [&>pre]:!p-4 [&>pre]:!text-sm"
+                className="my-2 max-w-full overflow-x-auto rounded-lg [&>pre]:!m-0 [&>pre]:!rounded-lg [&>pre]:!p-3 [&>pre]:!text-sm"
                 style={{ overflowX: "auto", WebkitOverflowScrolling: "touch" }}
               >
                 <SyntaxHighlighter
@@ -95,7 +95,7 @@ function MarkdownMathBody({
                   style={codeBlockStyle}
                   customStyle={{
                     margin: 0,
-                    padding: "1rem",
+                    padding: "0.75rem",
                     borderRadius: "0.5rem",
                     fontSize: "0.875rem",
                     background: isDark ? "#1e293b" : "#f8fafc",
@@ -209,7 +209,7 @@ function ExplanationMarkdownBody({
     <div className={`${EXPLANATION_ROOT_CLASS} ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkMath]}
-        rehypePlugins={[[rehypeKatex, { output: "htmlAndMathml", throwOnError: false, strict: "ignore" }]]}
+        rehypePlugins={[[rehypeKatex, { output: "htmlAndMathml" }]]}
         components={{
           h3({ children }) {
             return (
@@ -245,7 +245,7 @@ function ExplanationMarkdownBody({
   )
 }
 
-export function QuestionTextRenderer({
+export const QuestionTextRenderer = memo(function QuestionTextRenderer({
   text,
   className = "",
   questionId,
@@ -266,7 +266,7 @@ export function QuestionTextRenderer({
     ),
   )
   return <RichTextContent text={text} className={className} processedText={processedText} />
-}
+})
 
 /** Renders worked sample-practice solutions with section headings and readable math layout. */
 export function ExplanationTextRenderer({ text, className = "" }: { text: string; className?: string }) {

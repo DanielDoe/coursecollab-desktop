@@ -9,27 +9,38 @@ export function readClientScope(): ClientScope {
     return { role: null, userId: null, courseId: null, section: null }
   }
 
-  const student = getStudentData()
+  // A desktop user can have multiple authenticated portals on this origin.
+  const path = window.location.pathname
+  const facultyPage = /^\/(faculty|instructor)(\/|$)/.test(path)
+  const adminPage = /^\/admin(\/|$)/.test(path)
+  const studentPage = /^\/(student|guest|auth\/student)(\/|$)/.test(path)
+  const student = facultyPage || adminPage ? null : getStudentData()
   if (student) {
+    const enrollment = student.enrollments?.find(row =>
+      row.studentRowId != null && String(row.studentRowId) === String(student.databaseId))
     return {
       role: student.isPlatformGuest ? "guest" : "student",
       userId: String(student.databaseId ?? student.id),
       courseId: student.courseId ?? null,
       section: student.section ?? null,
+      academicTermId: enrollment?.academicTermId ?? null,
+      sessionId: enrollment?.sessionId ?? null,
     }
   }
 
-  const instructor = getInstructorData()
+  const instructor = studentPage || adminPage ? null : getInstructorData()
   if (instructor) {
     return {
       role: "faculty",
       userId: String(instructor.id),
       courseId: instructor.selectedCourseId ?? null,
       section: instructor.selectedSessionCode ?? null,
+      sessionId: instructor.selectedSessionId ?? null,
+      academicTermId: instructor.selectedAcademicTermId ?? null,
     }
   }
 
-  const admin = getAdminData()
+  const admin = studentPage || facultyPage ? null : getAdminData()
   if (admin) {
     return {
       role: "admin",
@@ -43,14 +54,16 @@ export function readClientScope(): ClientScope {
 }
 
 export function scopeToken(scope: ClientScope): string {
-  return [scope.role ?? "anon", scope.userId ?? "0", scope.courseId ?? "none", scope.section ?? "all"].join(":")
+  return [scope.role ?? "anon", scope.userId ?? "0", scope.courseId ?? "none", scope.section ?? "all",
+    scope.sessionId ?? "none", scope.academicTermId ?? "none"].join(":")
 }
 
 export function useClientScope(): ClientScope {
   const [scope, setScope] = useState<ClientScope>(readClientScope)
 
   const refresh = useCallback(() => {
-    setScope(readClientScope())
+    const next = readClientScope()
+    setScope(previous => scopeToken(previous) === scopeToken(next) ? previous : next)
   }, [])
 
   useEffect(() => {

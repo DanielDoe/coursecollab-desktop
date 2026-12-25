@@ -1,4 +1,4 @@
-import type { LetterheadBodyTextAlign, LetterheadHeaderTextAlign } from "./recommendation-letterhead-types"
+import type { LetterTemplate, LetterheadBodyTextAlign, LetterheadHeaderTextAlign } from "./recommendation-letterhead-types"
 
 /**
  * Name shown under the signature on the letterhead PDF/preview.
@@ -50,6 +50,7 @@ function isStructuredClosingLine(line: string): boolean {
  * the signatory line, title, or boilerplate when both are set.
  */
 export function buildLetterheadClosingLines(input: {
+  template?: LetterTemplate
   signatoryLine: string
   instructorTitle?: string | null
   instructorEmail?: string | null
@@ -57,8 +58,7 @@ export function buildLetterheadClosingLines(input: {
   instructorOffice?: string | null
   signatureBlock?: string | null
 }): string[] {
-  const dept = "Department of Electrical and Computer Engineering"
-  const uni = "Prairie View A&M University"
+
 
   const block = typeof input.signatureBlock === "string" ? input.signatureBlock.trim() : ""
   const rawLines = block ? block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : []
@@ -77,7 +77,8 @@ export function buildLetterheadClosingLines(input: {
 
   const closing: string[] = []
   if (title) closing.push(title)
-  closing.push(dept, uni)
+  if (input.template?.department) closing.push(input.template.department)
+  if (input.template?.university) closing.push(input.template.university)
   if (input.instructorEmail?.trim()) closing.push(`Email: ${input.instructorEmail.trim()}`)
   if (input.instructorPhone?.trim()) closing.push(`Phone: ${input.instructorPhone.trim()}`)
   if (input.instructorOffice?.trim()) closing.push(`Office: ${input.instructorOffice.trim()}`)
@@ -99,6 +100,7 @@ export function buildLetterheadClosingLines(input: {
 
 /** Clamp logo/signature scale for PDF and UI (0.4 = 40%, 2 = 200%). */
 export function clampLetterheadImageScale(v: unknown, fallback = 1): number {
+  if (v == null) return fallback
   const n = Number(v)
   if (!Number.isFinite(n)) return fallback
   return Math.min(2, Math.max(0.4, n))

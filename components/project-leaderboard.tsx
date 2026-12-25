@@ -385,7 +385,7 @@ export function ProjectLeaderboard({ currentSession, onProjectClick, embedInDash
         <Card className={cn(
           "rounded-xl transition-all duration-300",
           embedInDashboard
-            ? "border-l-4 border-l-emerald-500/60 dark:border-l-emerald-400/50 border border-slate-200/60 dark:border-white/[0.08] bg-gradient-to-br from-emerald-50/60 to-white dark:from-emerald-950/20 dark:to-white/[0.02] shadow-md hover:shadow-lg hover:-translate-y-0.5"
+            ? "border border-border bg-card shadow-sm hover:shadow-md"
             : "bg-gradient-to-br from-blue-500 to-blue-600 dark:from-blue-600 dark:to-blue-700 text-white"
         )}>
           <CardContent className="p-3 sm:p-4">
@@ -404,7 +404,7 @@ export function ProjectLeaderboard({ currentSession, onProjectClick, embedInDash
         <Card className={cn(
           "rounded-xl transition-all duration-300",
           embedInDashboard
-            ? "border-l-4 border-l-sky-500/50 dark:border-l-sky-400/40 border border-slate-200/60 dark:border-white/[0.08] bg-gradient-to-br from-sky-50/50 to-white dark:from-sky-950/20 dark:to-white/[0.02] shadow-md hover:shadow-lg hover:-translate-y-0.5"
+            ? "border border-border bg-card shadow-sm hover:shadow-md"
             : "bg-gradient-to-br from-green-500 to-green-600 dark:from-green-600 dark:to-green-700 text-white"
         )}>
           <CardContent className="p-3 sm:p-4">
@@ -423,7 +423,7 @@ export function ProjectLeaderboard({ currentSession, onProjectClick, embedInDash
         <Card className={cn(
           "rounded-xl transition-all duration-300",
           embedInDashboard
-            ? "border-l-4 border-l-rose-500/50 dark:border-l-rose-400/40 border border-slate-200/60 dark:border-white/[0.08] bg-gradient-to-br from-rose-50/50 to-white dark:from-rose-950/20 dark:to-white/[0.02] shadow-md hover:shadow-lg hover:-translate-y-0.5"
+            ? "border border-border bg-card shadow-sm hover:shadow-md"
             : "bg-gradient-to-br from-pink-500 to-pink-600 dark:from-pink-600 dark:to-pink-700 text-white"
         )}>
           <CardContent className="p-3 sm:p-4">
@@ -442,7 +442,7 @@ export function ProjectLeaderboard({ currentSession, onProjectClick, embedInDash
         <Card className={cn(
           "rounded-xl transition-all duration-300",
           embedInDashboard
-            ? "border-l-4 border-l-violet-500/50 dark:border-l-violet-400/40 border border-slate-200/60 dark:border-white/[0.08] bg-gradient-to-br from-violet-50/50 to-white dark:from-violet-950/20 dark:to-white/[0.02] shadow-md hover:shadow-lg hover:-translate-y-0.5"
+            ? "border border-border bg-card shadow-sm hover:shadow-md"
             : "bg-gradient-to-br from-purple-500 to-purple-600 dark:from-purple-600 dark:to-purple-700 text-white"
         )}>
           <CardContent className="p-3 sm:p-4">
@@ -464,7 +464,7 @@ export function ProjectLeaderboard({ currentSession, onProjectClick, embedInDash
         <Card className={cn(
           "rounded-xl transition-all duration-300",
           embedInDashboard
-            ? "border-l-4 border-l-amber-500/50 dark:border-l-amber-400/40 border border-slate-200/60 dark:border-white/[0.08] bg-gradient-to-br from-amber-50/50 to-white dark:from-amber-950/20 dark:to-white/[0.02] shadow-md hover:shadow-lg hover:-translate-y-0.5"
+            ? "border border-border bg-card shadow-sm hover:shadow-md"
             : "bg-gradient-to-br from-orange-500 to-orange-600 dark:from-orange-600 dark:to-orange-700 text-white"
         )}>
           <CardContent className="p-3 sm:p-4">
@@ -487,7 +487,7 @@ export function ProjectLeaderboard({ currentSession, onProjectClick, embedInDash
         <Card className={cn(
           "rounded-xl transition-all duration-300",
           embedInDashboard
-            ? "border-l-4 border-l-orange-500/50 dark:border-l-orange-400/40 border border-slate-200/60 dark:border-white/[0.08] bg-gradient-to-br from-orange-50/50 to-white dark:from-orange-950/20 dark:to-white/[0.02] shadow-md hover:shadow-lg hover:-translate-y-0.5"
+            ? "border border-border bg-card shadow-sm hover:shadow-md"
             : "bg-gradient-to-br from-red-500 to-red-600 dark:from-red-600 dark:to-red-700 text-white"
         )}>
           <CardContent className="p-3 sm:p-4">

@@ -384,7 +384,7 @@ function CheckoutContent() {
               </span>
             </div>
             <div className="mt-6">
-              {billingCadence === "semester" && selectedPlan.id !== "Scholar" ? (
+              {billingCadence === "semester" ? (
                 <StudentSemesterDiscountPrice tier={selectedPlan.id} inverted />
               ) : (
                 <div className="flex items-baseline gap-2">
@@ -430,7 +430,7 @@ function CheckoutContent() {
                     Playground leaderboard
                   </li>
                 )}
-                {selectedPlan.features.aiTutor !== "No access" && (
+                {selectedPlan.features.aiTutor !== 0 && (
                   <li className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                     <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                     Cora ({selectedPlan.features.aiTutor})

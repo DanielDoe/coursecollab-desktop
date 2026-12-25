@@ -2,6 +2,7 @@
 
 import type { MouseEvent } from "react"
 import Link from "next/link"
+import { StudioWave } from "./capture-studio"
 import {
   Archive,
   ArchiveRestore,
@@ -128,9 +129,9 @@ export function NotetakerNativeHome({
             <div className="cc-native-panel">
               <p className="cc-native-panel-title">{limits.tier}</p>
               <p className="cc-native-panel-body">
-                Up to {limits.maxNoteDurationMinutes} min per lecture · ~
-                {limits.transcriptionMinutes} transcription min / month · {usage.notesThisMonth} /{" "}
-                {limits.maxNotesPerMonth} notes this month
+                Up to {limits.maxNoteDurationMinutes} min per lecture · ~{limits.transcriptionMinutes}{" "}
+                transcription min / month · {usage.notesThisMonth} / {limits.maxNotesPerMonth} notes this
+                month
                 {!limits.chatEnabled ? " · AI chat requires Trailblazer" : ""}
               </p>
               <div className="cc-native-progress-block">
@@ -154,46 +155,33 @@ export function NotetakerNativeHome({
       ) : null}
 
       <section className="cc-native-section">
-        <h2 className="cc-native-section-header">Capture</h2>
-        <div className="cc-native-group">
-          <button
-            type="button"
-            className="cc-native-row cc-native-row-primary"
-            onClick={onRecord}
-            disabled={creatingMode !== null || !!tierBlockedMessage}
-          >
-            <span className="cc-native-icon-tile cc-native-icon-tile-accent">
-              {creatingMode === "record" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Mic className="h-4 w-4" />
-              )}
-            </span>
-            <span className="cc-native-row-copy">
-              <span className="cc-native-row-title">Record new lecture</span>
-              <span className="cc-native-row-subtitle">Start a live capture session</span>
-            </span>
-            <ChevronRight className="cc-native-row-chevron" aria-hidden />
-          </button>
-          <button
-            type="button"
-            className="cc-native-row cc-native-row-last"
-            onClick={onUpload}
-            disabled={creatingMode !== null || !!tierBlockedMessage}
-          >
-            <span className="cc-native-icon-tile">
-              {creatingMode === "upload" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Upload className="h-4 w-4" />
-              )}
-            </span>
-            <span className="cc-native-row-copy">
-              <span className="cc-native-row-title">Upload audio</span>
-              <span className="cc-native-row-subtitle">Import an existing recording</span>
-            </span>
-            <ChevronRight className="cc-native-row-chevron" aria-hidden />
-          </button>
+        <div className="rounded-2xl bg-[#191938] p-4 text-white">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="font-semibold">Lecture studio</h2>
+            <div className="h-10 w-1/2">
+              <StudioWave />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#f9f9ff] text-sm font-semibold text-[#191938] disabled:opacity-60"
+              onClick={onRecord}
+              disabled={creatingMode !== null || !!tierBlockedMessage}
+            >
+              <Mic size={16} />
+              {creatingMode === "record" ? "Opening…" : "Record"}
+            </button>
+            <button
+              type="button"
+              className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 text-sm font-semibold text-white disabled:opacity-60"
+              onClick={onUpload}
+              disabled={creatingMode !== null || !!tierBlockedMessage}
+            >
+              <Upload size={16} />
+              {creatingMode === "upload" ? "Opening…" : "Upload"}
+            </button>
+          </div>
         </div>
       </section>
 
@@ -210,7 +198,11 @@ export function NotetakerNativeHome({
               className="h-8 gap-1 rounded-full px-2 text-xs"
               onClick={onToggleArchived}
             >
-              {showArchived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
+              {showArchived ? (
+                <ArchiveRestore className="h-3.5 w-3.5" />
+              ) : (
+                <Archive className="h-3.5 w-3.5" />
+              )}
               {showArchived ? "Active" : `Archive (${archivedCount})`}
             </Button>
           ) : null}
@@ -246,7 +238,10 @@ export function NotetakerNativeHome({
                 {notes.map((note, index) => (
                   <li
                     key={note.id}
-                    className={cn("cc-native-note-item", index === notes.length - 1 && "cc-native-note-item-last")}
+                    className={cn(
+                      "cc-native-note-item",
+                      index === notes.length - 1 && "cc-native-note-item-last",
+                    )}
                   >
                     <Link href={noteHref(note)} className="cc-native-row cc-native-note-link">
                       <span className="cc-native-icon-tile cc-native-icon-tile-accent">
@@ -255,7 +250,8 @@ export function NotetakerNativeHome({
                       <span className="cc-native-row-copy">
                         <span className="cc-native-row-title truncate">{note.title}</span>
                         <span className="cc-native-row-subtitle truncate">
-                          {[note.course_name, note.lecture_date].filter(Boolean).join(" · ") || "No course set"}
+                          {[note.course_name, note.lecture_date].filter(Boolean).join(" · ") ||
+                            "No course set"}
                         </span>
                       </span>
                       <span className="cc-native-status-pill">{statusLabel(note.processing_status)}</span>
@@ -275,7 +271,11 @@ export function NotetakerNativeHome({
                       title={showArchived ? "Restore" : "Archive"}
                       onClick={(e) => (showArchived ? onRestoreNote(note, e) : onArchiveNote(note, e))}
                     >
-                      {showArchived ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+                      {showArchived ? (
+                        <ArchiveRestore className="h-4 w-4" />
+                      ) : (
+                        <Archive className="h-4 w-4" />
+                      )}
                     </button>
                     <button
                       type="button"

@@ -1,9 +1,12 @@
 "use client"
 
+import { useQuery } from "@tanstack/react-query"
+import { useClientScope } from "@/lib/data/scope"
+import { PracticeHero, PracticeLoading } from "./PracticeHero"
+import { Braces, ChartSpline, Network, Workflow, Terminal, BookOpen, Check, Flag } from "lucide-react"
 import { useState, useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { Progress } from "@/components/ui/progress"
 import {
   Pagination,
   PaginationContent,
@@ -12,11 +15,11 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@/components/ui/pagination"
-import { Target, Zap, AlertCircle, Search, Lock, Award, Grid3X3, List } from "lucide-react"
-import { usePreventBack } from "@/hooks/use-prevent-back"
+import { Zap, AlertCircle, Search, Lock, Award, Grid3X3, List } from "lucide-react"
 import { usePersistedState } from "@/hooks/use-persisted-state"
 import { useToast } from "@/hooks/use-toast"
-import { getStudentData, studentApiFetch } from "@/lib/auth"
+import { studentPracticeOptions } from "@/lib/data/resources/student-practice"
+import { studentApiFetch } from "@/lib/auth"
 import { getStudentCourseIdFromSession } from "@/lib/student-session-ids"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { cn } from "@/lib/utils"
@@ -28,8 +31,6 @@ import {
   type PracticeAccessClient,
 } from "@/lib/practice-session-count"
 import { usePracticeChrome } from "@/hooks/use-practice-chrome"
-import { practiceChromeKpi } from "@/lib/practice-chrome-theme"
-import { SolidListThumbTile } from "@/components/student/dashboard-v2/SignatureListCard"
 import { PracticeHubBrowseShell } from "@/components/student/dashboard-v2/PracticeHubBrowseShell"
 
 interface TopicProgress {
@@ -52,21 +53,7 @@ interface PracticeConfig {
   }
 }
 
-interface Badge {
-  badge_type: string
-  badge_name: string
-  badge_description: string
-  earned_at: string
-}
-
-interface RecentSession {
-  id?: number
-  topic: string
-  score: number
-  created_at: string
-}
-
-const DIFFICULTIES = ["easy", "medium", "hard", "mixed"] as const
+const DIFFICULTIES = ["easy", "medium", "hard", "very_hard", "mixed"] as const
 const TOPICS_PER_PAGE_LIST = 8
 const TOPICS_PER_PAGE_CARD = 6
 
@@ -74,13 +61,18 @@ export function PracticeHubDashboardV2() {
   const router = useRouter()
   const { toast } = useToast()
   const { roles, accent } = usePracticeChrome()
-  usePreventBack("/student/login")
-
-  const [studentId, setStudentId] = useState<number | null>(null)
-  const [loading, setLoading] = useState(true)
+  const scope = useClientScope()
+  const { studentId, topics: topicsOptions, config } = studentPracticeOptions(scope)
+  const topicsQuery = useQuery(topicsOptions)
+  const configQuery = useQuery(config)
+  const [length, setLength] = useState(5)
   const [generating, setGenerating] = useState(false)
-
-  const [topics, setTopics] = useState<TopicProgress[]>([])
+  const [startError, setStartError] = useState("")
+  const topics: TopicProgress[] = useMemo(() => topicsQuery.data?.topics ?? [], [topicsQuery.data])
+  const practiceConfig: PracticeConfig = configQuery.data ?? { numQuestions: 10 }
+  const practiceAccess = topicsQuery.data?.access ?? practiceConfig.access
+  const membershipTier = topicsQuery.data?.membershipTier ?? practiceConfig.membershipTier
+  const allowFull = membershipTier === "Explorer" || membershipTier === "Trailblazer"
   const [selectedTopic, setSelectedTopic] = usePersistedState<string | null>("student-practice-topic", null)
   const [difficulty, setDifficulty] = usePersistedState<(typeof DIFFICULTIES)[number]>(
     "student-practice-difficulty",
@@ -88,22 +80,23 @@ export function PracticeHubDashboardV2() {
   )
   const [topicSearch, setTopicSearch] = useState("")
   const [topicPage, setTopicPage] = useState(1)
-  const [viewMode, setViewMode] = usePersistedState<"card" | "list">(
-    "student-practice-topic-view",
-    "card",
-  )
+  const [viewMode, setViewMode] = usePersistedState<"card" | "list">("student-practice-topic-view", "card")
 
-  const [practiceConfig, setPracticeConfig] = useState<PracticeConfig>({ numQuestions: 10 })
-  const [practiceAccess, setPracticeAccess] = useState<PracticeAccessClient | null>(null)
-  const [membershipTier, setMembershipTier] = useState<string | null>(null)
-  const [badges, setBadges] = useState<Badge[]>([])
-  const [recentSessions, setRecentSessions] = useState<RecentSession[]>([])
-
+  const [filter, setFilter] = useState("All")
+  useEffect(() => setStartError(""), [selectedTopic, difficulty, length])
   const filteredTopics = useMemo(() => {
     const q = topicSearch.trim().toLowerCase()
-    if (!q) return topics
-    return topics.filter((t) => t.name.toLowerCase().includes(q))
-  }, [topics, topicSearch])
+    return topics.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) &&
+        (filter === "All" ||
+          (filter === "New"
+            ? t.completed === 0
+            : filter === "In progress"
+              ? t.completed > 0 && t.completed < practiceTopicUnlockedCount(t)
+              : t.completed > 0 && t.accuracy < 80)),
+    )
+  }, [topics, topicSearch, filter])
 
   const topicsPerPage = viewMode === "card" ? TOPICS_PER_PAGE_CARD : TOPICS_PER_PAGE_LIST
   const totalTopicPages = Math.max(1, Math.ceil(filteredTopics.length / topicsPerPage))
@@ -116,113 +109,11 @@ export function PracticeHubDashboardV2() {
 
   useEffect(() => {
     setTopicPage(1)
-  }, [topicSearch, viewMode])
+  }, [topicSearch, viewMode, filter])
 
   useEffect(() => {
     if (topicPage > totalTopicPages) setTopicPage(totalTopicPages)
   }, [topicPage, totalTopicPages])
-
-  useEffect(() => {
-    const studentData = getStudentData()
-    if (!studentData || !studentData.databaseId) {
-      router.push("/student/login")
-      return
-    }
-
-    const studentDbId = Number.parseInt(studentData.databaseId)
-    const courseId = getStudentCourseIdFromSession()
-
-    setStudentId(studentDbId)
-    fetchTopicsWithProgress(studentDbId, studentData.section, courseId)
-    fetchPracticeConfig(studentData.section, studentDbId, courseId)
-    fetchLeaderboard(studentDbId, studentData.section, courseId)
-    fetchRecentSessions(studentDbId)
-  }, [router])
-
-  const fetchTopicsWithProgress = async (
-    studentDbId: number,
-    session: string,
-    courseId: number | null,
-  ) => {
-    try {
-      const courseQs = courseId != null ? `&courseId=${courseId}` : ""
-      const response = await studentApiFetch(
-        `/api/practice/topics-progress?studentId=${studentDbId}&session=${encodeURIComponent(session)}${courseQs}`,
-      )
-      const data = await response.json()
-      if (response.ok) {
-        setTopics(data.topics || [])
-        if (data.access) setPracticeAccess(data.access)
-        if (data.membershipTier) setMembershipTier(data.membershipTier)
-      } else {
-        const err = await response.json().catch(() => ({}))
-        console.error("Failed to fetch practice topics:", response.status, err)
-        toast({
-          title: "Could not load practice topics",
-          description: String(err.error ?? "Sign in again or refresh the page."),
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      console.error("Failed to fetch topics:", error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const fetchPracticeConfig = async (
-    session: string,
-    studentDbId?: number,
-    courseId?: number | null,
-  ) => {
-    try {
-      const courseQs = courseId != null ? `&courseId=${courseId}` : ""
-      const studentQs = studentDbId != null ? `&studentId=${studentDbId}` : ""
-      const response = await studentApiFetch(
-        `/api/practice/config?session=${encodeURIComponent(session)}${courseQs}${studentQs}`,
-      )
-      const data = await response.json()
-      if (response.ok) {
-        setPracticeConfig({
-          numQuestions: data.numQuestions ?? 10,
-          membershipTier: data.membershipTier ?? null,
-          access: data.access ?? null,
-          limits: data.limits ?? {},
-        })
-        if (data.access) setPracticeAccess(data.access)
-        if (data.membershipTier) setMembershipTier(data.membershipTier)
-      }
-    } catch (error) {
-      console.error("Failed to fetch practice config:", error)
-    }
-  }
-
-  const fetchLeaderboard = async (
-    studentDbId: number,
-    session: string,
-    courseId: number | null,
-  ) => {
-    try {
-      const courseQs = courseId != null ? `&courseId=${courseId}` : ""
-      const response = await studentApiFetch(
-        `/api/practice/leaderboard?studentId=${studentDbId}&session=${encodeURIComponent(session)}&limit=100${courseQs}`,
-      )
-      const data = await response.json()
-      if (response.ok) setBadges(data.badges || [])
-    } catch (error) {
-      console.error("Failed to fetch leaderboard:", error)
-    }
-  }
-
-  const fetchRecentSessions = async (studentDbId: number) => {
-    try {
-      const response = await studentApiFetch(`/api/practice/recent-sessions?studentId=${studentDbId}&limit=5`)
-      const data = await response.json()
-      if (response.ok) setRecentSessions(data.sessions || [])
-    } catch (error) {
-      console.error("Failed to fetch recent sessions:", error)
-    }
-  }
 
   const canStartPractice = practiceAccess?.canStartPractice !== false
   const membershipHref = "/student/dashboard-v2/membership"
@@ -260,17 +151,9 @@ export function PracticeHubDashboardV2() {
       return
     }
 
-    const sessionCount = resolvePracticeSessionQuestionCount(
-      selectedTopicData,
-      practiceConfig.numQuestions,
-    )
-    const fullTopic =
-      membershipTier === "Explorer" ||
-      membershipTier === "Trailblazer" ||
-      practiceConfig.limits?.fullTopicAccess === true ||
-      practiceAccess?.level === "partial" ||
-      practiceAccess?.level === "full"
-
+    const fullTopic = allowFull && (length === 0 || selectedPoolComplete)
+    const sessionCount = selectedSessionCount
+    setStartError("")
     setGenerating(true)
     try {
       const response = await studentApiFetch("/api/practice/generate", {
@@ -280,18 +163,20 @@ export function PracticeHubDashboardV2() {
           studentId,
           topics: [selectedTopic],
           count: sessionCount,
-          difficulty: difficulty === "mixed" ? undefined : difficulty,
+          difficulty: selectedPoolComplete || difficulty === "mixed" ? undefined : difficulty,
           courseId: getStudentCourseIdFromSession(),
           fullTopic,
         }),
       })
 
       const data = await response.json()
+      if (!response.ok) setStartError(data.error || "Unable to start. Please retry.")
       if (response.ok) {
         if (data.reviewOnly) {
           toast({
             title: "Reviewing completed topic",
-            description: "These questions are locked. Your previous answers and the correct answers are shown.",
+            description:
+              "These questions are locked. Your previous answers and the correct answers are shown.",
           })
         } else if (fullTopic && Array.isArray(data.questions) && data.questions.length < sessionCount) {
           toast({
@@ -311,28 +196,38 @@ export function PracticeHubDashboardV2() {
         })
       }
     } catch {
+      setStartError("Unable to start. Check your connection and retry.")
       toast({ title: "Error", description: "Failed to generate practice quiz.", variant: "destructive" })
     } finally {
       setGenerating(false)
     }
   }
 
-  if (loading) {
+  if (topicsQuery.isError || configQuery.isError)
     return (
-      <div className="flex min-h-[280px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--muted)]/20">
-        <div className="animate-pulse text-[var(--cc-text-muted)]">Loading Practice Hub…</div>
-      </div>
+      <button
+        className="rounded-xl border p-4"
+        onClick={() => {
+          void topicsQuery.refetch()
+          void configQuery.refetch()
+        }}
+      >
+        Practice could not load. Retry
+      </button>
     )
-  }
-
+  if (!studentId || topicsQuery.isLoading || configQuery.isLoading) return <PracticeLoading />
+  const practiced = topics.reduce((sum, t) => sum + Number(t.completed), 0)
+  const correct = topics.reduce((sum, t) => sum + Number(t.correct), 0)
+  const accuracy = practiced ? Math.round((100 * correct) / practiced) : 0
   const selectedTopicData = topics.find((t) => t.name === selectedTopic)
   const selectedUnlocked = selectedTopicData ? practiceTopicUnlockedCount(selectedTopicData) : 0
-  const selectedLocked =
-    selectedTopicData != null
-      ? (selectedTopicData.lockedCount ?? Math.max(0, selectedTopicData.questionCount - selectedUnlocked))
-      : 0
   const selectedSessionCount = selectedTopicData
-    ? resolvePracticeSessionQuestionCount(selectedTopicData, practiceConfig.numQuestions)
+    ? length === 0 && allowFull
+      ? selectedUnlocked
+      : resolvePracticeSessionQuestionCount(
+          selectedTopicData,
+          allowFull ? length : practiceConfig.numQuestions,
+        )
     : practiceConfig.numQuestions
   const selectedTopicLocked = selectedTopicData
     ? isPracticeTopicLocked(selectedTopicData, canStartPractice)
@@ -341,15 +236,51 @@ export function PracticeHubDashboardV2() {
     selectedTopicData != null && selectedUnlocked > 0 && selectedTopicData.completed >= selectedUnlocked
 
   return (
-    <PracticeHubBrowseShell
-      menuWidthClass="lg:w-52"
-      counts={{
-        topics: topics.length,
-        sessions: recentSessions.length,
-        badges: badges.length,
-      }}
-    >
-      <div className="flex min-w-0 flex-col gap-3">
+    <PracticeHubBrowseShell counts={{ topics: topics.length }}>
+      <div className="flex min-w-0 flex-col gap-4">
+        <PracticeHero
+          title={practiced ? "Keep building your skills" : "Choose your first challenge"}
+          detail={
+            practiced
+              ? correct +
+                " correct out of " +
+                practiced +
+                " practiced · " +
+                topics.filter((t) => t.completed > 0).length +
+                (topics.filter((t) => t.completed > 0).length === 1 ? " topic explored" : " topics explored")
+              : "Choose a topic and get feedback after each answer."
+          }
+          value={practiced ? accuracy + "%" : "0"}
+          label={practiced ? "Accuracy" : "Practiced"}
+          percent={accuracy}
+        />
+        <details className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 text-sm">
+          <summary className="cursor-pointer py-3 font-semibold">How scoring works</summary>
+          <p className="pb-3 leading-relaxed">
+            Accuracy uses the latest saved answer for each question, including unfinished rounds. Only fully
+            correct answers count. Correct answers earn practice XP based on difficulty, speed and first
+            attempts. XP tracks practice progress. Check Grades for your course score. “Needs review” shows
+            topics below 80% accuracy.
+          </p>
+        </details>
+        <div className="flex flex-wrap gap-2">
+          {["All", "New", "In progress", "Needs review"].map((name) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={filter === name}
+              onClick={() => setFilter(name)}
+              className={cn(
+                "rounded-xl border px-3 py-2 text-xs font-semibold sm:text-sm",
+                filter === name
+                  ? "border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                  : "border-[var(--border)] bg-[var(--card)]",
+              )}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
         <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4">
           <div className="flex min-w-0 items-end justify-between gap-3">
             <div className="min-w-0">
@@ -377,9 +308,7 @@ export function PracticeHubDashboardV2() {
                 onClick={() => setViewMode("card")}
                 className={cn(
                   "flex h-8 w-8 items-center justify-center rounded-lg",
-                  viewMode === "card"
-                    ? "bg-[var(--cc-accent)] text-white"
-                    : "text-[var(--cc-text-muted)]",
+                  viewMode === "card" ? "bg-[var(--cc-accent)] text-white" : "text-[var(--cc-text-muted)]",
                 )}
               >
                 <Grid3X3 className="h-4 w-4" />
@@ -390,9 +319,7 @@ export function PracticeHubDashboardV2() {
                 onClick={() => setViewMode("list")}
                 className={cn(
                   "flex h-8 w-8 items-center justify-center rounded-lg",
-                  viewMode === "list"
-                    ? "bg-[var(--cc-accent)] text-white"
-                    : "text-[var(--cc-text-muted)]",
+                  viewMode === "list" ? "bg-[var(--cc-accent)] text-white" : "text-[var(--cc-text-muted)]",
                 )}
               >
                 <List className="h-4 w-4" />
@@ -438,9 +365,18 @@ export function PracticeHubDashboardV2() {
           </Alert>
         ) : null}
 
-        {filteredTopics.length === 0 && topicSearch.trim() ? (
+        {filteredTopics.length === 0 && topics.length > 0 ? (
           <p className="py-6 text-center text-sm text-[var(--cc-text-muted)]">
-            No topics match “{topicSearch.trim()}”
+            No matching topics.{" "}
+            <button
+              className="underline"
+              onClick={() => {
+                setTopicSearch("")
+                setFilter("All")
+              }}
+            >
+              Clear filters
+            </button>
           </p>
         ) : (
           <>
@@ -448,76 +384,114 @@ export function PracticeHubDashboardV2() {
               className={cn(
                 "min-h-0",
                 viewMode === "card"
-                  ? "grid grid-cols-1 gap-2 sm:grid-cols-2"
+                  ? "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3"
                   : "flex flex-col gap-2",
               )}
             >
               {paginatedTopics.map((topic, index) => {
-              const globalIndex = (safeTopicPage - 1) * topicsPerPage + index
-              const unlocked = practiceTopicUnlockedCount(topic)
-              const topicLocked = isPracticeTopicLocked(topic, canStartPractice)
-              const poolComplete = unlocked > 0 && topic.completed >= unlocked
-              const progressDenom = Math.max(1, unlocked)
-              const isSelected = selectedTopic === topic.name && !topicLocked
-              const thumb = topicLocked
-                ? roles.topicLocked
-                : isSelected
-                  ? roles.topicSelected
+                const globalIndex = (safeTopicPage - 1) * topicsPerPage + index
+                const unlocked = practiceTopicUnlockedCount(topic)
+                const topicLocked = isPracticeTopicLocked(topic, canStartPractice)
+                const poolComplete = unlocked > 0 && topic.completed >= unlocked
+                const progressDenom = Math.max(1, unlocked)
+                const isSelected = selectedTopic === topic.name && !topicLocked
+                const Icon = topicLocked
+                  ? Lock
                   : poolComplete
-                    ? roles.topicDone
-                    : practiceChromeKpi(globalIndex, roles)
-              const TopicIcon = topicLocked ? Lock : poolComplete ? Award : Target
-
-              return (
-                <button
-                  key={topic.name}
-                  type="button"
-                  onClick={() => {
-                    if (topicLocked) {
-                      toast({
-                        title: "Topic locked",
-                        description: "Upgrade your membership to unlock this topic.",
-                        variant: "destructive",
-                      })
-                      return
-                    }
-                    setSelectedTopic(topic.name)
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-left transition-colors",
-                    topicLocked ? "cursor-not-allowed opacity-70" : "hover:bg-[var(--muted)]/30",
-                    isSelected &&
-                      "border-[color-mix(in_srgb,var(--cc-accent)_35%,var(--border))] bg-[var(--cc-accent-soft)]",
-                    viewMode === "card" ? "min-h-[108px] p-3.5" : "h-[88px] px-3 py-2.5",
-                  )}
-                >
-                  <SolidListThumbTile thumb={thumb} icon={TopicIcon} size="compact" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-[var(--cc-text)]">{topic.name}</p>
-                    <p className="mt-0.5 truncate text-xs text-[var(--cc-text-muted)]">
-                      {practiceTopicProgressLabel(topic)} · {topic.accuracy.toFixed(0)}% accuracy
-                    </p>
-                    {viewMode === "card" ? (
-                      <Progress
-                        value={(topic.completed / progressDenom) * 100}
-                        className="mt-2 h-1.5"
-                      />
-                    ) : null}
-                  </div>
-                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--cc-text-muted)]">
-                    {topic.completed}/{unlocked}
-                  </span>
-                </button>
-              )
-            })}
+                    ? Award
+                    : /array|pointer/i.test(topic.name)
+                      ? Braces
+                      : /matlab/i.test(topic.name)
+                        ? ChartSpline
+                        : /loop/i.test(topic.name)
+                          ? Workflow
+                          : /function/i.test(topic.name)
+                            ? Network
+                            : /c\+\+/i.test(topic.name)
+                              ? Terminal
+                              : BookOpen
+                const [bg, ink] = [
+                  ["#ede8ff", "#523ab1"],
+                  ["#d2f5ec", "#056656"],
+                  ["#ffedd1", "#943b12"],
+                  ["#dfedff", "#23509e"],
+                  ["#ffe1ef", "#952e62"],
+                  ["#eef4c5", "#51660e"],
+                ][globalIndex % 6]
+                return (
+                  <button
+                    key={topic.name}
+                    type="button"
+                    aria-pressed={isSelected}
+                    disabled={topicLocked || generating}
+                    onClick={() => setSelectedTopic(topic.name)}
+                    className={cn(
+                      "group flex min-w-0 gap-3 rounded-2xl border bg-[var(--card)] p-4 text-left shadow-sm motion-safe:transition enabled:hover:border-indigo-400 enabled:hover:shadow-md disabled:opacity-70",
+                      viewMode === "card" ? "flex-col" : "items-center",
+                      isSelected ? "border-indigo-500 ring-2 ring-indigo-500/30" : "border-[var(--border)]",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "flex items-center justify-between gap-2",
+                        viewMode === "card" && "w-full",
+                      )}
+                    >
+                      <span
+                        style={{ background: bg, color: ink }}
+                        className="grid size-11 shrink-0 place-items-center rounded-xl motion-safe:transition motion-safe:group-hover:-rotate-6"
+                      >
+                        <Icon size={23} />
+                      </span>
+                      {viewMode === "card" && (
+                        <span className="flex items-center gap-2 text-xs font-semibold">
+                          {topicLocked
+                            ? "Locked"
+                            : poolComplete
+                              ? "Completed"
+                              : topic.completed
+                                ? Math.round(topic.accuracy) + "% accuracy"
+                                : "New"}
+                          <span
+                            className={cn(
+                              "grid size-6 place-items-center rounded-full border",
+                              isSelected
+                                ? "border-[var(--cc-accent)] bg-[var(--cc-accent)] text-white"
+                                : "border-[var(--border)]",
+                            )}
+                          >
+                            {isSelected && <Check size={15} />}
+                          </span>
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex w-full min-w-0 flex-1 flex-col justify-between gap-3">
+                      <strong className="text-base font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">
+                        {topic.name}
+                      </strong>
+                      <span className="grid gap-2 text-xs opacity-80">
+                        <span className="flex justify-between gap-2">
+                          {practiceTopicProgressLabel(topic)}{" "}
+                          {viewMode === "list" && isSelected && <Check size={16} />}
+                        </span>
+                        <span className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]">
+                          <span
+                            className="block h-full rounded-full bg-teal-500"
+                            style={{ width: Math.min(100, (100 * topic.completed) / progressDenom) + "%" }}
+                          />
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
 
             {filteredTopics.length > topicsPerPage ? (
               <div className="flex flex-col gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
                 <p className="text-center text-xs text-[var(--cc-text-muted)] sm:text-left">
                   Showing {(safeTopicPage - 1) * topicsPerPage + 1}–
-                  {Math.min(safeTopicPage * topicsPerPage, filteredTopics.length)} of{" "}
-                  {filteredTopics.length}
+                  {Math.min(safeTopicPage * topicsPerPage, filteredTopics.length)} of {filteredTopics.length}
                 </p>
                 <Pagination className="mx-0 w-auto justify-center sm:justify-end">
                   <PaginationContent>
@@ -528,14 +502,15 @@ export function PracticeHubDashboardV2() {
                           event.preventDefault()
                           if (safeTopicPage > 1) setTopicPage(safeTopicPage - 1)
                         }}
-                        className={
-                          safeTopicPage <= 1 ? "pointer-events-none opacity-50" : "cursor-pointer"
-                        }
+                        className={safeTopicPage <= 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
                         aria-disabled={safeTopicPage <= 1}
                       />
                     </PaginationItem>
                     {Array.from({ length: totalTopicPages }, (_, i) => i + 1).map((page) => (
-                      <PaginationItem key={page} className="hidden sm:list-item">
+                      <PaginationItem
+                        key={page}
+                        className={Math.abs(safeTopicPage - page) <= 2 ? "hidden sm:list-item" : "hidden"}
+                      >
                         <PaginationLink
                           href="#"
                           onClick={(event) => {
@@ -571,34 +546,66 @@ export function PracticeHubDashboardV2() {
           </>
         )}
 
-        <div className="sticky bottom-0 z-10 flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:flex-row sm:items-center sm:p-4">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-[var(--cc-text)]">
-              {selectedTopic ?? "Select a topic"}
+        {startError && (
+          <p role="alert" className="rounded-xl border border-rose-400/50 p-3 text-sm">
+            {startError}
+          </p>
+        )}
+        <section
+          hidden={!filteredTopics.length}
+          className="[&[hidden]]:hidden sticky bottom-1 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 shadow-lg sm:gap-4"
+        >
+          <div className="min-w-0 flex-[1_1_10rem]">
+            <p className="flex items-center gap-2 text-sm font-semibold">
+              <Flag className="shrink-0 text-indigo-500" size={16} />
+              <span className="truncate">{selectedTopicData?.name || "Select a topic"}</span>
             </p>
-            <p className="text-xs text-[var(--cc-text-muted)]">
-              {selectedTopicData
-                ? `${selectedSessionCount} questions${selectedLocked > 0 ? ` · ${selectedUnlocked} unlocked` : ""}`
-                : "Difficulty applies to the next session"}
+            <p className="mt-1 text-xs opacity-75">
+              {selectedPoolComplete
+                ? "Review saved answers"
+                : selectedTopicData
+                  ? "Up to " + selectedSessionCount + " questions"
+                  : "Choose a card to begin"}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {DIFFICULTIES.map((level) => (
-              <button
-                key={level}
-                type="button"
-                onClick={() => setDifficulty(level)}
-                className="rounded-full px-3 py-1 text-xs font-medium capitalize"
-                style={
-                  difficulty === level
-                    ? { backgroundColor: "var(--cc-accent-soft)", color: "var(--cc-text)" }
-                    : { backgroundColor: "var(--muted)", color: "var(--cc-text-muted)" }
-                }
-              >
-                {level}
-              </button>
-            ))}
-          </div>
+          {selectedTopicData && !selectedPoolComplete && (
+            <div className="order-last flex w-full flex-wrap gap-2 sm:order-none sm:w-auto">
+              {allowFull && (
+                <label className="flex flex-1 flex-col gap-1 text-xs font-medium">
+                  Session
+                  <select
+                    aria-label="Session length"
+                    disabled={generating}
+                    value={length}
+                    onChange={(e) => setLength(Number(e.target.value))}
+                    className="h-10 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 pr-9 text-sm"
+                  >
+                    {[2, 5, 10, 0].map((n) => (
+                      <option key={n} value={n}>
+                        {n ? n + " questions" : "Full topic"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="flex flex-1 flex-col gap-1 text-xs font-medium">
+                Difficulty
+                <select
+                  aria-label="Difficulty"
+                  disabled={generating}
+                  value={difficulty}
+                  onChange={(e) => setDifficulty(e.target.value as typeof difficulty)}
+                  className="h-10 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 pr-9 text-sm capitalize"
+                >
+                  {DIFFICULTIES.map((level) => (
+                    <option key={level} value={level}>
+                      {level.replaceAll("_", " ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
           {selectedTopicLocked ? (
             <Button
               onClick={() => router.push(membershipHref)}
@@ -611,7 +618,7 @@ export function PracticeHubDashboardV2() {
           ) : (
             <Button
               onClick={() => void handleStartPractice()}
-              disabled={generating || !selectedTopic}
+              disabled={generating || !selectedTopicData}
               className="h-10 shrink-0 rounded-xl border-0 shadow-none hover:opacity-90 disabled:opacity-50"
               style={{ backgroundColor: roles.cta.fill, color: roles.cta.icon }}
             >
@@ -623,7 +630,7 @@ export function PracticeHubDashboardV2() {
               {generating ? "Generating…" : selectedPoolComplete ? "Review" : "Start"}
             </Button>
           )}
-        </div>
+        </section>
       </div>
     </PracticeHubBrowseShell>
   )

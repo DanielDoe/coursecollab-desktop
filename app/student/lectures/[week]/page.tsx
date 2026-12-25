@@ -14,7 +14,7 @@ interface PageProps {
 function LectureWeekLegacyContent({ week }: { week: string }) {
   const searchParams = useSearchParams()
   const lectureId = searchParams.get("lectureId")
-  const [lecture, setLecture] = useState<Record<string, unknown> | null>(null)
+  const [lecture, setLecture] = useState<React.ComponentProps<typeof StudentLectureShell>["lecture"] | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [studentId, setStudentId] = useState<number | null>(null)

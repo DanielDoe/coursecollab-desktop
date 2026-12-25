@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { facultyReadScope } from "@/lib/data/faculty-read"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import { getInstructorData } from "@/lib/auth"
 import {
@@ -10,7 +12,6 @@ import {
   filterClassAnalyticsRows,
   sortClassAnalyticsRows,
   type ClassAnalyticsSort,
-  type ClassAnalyticsStudentRow,
 } from "@/lib/class-analytics-utils"
 import type {
   ClassAnalyticsAssessmentResult,
@@ -24,8 +25,6 @@ import type {
   ClassAnalyticsPracticeRow,
 } from "@/lib/class-analytics-types"
 import type { ModuleStudentActivityPayload } from "@/lib/instructor-module-student-activity"
-
-const RESULT_TYPES = ["quiz", "homework", "midsem", "final"] as const
 
 function parseLectureCompleted(label: string): number {
   const match = label.match(/(\d+)\s+completed/)
@@ -55,14 +54,16 @@ function mapLectureActivity(payload: ModuleStudentActivityPayload | null): Class
   }))
 }
 
-function mapPlaygroundActivity(body: {
-  leaderboard?: Array<{
-    studentId?: string
-    score?: number
-    sessionsPlayed?: number
-    accuracyPercentage?: number
-  }>
-} | null): ClassAnalyticsPlaygroundRow[] {
+function mapPlaygroundActivity(
+  body: {
+    leaderboard?: Array<{
+      studentId?: string
+      score?: number
+      sessionsPlayed?: number
+      accuracyPercentage?: number
+    }>
+  } | null,
+): ClassAnalyticsPlaygroundRow[] {
   return (body?.leaderboard ?? []).map((row) => ({
     studentId: String(row.studentId ?? ""),
     sessionsPlayed: Number(row.sessionsPlayed ?? 1),
@@ -71,32 +72,35 @@ function mapPlaygroundActivity(body: {
   }))
 }
 
-async function fetchAssessmentResults(headers: Record<string, string>): Promise<ClassAnalyticsAssessmentResult[]> {
-  const batches = await Promise.all(
-    RESULT_TYPES.map(async (type) => {
-      try {
-        const res = await instructorApiFetch(`/api/${type}/results?showRetakes=true&limit=500`, { headers })
-        if (!res.ok) return [] as ClassAnalyticsAssessmentResult[]
-        const body = (await res.json()) as { results?: ClassAnalyticsAssessmentResult[] }
-        return body.results ?? []
-      } catch {
-        return [] as ClassAnalyticsAssessmentResult[]
+export function useClassAnalytics(courseScopeVersion: number, enabled = true) {
+  const key = facultyReadScope("faculty-class-analytics")
+  const query = useQuery({
+    queryKey: [...key, "engagement", courseScopeVersion],
+    enabled: enabled && !!buildInstructorApiHeaders()["x-course-id"],
+    staleTime: 90000,
+    gcTime: 240000,
+    meta: { persist: false },
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      if (JSON.stringify(key) !== JSON.stringify(facultyReadScope("faculty-class-analytics")))
+        throw Error("Course changed")
+      const failures: string[] = []
+      async function read(path: string, label: string) {
+        try {
+          const response = await instructorApiFetch("/api/" + path, {
+            headers,
+            cache: "no-store",
+            signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+          })
+          if (!response.ok) throw Error(label)
+          return await response.json()
+        } catch {
+          if (label === "Roster" || signal.aborted) throw Error("Could not load class roster.")
+          failures.push(label)
+          return null
+        }
       }
-    }),
-  )
-  return batches.flat()
-}
-
-export function useClassAnalytics(courseScopeVersion: number) {
-  const [rows, setRows] = useState<ClassAnalyticsStudentRow[]>([])
-  const [weeklyTrend, setWeeklyTrend] = useState<ClassAnalyticsAttendanceTrendPoint[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState("")
-
-  const load = useCallback(async () => {
-    setError("")
-    setLoading(true)
-    try {
       const headers = buildInstructorApiHeaders()
       const instructorId = getInstructorData()?.id ?? headers["x-instructor-id"]
       const courseId = headers["x-course-id"]
@@ -106,82 +110,46 @@ export function useClassAnalytics(courseScopeVersion: number) {
       if (courseId) attendanceParams.set("courseId", courseId)
 
       const [
-        rosterRes,
-        practiceRes,
-        pointsRes,
-        attendanceRes,
-        assessmentResults,
-        flashcardsRes,
-        lecturesRes,
-        playgroundRes,
+        practiceBody,
+        pointsBody,
+        attendanceBody,
+        assessmentBody,
+        flashcardsBody,
+        lecturesBody,
+        playgroundBody,
       ] = await Promise.all([
-        instructorApiFetch("/api/instructor/students", { headers }),
-        instructorApiFetch("/api/instructor/practice/student-progress", { headers }),
-        instructorApiFetch("/api/classroom-points/summary", { headers }),
-        fetch(`/api/attendance/analytics?${attendanceParams}`, { headers }).catch(() => null),
-        fetchAssessmentResults(headers),
-        instructorApiFetch("/api/instructor/module-student-activity?module=flashcards", { headers }).catch(() => null),
-        instructorApiFetch("/api/instructor/module-student-activity?module=lectures", { headers }).catch(() => null),
-        instructorApiFetch("/api/instructor/playground/leaderboard", { headers }).catch(() => null),
+        read("instructor/practice/student-progress", "Practice"),
+        read("classroom-points/summary", "Classroom points"),
+        read("attendance/analytics?" + attendanceParams, "Attendance"),
+        read("instructor/advanced-analytics?panel=roster", "Roster"),
+        read("instructor/module-student-activity?module=flashcards", "Flashcards"),
+        read("instructor/module-student-activity?module=lectures", "Lectures"),
+        read("instructor/playground/leaderboard", "Playground"),
       ])
-
-      const rosterBody = rosterRes.ok ? ((await rosterRes.json()) as { students?: ClassAnalyticsInstructorStudent[] }) : { students: [] }
-      const practiceBody = practiceRes.ok
-        ? ((await practiceRes.json()) as { students?: ClassAnalyticsPracticeRow[] })
-        : { students: [] }
-      const pointsBody = pointsRes.ok
-        ? ((await pointsRes.json()) as { summary?: ClassAnalyticsPointsRow[] })
-        : { summary: [] }
-
-      let attendanceSummaries: ClassAnalyticsAttendanceSummary[] = []
-      let trend: ClassAnalyticsAttendanceTrendPoint[] = []
-      if (attendanceRes?.ok) {
-        const attendanceBody = (await attendanceRes.json()) as {
-          analytics?: {
-            studentSummaries?: ClassAnalyticsAttendanceSummary[]
-            weeklyTrend?: ClassAnalyticsAttendanceTrendPoint[]
-          }
-        }
-        attendanceSummaries = attendanceBody.analytics?.studentSummaries ?? []
-        trend = attendanceBody.analytics?.weeklyTrend ?? []
-      }
-
-      const flashcardsBody = flashcardsRes?.ok
-        ? ((await flashcardsRes.json()) as ModuleStudentActivityPayload)
-        : null
-      const lecturesBody = lecturesRes?.ok
-        ? ((await lecturesRes.json()) as ModuleStudentActivityPayload)
-        : null
-      const playgroundBody = playgroundRes?.ok
-        ? ((await playgroundRes.json()) as { leaderboard?: ClassAnalyticsPlaygroundRow[] })
-        : null
-
+      const attendanceSummaries: ClassAnalyticsAttendanceSummary[] =
+        attendanceBody?.analytics?.studentSummaries ?? []
+      const trend: ClassAnalyticsAttendanceTrendPoint[] = attendanceBody?.analytics?.weeklyTrend ?? []
+      const assessmentResults: ClassAnalyticsAssessmentResult[] = assessmentBody?.attempts ?? []
+      const roster: ClassAnalyticsInstructorStudent[] = assessmentBody.roster
+      const ids = new Set(roster.map((r) => Number(r.id)))
       const built = buildClassAnalyticsRows({
-        roster: rosterBody.students ?? [],
-        practice: practiceBody.students ?? [],
+        roster,
+        practice: (practiceBody?.students ?? []).filter((r: ClassAnalyticsPracticeRow) =>
+          ids.has(Number(r.student_id)),
+        ),
         attendanceSummaries,
-        pointsSummary: pointsBody.summary ?? [],
+        pointsSummary: (pointsBody?.summary ?? []) as ClassAnalyticsPointsRow[],
         assessmentResults,
         flashcardActivity: mapFlashcardActivity(flashcardsBody),
         lectureActivity: mapLectureActivity(lecturesBody),
         playgroundActivity: mapPlaygroundActivity(playgroundBody),
       })
 
-      setRows(built)
-      setWeeklyTrend(trend)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load class analytics.")
-      setRows([])
-      setWeeklyTrend([])
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void load()
-  }, [load, courseScopeVersion])
-
+      return { rows: built.filter((r) => ids.has(Number(r.student.id))), weeklyTrend: trend, failures }
+    },
+  })
+  const rows = useMemo(() => query.data?.rows ?? [], [query.data])
+  const weeklyTrend = query.data?.weeklyTrend ?? []
   const overview = useMemo(() => computeClassAnalyticsOverview(rows), [rows])
   const engagementDistribution = useMemo(() => buildEngagementDistribution(rows), [rows])
 
@@ -190,9 +158,11 @@ export function useClassAnalytics(courseScopeVersion: number) {
     overview,
     engagementDistribution,
     weeklyTrend,
-    loading,
-    error,
-    reload: load,
+    loading: query.isPending,
+    fetching: query.isFetching,
+    failures: query.data?.failures ?? [],
+    error: query.error?.message,
+    reload: query.refetch,
     filterAndSort: (query: string, sort: ClassAnalyticsSort, section = "ALL") =>
       sortClassAnalyticsRows(filterClassAnalyticsRows(rows, query, section), sort),
   }

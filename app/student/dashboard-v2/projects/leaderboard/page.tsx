@@ -44,17 +44,17 @@ export default function DashboardV2ProjectsLeaderboardPage() {
       transition={{ duration: 0.4 }}
       className="space-y-4 sm:space-y-6 w-full min-w-0 overflow-x-hidden"
     >
-      <div className="rounded-2xl border border-slate-200/60 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] shadow-sm p-3 sm:p-4 md:p-5 lg:p-6 dark:shadow-elevation-1">
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm p-3 sm:p-4 md:p-5 lg:p-6 dark:shadow-elevation-1">
         <div className="mb-6">
           <div className="flex items-center gap-3">
             <div className={cn("p-2 rounded-xl shrink-0", projectsTheme.page.iconBg)}>
               <Trophy className={cn("h-5 w-5", projectsTheme.page.iconText)} />
             </div>
             <div>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-200">
+              <h2 className="text-lg sm:text-xl font-bold text-[var(--cc-text)]">
                 Project Leaderboard
               </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
+              <p className="text-sm text-[var(--cc-text-muted)]">
                 Top projects by engagement and votes
               </p>
             </div>

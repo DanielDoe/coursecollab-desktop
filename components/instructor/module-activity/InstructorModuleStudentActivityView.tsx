@@ -1,16 +1,11 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { Loader2, RefreshCw, Users } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
+import { useMemo, useState, useRef } from "react"
+import { StudentStudyDrawer } from "@/components/instructor/flashcards/student-study-drawer"
+import { ChevronRight, Loader2, RefreshCw, Users } from "lucide-react"
+import { FlashcardInsights } from "@/components/instructor/flashcards/flashcard-insights"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FacultyIntegratedToolbar } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
@@ -20,9 +15,12 @@ import type {
   ModuleStudentActivityRow,
 } from "@/lib/instructor-module-student-activity"
 import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { LecturePagination } from "@/components/instructor/lectures/lecture-pagination"
 import { cn } from "@/lib/utils"
 import { useInstructorScopeKey } from "@/hooks/use-instructor-scope-key"
-import { toast } from "@/lib/app-toast"
+import { useQuery } from "@tanstack/react-query"
+import { facultyOfferingsQuery } from "@/lib/data/faculty-offerings"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
 
 const MODULE_COPY: Record<
   InstructorModuleActivityKind,
@@ -35,7 +33,8 @@ const MODULE_COPY: Record<
   },
   flashcards: {
     title: "Flashcard student activity",
-    description: "Study sessions, decks touched, and engagement points earned from flashcard practice.",
+    description:
+      "All-time activity in this section. Participation starts with a recorded study event. Opening a deck alone doesn’t count.",
     pointsLabel: "Points earned",
   },
   notes: {
@@ -70,34 +69,34 @@ type Props = {
 
 export function InstructorModuleStudentActivityView({ module, moduleId }: Props) {
   const scopeKey = useInstructorScopeKey()
+  const [selected, setSelected] = useState<number | null>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
   const chrome = facultyEmbedChrome(moduleId)
   const copy = MODULE_COPY[module]
-  const [loading, setLoading] = useState(true)
-  const [payload, setPayload] = useState<ModuleStudentActivityPayload | null>(null)
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState<"all" | "engaged" | "not_started">("all")
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
+  const {
+    data: payload,
+    isFetching: loading,
+    isError,
+    refetch: load,
+  } = useQuery({
+    queryKey: ["faculty-module-activity", ...facultyOfferingsQuery().queryKey.slice(1), scopeKey, module],
+    staleTime: 30000,
+    gcTime: 120000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async () => {
       const res = await instructorApiFetch(
-        `/api/instructor/module-student-activity?module=${encodeURIComponent(module)}`,
+        "/api/instructor/module-student-activity?module=" + encodeURIComponent(module),
+        { cache: "no-store" },
       )
       const data = (await res.json()) as ModuleStudentActivityPayload & { error?: string }
-      if (!res.ok) throw new Error(data.error || "Failed to load student activity")
-      setPayload(data)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to load student activity")
-      setPayload(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [module])
-
-  useEffect(() => {
-    void load()
-  }, [load, scopeKey])
-
+      if (!res.ok) throw Error(data.error || "Could not load student activity")
+      return data
+    },
+  })
   const filterOptions = [
     { value: "all", label: "All students" },
     { value: "engaged", label: "Engaged" },
@@ -117,12 +116,27 @@ export function InstructorModuleStudentActivityView({ module, moduleId }: Props)
     })
   }, [payload?.students, search, filter])
 
+  const [page, setPage] = useState(1)
+  const paginated = module === "lectures" || module === "flashcards" || module === "notes"
+  const current = Math.min(page, Math.max(1, Math.ceil(rows.length / 10)))
+  const visible = paginated ? rows.slice((current - 1) * 10, current * 10) : rows
+  if (!payload)
+    return isError ? (
+      <div role="alert">
+        Could not load activity. <Button onClick={() => void load()}>Retry</Button>
+      </div>
+    ) : (
+      <ModuleListSkeleton rows={4} />
+    )
   const showPoints = copy.pointsLabel != null
+  const student = module === "flashcards" ? visible.find((r) => r.studentDbId === selected) : undefined
 
   return (
-    <div className="space-y-4">
+    <div className={paginated ? "@container/activity space-y-4" : "space-y-4"}>
       <div className="space-y-1">
-        <h2 className={cn("text-lg font-semibold tracking-tight", PORTAL_TEXT)}>{copy.title}</h2>
+        <h2 className={cn("text-lg font-semibold tracking-tight", paginated && "text-[22px]", PORTAL_TEXT)}>
+          {copy.title}
+        </h2>
         <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>{copy.description}</p>
       </div>
 
@@ -132,7 +146,13 @@ export function InstructorModuleStudentActivityView({ module, moduleId }: Props)
         </div>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div
+        className={
+          paginated
+            ? "grid grid-cols-2 gap-2 @[610px]/activity:grid-cols-4"
+            : "grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+        }
+      >
         {[
           { label: "Students", value: payload?.summary.totalStudents ?? 0 },
           { label: "Engaged", value: payload?.summary.engagedStudents ?? 0 },
@@ -141,22 +161,42 @@ export function InstructorModuleStudentActivityView({ module, moduleId }: Props)
             ? [{ label: copy.pointsLabel ?? "Points", value: payload?.summary.totalPointsAwarded ?? 0 }]
             : []),
         ].map((stat) => (
-          <div key={stat.label} className={cn(PORTAL_CARD, "p-4")}>
+          <div key={stat.label} className={cn(PORTAL_CARD, paginated ? "p-3 rounded-xl shadow-none" : "p-4")}>
             <p className={cn("text-xs font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>{stat.label}</p>
             <p className={cn("mt-1 text-2xl font-semibold tabular-nums", PORTAL_TEXT)}>{stat.value}</p>
           </div>
         ))}
       </div>
 
+      {payload.insights && (
+        <FlashcardInsights
+          data={payload.insights}
+          total={payload.summary.totalStudents}
+          engaged={payload.summary.engagedStudents}
+        />
+      )}
       <FacultyIntegratedToolbar
+        wrapControls
         moduleId={moduleId}
         search={search}
-        onSearchChange={setSearch}
-        onSearchClear={() => setSearch("")}
+        onSearchChange={(value) => {
+          setPage(1)
+          setSearch(value)
+        }}
+        onSearchClear={() => {
+          setPage(1)
+          setSearch("")
+        }}
         searchPlaceholder="Search students…"
         filters={
-          <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
-            <SelectTrigger className="h-9 w-[150px] rounded-lg">
+          <Select
+            value={filter}
+            onValueChange={(value) => {
+              setPage(1)
+              setFilter(value as typeof filter)
+            }}
+          >
+            <SelectTrigger aria-label="Activity status" className="h-9 w-[150px] rounded-lg">
               <SelectValue placeholder="Filter" />
             </SelectTrigger>
             <SelectContent>
@@ -182,9 +222,7 @@ export function InstructorModuleStudentActivityView({ module, moduleId }: Props)
           </Button>
         }
         meta={
-          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-            {rows.length} shown · scoped to your selected section
-          </p>
+          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>{rows.length} shown · scoped to your selected section</p>
         }
       />
 
@@ -205,7 +243,7 @@ export function InstructorModuleStudentActivityView({ module, moduleId }: Props)
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="border-b border-[var(--border)] bg-muted/20 text-left">
+                <tr className="border-b border-[var(--border)] !bg-[var(--muted)] text-left [&_th]:!bg-transparent">
                   <th className="px-4 py-3 font-medium">Student</th>
                   <th className="px-4 py-3 font-medium">Section</th>
                   <th className="px-4 py-3 font-medium">Activity</th>
@@ -214,14 +252,39 @@ export function InstructorModuleStudentActivityView({ module, moduleId }: Props)
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {rows.map((row) => (
-                  <ActivityRow key={row.studentDbId} row={row} showPoints={showPoints} moduleId={moduleId} />
+                {visible.map((row) => (
+                  <ActivityRow
+                    key={row.studentDbId}
+                    row={row}
+                    showPoints={showPoints}
+                    inspect={
+                      module === "flashcards"
+                        ? (button) => {
+                            trigger.current = button
+                            setSelected(row.studentDbId)
+                          }
+                        : undefined
+                    }
+                  />
                 ))}
               </tbody>
             </table>
           </div>
         )}
       </div>
+      {student && (
+        <StudentStudyDrawer
+          key={student.studentDbId}
+          student={student}
+          close={() => {
+            setSelected(null)
+            trigger.current?.focus({ preventScroll: true })
+          }}
+        />
+      )}
+      {paginated && !loading && (
+        <LecturePagination label="Student" size={10} page={current} count={rows.length} change={setPage} />
+      )}
     </div>
   )
 }
@@ -229,34 +292,60 @@ export function InstructorModuleStudentActivityView({ module, moduleId }: Props)
 function ActivityRow({
   row,
   showPoints,
-  moduleId,
+  inspect,
 }: {
   row: ModuleStudentActivityRow
   showPoints: boolean
-  moduleId: string
+  inspect?: (button: HTMLButtonElement | null) => void
 }) {
-  const chrome = facultyEmbedChrome(moduleId)
+  const button = useRef<HTMLButtonElement>(null)
   return (
-    <tr className="hover:bg-muted/30">
+    <tr
+      className={
+        inspect ? "cursor-pointer hover:bg-violet-500/5 focus-within:bg-violet-500/5" : "hover:bg-muted/30"
+      }
+      onClick={
+        inspect
+          ? () => {
+              if (!window.getSelection()?.toString()) inspect(button.current)
+            }
+          : undefined
+      }
+    >
       <td className="px-4 py-3 align-top">
-        <div className="font-medium text-[var(--foreground)]">{row.fullName}</div>
+        {inspect ? (
+          <button
+            ref={button}
+            aria-haspopup="dialog"
+            aria-label={"View study details for " + row.fullName}
+            onClick={(e) => {
+              e.stopPropagation()
+              inspect(button.current)
+            }}
+            className="inline-flex items-center gap-1 rounded text-left font-semibold text-violet-700 hover:underline focus-visible:outline-violet-500 dark:text-violet-300"
+          >
+            {row.fullName}
+            <ChevronRight size={15} className="shrink-0" />
+          </button>
+        ) : (
+          <div className="font-medium text-[var(--foreground)]">{row.fullName}</div>
+        )}
         <div className={cn("text-xs", PORTAL_TEXT_MUTED)}>{row.studentId}</div>
         {row.email ? <div className={cn("text-xs", PORTAL_TEXT_MUTED)}>{row.email}</div> : null}
       </td>
-      <td className={cn("px-4 py-3 align-top", PORTAL_TEXT_MUTED)}>
-        {row.sessionCode || row.section || "—"}
-      </td>
+      <td className={cn("px-4 py-3 align-top", PORTAL_TEXT_MUTED)}>{row.sessionCode || row.section || "—"}</td>
       <td className="px-4 py-3 align-top">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            variant="secondary"
+          <span
             className={cn(
-              "rounded-md text-xs",
-              row.engaged ? chrome.p.softBg : "bg-muted text-muted-foreground",
+              "inline-flex rounded-full px-2 py-1 text-xs font-medium",
+              row.engaged
+                ? "bg-violet-500/10 !text-violet-700 dark:!text-violet-200"
+                : "bg-slate-500/10 !text-slate-600 dark:!text-slate-300",
             )}
           >
             {row.activityLabel}
-          </Badge>
+          </span>
         </div>
         {row.detail ? <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>{row.detail}</p> : null}
       </td>

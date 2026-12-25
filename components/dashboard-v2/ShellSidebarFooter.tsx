@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { CheckForUpdatesButton } from "@/components/dashboard-v2/CheckForUpdatesButton"
-import { getAdminData, getInstructorData, getStudentData } from "@/lib/auth"
+import { getInstructorData, getStudentData } from "@/lib/auth"
 import { COURSE_SWITCH_EVENT } from "@/lib/data/types"
 import {
   formatInstructorSidebarPlanLabel,
@@ -20,6 +20,7 @@ type DrawerAccount = {
 }
 
 type ShellSidebarFooterProps = {
+  portal?: "student" | "faculty"
   collapsed: boolean
   userName?: string
   planLabel?: string
@@ -48,8 +49,8 @@ export function formatDrawerPlanLabel(tier: string | null | undefined): string {
   return `${clean} Plan`
 }
 
-function readDrawerAccount(): DrawerAccount {
-  const student = getStudentData()
+function readDrawerAccount(portal: "student" | "faculty"): DrawerAccount {
+  const student = portal === "student" ? getStudentData() : null
   if (student) {
     const tier =
       (typeof sessionStorage !== "undefined" && sessionStorage.getItem("studentMembershipTier")) ||
@@ -62,7 +63,7 @@ function readDrawerAccount(): DrawerAccount {
     }
   }
 
-  const faculty = getInstructorData()
+  const faculty = portal === "faculty" ? getInstructorData() : null
   if (faculty) {
     const tier = readCachedInstructorMembershipTier()
     return {
@@ -72,20 +73,12 @@ function readDrawerAccount(): DrawerAccount {
     }
   }
 
-  const admin = getAdminData()
-  if (admin) {
-    return {
-      name: admin.name?.trim() || admin.username?.trim() || "Admin",
-      plan: "Admin",
-      membershipHref: "/admin/dashboard-v2",
-    }
-  }
-
   return { name: "Guest", plan: "Free Plan", membershipHref: "/auth/welcome" }
 }
 
 /** Sidebar footer — avatar, name, plan, and desktop update pill. */
 export function ShellSidebarFooter({
+  portal = "student",
   collapsed,
   userName,
   planLabel,
@@ -94,14 +87,14 @@ export function ShellSidebarFooter({
   className,
 }: ShellSidebarFooterProps) {
   const [account, setAccount] = useState<DrawerAccount>({
-    name: userName?.trim() || "Student",
-    plan: planLabel ? formatDrawerPlanLabel(planLabel) : "Scholar Plan",
-    membershipHref: membershipHref ?? "/student/dashboard-v2/membership",
+    name: userName?.trim() || (portal === "faculty" ? "Faculty" : "Student"),
+    plan: planLabel ? formatDrawerPlanLabel(planLabel) : "Loading plan…",
+    membershipHref: membershipHref ?? (portal === "faculty" ? FACULTY_MEMBERSHIP_HREF : "/student/dashboard-v2/membership"),
   })
 
   useEffect(() => {
     const sync = () => {
-      const next = readDrawerAccount()
+      const next = readDrawerAccount(portal)
       setAccount({
         name: userName?.trim() || next.name,
         plan: planLabel ? formatDrawerPlanLabel(planLabel) : next.plan,
@@ -110,7 +103,7 @@ export function ShellSidebarFooter({
     }
     sync()
 
-    const faculty = getInstructorData()
+    const faculty = portal === "faculty" ? getInstructorData() : null
     if (faculty?.id != null && !planLabel) {
       void syncInstructorMembershipTierCache(faculty.id).then(() => sync())
     }
@@ -125,7 +118,7 @@ export function ShellSidebarFooter({
       window.removeEventListener("faculty-session-ready", sync)
       window.removeEventListener("instructor-membership-synced", sync)
     }
-  }, [membershipHref, planLabel, userName])
+  }, [membershipHref, planLabel, userName, portal])
 
   const initials = initialsFromName(account.name)
   const profileLabel = `${account.name}, ${account.plan}`

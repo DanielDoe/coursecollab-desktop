@@ -1,4 +1,5 @@
 "use client"
+import { useQueryClient } from "@tanstack/react-query"
 
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { Suspense, useEffect, useState } from "react"
@@ -8,10 +9,7 @@ import { Button } from "@/components/ui/button"
 import { InstructorPolicySurfaceCard } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { FACULTY_DASHBOARD_BASE } from "@/lib/faculty-portal-nav-config"
 import { readFacultySession } from "@/lib/faculty-auth-flow"
-import {
-  INSTRUCTOR_MEMBERSHIP_PLANS,
-  type InstructorMembershipTier,
-} from "@/lib/instructor-membership-constants"
+import { INSTRUCTOR_MEMBERSHIP_PLANS } from "@/lib/instructor-membership-constants"
 import { PORTAL_CTA, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
@@ -19,6 +17,8 @@ function SuccessContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [planName, setPlanName] = useState("")
+  const client = useQueryClient()
+  const [attempt, retry] = useState(0)
   const [verifying, setVerifying] = useState(true)
 
   useEffect(() => {
@@ -28,15 +28,11 @@ function SuccessContent() {
         ? String(session.id)
         : localStorage.getItem("instructorId") || sessionStorage.getItem("instructorId")
     const sessionId = searchParams.get("session_id")
-    const planFromUrl = searchParams.get("plan") as InstructorMembershipTier | null
-
-    if (planFromUrl) {
-      const plan = INSTRUCTOR_MEMBERSHIP_PLANS.find((p) => p.id === planFromUrl)
-      if (plan) setPlanName(plan.displayName)
-    }
-
+    setVerifying(true)
+    setPlanName("")
+    let cancelled = false
     async function verify() {
-      if (!instructorId) {
+      if (!instructorId || !sessionId) {
         setVerifying(false)
         return
       }
@@ -51,7 +47,8 @@ function SuccessContent() {
         })
         if (res.ok) {
           const data = await res.json()
-          if (data.tier) {
+          if (!cancelled && data.success === true && (data.tier === "Teams" || data.tier === "Pro")) {
+            void client.invalidateQueries({ queryKey: ["faculty-account"] })
             localStorage.setItem("instructorMembershipTier", data.tier)
             sessionStorage.setItem("instructorMembershipTier", data.tier)
             const plan = INSTRUCTOR_MEMBERSHIP_PLANS.find((p) => p.id === data.tier)
@@ -61,12 +58,17 @@ function SuccessContent() {
       } catch (e) {
         console.error(e)
       } finally {
-        setVerifying(false)
+        if (!cancelled) setVerifying(false)
       }
     }
 
-    void verify()
-  }, [searchParams])
+    queueMicrotask(() => {
+      if (!cancelled) void verify()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [searchParams, attempt, client])
 
   return (
     <div className="mx-auto w-full max-w-lg py-4">
@@ -74,19 +76,31 @@ function SuccessContent() {
         <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-2xl bg-[var(--cc-accent-soft)]">
           {verifying ? (
             <Loader2 className="h-8 w-8 animate-spin text-[var(--cc-accent)]" />
-          ) : (
+          ) : planName ? (
             <CheckCircle className="h-8 w-8 text-[var(--cc-accent)]" />
+          ) : (
+            <span aria-hidden>…</span>
           )}
         </div>
         <h1 className={cn("text-2xl font-bold mb-2", PORTAL_TEXT)}>
-          {verifying ? "Activating your license…" : "You're all set!"}
+          {verifying ? "Activating your license…" : planName ? "License active" : "Activation unconfirmed"}
         </h1>
         <p className={cn("text-sm sm:text-base", PORTAL_TEXT_MUTED)}>
           {planName
             ? `Your ${planName} license is active. Cora Teaching Copilot and authoring tools are ready.`
-            : "Your instructor license has been activated."}
+            : verifying
+              ? "Checking payment status…"
+              : "We could not verify this purchase. Check your plan before making another payment."}
         </p>
-        {!verifying && (
+        {!verifying && !planName && (
+          <div className="flex flex-wrap justify-center gap-2 pt-4">
+            <Button variant="outline" onClick={() => router.push(FACULTY_DASHBOARD_BASE + "/membership")}>
+              View plans
+            </Button>
+            {searchParams.get("session_id") && <Button onClick={() => retry((v) => v + 1)}>Check again</Button>}
+          </div>
+        )}
+        {!verifying && planName && (
           <Button
             className={cn("mt-6 h-12 w-full rounded-xl font-semibold", PORTAL_CTA)}
             onClick={() => router.push(FACULTY_DASHBOARD_BASE)}

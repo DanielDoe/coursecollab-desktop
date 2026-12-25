@@ -1,89 +1,57 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useMemo } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { classroomAssignmentAvailableForInstructorManage } from "@/lib/classroom-submission-availability"
 import { defaultFacultySessionFilter } from "@/hooks/use-instructor-scope-key"
-import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { benchQuery, benchScope } from "@/lib/data/faculty-codebench"
 import type { ClassroomAssignmentRow } from "@/lib/codebench-instructor-classroom"
 
-type State = {
-  submissions: ClassroomAssignmentRow[]
-  loading: boolean
-  error: string | null
-}
-
-const cache = new Map<string, ClassroomAssignmentRow[]>()
-
-export function invalidateInstructorClassroomAssignmentsCache() {
-  cache.clear()
-}
-
-function cacheKey(sessionFilter: string | "all") {
-  return sessionFilter
-}
-
-export function useInstructorClassroomAssignments(sessionFilter?: string | "all") {
-  const resolvedFilter = sessionFilter ?? defaultFacultySessionFilter()
-  const key = cacheKey(resolvedFilter)
-  const cached = cache.get(key)
-
-  const [state, setState] = useState<State>({
-    submissions: cached ?? [],
-    loading: !cached,
-    error: null,
-  })
-
-  const reload = useCallback(
-    async (options?: { silent?: boolean }) => {
-      const silent = options?.silent ?? false
-      if (!silent) {
-        setState((current) => ({
-          ...current,
-          loading: current.submissions.length === 0,
-          error: null,
-        }))
-      }
-      try {
-        const params = new URLSearchParams({ manage: "1" })
-        if (resolvedFilter !== "all") params.set("session", resolvedFilter)
-        const response = await instructorApiFetch(`/api/classroom-points/submissions?${params}`, {
-          headers: buildInstructorAuthorizedApiHeaders(),
-        })
-        if (!response.ok) {
-          const text = await response.text().catch(() => "")
-          setState((current) => ({
-            submissions: silent ? current.submissions : [],
-            loading: false,
-            error: text || response.statusText,
-          }))
-          return
-        }
-        const data = (await response.json()) as { submissions?: ClassroomAssignmentRow[] }
-        const rows = Array.isArray(data.submissions) ? data.submissions : []
-        const normalized = rows.map((row) => ({
-          ...row,
-          is_active: classroomAssignmentAvailableForInstructorManage(row),
-        }))
-        cache.set(key, normalized)
-        setState({
-          submissions: normalized,
-          loading: false,
-          error: null,
-        })
-      } catch (error) {
-        setState((current) => ({
-          submissions: silent ? current.submissions : [],
-          loading: false,
-          error: error instanceof Error ? error.message : "Failed to load classroom assignments",
-        }))
-      }
-    },
-    [key, resolvedFilter],
+export function useBenchSections() {
+  const result = useQuery(benchQuery<{ sessions: { code: string }[] }>("instructor/sessions", 120000))
+  return useMemo(
+    () => Array.from(new Set(["all", ...(result.data?.sessions ?? []).map((s) => s.code).filter(Boolean)])),
+    [result.data],
   )
-
-  useEffect(() => {
-    void reload({ silent: cache.has(key) })
-  }, [key, reload])
-
-  return { ...state, reload: () => reload() }
+}
+export function useInvalidateAssignments() {
+  const qc = useQueryClient()
+  return useCallback(
+    () =>
+      qc.invalidateQueries({
+        queryKey: benchScope().slice(0, -3),
+        predicate: (q) => String(q.queryKey.at(-1)).startsWith("classroom-points/submissions?"),
+      }),
+    [qc],
+  )
+}
+export function assignmentOptions(sessionFilter = defaultFacultySessionFilter()) {
+  const params = new URLSearchParams({ manage: "1" })
+  if (sessionFilter !== "all") params.set("session", sessionFilter)
+  return benchQuery<{ submissions: ClassroomAssignmentRow[] }>("classroom-points/submissions?" + params, 20000)
+}
+export function useInstructorClassroomAssignments(sessionFilter = defaultFacultySessionFilter()) {
+  const query = useQuery(assignmentOptions(sessionFilter))
+  const client = useQueryClient()
+  const refreshIfStale = useCallback(() => {
+    const opts = assignmentOptions(sessionFilter)
+    if (opts.enabled) return client.prefetchQuery(opts)
+  }, [sessionFilter, client])
+  const submissions = useMemo(
+    () =>
+      (query.data?.submissions ?? []).map((row) => ({
+        ...row,
+        is_active: classroomAssignmentAvailableForInstructorManage(row),
+      })),
+    [query.data],
+  )
+  const reload = useInvalidateAssignments()
+  return {
+    submissions,
+    refreshIfStale,
+    reload,
+    refreshing: query.isFetching,
+    loading: query.isLoading,
+    error: query.error?.message ?? null,
+  }
 }

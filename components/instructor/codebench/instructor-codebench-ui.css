@@ -320,11 +320,7 @@
 .instructor-project-card {
   container-type: inline-size;
   container-name: project-card;
-  background: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--card) 96%, var(--cc-accent)) 0%,
-    var(--card) 42%
-  );
+  background: linear-gradient(165deg, color-mix(in srgb, var(--card) 96%, var(--cc-accent)) 0%, var(--card) 42%);
 }
 
 .instructor-project-card--active {
@@ -436,7 +432,9 @@
   border-radius: 6px;
   font-size: 13px;
   color: var(--cc-text);
-  transition: background-color 0.2s, transform 0.2s;
+  transition:
+    background-color 0.2s,
+    transform 0.2s;
   user-select: none;
 }
 
@@ -465,7 +463,9 @@
 
 /* Project structure hover card — 00Kubi inspired */
 .instructor-structure-trigger {
-  transition: transform 0.3s ease-out, box-shadow 0.3s ease-out;
+  transition:
+    transform 0.3s ease-out,
+    box-shadow 0.3s ease-out;
 }
 
 .instructor-structure-trigger:hover {
@@ -477,7 +477,9 @@
   opacity: 0;
   transform: scale(0.96) translateY(4px);
   pointer-events: none;
-  transition: opacity 0.28s ease-out, transform 0.28s ease-out;
+  transition:
+    opacity 0.28s ease-out,
+    transform 0.28s ease-out;
 }
 
 .instructor-structure-wrap:hover .instructor-structure-panel,
@@ -488,7 +490,10 @@
 }
 
 .instructor-lift-card {
-  transition: transform 0.3s ease-out, box-shadow 0.3s ease-out, border-color 0.2s;
+  transition:
+    transform 0.3s ease-out,
+    box-shadow 0.3s ease-out,
+    border-color 0.2s;
 }
 
 .instructor-lift-card:hover {
@@ -581,34 +586,54 @@ html.dark .instructor-live-session--expanded {
   .instructor-live-session__grid > section:last-child {
     flex: unset;
   }
+}
 
-  .instructor-live-session__grid--run-open {
-    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr) minmax(240px, 320px);
+@container codebench-ide (max-width: 759px) {
+  .instructor-codebench-explorer {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
   }
 }
-
-.instructor-live-session__grid--run-open {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(220px, 34%) minmax(0, 1fr) minmax(220px, 38%);
-  gap: 0.75rem;
-}
-
-@container codebench-panel (min-width: 34rem) {
-  .instructor-live-session__grid--run-open {
-    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr) minmax(240px, 320px);
-    grid-template-rows: minmax(0, 1fr);
+@container codebench-ide (max-width: 420px) {
+  .bench-actions button:not([role="combobox"]) {
+    padding: 0;
+    width: 1.875rem;
+    height: 2rem;
+  }
+  .bench-actions button svg {
+    margin: 0;
+  }
+  .bench-actions [role="combobox"] {
+    width: 6.25rem;
+  }
+  .instructor-codebench-ide .cursor-ns-resize:has(button[aria-expanded]) {
+    padding-inline: 4px;
+    gap: 2px;
+    overflow-x: auto;
+  }
+  .instructor-codebench-ide .cursor-ns-resize button[aria-expanded] span {
+    display: none;
   }
 }
-
-.instructor-live-session--expanded .instructor-live-session__grid--run-open {
-  display: grid;
-  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) minmax(280px, 360px);
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.instructor-live-session__run-panel {
-  min-height: 0;
-  border-radius: 1rem;
-  border: 1px solid var(--border);
+@container codebench-panel (max-width: 560px) {
+  .bench-clipboard .live-replay-studio__titlebar {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+    padding: 6px;
+  }
+  .bench-clipboard .live-replay-studio__titlebar-meta {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 4px;
+  }
+  .bench-clipboard .live-replay-studio__titlebar-meta input {
+    flex: 1;
+    min-width: 6rem;
+  }
+  .bench-clipboard .live-replay-studio {
+    min-height: 20rem;
+  }
 }

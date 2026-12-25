@@ -1,11 +1,11 @@
 "use client"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
 
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useEffect, useState, type ReactNode } from "react"
 import {
   InstructorAdminQuickLink,
   InstructorPolicyDividedList,
-  InstructorPolicySurfaceCard,
 } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
 import { InstructorPlaygroundPoliciesPanel } from "@/components/instructor/InstructorPlaygroundPoliciesPanel"
@@ -70,19 +70,17 @@ export function InstructorPlaygroundRulesHub() {
     }
   }, [courseScopeVersion])
 
+  if (!loading && policyState.error) return <PolicyRetry retry={policyState.reload} />
   if (loading) {
     return <InstructorPolicyLoadingState moduleId="playground-rules" label="Loading playground rules…" />
   }
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
-      <InstructorPolicySurfaceCard className="w-full">
-        <InstructorPlaygroundPoliciesPanel
-          bare
-          availableClassSessions={availableClassSessions}
-          policyState={policyState}
-        />
-
+    <InstructorPlaygroundPoliciesPanel
+      bare
+      availableClassSessions={availableClassSessions}
+      policyState={policyState}
+      related={
         <PolicyBlock title="Related">
           <InstructorPolicyDividedList>
             <InstructorAdminQuickLink
@@ -99,7 +97,7 @@ export function InstructorPlaygroundRulesHub() {
             />
           </InstructorPolicyDividedList>
         </PolicyBlock>
-      </InstructorPolicySurfaceCard>
-    </div>
+      }
+    />
   )
 }

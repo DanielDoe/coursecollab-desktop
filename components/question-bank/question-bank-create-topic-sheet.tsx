@@ -1,6 +1,5 @@
 "use client"
 
-
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
@@ -9,14 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useToast } from "@/components/ui/use-toast"
 import { getInstructorScopeHeaders } from "@/lib/instructor-client-scope-headers"
 import { QuestionTextRenderer } from "@/components/question-text-renderer"
@@ -50,12 +42,14 @@ export function QuestionBankCreateTopicSheet({
   const { toast } = useToast()
   const [step, setStep] = useState<Step>("name")
   const [topicName, setTopicName] = useState("")
+  const [page, setPage] = useState(1)
   const [search, setSearch] = useState("")
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [assigning, setAssigning] = useState(false)
 
   const trimmedName = topicName.trim()
-  const nameConflict = trimmedName.length > 0 && existingTopics.some((t) => t.toLowerCase() === trimmedName.toLowerCase())
+  const nameConflict =
+    trimmedName.length > 0 && existingTopics.some((t) => t.toLowerCase() === trimmedName.toLowerCase())
 
   const filteredQuestions = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -65,10 +59,14 @@ export function QuestionBankCreateTopicSheet({
       return q.question_text.toLowerCase().includes(term) || String(q.id).includes(term)
     })
   }, [allQuestions, search, trimmedName])
+  const size = 20
+  const pages = Math.max(1, Math.ceil(filteredQuestions.length / size))
+  const current = Math.min(page, pages)
 
   function reset() {
     setStep("name")
     setTopicName("")
+    setPage(1)
     setSearch("")
     setSelectedIds(new Set())
     setAssigning(false)
@@ -86,7 +84,11 @@ export function QuestionBankCreateTopicSheet({
 
   async function assignSelected() {
     if (selectedIds.size === 0) {
-      toast({ title: "Select questions", description: "Pick at least one question for this topic.", variant: "destructive" })
+      toast({
+        title: "Select questions",
+        description: "Pick at least one question for this topic.",
+        variant: "destructive",
+      })
       return
     }
     setAssigning(true)
@@ -197,7 +199,11 @@ export function QuestionBankCreateTopicSheet({
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
                 <Input
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  aria-label="Search questions"
+                  onChange={(e) => {
+                    setPage(1)
+                    setSearch(e.target.value)
+                  }}
                   placeholder="Search questions…"
                   className="h-9 pl-9"
                 />
@@ -205,11 +211,14 @@ export function QuestionBankCreateTopicSheet({
               <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
                 {selectedIds.size} selected · {filteredQuestions.length} available
               </p>
-              <div className="max-h-[50vh] space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] p-2">
+              <div
+                key={current + "-" + search}
+                className="max-h-[44vh] space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] p-2"
+              >
                 {filteredQuestions.length === 0 ? (
                   <p className={cn("py-6 text-center text-sm", PORTAL_TEXT_MUTED)}>No matching questions</p>
                 ) : (
-                  filteredQuestions.map((q) => (
+                  filteredQuestions.slice((current - 1) * size, current * size).map((q) => (
                     <label
                       key={q.id}
                       className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-transparent p-2 hover:bg-[var(--muted)]/40"
@@ -238,6 +247,34 @@ export function QuestionBankCreateTopicSheet({
                   ))
                 )}
               </div>
+              {pages > 1 && (
+                <nav
+                  aria-label="Available question pages"
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={current === 1}
+                    onClick={() => setPage(current - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <span aria-live="polite">
+                    {current} of {pages}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={current === pages}
+                    onClick={() => setPage(current + 1)}
+                  >
+                    Next
+                  </Button>
+                </nav>
+              )}
             </div>
           ) : null}
         </div>

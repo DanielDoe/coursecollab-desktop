@@ -281,10 +281,11 @@ function MembershipPageContent() {
 
       if (response.ok) {
         // Check if payment is required
-        if (data.requiresPayment && data.clientSecret) {
+        if (data.requiresPayment) {
+          if (typeof data.clientSecret !== "string" || !data.clientSecret) throw new Error("Missing checkout details")
           // Store clientSecret in sessionStorage for checkout page
           sessionStorage.setItem("checkoutClientSecret", data.clientSecret)
-          sessionStorage.setItem("checkoutSessionId", data.sessionId || "")
+          sessionStorage.setItem("checkoutSessionId", String(data.sessionId || ""))
           // Redirect to checkout page with the tier and billing cadence
           router.push(`/student/membership/checkout?plan=${tierId}&cadence=${cadence}`)
           return
@@ -292,7 +293,7 @@ function MembershipPageContent() {
           // Free tier or subscription updated - no payment needed
           toast({
             title: "Success",
-            description: data.message || "Membership updated successfully!",
+            description: typeof data.message === "string" ? data.message : "Membership updated successfully!",
           })
           fetchMembershipData()
         }

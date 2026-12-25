@@ -87,7 +87,7 @@ export function StudentSignupExperience({ university }: Props) {
     [showSectionStep],
   )
 
-  const progressIndex = step === "verify" ? progressSteps.length : Math.max(0, progressSteps.indexOf(step as (typeof progressSteps)[number]))
+  const progressIndex = step === "verify" ? progressSteps.length : Math.max(0, progressSteps.findIndex(item => item === step))
 
   const filteredCourses = useMemo(() => {
     const q = courseQuery.trim().toLowerCase()

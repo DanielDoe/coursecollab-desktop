@@ -1,12 +1,18 @@
 "use client"
+import { StudentModuleMenu } from "@/components/student/dashboard-v2/StudentModuleMenu"
+import { LiveClassroomHandoffDialog } from "@/components/codebench/LiveClassroomHandoffDialog"
+import { rememberLiveClaim } from "@/lib/codebench-live-client"
+import "@/components/codebench/student-studio.css"
+import { Presentation, SquareTerminal, ArrowUpRight } from "lucide-react"
 
+import { readCodebenchStats } from "@/lib/codebench-student-stats"
 import dynamic from "next/dynamic"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import {
   Award,
   BarChart3,
+  ClipboardPaste,
   Code2,
   Flame,
   Sparkles,
@@ -15,38 +21,28 @@ import {
   Zap,
   ChevronRight,
   LayoutDashboard,
-  type LucideIcon,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { SolidListThumbTile } from "@/components/student/dashboard-v2/SignatureListCard"
-import { ThemeKpiCard } from "@/components/student/dashboard-v2/ThemeKpiCard"
-import { CODEBENCH_PANEL } from "@/lib/codebench/codebench-surface-classes"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
-import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { useCodebenchChrome } from "@/hooks/use-codebench-chrome"
-import { useAppearance } from "@/components/appearance/AppearanceProvider"
+import { StudentCodebenchClipboardPanel } from "@/components/student/dashboard-v2/StudentCodebenchClipboardPanel"
 import { resolveStudentDatabaseId, studentApiFetch } from "@/lib/auth"
-import { codebenchChromeKpi } from "@/lib/codebench-chrome-theme"
 import { getCurrentXP } from "@/lib/codebench-xp"
 import { cn } from "@/lib/utils"
-import { resolveCodebenchEditorCode, readStoredCodebenchLanguageId } from "@/lib/codebench-languages"
+import { getActiveFile, getActiveProject, loadIdeWorkspace } from "@/lib/codebench-ide-workspace"
 import type { MembershipTier } from "@/lib/membership-constants"
 import { studentTierHasCodeBenchCoraAccess } from "@/lib/codebench-entitlement-client"
 import { CodebenchCoraUpgradeModal } from "@/components/codebench/CodebenchCoraUpgradeModal"
 import { useCodebenchCoraGate } from "@/hooks/use-codebench-cora-gate"
-import { CodebenchStudioCoach } from "@/components/codebench/CodebenchStudioCoach"
 import { DailyChallengeCard } from "@/components/codebench/DailyChallengeCard"
 import { StudentLiveClassroomBanner } from "@/components/codebench/StudentLiveClassroomBanner"
-import { LiveClassroomHandoffDialog } from "@/components/codebench/LiveClassroomHandoffDialog"
-import { rememberLiveClaim } from "@/lib/codebench-live-client"
-import { StudentPlaygroundLobbyNotice } from "@/components/playground/StudentPlaygroundLobbyBanner"
+import { StudentPlaygroundLobbyNotice } from "@/components/playground/StudentPlaygroundLobbyNotice"
+import { StudentCodebenchClassroomList } from "@/components/codebench/StudentCodebenchClassroomList"
 import { useStudentLiveClassroomSessions } from "@/hooks/use-student-live-classroom-sessions"
 import {
   LIVE_JOIN_GRACE_MS,
   assignmentHasOpenLiveSession,
-  openReplacementLiveSession,
+  liveJoinShouldBindEditor,
   replacementLiveSession,
   shouldTreatLiveSessionAsEnded,
+  studentEditorAssignmentId,
 } from "@/lib/codebench-live-student-ui"
 import { forgetLiveJoin, readRememberedLiveJoin, rememberLiveJoin } from "@/lib/codebench-live-join-memory"
 import { sendLiveEditorLeave } from "@/hooks/use-codebench-live-snapshot"
@@ -63,7 +59,6 @@ import {
 import {
   CodebenchAnalyticsSkeleton,
   CodebenchBadgesSkeleton,
-  CodebenchChallengeSkeleton,
   CodebenchEditorSkeleton,
   CodebenchLeaderboardSkeleton,
   CodebenchStreakSkeleton,
@@ -86,11 +81,20 @@ const AnalyticsTab = dynamic(
   { loading: () => <CodebenchAnalyticsSkeleton /> },
 )
 const CodebenchInlineEditor = dynamic(
-  () => import("@/components/codebench/CodebenchInlineEditor").then((m) => ({ default: m.CodebenchInlineEditor })),
+  () =>
+    import("@/components/codebench/CodebenchInlineEditor").then((m) => ({
+      default: m.CodebenchInlineEditor,
+    })),
   { ssr: false, loading: () => <CodebenchEditorSkeleton className="min-h-[320px] flex-1" /> },
 )
 
-const MODULE_ID = "codebench"
+import { appendStudentCatalogScopeToUrl } from "@/lib/student-catalog-scope-client"
+function centralDay() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Chicago" }).format(new Date())
+}
+function hubKey(student: string) {
+  return [HUB_STATS_CACHE_KEY, student, centralDay(), appendStudentCatalogScopeToUrl("/codebench")].join(":")
+}
 
 type HubStats = {
   streakDays: number
@@ -102,15 +106,8 @@ type HubStats = {
   leaderboardPreview: Array<{ rank: number; student_name: string; xp: number }>
 }
 
-type BrowseView =
-  | "overview"
-  | "editor"
-  | "challenge"
-  | "tools"
-  | "badges"
-  | "leaderboard"
-  | "streak"
-  | "analytics"
+const views = ["overview", "editor", "classroom", "clipboard", "challenge", "tools", "badges", "leaderboard", "streak", "analytics"] as const
+type BrowseView = (typeof views)[number]
 
 const HUB_STATS_CACHE_KEY = "codebench_hub_stats_cache_v1"
 
@@ -124,67 +121,52 @@ const EMPTY_STATS: HubStats = {
   leaderboardPreview: [],
 }
 
-function readCachedHubStats(): HubStats | null {
+function readCachedHubStats(student: string | null): HubStats | null {
   if (typeof window === "undefined") return null
   try {
-    const raw = sessionStorage.getItem(HUB_STATS_CACHE_KEY)
+    const raw = student && sessionStorage.getItem(hubKey(student))
     if (!raw) return null
-    return JSON.parse(raw) as HubStats
+    const saved = JSON.parse(raw)
+    return Date.now() - saved.at < 300000 ? saved.stats : null
   } catch {
     return null
   }
 }
 
-function writeCachedHubStats(stats: HubStats) {
+function writeCachedHubStats(stats: HubStats, student: string) {
   try {
-    sessionStorage.setItem(HUB_STATS_CACHE_KEY, JSON.stringify(stats))
+    sessionStorage.setItem(hubKey(student), JSON.stringify({ stats, at: Date.now() }))
   } catch {
     // ignore
   }
 }
 
-function CodebenchStatCell({
-  label,
-  value,
-  icon: Icon,
-  thumbIndex,
-  footer,
-}: {
-  label: string
-  value: string | number
-  icon: LucideIcon
-  thumbIndex: number
-  footer?: string
-}) {
-  const { roles } = useCodebenchChrome()
-  return (
-    <ThemeKpiCard
-      label={label}
-      value={value}
-      icon={Icon}
-      thumb={codebenchChromeKpi(thumbIndex, roles)}
-      footer={footer}
-    />
-  )
-}
-
 export function CodeBenchHubDashboardV2() {
   const router = useRouter()
-  const { isDark } = useAppearance()
-  const { soft, accent, roles } = useCodebenchChrome()
   const [studentId, setStudentId] = useState<string | null>(() =>
     typeof window !== "undefined" ? resolveStudentDatabaseId() : null,
   )
-  const [statsLoading, setStatsLoading] = useState(() => !readCachedHubStats())
+  const [statsLoading, setStatsLoading] = useState(() => !readCachedHubStats(studentId))
   const [challengeLoading, setChallengeLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [stats, setStats] = useState<HubStats>(() => readCachedHubStats() ?? EMPTY_STATS)
+  const [stats, setStats] = useState<HubStats>(() => readCachedHubStats(studentId) ?? EMPTY_STATS)
   const [tier, setTier] = useState<MembershipTier | null>(null)
   const coraGate = useCodebenchCoraGate(tier)
   const hasCora = studentTierHasCodeBenchCoraAccess(tier)
-  const [browseView, setBrowseView] = useState<BrowseView>("overview")
+  const requestedTab = useSearchParams().get("tab")
+  const browseView = views.find(id => id === requestedTab) ?? "overview"
+  const setBrowseView = useCallback((view: BrowseView, replace = false) => {
+    const url = new URL(window.location.href)
+    if (view === "overview") url.searchParams.delete("tab")
+    else url.searchParams.set("tab", view)
+    if (url.href === window.location.href) return
+    const target = url.pathname + url.search + url.hash
+    if (replace) router.replace(target, { scroll: false })
+    else router.push(target, { scroll: false })
+  }, [router])
   const [editorTool, setEditorTool] = useState<string | null>(null)
   const [liveJoin, setLiveJoin] = useState<{ assignmentId: string; nonce: number } | null>(null)
+  const [practiceAssignmentId, setPracticeAssignmentId] = useState<string | null>(null)
   const [editorInstanceKey, setEditorInstanceKey] = useState("editor")
   const [coraDrawerOpen, setCoraDrawerOpen] = useState(false)
   const pullStartY = useRef<number | null>(null)
@@ -199,6 +181,14 @@ export function CodeBenchHubDashboardV2() {
   const [dismissedHoldKey, setDismissedHoldKey] = useState<string | null>(null)
   const foreignHold = editorHold && !editorHold.yours ? editorHold : null
   const foreignHoldKey = foreignHold ? `${foreignHold.assignmentId}:${foreignHold.clientId ?? "other"}` : null
+  const roomAvailable = liveSessions.length > 0
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development" || !roomAvailable) return
+    const timer = window.setTimeout(() => {
+      void fetch("/api/codebench/live-snapshot", { method: "HEAD", cache: "no-store" }).catch(() => {})
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [roomAvailable])
   const liveJoinGraceUntilRef = useRef(0)
   const liveMissCountRef = useRef(0)
   const markLiveJoinGrace = useCallback(() => {
@@ -206,23 +196,24 @@ export function CodeBenchHubDashboardV2() {
     liveMissCountRef.current = 0
   }, [])
 
+  const prepareEditor = () => {
+    void import("@/components/codebench/CodebenchInlineEditor")
+    void import("@/app/student/codebench/route-content")
+  }
+
   useEffect(() => {
     try {
-      const browse = sessionStorage.getItem("codebench_hub_browse") as BrowseView | null
-      const tool = sessionStorage.getItem("codebench_hub_tool")
-      if (browse === "editor" || browse === "overview" || browse === "challenge" || browse === "tools" || browse === "badges" || browse === "leaderboard" || browse === "streak" || browse === "analytics") {
-        sessionStorage.removeItem("codebench_hub_browse")
-        if (browse === "editor") {
-          setEditorTool(tool)
-          setBrowseView("editor")
-        } else {
-          setBrowseView(browse)
-        }
-      }
+      // One-shot handoffs from other modules never override an explicit destination.
+      const saved = sessionStorage.getItem("codebench_hub_browse")
+      const browse = views.find(id => id === saved)
+      if (saved) sessionStorage.removeItem("codebench_hub_browse")
+      if (!browse || requestedTab) return
+      if (browse === "editor") setEditorTool(sessionStorage.getItem("codebench_hub_tool"))
+      setBrowseView(browse, true)
     } catch {
-      // ignore
+      // The URL still works if storage is disabled.
     }
-  }, [])
+  }, [requestedTab, setBrowseView])
 
   useEffect(() => {
     const openHub = (event: Event) => {
@@ -241,6 +232,7 @@ export function CodeBenchHubDashboardV2() {
       ).trim()
       if (!assignmentId) return
       markLiveJoinGrace()
+      setPracticeAssignmentId(assignmentId)
       setLiveJoin((current) =>
         current?.assignmentId === assignmentId ? current : { assignmentId, nonce: Date.now() },
       )
@@ -259,24 +251,6 @@ export function CodeBenchHubDashboardV2() {
   }, [markLiveJoinGrace])
 
   useEffect(() => {
-    const replacementNow = openReplacementLiveSession({
-      isJoined: Boolean(liveJoin),
-      listSupported,
-      loading: liveSessionsLoading,
-      assignmentId: liveJoin?.assignmentId,
-      sessions: liveSessions,
-    })
-    if (replacementNow && liveJoin) {
-      const nextId = String(replacementNow.assignmentId)
-      if (liveJoin.assignmentId !== nextId) {
-        markLiveJoinGrace()
-        setLiveJoin({ assignmentId: nextId, nonce: Date.now() })
-        window.dispatchEvent(
-          new CustomEvent("codebench-join-live-session", { detail: { assignmentId: nextId } }),
-        )
-      }
-      return
-    }
     const result = shouldTreatLiveSessionAsEnded({
       isJoined: Boolean(liveJoin),
       listSupported,
@@ -292,16 +266,16 @@ export function CodeBenchHubDashboardV2() {
     if (replacement) {
       const nextId = String(replacement.assignmentId)
       markLiveJoinGrace()
+      setPracticeAssignmentId(nextId)
       setLiveJoin((current) =>
         current?.assignmentId === nextId ? current : { assignmentId: nextId, nonce: Date.now() },
       )
+      setEditorInstanceKey(`live-${nextId}`)
       return
     }
     const assignmentId = liveJoin.assignmentId
     setLiveJoin(null)
-    window.dispatchEvent(
-      new CustomEvent("codebench-leave-live-session", { detail: { assignmentId } }),
-    )
+    window.dispatchEvent(new CustomEvent("codebench-leave-live-session", { detail: { assignmentId } }))
   }, [liveJoin, liveSessions, liveSessionsLoading, listSupported, markLiveJoinGrace])
 
   // Reload: resume the join remembered for this window once the session list can
@@ -309,6 +283,10 @@ export function CodeBenchHubDashboardV2() {
   const resumeCheckedRef = useRef(false)
   useEffect(() => {
     if (resumeCheckedRef.current || !studentId) return
+    if (requestedTab && requestedTab !== "editor") {
+      resumeCheckedRef.current = true
+      return
+    }
     const remembered = readRememberedLiveJoin(studentId)
     if (!remembered) {
       resumeCheckedRef.current = true
@@ -324,16 +302,17 @@ export function CodeBenchHubDashboardV2() {
       return
     }
     markLiveJoinGrace()
+    setPracticeAssignmentId(remembered)
     setLiveJoin({ assignmentId: remembered, nonce: Date.now() })
     setEditorInstanceKey(`live-${remembered}`)
     setEditorTool(null)
-    setBrowseView("editor")
-  }, [liveSessions, liveSessionsError, listSupported, markLiveJoinGrace, studentId])
+    setBrowseView("editor", true)
+  }, [requestedTab, setBrowseView, liveSessions, liveSessionsError, listSupported, markLiveJoinGrace, studentId])
 
   const loadDailyChallenge = useCallback(async (studentIdValue: string) => {
     setChallengeLoading(true)
-    const today = new Date().toISOString().split("T")[0]
-    const savedChallenge = localStorage.getItem(`codebench_challenge_${today}`)
+    const today = centralDay()
+    const savedChallenge = localStorage.getItem(`codebench_challenge_${studentIdValue}_${today}`)
     let challengeCompleted = false
     if (savedChallenge) {
       try {
@@ -344,12 +323,13 @@ export function CodeBenchHubDashboardV2() {
     }
 
     try {
-      const challengeRes = await fetch("/api/codebench/daily-challenge", {
+      const challengeRes = await studentApiFetch("/api/codebench/daily-challenge", {
+        signal: AbortSignal.timeout(45000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId: studentIdValue,
-          code: resolveCodebenchEditorCode(readStoredCodebenchLanguageId()),
+          code: getActiveFile(getActiveProject(loadIdeWorkspace(studentIdValue)))?.content ?? "",
           learningMode: localStorage.getItem("codebench_learning_mode") || "intermediate",
         }),
       })
@@ -383,7 +363,7 @@ export function CodeBenchHubDashboardV2() {
       if (challenge) {
         setStats((prev) => {
           const next = { ...prev, challenge }
-          writeCachedHubStats(next)
+          writeCachedHubStats(next, studentIdValue)
           return next
         })
       }
@@ -395,73 +375,105 @@ export function CodeBenchHubDashboardV2() {
   }, [])
 
   const loadHub = useCallback(async (studentIdValue: string) => {
-    const xp = getCurrentXP()
-    const [streakRes, badgesRes, leaderboardRes] = await Promise.all([
-      fetch(`/api/codebench/streak?studentId=${studentIdValue}`),
-      fetch(`/api/codebench/badges?studentId=${studentIdValue}`),
-      fetch(`/api/codebench/leaderboard?studentId=${studentIdValue}`),
-    ])
+    const read = (url: string) => readCodebenchStats(url).catch(() => null)
+    try {
+      const xp = getCurrentXP()
+      const [streakRes, badgesRes, leaderboardRes] = await Promise.all([
+        read(`/api/codebench/streak?studentId=${studentIdValue}`),
+        read(`/api/codebench/badges?studentId=${studentIdValue}`),
+        read(`/api/codebench/leaderboard?studentId=${studentIdValue}`),
+      ])
 
-    let streakDays = 0
-    if (streakRes.ok) {
-      const data = await streakRes.json()
-      streakDays = data.streakDays || 0
-    }
+      let streakDays = 0
+      if (streakRes?.ok) {
+        const data = await streakRes.json()
+        streakDays = data.streakDays || 0
+      }
 
-    let badgeCount = 0
-    let topBadges: HubStats["topBadges"] = []
-    if (badgesRes.ok) {
-      const data = await badgesRes.json()
-      const details = data.badgeDetails || {}
-      topBadges = Object.entries(details)
-        .slice(0, 6)
-        .map(([id, detail]) => {
-          const d = detail as { name: string; icon: string }
-          return { id, name: d.name, icon: d.icon || "🏅" }
-        })
-      badgeCount = Object.keys(details).length
-    }
+      let badgeCount = 0
+      let topBadges: HubStats["topBadges"] = []
+      if (badgesRes?.ok) {
+        const data = await badgesRes.json()
+        const details = data.badgeDetails || {}
+        topBadges = Object.entries(details)
+          .slice(0, 6)
+          .map(([id, detail]) => {
+            const d = detail as { name: string; icon: string }
+            return { id, name: d.name, icon: d.icon || "🏅" }
+          })
+        badgeCount = Object.keys(details).length
+      }
 
-    let rank: number | null = null
-    let leaderboardPreview: HubStats["leaderboardPreview"] = []
-    if (leaderboardRes.ok) {
-      const data = await leaderboardRes.json()
-      const rows = (data.leaderboard || []) as Array<{
-        rank: number
-        student_name: string
-        xp: number
-        student_code?: string
-      }>
-      leaderboardPreview = rows.slice(0, 5).map((row) => ({
-        rank: row.rank,
-        student_name: row.student_name,
-        xp: row.xp,
-      }))
-      const selfRow = rows.find(
-        (row) =>
-          row.student_code === sessionStorage.getItem("studentId") ||
-          String(row.rank) === String(data.currentRank),
-      )
-      rank = selfRow?.rank ?? data.currentRank ?? null
-    }
+      let rank: number | null = null
+      let leaderboardPreview: HubStats["leaderboardPreview"] = []
+      if (leaderboardRes?.ok) {
+        const data = await leaderboardRes.json()
+        const rows = (data.leaderboard || []) as Array<{
+          rank: number
+          student_name: string
+          xp: number
+          student_code?: string
+        }>
+        leaderboardPreview = rows.slice(0, 5).map((row) => ({
+          rank: row.rank,
+          student_name: row.student_name,
+          xp: row.xp,
+        }))
+        const selfRow = rows.find(
+          (row) =>
+            row.student_code === sessionStorage.getItem("studentId") ||
+            String(row.rank) === String(data.currentRank),
+        )
+        rank = selfRow?.rank ?? data.currentRank ?? null
+      }
 
-    const nextStats: HubStats = {
-      streakDays,
-      badgeCount,
-      xp,
-      rank,
-      challenge: null,
-      topBadges,
-      leaderboardPreview,
+      const nextStats: HubStats = {
+        streakDays,
+        badgeCount,
+        xp,
+        rank,
+        challenge: null,
+        topBadges,
+        leaderboardPreview,
+      }
+      setStats((prev) => {
+        const merged = {
+          ...nextStats,
+          challenge: prev.challenge,
+          ...(!streakRes?.ok && { streakDays: prev.streakDays }),
+          ...(!badgesRes?.ok && { badgeCount: prev.badgeCount, topBadges: prev.topBadges }),
+          ...(!leaderboardRes?.ok && { rank: prev.rank, leaderboardPreview: prev.leaderboardPreview }),
+        }
+        writeCachedHubStats(merged, studentIdValue)
+        return merged
+      })
+    } catch {
+      // Keep the last usable stats on invalid responses.
+    } finally {
+      setStatsLoading(false)
     }
-    setStats((prev) => {
-      const merged = { ...nextStats, challenge: prev.challenge }
-      writeCachedHubStats(merged)
-      return merged
+  }, [])
+
+  const prepareReport = useCallback(() => {
+    if (!studentId || document.hidden) return
+    void import("@/components/codebench/MoreMenu/AnalyticsTab")
+      .then((m) => m.warmAnalytics(studentId))
+      .catch(() => {})
+  }, [studentId])
+  useEffect(() => {
+    if (browseView !== "overview" || statsLoading || !studentId) return
+    const timer = window.setTimeout(prepareReport, 850)
+    return () => window.clearTimeout(timer)
+  }, [browseView, statsLoading, studentId, prepareReport])
+  const challengeFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!studentId || browseView !== "challenge" || stats.challenge || challengeFor.current === studentId)
+      return
+    challengeFor.current = studentId
+    void loadDailyChallenge(studentId).finally(() => {
+      challengeFor.current = null
     })
-    setStatsLoading(false)
-    void loadDailyChallenge(studentIdValue)
-  }, [loadDailyChallenge])
+  }, [browseView, studentId, stats.challenge, loadDailyChallenge])
 
   useEffect(() => {
     const id = studentId ?? resolveStudentDatabaseId()
@@ -471,6 +483,7 @@ export function CodeBenchHubDashboardV2() {
     }
     if (!studentId) setStudentId(id)
 
+    void loadHub(id)
     void (async () => {
       try {
         const membershipRes = await studentApiFetch(`/api/student/membership?studentId=${id}`)
@@ -481,7 +494,6 @@ export function CodeBenchHubDashboardV2() {
       } catch {
         // non-blocking
       }
-      await loadHub(id)
     })()
 
     const onXp = (event: Event) => {
@@ -498,8 +510,8 @@ export function CodeBenchHubDashboardV2() {
     if (!studentId) return
     setRefreshing(true)
     setStatsLoading(true)
-    setChallengeLoading(true)
     try {
+      if (browseView === "challenge") await loadDailyChallenge(studentId)
       await loadHub(studentId)
     } finally {
       setRefreshing(false)
@@ -509,7 +521,9 @@ export function CodeBenchHubDashboardV2() {
   const browseItems = useMemo(
     () => [
       { id: "overview", label: "Overview", icon: LayoutDashboard },
-      { id: "editor", label: "Editor", icon: Code2, badge: liveSessions.length || undefined },
+      { id: "editor", label: "Editor", icon: SquareTerminal, badge: liveSessions.length || undefined },
+      { id: "classroom", label: "Classroom", icon: Presentation },
+      { id: "clipboard", label: "Clipboard", icon: ClipboardPaste },
       { id: "challenge", label: "Daily challenge", icon: Target },
       { id: "tools", label: "Cora tools", icon: Sparkles, badge: CODEBENCH_CORA_TOOLS.length },
       { id: "badges", label: "Badges", icon: Award, badge: stats.badgeCount || undefined },
@@ -520,35 +534,13 @@ export function CodeBenchHubDashboardV2() {
     [liveSessions.length, stats.badgeCount, stats.streakDays],
   )
 
-  const browseMenu = (
-    <FacultyModuleSideMenu
-      embedded
-      className="lg:border-r lg:border-[var(--border)] lg:pr-4"
-      moduleId={MODULE_ID}
-      accent={isDark ? "theme" : { soft: roles.browse.soft, ink: roles.browse.ink }}
-      title="Browse"
-      activeId={browseView}
-      onSelect={(id) => {
-        if (id === "editor") setEditorTool(null)
-        setBrowseView(id as BrowseView)
-      }}
-      items={browseItems}
-    />
-  )
-
   const isEditorView = browseView === "editor"
-  const hubOuterClass = isEditorView
-    ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3"
+  const isFillView = isEditorView || browseView === "clipboard"
+  const hubOuterClass = isFillView
+    ? "flex h-full min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3"
     : "flex min-h-0 flex-1 flex-col overflow-hidden min-w-0"
-  const hubScrollClass =
-    "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain min-w-0"
+  const hubScrollClass = "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain min-w-0"
   const hubContentClass = "min-w-0 space-y-4 p-4 sm:space-y-5 sm:p-5"
-  const splitLayoutClass = cn(
-    "gap-2 sm:gap-3 lg:gap-4",
-    isEditorView ? "flex min-h-0 flex-1 flex-col" : "lg:min-h-[min(560px,65vh)]",
-  )
-  const splitContentClass = cn("min-w-0", isEditorView && "flex min-h-0 flex-1 flex-col")
-
   const kpiStats = [
     {
       label: "Streak",
@@ -580,30 +572,7 @@ export function CodeBenchHubDashboardV2() {
     },
   ]
 
-  const openInlineEditor = (tool?: string | null) => {
-    setEditorTool(tool ?? null)
-    if (!liveJoin) setEditorInstanceKey(tool || "editor")
-    setBrowseView("editor")
-  }
-
-  const joinLiveSession = (session: StudentLiveClassroomSession) => {
-    const assignmentId = String(session.assignmentId)
-    if (studentId) rememberLiveJoin(studentId, assignmentId)
-    markLiveJoinGrace()
-    setLiveJoin((current) =>
-      current?.assignmentId === assignmentId ? current : { assignmentId, nonce: Date.now() },
-    )
-    setEditorInstanceKey((current) =>
-      current === `live-${assignmentId}` ? current : `live-${assignmentId}`,
-    )
-    setEditorTool(null)
-    setBrowseView("editor")
-    window.dispatchEvent(
-      new CustomEvent("codebench-join-live-session", { detail: { assignmentId } }),
-    )
-  }
-
-  const leaveLiveSession = (session: StudentLiveClassroomSession) => {
+  const leaveLiveSession = (session: { assignmentId: string | number }) => {
     setLiveJoin(null)
     window.dispatchEvent(
       new CustomEvent("codebench-leave-live-session", {
@@ -612,57 +581,110 @@ export function CodeBenchHubDashboardV2() {
     )
   }
 
+  const openInlineEditor = (tool?: string | null) => {
+    setEditorTool(tool ?? null)
+    setEditorInstanceKey(
+      tool ||
+        (practiceAssignmentId
+          ? `classroom-${practiceAssignmentId}`
+          : liveJoin
+            ? `live-${liveJoin.assignmentId}`
+            : "editor"),
+    )
+    setBrowseView("editor")
+  }
+
+  const openClassroomAssignment = (assignmentId: string) => {
+    if (liveJoin && liveJoin.assignmentId !== assignmentId) {
+      leaveLiveSession({ assignmentId: liveJoin.assignmentId })
+    }
+    setPracticeAssignmentId(assignmentId)
+    setEditorTool(null)
+    setEditorInstanceKey(`classroom-${assignmentId}`)
+    setBrowseView("editor")
+  }
+
+  const joinLiveSession = (session: StudentLiveClassroomSession) => {
+    const assignmentId = String(session.assignmentId)
+    if (studentId) rememberLiveJoin(studentId, assignmentId)
+    markLiveJoinGrace()
+    setPracticeAssignmentId(assignmentId)
+    setLiveJoin((current) =>
+      current?.assignmentId === assignmentId ? current : { assignmentId, nonce: Date.now() },
+    )
+    // Joining from the editor must preserve unsaved Monaco buffers and undo history.
+    if (browseView !== "editor") setEditorInstanceKey("live-" + assignmentId)
+    setEditorTool(null)
+    setBrowseView("editor")
+    window.dispatchEvent(new CustomEvent("codebench-join-live-session", { detail: { assignmentId } }))
+  }
+
   const editorPane = (
     <CodebenchInlineEditor
       key={editorInstanceKey}
       initialTool={editorTool}
-      initialAssignmentId={liveJoin?.assignmentId ?? null}
-      className="h-full min-h-[min(520px,calc(100dvh-14rem))] flex-1 lg:min-h-0"
+      initialAssignmentId={studentEditorAssignmentId(practiceAssignmentId, liveJoin?.assignmentId)}
+      onLiveJoin={joinLiveSession}
+      joinLive={liveJoinShouldBindEditor(practiceAssignmentId, liveJoin?.assignmentId)}
+      className="h-full min-h-0 flex-1"
     />
   )
 
+  const openFromReport = useCallback(() => {
+    setEditorTool(null)
+    setBrowseView("editor")
+  }, [])
   const editorHero = (
-    <div
-      className={cn(
-        "relative overflow-hidden rounded-2xl px-5 py-6 sm:px-6 sm:py-7",
-        isDark
-          ? "border border-[color-mix(in_srgb,var(--cc-accent)_18%,var(--border))] bg-[var(--card)]"
-          : "border border-transparent",
-      )}
-      style={isDark ? undefined : { background: soft }}
-    >
-      <div
-        className="pointer-events-none absolute inset-0"
-        style={{
-          opacity: isDark ? 1 : 0.45,
-          background: isDark
-            ? `radial-gradient(ellipse at top right, color-mix(in srgb, ${accent} 14%, transparent), transparent 58%)`
-            : `radial-gradient(ellipse at top right, ${accent}33, transparent 55%)`,
-        }}
-      />
-      <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold" style={{ color: accent }}>
-            <SolidListThumbTile thumb={roles.hero} icon={Sparkles} size="compact" />
-            Student workspace
-          </div>
-          <h2 className="text-xl font-semibold tracking-tight text-[var(--cc-text)]">Editor</h2>
-          <p className="max-w-lg text-sm text-[var(--cc-text-muted)]">
-            Monaco IDE and Cora tools open inline here — expand when you need more room.
-          </p>
+    <section className="cb-welcome grid items-center gap-5 rounded-2xl bg-[#171932] p-5 text-white md:grid-cols-[1.2fr_1fr] sm:p-7">
+      <div>
+        <div className="flex items-center gap-2 text-xs font-medium text-indigo-200">
+          <Code2 className="size-4" />
+          Programming workspace
         </div>
-        <Button
-          size="lg"
-          className="h-11 shrink-0 gap-2 rounded-xl border-0 px-5 shadow-sm hover:opacity-90"
-          style={{ backgroundColor: roles.cta.fill, color: roles.cta.icon }}
-          onClick={() => openInlineEditor()}
-        >
-          <Code2 className="h-5 w-5" />
-          Open editor
-          <ChevronRight className="h-4 w-4" />
-        </Button>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white">CodeBench</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-300">
+          Continue your project or pick a classroom problem. Run C++ in the desktop app.
+        </p>
+        <div className="mt-5 flex flex-wrap gap-2">
+          <button
+            onPointerEnter={prepareEditor}
+            onFocus={prepareEditor}
+            onClick={() => openInlineEditor()}
+            className="inline-flex h-11 items-center gap-2 rounded-xl bg-[var(--cc-accent)] px-4 text-sm font-semibold text-white hover:bg-[var(--cc-accent-hover)]"
+          >
+            Open editor <ChevronRight className="size-4" />
+          </button>
+          <button
+            onClick={() => setBrowseView("classroom")}
+            className="h-11 rounded-xl border border-white/25 px-4 text-sm font-medium text-white hover:bg-white/10"
+          >
+            Classroom
+          </button>
+        </div>
       </div>
-    </div>
+      <div
+        aria-hidden
+        className="hidden overflow-hidden rounded-xl border border-white/15 bg-[#101226] font-mono text-xs leading-6 shadow-lg md:block"
+      >
+        <div className="flex items-center gap-1.5 border-b border-white/10 px-4 py-2 text-slate-300">
+          <span className="size-2 rounded-full bg-rose-400" />
+          <span className="size-2 rounded-full bg-amber-300" />
+          <span className="mr-3 size-2 rounded-full bg-teal-300" />
+          main.cpp
+        </div>
+        <div className="p-4 text-indigo-100">
+          <span className="text-violet-300">int</span> main() {"{"}
+          <br />　<span className="text-violet-300">int</span> score ={" "}
+          <span className="text-amber-300">42</span>;<br />
+          　std::cout &lt;&lt; score * 2;
+          <br />
+          {"}"}
+        </div>
+        <div className="flex gap-3 border-t border-white/10 px-4 py-2 text-emerald-300">
+          <span className="text-slate-400">Output</span>84
+        </div>
+      </div>
+    </section>
   )
 
   const openChallengeSolve = () => {
@@ -690,27 +712,69 @@ export function CodeBenchHubDashboardV2() {
   )
 
   const toolsPanel = (
-    <CodebenchCoraToolsStudio studentId={studentId} coraAccess={hasCora} onLockedCora={coraGate.requestCoraAction} />
+    <CodebenchCoraToolsStudio
+      studentId={studentId}
+      coraAccess={hasCora}
+      onLockedCora={coraGate.requestCoraAction}
+    />
   )
 
   const badgesPanel = <BadgesTab embedInDashboard />
   const leaderboardPanel = <LeaderboardTab embedInDashboard />
   const streakPanel = <StreakTab embedInDashboard />
   const analyticsPanel = studentId ? (
-    <AnalyticsTab
-      studentId={studentId}
-      embedInDashboard
-      onOpenEditor={() => {
-        setEditorTool(null)
-        setBrowseView("editor")
-      }}
-    />
+    <AnalyticsTab studentId={studentId} embedInDashboard onOpenEditor={openFromReport} />
   ) : null
+
+  const liveNotice = (
+    <>
+          <LiveClassroomHandoffDialog
+            hold={foreignHold}
+            open={Boolean(foreignHold) && foreignHoldKey !== dismissedHoldKey}
+            onKeepThere={() => {
+              if (foreignHoldKey) setDismissedHoldKey(foreignHoldKey)
+            }}
+            onMoveHere={() => {
+              if (!foreignHold || !foreignHoldKey) return
+              rememberLiveClaim(String(foreignHold.assignmentId))
+              setDismissedHoldKey(foreignHoldKey)
+              const session = liveSessions.find((row) => row.assignmentId === foreignHold.assignmentId)
+              if (session) joinLiveSession(session)
+            }}
+          />
+          <StudentLiveClassroomBanner
+            savedAssignmentIds={savedAssignmentIds}
+            sessions={liveSessions}
+            activeAssignmentId={liveJoin?.assignmentId ?? null}
+            // Overview never mounts the editor, and leaving the Editor tab sends a leave.
+            // "Open editor" remounts it with the same assignment and rejoins.
+            connection="paused"
+            onJoin={joinLiveSession}
+            onLeave={leaveLiveSession}
+          />
+          {liveSessionsError && (
+            <div role="status" className="rounded-xl bg-[var(--muted)] p-3 text-sm">
+              Live classroom unavailable. Retrying…
+            </div>
+          )}
+    </>
+  )
 
   let detail: ReactNode
   switch (browseView) {
     case "editor":
       detail = editorPane
+      break
+    case "classroom":
+      detail = (
+        <div className="space-y-4">
+          {liveNotice}
+          <StudentCodebenchClassroomList studentId={studentId} onOpen={openClassroomAssignment} />
+        </div>
+      )
+      break
+    case "clipboard":
+      detail = <StudentCodebenchClipboardPanel studentId={studentId} />
       break
     case "challenge":
       detail = challengePanel
@@ -734,100 +798,130 @@ export function CodeBenchHubDashboardV2() {
       detail = (
         <div className="space-y-5">
           <StudentPlaygroundLobbyNotice />
-          <LiveClassroomHandoffDialog
-            hold={foreignHold}
-            open={Boolean(foreignHold) && foreignHoldKey !== dismissedHoldKey && browseView !== "editor"}
-            onKeepThere={() => {
-              if (foreignHoldKey) setDismissedHoldKey(foreignHoldKey)
-            }}
-            onMoveHere={() => {
-              if (!foreignHold || !foreignHoldKey) return
-              rememberLiveClaim(String(foreignHold.assignmentId))
-              setDismissedHoldKey(foreignHoldKey)
-              const session = liveSessions.find((row) => row.assignmentId === foreignHold.assignmentId)
-              if (session) joinLiveSession(session)
-            }}
-          />
-          <StudentLiveClassroomBanner
-            sessions={liveSessions}
-            savedAssignmentIds={savedAssignmentIds}
-            activeAssignmentId={liveJoin?.assignmentId ?? null}
-            // Overview never mounts the editor, and leaving the Editor tab sends a leave.
-            // "Open editor" remounts it with the same assignment and rejoins.
-            connection="paused"
-            onJoin={joinLiveSession}
-            onLeave={leaveLiveSession}
-          />
-          <div className="grid grid-cols-2 gap-x-2.5 gap-y-5 pt-3 sm:grid-cols-4 sm:gap-x-3 sm:gap-y-5">
-            {statsLoading
-              ? Array.from({ length: 4 }).map((_, i) => (
-                  <div key={i} className="flex flex-col items-center gap-2 opacity-70" aria-hidden>
-                    <div className="h-9 w-9 animate-pulse rounded-lg bg-[var(--muted)]" />
-                    <div className="h-6 w-10 animate-pulse rounded bg-[var(--muted)]" />
-                    <div className="h-2.5 w-14 animate-pulse rounded bg-[var(--muted)]" />
-                  </div>
-                ))
-              : kpiStats.map((stat) => (
-                  <CodebenchStatCell
-                    key={stat.label}
-                    label={stat.label}
-                    value={stat.value}
-                    icon={stat.icon}
-                    thumbIndex={stat.thumbIndex}
-                    footer={stat.footer}
-                  />
-                ))}
-          </div>
-          {studentId ? (
-            <CodebenchStudioCoach
-              studentId={studentId}
-              variant="card"
-              onOpenEditor={() => openInlineEditor()}
-              onSeeDetails={() => setBrowseView("analytics")}
-            />
-          ) : null}
+          {liveNotice}
           {editorHero}
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-            {challengePanel}
-            <div className={cn("flex flex-col justify-between gap-4 p-5", CODEBENCH_PANEL)}>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2.5">
-                  <SolidListThumbTile thumb={roles.tool} icon={Sparkles} size="compact" />
-                  <h3 className="font-semibold text-[var(--cc-text)]">Cora Studio tools</h3>
-                </div>
-                <p className="text-sm text-[var(--cc-text-muted)]">
-                  Ask Cora, debug, improve, practice, and evaluate — each opens in a right-side drawer like AI Tutor.
-                </p>
-              </div>
-              <Button
-                className="h-11 w-full gap-2 rounded-xl border-0 shadow-sm hover:opacity-90 sm:w-auto"
-                style={{ backgroundColor: roles.cta.fill, color: roles.cta.icon }}
-                onClick={() => setBrowseView("tools")}
+          <div className="cb-metrics" aria-label="Your progress" aria-busy={statsLoading}>
+            {kpiStats.map(({ label, value, icon: Icon, footer }, i) => (
+              <button
+                key={label}
+                type="button"
+                className="cb-metric"
+                data-tone={i}
+                onClick={() => setBrowseView((["streak", "badges", "analytics", "leaderboard"] as const)[i])}
               >
-                <Sparkles className="h-4 w-4" />
-                Browse Cora tools
-                <ChevronRight className="h-4 w-4" />
-              </Button>
+                <span className="cb-glyph">
+                  <Icon size={20} />
+                </span>
+                <span>
+                  <small>{label}</small>
+                  {statsLoading ? (
+                    <span className="block my-1 h-7 w-14 rounded-lg bg-muted animate-pulse" />
+                  ) : (
+                    <strong>{value}</strong>
+                  )}
+                  <span className="cb-caption">{statsLoading ? "Loading…" : footer}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="cb-head">
+            <div>
+              <h2>Pick up here</h2>
             </div>
+          </div>
+          <div className="cb-actions">
+            {(
+              [
+                [
+                  "challenge",
+                  Target,
+                  "Daily challenge",
+                  stats.challenge?.title || "Solve today’s coding problem",
+                  "Start practice",
+                ],
+                ["tools", Sparkles, "Cora tools", "Trace a program or find a bug", "Explore tools"],
+                [
+                  "analytics",
+                  BarChart3,
+                  "My progress",
+                  "Review scores and coding activity",
+                  "View analytics",
+                ],
+              ] as const
+            ).map(([id, Icon, title, hint, cta], i) => (
+              <button
+                type="button"
+                key={id}
+                onClick={() => setBrowseView(id)}
+                className="cb-choice"
+                data-tone={i}
+              >
+                <span className="cb-glyph">
+                  <Icon size={21} />
+                </span>
+                <svg
+                  className="cb-sketch"
+                  viewBox="0 0 100 55"
+                  aria-hidden="true"
+                  stroke="currentColor"
+                  fill="none"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                >
+                  {i === 0 ? (
+                    <>
+                      <circle cx="60" cy="32" r="22" />
+                      <circle cx="60" cy="32" r="14" />
+                      <circle cx="60" cy="32" r="6" />
+                      <path d="M60 32 84 8V2M84 8h7" />
+                    </>
+                  ) : i === 1 ? (
+                    <>
+                      <path d="M36 16 19 30l17 14m30-28 17 14-17 14M56 9 46 50" />
+                      <path d="M80 1v10M75 6h10" />
+                    </>
+                  ) : (
+                    <>
+                      <path d="M16 47V37m16 10V27m16 20V32m16 15V20m16 27V11" strokeWidth="8" />
+                      <path d="M13 26 31 15l17 6L77 3" />
+                    </>
+                  )}
+                </svg>
+                <strong>{title}</strong>
+                <span className="cb-caption">{hint}</span>
+                <span className="cb-link">
+                  {cta}
+                  <ArrowUpRight size={15} />
+                </span>
+              </button>
+            ))}
           </div>
         </div>
       )
   }
 
   const hubSplit = (
-    <FacultyModuleSplitLayout
-      className={splitLayoutClass}
-      scrollMode={isEditorView ? "panel" : "page"}
-      menuWidthClass="lg:w-52"
-      menu={browseMenu}
+    <StudentModuleMenu
+      moduleId="codebench"
+      title="CodeBench"
+      fill={isFillView}
+      activeId={browseView}
+      items={browseItems.map(({ id, label, icon }) => ({
+        id, label, icon,
+        onIntent: id === "editor" ? prepareEditor : id === "analytics" ? prepareReport : undefined,
+      }))}
+      onSelect={id => {
+        if (id === "editor") setEditorTool(null)
+        setBrowseView(id as BrowseView)
+      }}
     >
-      <div className={splitContentClass}>{detail}</div>
-    </FacultyModuleSplitLayout>
+      {detail}
+    </StudentModuleMenu>
   )
 
   return (
-    <div className={hubOuterClass}>
-      {isEditorView ? (
+    <div className={cn("cb-space", hubOuterClass)} data-page={browseView}>
+      {isFillView ? (
         hubSplit
       ) : (
         <div

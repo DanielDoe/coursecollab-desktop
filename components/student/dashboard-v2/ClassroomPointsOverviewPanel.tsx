@@ -2,150 +2,44 @@
 
 import { useMemo } from "react"
 import {
+  ArrowRight,
   Award,
-  BarChart3,
-  CheckCircle2,
+  ChartNoAxesColumn,
   ChevronRight,
-  Clock,
-  Crown,
-  Flame,
-  Gift,
-  HelpCircle,
-  Lightbulb,
-  Medal,
+  CircleHelp,
+  Code2,
+  GraduationCap,
+  History,
   PenLine,
   Sparkles,
-  Star,
-  Target,
-  TrendingUp,
   Trophy,
-  Zap,
-  type LucideIcon,
 } from "lucide-react"
-import { motion } from "@/components/student/dashboard-v2/light-motion"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { SolidListThumbTile } from "@/components/student/dashboard-v2/SignatureListCard"
 import { classroomPointIsProvisional } from "@/lib/classroom-points-ai-feedback.shared"
-import { solidListThumb } from "@/lib/student-color-hunt-theme"
-import { cn } from "@/lib/utils"
+import { resolveClassroomDisplayPoints } from "@/lib/classroom-point-booster"
 import {
-  PORTAL_CTA,
-  PORTAL_OUTLINE_BTN,
-  PORTAL_TEXT,
-  PORTAL_TEXT_MUTED,
-} from "@/lib/appearance/portal-nav-classes"
-import type { ClassroomPointsBrowseId } from "@/components/student/dashboard-v2/ClassroomPointsBrowseNav"
+  classroomPointHistoryTitle,
+  type ClassroomPointHistoryRow,
+} from "@/components/classroom-point-history-detail"
+import type { ClassroomPointsBrowseId } from "./ClassroomPointsBrowseNav"
 
-type HistoryPoint = {
-  id: number
-  points: number
-  category: string
-  awarded_at: string
-  status?: string | null
-  ai_feedback?: unknown
-}
-
-type LeaderboardEntry = {
-  rank: number
-  student_id?: number
-  total_points: number
-}
-
-type StatTile = {
-  label: string
-  value: string
-  hint?: string
-  icon: LucideIcon
-  thumbIndex: number
-}
-
-function buildCoraBriefing(args: {
+type AwardRow = ClassroomPointHistoryRow & { points: number; awarded_at: string; status?: string | null }
+type Props = {
   totalPoints: number
   maxPoints: number
   awardCount: number
   myRank: number | null
   gradePoints: string
-  pointsRemaining: number
-  provisionalCount: number
-  openAssignments: number
-  pendingReview: number
-  recentAwards: number
-  topCategoryLabel: string | null
-  gapToNext: number | null
-}) {
-  const pct = args.maxPoints > 0 ? Math.round((args.totalPoints / args.maxPoints) * 100) : 0
-  const title =
-    pct >= 100
-      ? "You've maxed the classroom runway"
-      : pct >= 70
-        ? "You're in the points power lane"
-        : pct >= 40
-          ? "Momentum is building — keep submitting"
-          : args.awardCount === 0
-            ? "Your classroom points story starts here"
-            : "Solid start — time to stack awards"
-
-  const lines: string[] = []
-  lines.push(
-    `You're at ${args.totalPoints.toFixed(1)} of ${args.maxPoints} classroom points (${args.gradePoints}/10 toward the grade scale) across ${args.awardCount} award${args.awardCount === 1 ? "" : "s"}.`,
-  )
-  if (args.myRank != null) {
-    lines.push(
-      args.myRank <= 3
-        ? `Rank #${args.myRank} puts you on the podium — protect that lead with clean submissions.`
-        : `You're ranked #${args.myRank}. ${
-            args.gapToNext != null && args.gapToNext > 0
-              ? `About ${args.gapToNext.toFixed(1)} pts separates you from the next spot.`
-              : "Every approved submission climbs the board."
-          }`,
-    )
-  }
-  if (args.openAssignments > 0) {
-    lines.push(
-      `${args.openAssignments} open assignment${args.openAssignments === 1 ? "" : "s"} still waiting — that's the fastest path to more points.`,
-    )
-  }
-  if (args.pendingReview > 0) {
-    lines.push(
-      `${args.pendingReview} submission${args.pendingReview === 1 ? "" : "s"} are in review — hang tight while your instructor grades.`,
-    )
-  }
-  if (args.provisionalCount > 0) {
-    lines.push(
-      `${args.provisionalCount} provisional score${args.provisionalCount === 1 ? "" : "s"} may still change after instructor review.`,
-    )
-  }
-  if (args.recentAwards > 0) {
-    lines.push(`Nice streak energy: ${args.recentAwards} award${args.recentAwards === 1 ? "" : "s"} in the last 7 days.`)
-  } else if (args.awardCount > 0) {
-    lines.push("It's been a quiet week — one strong submission can restart the streak.")
-  }
-  if (args.topCategoryLabel) {
-    lines.push(`Your strongest lane so far: ${args.topCategoryLabel}.`)
-  }
-
-  const tips: string[] = []
-  if (args.openAssignments > 0) tips.push("Clear open solution or code assignments first — due dates beat leaderboard hunting.")
-  if (args.pointsRemaining > 0) {
-    tips.push(
-      `You still need ${args.pointsRemaining.toFixed(1)} pts to lock the full ${args.maxPoints}-point grade contribution.`,
-    )
-  } else {
-    tips.push("Full classroom points banked — use extras for rank and pride.")
-  }
-  if (args.myRank != null && args.myRank > 1) {
-    tips.push("Check the leaderboard after each approval — small gaps close fast with boosters.")
-  } else {
-    tips.push("Presentations and participation awards stack on top of assignment points.")
-  }
-
-  return { title, narrative: lines.join(" "), tips: tips.slice(0, 3), pct }
+  points: AwardRow[]
+  gap: number | null
+  openCodeCount: number
+  openSolutionsCount: number
+  pendingReviewCount: number
+  assignmentsReady: boolean
+  onNavigate: (id: ClassroomPointsBrowseId) => void
+  onAward: (id: number) => void
 }
 
-const CATEGORY_SHORT: Record<string, string> = {
+const names: Record<string, string> = {
   code_submission: "Code",
   solution_submission: "Solutions",
   presentation: "Presentations",
@@ -153,6 +47,52 @@ const CATEGORY_SHORT: Record<string, string> = {
   quiz_bonus: "Quiz bonus",
   extra_credit: "Extra credit",
   other: "Other",
+}
+const date = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" })
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 })
+const card = "min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm"
+const muted = "text-[var(--cc-text-secondary)]"
+const palette = ["#7065ed", "#18afa2", "#ee9851", "#4999df", "#d86e99", "#8691a9", "#b18a46"]
+
+function Summit() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 360 190"
+      className="pointer-events-none absolute right-0 top-1 h-[92px] w-[38%] sm:bottom-0 sm:top-auto sm:h-full sm:w-[39%]"
+      preserveAspectRatio="xMaxYMax meet"
+    >
+      <circle cx="236" cy="117" r="89" fill="#252650" />
+      <circle cx="236" cy="117" r="69" fill="#32336b" />
+      <circle cx="236" cy="117" r="51" fill="#444589" />
+      <path d="M40 190 144 100 222 190M216 190 324 84 401 190" fill="#414488" />
+      <path d="m115 125 29-25 25 29-23-12-6 8-3-8zM301 107l23-23 22 30-24-12-5 9-4-9z" fill="#929be9" />
+      <path d="M236 74V19" stroke="#fef6df" strokeWidth="3" strokeLinecap="round" />
+      <path d="M237 20q12-6 25 0t26-1l-7 11 7 12q-12 6-26 1t-25 0Z" fill="#ffc85b" />
+      <path d="m94 190 142-123 124 123" fill="#8986fc" />
+      <path d="m236 67-31 78 27-12-20 57h148Z" fill="#5655c3" />
+      <path d="m236 67-50 43 29-8 6 11 16-19 33 10Z" fill="#e1e7ff" />
+      <path d="M0 190q90-40 180-19t180-23v42" fill="#323465" />
+      <path
+        d="M126 190c-6-22 76-16 63-35s42-17 41-39"
+        fill="none"
+        stroke="#8ff4d7"
+        strokeDasharray="4 6"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
+      <g fill="#ffe8a8">
+        {[
+          [108, 64],
+          [180, 36],
+          [325, 51],
+          [67, 136],
+        ].map(([x, y]) => (
+          <path key={x} transform={`translate(${x} ${y})`} d="M0-6 1-1 5 0 1 1 0 6-1 1-5 0-1-1Z" />
+        ))}
+      </g>
+    </svg>
+  )
 }
 
 export function ClassroomPointsOverviewPanel({
@@ -162,431 +102,267 @@ export function ClassroomPointsOverviewPanel({
   myRank,
   gradePoints,
   points,
-  leaderboard,
-  studentId,
+  gap,
   openCodeCount,
   openSolutionsCount,
   pendingReviewCount,
-  cardVariant = "default",
+  assignmentsReady,
   onNavigate,
-}: {
-  totalPoints: number
-  maxPoints: number
-  awardCount: number
-  myRank: number | null
-  gradePoints: string
-  points: HistoryPoint[]
-  leaderboard: LeaderboardEntry[]
-  studentId: number
-  openCodeCount: number
-  openSolutionsCount: number
-  pendingReviewCount: number
-  cardVariant?: "default" | "inner"
-  onNavigate: (id: ClassroomPointsBrowseId) => void
-}) {
-  const progressPct = maxPoints > 0 ? Math.min((totalPoints / maxPoints) * 100, 100) : 0
-  const pointsRemaining = Math.max(0, maxPoints - totalPoints)
-  const openAssignments = openCodeCount + openSolutionsCount
-
-  const derived = useMemo(() => {
-    const now = Date.now()
-    const weekAgo = now - 7 * 24 * 60 * 60 * 1000
-    const recentAwards = points.filter((p) => new Date(p.awarded_at).getTime() >= weekAgo).length
-    const provisionalCount = points.filter((p) => classroomPointIsProvisional(p)).length
-    const byCat = new Map<string, number>()
-    for (const p of points) {
-      byCat.set(p.category, (byCat.get(p.category) || 0) + 1)
+  onAward,
+}: Props) {
+  const remaining = Math.max(0, maxPoints - totalPoints)
+  const percent = maxPoints > 0 ? Math.max(0, Math.min((totalPoints / maxPoints) * 100, 100)) : 0
+  const open = openCodeCount + openSolutionsCount
+  const { mix, provisional, recent, week } = useMemo(() => {
+    const counts = new Map<string, number>()
+    const since = Date.now() - 7 * 86400000
+    let week = 0
+    let provisional = 0
+    for (const point of points) {
+      const name = names[point.category] ?? "Other"
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+      if (classroomPointIsProvisional(point)) provisional++
+      if (Date.parse(point.awarded_at) >= since) week++
     }
-    const top = [...byCat.entries()].sort((a, b) => b[1] - a[1])[0]
-    const topCategoryLabel = top ? CATEGORY_SHORT[top[0]] || top[0] : null
-    const categoryBars = [...byCat.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([key, count]) => ({
-        key,
-        label: CATEGORY_SHORT[key] || key,
-        count,
-        pct: awardCount > 0 ? Math.round((count / awardCount) * 100) : 0,
-      }))
-
-    const me = leaderboard.find((e) => e.student_id === studentId)
-    const nextUp =
-      myRank != null && myRank > 1
-        ? leaderboard.find((e) => e.rank === myRank - 1)
-        : null
-    const gapToNext =
-      me && nextUp ? Math.max(0, Number(nextUp.total_points) - Number(me.total_points)) : null
-
-    const avgPerAward = awardCount > 0 ? totalPoints / awardCount : 0
-
-    return {
-      recentAwards,
-      provisionalCount,
-      topCategoryLabel,
-      categoryBars,
-      gapToNext,
-      avgPerAward,
-    }
-  }, [points, awardCount, leaderboard, studentId, myRank, totalPoints])
-
-  const briefing = useMemo(
-    () =>
-      buildCoraBriefing({
-        totalPoints,
-        maxPoints,
-        awardCount,
-        myRank,
-        gradePoints,
-        pointsRemaining,
-        provisionalCount: derived.provisionalCount,
-        openAssignments,
-        pendingReview: pendingReviewCount,
-        recentAwards: derived.recentAwards,
-        topCategoryLabel: derived.topCategoryLabel,
-        gapToNext: derived.gapToNext,
-      }),
-    [
-      totalPoints,
-      maxPoints,
-      awardCount,
-      myRank,
-      gradePoints,
-      pointsRemaining,
-      derived.provisionalCount,
-      derived.recentAwards,
-      derived.topCategoryLabel,
-      derived.gapToNext,
-      openAssignments,
-      pendingReviewCount,
-    ],
-  )
-
-  const tiles: StatTile[] = [
-    {
-      label: "Total points",
-      value: totalPoints.toFixed(1),
-      hint: `of ${maxPoints}`,
-      icon: Trophy,
-      thumbIndex: 0,
-    },
-    {
-      label: "Grade scale",
-      value: `${gradePoints}/10`,
-      hint: pointsRemaining > 0 ? `${pointsRemaining.toFixed(1)} pts to full` : "Full credit banked",
-      icon: Target,
-      thumbIndex: 1,
-    },
-    {
-      label: "Awards",
-      value: String(awardCount),
-      hint: derived.recentAwards > 0 ? `${derived.recentAwards} this week` : "Lifetime this week",
-      icon: Gift,
-      thumbIndex: 2,
-    },
-    {
-      label: "Class rank",
-      value: myRank != null ? `#${myRank}` : "—",
-      hint:
-        derived.gapToNext != null && derived.gapToNext > 0
-          ? `${derived.gapToNext.toFixed(1)} pts to next`
-          : myRank === 1
-            ? "Holding 1st"
-            : "Climb the board",
-      icon: TrendingUp,
-      thumbIndex: 3,
-    },
-    {
-      label: "Open work",
-      value: String(openAssignments),
-      hint: `${openCodeCount} code · ${openSolutionsCount} solutions`,
-      icon: PenLine,
-      thumbIndex: 4,
-    },
-    {
-      label: "In review",
-      value: String(pendingReviewCount),
-      hint: pendingReviewCount > 0 ? "Awaiting instructor" : "Nothing pending",
-      icon: Clock,
-      thumbIndex: 5,
-    },
-    {
-      label: "Provisional",
-      value: String(derived.provisionalCount),
-      hint: derived.provisionalCount > 0 ? "May still change" : "All final",
-      icon: Flame,
-      thumbIndex: 6,
-    },
-    {
-      label: "Avg / award",
-      value: derived.avgPerAward.toFixed(1),
-      hint: "Points per award",
-      icon: BarChart3,
-      thumbIndex: 7,
-    },
-  ]
-
-  const rankBadge =
-    myRank === 1 ? (
-      <Badge className="bg-amber-500 dark:bg-amber-600 text-amber-950 font-semibold text-xs px-2.5 py-1 rounded-lg">
-        <Crown className="h-3.5 w-3.5 mr-1" />
-        1st Place
-      </Badge>
-    ) : myRank === 2 ? (
-      <Badge className="bg-slate-400 dark:bg-slate-500 text-white font-semibold text-xs px-2.5 py-1 rounded-lg">
-        <Medal className="h-3.5 w-3.5 mr-1" />
-        2nd Place
-      </Badge>
-    ) : myRank === 3 ? (
-      <Badge className="bg-amber-700 dark:bg-amber-800 text-amber-100 font-semibold text-xs px-2.5 py-1 rounded-lg">
-        <Medal className="h-3.5 w-3.5 mr-1" />
-        3rd Place
-      </Badge>
-    ) : myRank != null ? (
-      <Badge variant="outline" className="text-xs px-2.5 py-1 rounded-lg border-[var(--border)]">
-        #{myRank}
-      </Badge>
-    ) : null
+    const recent = [...points].sort((a, b) => Date.parse(b.awarded_at) - Date.parse(a.awarded_at)).slice(0, 4)
+    return { mix: [...counts].sort((a, b) => b[1] - a[1]), recent, week, provisional }
+  }, [points])
 
   return (
-    <div className="space-y-4 sm:space-y-5">
-      {/* Progress — lives inside Overview pane (not above Browse) */}
-      <CardWrapper variant={cardVariant} delay={0} hover={false}>
-        <div className="p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="flex items-center gap-2">
-                <p className={cn("text-[11px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
-                  Your progress
+    <div className="space-y-4 text-[var(--cc-text)]">
+      <section className={card + " overflow-hidden"}>
+        <div className="relative isolate overflow-hidden bg-[#191b39] p-5 text-white sm:px-7 sm:py-6">
+          <Summit />
+          <div className="relative sm:w-[60%]">
+            <h1 className="flex items-center gap-2 text-sm font-medium text-indigo-100">
+              <Trophy className="size-4 text-amber-300" />
+              Classroom points
+            </h1>
+            <div className="mt-2 flex max-sm:w-[66%] flex-wrap items-baseline gap-x-2 tabular-nums">
+              <strong className="text-3xl tracking-tight sm:text-5xl">{number.format(totalPoints)}</strong>
+              <span className="text-sm sm:text-base text-indigo-100">of {number.format(maxPoints)} pts</span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="Progress toward full classroom credit"
+              aria-valuenow={percent}
+              className="mt-5 h-2 rounded-full bg-white/15"
+            >
+              <div
+                className="h-full rounded-full bg-[#6ce8cf] motion-safe:transition-[width]"
+                style={{ width: percent + "%" }}
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap justify-between gap-1 text-xs text-indigo-100 sm:text-sm">
+              <span className="font-semibold text-teal-200">{number.format(percent)}%</span>
+              <span>
+                {remaining ? number.format(remaining) + " pts to full credit" : "Full credit reached"}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 divide-x divide-[var(--border)] py-4">
+          {[
+            {
+              label: "Grade credit",
+              value: gradePoints + " / 10",
+              icon: GraduationCap,
+              color: "text-teal-600 dark:text-teal-300",
+            },
+            {
+              label: "Awards",
+              value: String(awardCount),
+              icon: Award,
+              color: "text-indigo-600 dark:text-indigo-300",
+              action: "history" as const,
+            },
+            {
+              label: "Class rank",
+              value: myRank ? "#" + myRank : "—",
+              icon: Trophy,
+              color: "text-amber-600 dark:text-amber-300",
+              action: "leaderboard" as const,
+            },
+          ].map(({ label, value, icon: Icon, color, action }) => {
+            const body = (
+              <>
+                <Icon className={"size-5 shrink-0 " + color} />
+                <span>
+                  <span className={"block text-[11px] sm:text-xs " + muted}>{label}</span>
+                  <strong className="block text-sm tabular-nums sm:text-xl">{value}</strong>
+                </span>
+              </>
+            )
+            const style =
+              "flex min-w-0 flex-col items-center justify-center gap-1 text-center sm:flex-row sm:gap-3 sm:text-left"
+            return action ? (
+              <button
+                key={label}
+                type="button"
+                onClick={() => onNavigate(action)}
+                className={style + " group hover:text-[var(--cc-accent)]"}
+              >
+                {body}
+                <ChevronRight className="hidden size-4 opacity-50 transition-transform motion-safe:group-hover:translate-x-1 sm:block" />
+              </button>
+            ) : (
+              <div key={label} className={style}>
+                {body}
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      <div className="grid min-w-0 gap-4 md:grid-cols-[1.3fr_1fr]">
+        <section className={card + " order-2 px-4 pb-2 sm:px-5 md:order-1"}>
+          <div className="flex items-center justify-between gap-2 py-3">
+            <h2 className="flex items-center gap-2 font-semibold">
+              <History className="size-4" />
+              Recent awards
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate("history")}
+              className="flex min-h-11 items-center gap-1 text-sm font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+            >
+              View all <ArrowRight className="size-4" />
+            </button>
+          </div>
+          {provisional > 0 && (
+            <p className="mb-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-900 dark:text-amber-200">
+              {provisional} provisional {provisional === 1 ? "score" : "scores"} may change after instructor
+              review.
+            </p>
+          )}
+          {!recent.length && (
+            <p className={"py-6 text-sm " + muted}>
+              Your first award will appear here. Participate in class or submit an assignment to earn points.
+            </p>
+          )}
+          <div className="divide-y divide-[var(--border)]">
+            {recent.map((point) => {
+              const code = point.category === "code_submission"
+              const solution = point.category === "solution_submission"
+              const Icon = code ? Code2 : solution ? PenLine : Award
+              const value =
+                code || solution
+                  ? resolveClassroomDisplayPoints(
+                      Number(point.points),
+                      Math.max(1, Number(point.point_booster) || 1),
+                    )
+                  : Number(point.points)
+              return (
+                <button
+                  key={point.id}
+                  type="button"
+                  onClick={() => onAward(point.id)}
+                  className="group flex w-full items-center gap-3 py-3.5 text-left"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
+                    <Icon className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold group-hover:underline">
+                      {classroomPointHistoryTitle(point)}
+                    </span>
+                    <span className={"text-xs " + muted}>
+                      {Number.isFinite(Date.parse(point.awarded_at)) &&
+                        date.format(new Date(point.awarded_at))}
+                      {classroomPointIsProvisional(point) && " · Provisional"}
+                    </span>
+                  </span>
+                  <span className="text-sm font-semibold tabular-nums text-teal-700 dark:text-teal-300">
+                    {value > 0 ? "+" : ""}
+                    {number.format(value)} pts
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 opacity-50" />
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        <div className="contents md:order-2 md:flex md:min-w-0 md:flex-col md:gap-4">
+          <section className={card + " order-1 p-5"}>
+            <h2 className="flex items-center gap-2 font-semibold">
+              <Sparkles className="size-4 text-indigo-500" />
+              Cora suggests
+            </h2>
+            {!assignmentsReady ? (
+              <p className={"mt-2 text-sm " + muted}>Check your award history for recent feedback.</p>
+            ) : (
+              <>
+                <p className={"mt-2 text-sm leading-6 " + muted}>
+                  {open
+                    ? `You have ${open} open ${open === 1 ? "assignment" : "assignments"}. Start with the earliest deadline.`
+                    : "No open assignments. You can still earn points through class participation and presentations."}
                 </p>
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
+                {pendingReviewCount > 0 && (
+                  <p className={"mt-1 text-xs " + muted}>{pendingReviewCount} awaiting review</p>
+                )}
+                {open > 0 && (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {openCodeCount > 0 && (
                       <button
                         type="button"
-                        className="text-[var(--cc-text-muted)] hover:text-[var(--cc-text)] transition-colors"
-                        aria-label="How classroom points work"
+                        onClick={() => onNavigate("code")}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--cc-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--cc-accent-hover)]"
                       >
-                        <HelpCircle className="h-3.5 w-3.5" />
+                        <Code2 className="size-4" />
+                        View code ({openCodeCount})
                       </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="right" className="max-w-sm p-4">
-                      <div className="space-y-2">
-                        <div className="font-semibold mb-2 flex items-center gap-2">
-                          <Lightbulb className="h-4 w-4" />
-                          How to max out ({maxPoints} pts = 10/10)
-                        </div>
-                        <ol className="list-decimal list-inside space-y-1 text-sm">
-                          <li>Submit classroom code and solution assignments</li>
-                          <li>Present in class and participate</li>
-                          <li>Use CodeBench classroom submissions when available</li>
-                          <li>Watch for point boosters near due dates</li>
-                        </ol>
-                      </div>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </div>
-              <div className="flex flex-wrap items-baseline gap-2">
-                <span className={cn("text-3xl sm:text-4xl font-bold tabular-nums tracking-tight", PORTAL_TEXT)}>
-                  {totalPoints.toFixed(1)}
-                </span>
-                <span className={cn("text-sm sm:text-base", PORTAL_TEXT_MUTED)}>
-                  / {maxPoints} pts · {gradePoints}/10 grade
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Star className="h-6 w-6 fill-[var(--cc-accent)] text-[var(--cc-accent)]" />
-              {rankBadge}
-            </div>
-          </div>
-
-          <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-[var(--muted)]">
-            <motion.div
-              className="h-full rounded-full bg-[var(--cc-accent)]"
-              initial={{ width: 0 }}
-              animate={{ width: `${progressPct}%` }}
-              transition={{ duration: 1.2, ease: "easeOut" }}
-            />
-          </div>
-          <p className={cn("mt-2 text-xs", PORTAL_TEXT_MUTED)}>
-            {briefing.pct}% of the classroom points runway · {awardCount} awards earned
-          </p>
-        </div>
-      </CardWrapper>
-
-      {/* Cora creative briefing */}
-      <CardWrapper variant={cardVariant} delay={0.05} hover={false}>
-        <div className="relative overflow-hidden p-4 sm:p-5">
-          <div
-            className="pointer-events-none absolute inset-0 opacity-[0.55]"
-            style={{
-              background:
-                "radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--cc-accent) 18%, transparent), transparent 55%)",
-            }}
-          />
-          <div className="relative space-y-4">
-            <div className="flex items-start gap-3">
-              <SolidListThumbTile thumb={solidListThumb(0)} icon={Sparkles} size="compact" />
-              <div className="min-w-0 flex-1">
-                <p className={cn("text-[11px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
-                  Cora · Classroom Points
-                </p>
-                <h3 className={cn("mt-0.5 text-lg sm:text-xl font-semibold leading-snug", PORTAL_TEXT)}>
-                  {briefing.title}
-                </h3>
-              </div>
-            </div>
-            <p className={cn("text-sm leading-relaxed", PORTAL_TEXT)}>{briefing.narrative}</p>
-            <ul className="space-y-2">
-              {briefing.tips.map((tip) => (
-                <li
-                  key={tip}
-                  className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--muted)]/30 px-3 py-2.5"
-                >
-                  <Zap className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cc-accent-dark)]" />
-                  <span className={cn("text-sm", PORTAL_TEXT)}>{tip}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {openSolutionsCount > 0 ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  className={cn("rounded-xl gap-1.5", PORTAL_CTA)}
-                  onClick={() => onNavigate("solutions")}
-                >
-                  Open solutions
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              ) : null}
-              {openCodeCount > 0 ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className={cn("rounded-xl gap-1.5", PORTAL_OUTLINE_BTN)}
-                  onClick={() => onNavigate("code")}
-                >
-                  Code assignments
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className={cn("rounded-xl gap-1.5", PORTAL_OUTLINE_BTN)}
-                onClick={() => onNavigate("history")}
-              >
-                Points history
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className={cn("rounded-xl gap-1.5", PORTAL_OUTLINE_BTN)}
-                onClick={() => onNavigate("leaderboard")}
-              >
-                Leaderboard
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        </div>
-      </CardWrapper>
-
-      {/* Expanded stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-        {tiles.map((tile) => {
-          const Icon = tile.icon
-          const thumb = solidListThumb(tile.thumbIndex)
-          return (
-            <CardWrapper key={tile.label} variant={cardVariant} delay={0.08 + tile.thumbIndex * 0.02}>
-              <div className="p-3.5 sm:p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
-                    <p className={cn("text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
-                      {tile.label}
-                    </p>
-                    <p className={cn("text-xl sm:text-2xl font-bold tabular-nums tracking-tight", PORTAL_TEXT)}>
-                      {tile.value}
-                    </p>
-                    {tile.hint ? (
-                      <p className={cn("text-[11px] leading-snug", PORTAL_TEXT_MUTED)}>{tile.hint}</p>
-                    ) : null}
+                    )}
+                    {openSolutionsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate("solutions")}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--border)] px-4 text-sm font-medium hover:bg-[var(--muted)]"
+                      >
+                        <PenLine className="size-4" />
+                        Solutions ({openSolutionsCount})
+                      </button>
+                    )}
                   </div>
-                  <SolidListThumbTile thumb={thumb} icon={Icon} size="compact" />
-                </div>
-              </div>
-            </CardWrapper>
-          )
-        })}
-      </div>
-
-      {/* Category mix + next actions */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
-        <CardWrapper variant={cardVariant} delay={0.2}>
-          <div className="p-4 sm:p-5 space-y-4">
-            <div className="flex items-center gap-2">
-              <Award className="h-4 w-4 text-[var(--cc-accent-dark)]" />
-              <h4 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Award mix</h4>
-            </div>
-            {derived.categoryBars.length === 0 ? (
-              <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>No awards yet — submit to start the mix.</p>
-            ) : (
-              <div className="space-y-3">
-                {derived.categoryBars.map((row) => (
-                  <div key={row.key} className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className={PORTAL_TEXT}>{row.label}</span>
-                      <span className={cn("tabular-nums", PORTAL_TEXT_MUTED)}>
-                        {row.count} · {row.pct}%
-                      </span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]">
-                      <div
-                        className="h-full rounded-full bg-[var(--cc-accent)]"
-                        style={{ width: `${row.pct}%` }}
-                      />
-                    </div>
-                  </div>
+                )}
+              </>
+            )}
+          </section>
+          <section className={card + " order-3 flex-1 p-5"}>
+            <h2 className="flex items-center gap-2 font-semibold">
+              <ChartNoAxesColumn className="size-4 text-teal-600" />
+              Award breakdown
+            </h2>
+            <p className={"mt-2 text-xs " + muted}>
+              {week} earned in the last 7 days
+              {gap != null && gap > 0 && " · " + number.format(gap) + " pts to tie the next rank"}
+            </p>
+            {mix.length > 0 && (
+              <div className="mt-4 flex h-2 gap-0.5 overflow-hidden rounded-full">
+                {mix.map(([label, count], i) => (
+                  <div key={label} style={{ flex: count, backgroundColor: palette[i] }} />
                 ))}
               </div>
             )}
-          </div>
-        </CardWrapper>
-
-        <CardWrapper variant={cardVariant} delay={0.22}>
-          <div className="p-4 sm:p-5 space-y-4">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-[var(--cc-accent-dark)]" />
-              <h4 className={cn("text-sm font-semibold", PORTAL_TEXT)}>This week</h4>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-3">
-                <p className={cn("text-2xl font-bold tabular-nums", PORTAL_TEXT)}>{derived.recentAwards}</p>
-                <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>Awards (7d)</p>
+            {mix.map(([label, count], i) => (
+              <div key={label} className="mt-3 flex items-center gap-2 text-sm">
+                <span className="size-2 rounded-full" style={{ backgroundColor: palette[i] }} />
+                {label}
+                <strong className="ml-auto tabular-nums">{count}</strong>
               </div>
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-3">
-                <p className={cn("text-2xl font-bold tabular-nums", PORTAL_TEXT)}>{openAssignments}</p>
-                <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>Still open</p>
-              </div>
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-3">
-                <p className={cn("text-2xl font-bold tabular-nums", PORTAL_TEXT)}>{pendingReviewCount}</p>
-                <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>In review</p>
-              </div>
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-3">
-                <p className={cn("text-2xl font-bold tabular-nums", PORTAL_TEXT)}>
-                  {derived.gapToNext != null ? derived.gapToNext.toFixed(1) : "—"}
-                </p>
-                <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>Pts to next rank</p>
-              </div>
-            </div>
-          </div>
-        </CardWrapper>
+            ))}
+            <details className="mt-3 border-t border-[var(--border)] pt-1 text-sm">
+              <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-medium text-indigo-700 dark:text-indigo-300">
+                <CircleHelp className="size-4" />
+                How points work
+              </summary>
+              <p className={"leading-6 " + muted}>
+                Every {number.format(maxPoints / 10)} classroom points adds one grade point, up to 10. Check
+                assignment details for available point boosters.
+              </p>
+            </details>
+          </section>
+        </div>
       </div>
     </div>
   )

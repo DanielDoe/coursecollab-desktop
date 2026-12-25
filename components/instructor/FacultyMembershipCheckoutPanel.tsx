@@ -1,4 +1,6 @@
 "use client"
+import { useQuery } from "@tanstack/react-query"
+import { planCatalog } from "@/lib/data/faculty-account"
 
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { Suspense, useEffect, useState } from "react"
@@ -10,7 +12,6 @@ import { InstructorPolicySurfaceCard } from "@/components/instructor/InstructorP
 import { FACULTY_MEMBERSHIP_HREF } from "@/lib/faculty-portal-nav-config"
 import { readFacultySession } from "@/lib/faculty-auth-flow"
 import {
-  INSTRUCTOR_MEMBERSHIP_PLANS,
   type InstructorBillingCadence,
   type InstructorMembershipTier,
 } from "@/lib/instructor-membership-constants"
@@ -25,11 +26,11 @@ function CheckoutContent() {
   const [loading, setLoading] = useState(false)
   const [instructorId, setInstructorId] = useState<string | null>(null)
 
-  const selectedPlan = INSTRUCTOR_MEMBERSHIP_PLANS.find((p) => p.id === planId)
+  const [error, setError] = useState("")
+  const catalog = useQuery(planCatalog)
+  const selectedPlan = catalog.data?.find((p) => p.id === planId)
   const priceCents =
-    cadence === "annual"
-      ? selectedPlan?.annualPriceInCents ?? 0
-      : selectedPlan?.semesterPriceInCents ?? 0
+    cadence === "annual" ? (selectedPlan?.annualPriceInCents ?? 0) : (selectedPlan?.semesterPriceInCents ?? 0)
 
   useEffect(() => {
     const session = readFacultySession()
@@ -46,6 +47,7 @@ function CheckoutContent() {
 
   async function startCheckout() {
     if (!instructorId || !planId || planId === "Free") return
+    setError("")
     setLoading(true)
     try {
       const res = await instructorApiFetch("/api/instructor/membership/upgrade", {
@@ -66,18 +68,24 @@ function CheckoutContent() {
       }
       throw new Error("No checkout URL returned")
     } catch (e) {
-      console.error(e)
-      alert(e instanceof Error ? e.message : "Checkout failed")
+      setError(e instanceof Error ? e.message : "Checkout failed")
       setLoading(false)
     }
   }
 
+  if (catalog.isLoading) return <p role="status">Checking prices…</p>
+  if (catalog.isError)
+    return (
+      <div role="alert">
+        Could not load prices. <Button onClick={() => void catalog.refetch()}>Retry</Button>
+      </div>
+    )
   if (!selectedPlan || selectedPlan.id === "Free") {
     return (
       <div className="mx-auto max-w-lg py-8 text-center">
         <p className={cn("mb-4", PORTAL_TEXT_MUTED)}>Invalid plan selected.</p>
         <Button asChild variant="outline" className="rounded-xl">
-          <Link href={FACULTY_MEMBERSHIP_HREF}>Back to plans</Link>
+          <Link href={FACULTY_MEMBERSHIP_HREF + "?cadence=" + cadence}>Back to plans</Link>
         </Button>
       </div>
     )
@@ -86,7 +94,7 @@ function CheckoutContent() {
   return (
     <div className="mx-auto w-full max-w-lg space-y-5">
       <Button asChild variant="ghost" className="rounded-xl -ml-2">
-        <Link href={FACULTY_MEMBERSHIP_HREF}>
+        <Link href={FACULTY_MEMBERSHIP_HREF + "?cadence=" + cadence}>
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to plans
         </Link>
@@ -106,9 +114,14 @@ function CheckoutContent() {
 
           <div className={cn("flex items-start gap-2 text-sm", PORTAL_TEXT_MUTED)}>
             <Shield className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cc-accent)]" />
-            <span>Secure checkout via Stripe. Your license activates immediately after payment.</span>
+            <span>Secure checkout via Stripe. Confirm your total before paying.</span>
           </div>
 
+          {error && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {error}
+            </p>
+          )}
           <Button
             className={cn("h-12 w-full rounded-xl text-base font-semibold", PORTAL_CTA)}
             disabled={loading || !instructorId}

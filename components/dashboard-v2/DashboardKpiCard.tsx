@@ -51,30 +51,30 @@ export function DashboardKpiCard({
   return (
     <div
       className={cn(
-        "group relative flex h-[112px] w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 transition-colors duration-200 hover:bg-[var(--muted)]/35 sm:h-[112px] sm:p-4",
+        "group @container relative flex min-h-[112px] w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 transition-colors duration-200 hover:bg-[var(--muted)]/35 sm:p-4",
       )}
     >
       <div className="relative z-10 flex h-full min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
-          <p className="truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--cc-text-muted)] sm:text-[11px]">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--cc-text-muted)] sm:text-[11px]">
             {label}
           </p>
           {isLoading ? (
             <>
-              <span className="mt-0.5 h-7 w-16 animate-pulse rounded-md bg-[var(--muted)]" />
-              <span className="h-3 w-24 animate-pulse rounded bg-[var(--muted)]" />
+              <span className="mt-0.5 h-7 w-16 max-w-full motion-safe:animate-pulse rounded-md bg-[color-mix(in_srgb,var(--foreground)_12%,transparent)]" />
+              <span className="h-3 w-24 max-w-full motion-safe:animate-pulse rounded bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)]" />
             </>
           ) : (
             <>
               <p
                 className={cn(
-                  "truncate text-[1.65rem] font-semibold tabular-nums leading-none tracking-tight text-[var(--cc-text)] sm:text-[1.85rem]",
+                  "text-[clamp(1.125rem,13cqi,1.85rem)] font-semibold tabular-nums leading-tight tracking-tight text-[var(--cc-text)] [overflow-wrap:anywhere]",
                   valueClassName,
                 )}
               >
                 {formatDashboardKpiValue(value, valueKind, label)}
               </p>
-              <p className="truncate text-[11px] leading-4 text-[var(--cc-text-muted)] sm:text-xs">
+              <p className="text-[11px] leading-4 text-[var(--cc-text-muted)] sm:text-xs">
                 {sub ? formatKpiSubtext(sub) : "\u00A0"}
               </p>
             </>
@@ -82,7 +82,7 @@ export function DashboardKpiCard({
         </div>
         {solidThumb ? (
           <div
-            className="flex size-11 shrink-0 items-center justify-center rounded-2xl transition-transform duration-300 group-hover:scale-105"
+            className="hidden @[215px]:flex size-11 shrink-0 items-center justify-center rounded-2xl transition-transform duration-300 group-hover:scale-105"
             style={{
               backgroundColor: solidThumb.fill,
               color: solidThumb.icon,
@@ -93,7 +93,7 @@ export function DashboardKpiCard({
         ) : (
           <div
             className={cn(
-              "flex size-11 shrink-0 items-center justify-center rounded-2xl transition-transform duration-300 group-hover:scale-105",
+              "hidden @[215px]:flex size-11 shrink-0 items-center justify-center rounded-2xl transition-transform duration-300 group-hover:scale-105",
               tokens!.iconWell,
             )}
           >

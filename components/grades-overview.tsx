@@ -4,6 +4,8 @@ import { useEffect, useState } from "react"
 import { getStudentAuthHeaders } from "@/lib/auth"
 import {
   buildStudentGradeCategories,
+  coursePointScale,
+  formatCoursePoints,
   formatStudentCategoryScore,
   resolveStudentGradeDisplay,
   studentGradeCategoryColor,
@@ -67,7 +69,7 @@ export function GradesOverview({ studentId, session }: GradesOverviewProps) {
   const totalScore = gradeDisplay?.totalScore ?? 0
   const letterLabel = gradeDisplay?.letterLabel ?? "—"
   const isProvisional = gradeDisplay?.gradeIsProvisional ?? false
-  const includedWeight = Number((provisional as { includedWeight?: number } | null)?.includedWeight ?? 0)
+  const courseScale = coursePointScale(weights)
   const scoredCategories = categories.filter((c) => !c.pending)
 
   return (
@@ -79,15 +81,15 @@ export function GradesOverview({ studentId, session }: GradesOverviewProps) {
           </p>
           <p className="mt-1 text-sm text-[var(--cc-text-muted)]">
             {isProvisional
-              ? `Based on ${includedWeight > 0 ? `${includedWeight.toFixed(0)}%` : "completed"} of course weight`
-              : "Weighted total across graded categories"}
+              ? `Course points out of ${courseScale > 0 ? courseScale.toFixed(0) : "the allocation"}. Unscored categories stay at zero.`
+              : "Course points from your grade allocation"}
             {isProvisional && gradeDisplay?.pendingCategories.length
               ? ` · pending ${gradeDisplay.pendingCategories.join(", ")}`
               : ""}
           </p>
         </div>
         <p className="text-2xl font-semibold tabular-nums text-[var(--cc-text)]">
-          {totalScore.toFixed(1)}%
+          {formatCoursePoints(totalScore, courseScale)}
           <span className="ml-2 text-base text-[var(--cc-accent)]">{letterLabel}</span>
         </p>
       </div>
@@ -131,11 +133,13 @@ function CategoryRow({
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-[var(--cc-text)]">{cat.name}</p>
         <p className="text-xs text-[var(--cc-text-muted)]">
-          {cat.pending
-            ? cat.underReview
+          {cat.underReview
+            ? cat.pending
               ? "Under instructor review"
-              : "Not graded yet"
-            : `${cat.weight.toFixed(0)}% of course weight`}
+              : `Under instructor review · ${cat.weight.toFixed(0)}% of course weight`
+            : cat.pending
+              ? "Not graded yet"
+              : `${cat.weight.toFixed(0)}% of course weight`}
         </p>
       </div>
       <div className="text-right">

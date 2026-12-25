@@ -106,7 +106,7 @@ export function InstructorClassroomAssignmentActions({
         </Button>
       </div>
 
-      <ClassroomAssignmentEditDialog
+      {editOpen && <ClassroomAssignmentEditDialog
         open={editOpen}
         onOpenChange={setEditOpen}
         submission={submission}
@@ -114,7 +114,7 @@ export function InstructorClassroomAssignmentActions({
         onSaved={() => {
           onMutated?.()
         }}
-      />
+      />}
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>

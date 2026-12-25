@@ -27,7 +27,10 @@ import {
   readStoredCodebenchLanguageId,
   resolveEffectiveCodebenchLanguage,
 } from "@/lib/codebench-languages"
-import { instructorCodebenchOwnerKey, readInstructorCodebenchExplorerDefault } from "@/lib/codebench-instructor-scope"
+import {
+  instructorCodebenchOwnerKey,
+  readInstructorCodebenchExplorerDefault,
+} from "@/lib/codebench-instructor-scope"
 import { recordProjectSnapshot } from "@/lib/codebench-instructor-version-history"
 import { filePath, isFileDirty } from "@/lib/codebench-ide-workspace"
 import {
@@ -49,6 +52,7 @@ import type { InstructorLibraryItem } from "@/lib/codebench-instructor-library"
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false })
 
 type Props = {
+  ide: ReturnType<typeof useCodebenchIde>
   className?: string
   importLibraryItem?: InstructorLibraryItem | null
   onLibraryImportHandled?: () => void
@@ -57,6 +61,7 @@ type Props = {
 }
 
 export function InstructorCodebenchIde({
+  ide,
   className,
   importLibraryItem = null,
   onLibraryImportHandled,
@@ -66,7 +71,7 @@ export function InstructorCodebenchIde({
   const { toast } = useToast()
   const { panelTheme, editorTheme } = useCodebenchMonacoTheme()
   const ownerKey = useMemo(() => instructorCodebenchOwnerKey(), [])
-  const ide = useCodebenchIde({ studentId: ownerKey })
+
   const problemWorkspace = useInstructorProblemWorkspace(ide, ownerKey)
   const { openLibraryProblem, openClassroomProblem, flushActiveScope } = problemWorkspace
   const lastLibraryImportRef = useRef<string | null>(null)
@@ -74,6 +79,21 @@ export function InstructorCodebenchIde({
   const appliedExplorerPrefRef = useRef(false)
   const executionRef = useRef<CodeBenchExecutionHandle | null>(null)
   const coraPanelRef = useRef<InstructorCodebenchCoraPanelHandle | null>(null)
+  const shell = useRef<HTMLDivElement>(null)
+  const [compact, setCompact] = useState(false)
+  const [showFiles, setShowFiles] = useState(false)
+  useEffect(() => {
+    if (!ide.hydrated || !shell.current) return
+    const el = shell.current
+    const resize = () => {
+      if (el.clientWidth) setCompact(el.clientWidth < 760)
+    }
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ide.hydrated])
+  const explorerOpen = compact ? showFiles : ide.explorerOpen
   const editorColumnRef = useRef<HTMLDivElement | null>(null)
   const [executionMeta, setExecutionMeta] = useState<CodeBenchExecutionMeta | null>(null)
   const [lastCompilerOutput, setLastCompilerOutput] = useState("")
@@ -82,11 +102,12 @@ export function InstructorCodebenchIde({
     null,
   )
   const [coraPanelControl, setCoraPanelControl] = useState<CodebenchCoraPanelControl | null>(null)
-  const [activeClassroomAssignment, setActiveClassroomAssignment] = useState<InstructorClassroomHandoff | null>(null)
+  const [activeClassroomAssignment, setActiveClassroomAssignment] = useState<InstructorClassroomHandoff | null>(
+    null,
+  )
   const [questionDrawerOpen, setQuestionDrawerOpen] = useState(false)
   const [editorExpanded, setEditorExpanded] = useState(false)
-  const [restoreProject, setRestoreProject] = useState<{ id: string; name: string } | null>(null)
-  const monacoApiRef = useRef<{ editor: { setTheme: (name: string) => void } } | null>(null)
+  const monacoApiRef = useRef<Parameters<typeof applyCodebenchMonacoTheme>[0]>(null)
 
   const activeFile = ide.activeFile
   const code = activeFile?.content ?? ""
@@ -123,7 +144,7 @@ export function InstructorCodebenchIde({
     if (!ide.hydrated || appliedExplorerPrefRef.current) return
     appliedExplorerPrefRef.current = true
     ide.setExplorerOpen(readInstructorCodebenchExplorerDefault())
-  }, [ide.hydrated, ide.setExplorerOpen])
+  }, [ide])
 
   useEffect(() => {
     if (!editorExpanded) return
@@ -152,16 +173,11 @@ export function InstructorCodebenchIde({
     lastLibraryImportRef.current = importLibraryItem.id
     setActiveClassroomAssignment(null)
     setQuestionDrawerOpen(false)
-    void openLibraryProblem(importLibraryItem).then((result) => {
+    void openLibraryProblem(importLibraryItem).then(() => {
       setLanguageId(importLibraryItem.languageId)
-      setRestoreProject(result.displacedProject)
       toast({
-        title: result.keptCurrentWorkspace ? "Kept your workspace code" : "Problem workspace opened",
-        description: result.keptCurrentWorkspace
-          ? `${importLibraryItem.title} is open beside the code you already wrote.`
-          : result.displacedProject
-            ? `${importLibraryItem.title} is open. Your earlier code is still in ${result.displacedProject.name}.`
-            : `${importLibraryItem.title} — your progress is saved separately for each problem.`,
+        title: "Problem workspace opened",
+        description: `${importLibraryItem.title} — your progress is saved separately for each problem.`,
       })
       onLibraryImportHandled?.()
     })
@@ -187,16 +203,11 @@ export function InstructorCodebenchIde({
       return
     }
 
-    void openClassroomProblem(importClassroomAssignment).then((result) => {
+    void openClassroomProblem(importClassroomAssignment).then(() => {
       setLanguageId(importClassroomAssignment.languageId)
-      setRestoreProject(result.displacedProject)
       toast({
-        title: result.keptCurrentWorkspace ? "Kept your workspace code" : "Classroom assignment loaded",
-        description: result.keptCurrentWorkspace
-          ? `${importClassroomAssignment.title} did not replace the code already in this editor.`
-          : result.displacedProject
-            ? `${importClassroomAssignment.title} is open. Restore ${result.displacedProject.name} anytime.`
-            : `${importClassroomAssignment.title} — pick up where you left off anytime.`,
+        title: "Classroom assignment loaded",
+        description: `${importClassroomAssignment.title} — pick up where you left off anytime.`,
       })
       onClassroomImportHandled?.()
     })
@@ -298,127 +309,118 @@ export function InstructorCodebenchIde({
 
   if (!ide.hydrated) {
     return (
-      <div className={cn("flex min-h-[420px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--card)]", className)}>
+      <div
+        className={cn(
+          "flex min-h-[420px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--card)]",
+          className,
+        )}
+      >
         <p className="text-sm text-[var(--cc-text-muted)]">Loading instructor workspace…</p>
       </div>
     )
   }
 
   return (
-      <div
-        className={cn(
-          "instructor-codebench-ide @container/codebench-ide relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]",
-          editorExpanded
-            ? "fixed inset-3 z-[70] shadow-2xl sm:inset-4"
-            : cn("flex-1", className),
-        )}
-      >
-        {restoreProject ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--muted)]/40 px-3 py-1.5 text-xs text-[var(--cc-text)]">
-            <p className="min-w-0 truncate">
-              Your earlier code is still in <span className="font-medium">{restoreProject.name}</span>.
-            </p>
-            <button
-              type="button"
-              className="shrink-0 rounded-md px-2 py-1 font-medium text-[var(--cc-accent)] hover:bg-[var(--muted)]"
-              onClick={() => {
-                ide.switchProject(restoreProject.id)
-                setRestoreProject(null)
-              }}
-            >
-              Restore
-            </button>
-          </div>
+    <div
+      ref={shell}
+      className={cn(
+        "instructor-codebench-ide @container/codebench-ide relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]",
+        editorExpanded ? "fixed inset-3 z-[70] shadow-2xl sm:inset-4" : cn("flex-1", className),
+      )}
+    >
+      <InstructorCodebenchToolbar
+        languageId={currentLanguage.id}
+        onLanguageChange={handleLanguageChange}
+        projectName={ide.project.name}
+        fileName={activeFile?.name}
+        classroomTitle={activeClassroomAssignment?.title}
+        explorerOpen={explorerOpen}
+        onToggleExplorer={() => (compact ? setShowFiles((v) => !v) : ide.setExplorerOpen((open) => !open))}
+        onSave={handleSave}
+        canSave={ide.dirty || Boolean(activeFile?.untitled)}
+        onRun={handleRun}
+        onStop={() => void executionRef.current?.stop()}
+        runState={executionMeta?.runState}
+        runEnabled={
+          currentLanguage.id === "cpp" && Boolean(executionMeta?.compilerReady ?? executionMeta?.available)
+        }
+        questionOpen={questionDrawerOpen}
+        onToggleQuestion={activeClassroomAssignment ? () => setQuestionDrawerOpen((value) => !value) : undefined}
+        coraOpen={!coraPanelControl?.collapsed}
+        onToggleCora={!compact && coraPanelControl ? () => coraPanelControl.toggleCollapse() : undefined}
+        editorExpanded={editorExpanded}
+        onToggleEditorExpanded={() => setEditorExpanded((value) => !value)}
+      />
+
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {explorerOpen ? (
+          <CodebenchExplorer
+            variant="instructor"
+            headerSlot={<InstructorProjectStructurePreview project={ide.project} />}
+            project={ide.project}
+            projects={ide.projects}
+            activeFileId={activeFile?.id ?? null}
+            onSwitchProject={ide.switchProject}
+            onCreateProject={ide.createProject}
+            onRenameProject={ide.renameProject}
+            onOpenFile={(id) => {
+              ide.openFile(id)
+              setShowFiles(false)
+            }}
+            onCreateFile={(parentId, name) => ide.createFile({ parentId, name })}
+            onCreateFolder={ide.createFolder}
+            onRenameNode={ide.renameNode}
+            onDeleteNode={ide.deleteNode}
+            localRoot={ide.canUseLocalFiles ? ide.localRoot : null}
+            onRevealLocalFolder={ide.canUseLocalFiles ? () => void ide.revealLocalFolder() : undefined}
+            onChooseLocalFolder={ide.canUseLocalFiles ? () => void ide.chooseLocalFolder() : undefined}
+          />
         ) : null}
-        <InstructorCodebenchToolbar
-          languageId={currentLanguage.id}
-          onLanguageChange={handleLanguageChange}
-          projectName={ide.project.name}
-          fileName={activeFile?.name}
-          classroomTitle={activeClassroomAssignment?.title}
-          explorerOpen={ide.explorerOpen}
-          onToggleExplorer={() => ide.setExplorerOpen((open) => !open)}
-          onSave={handleSave}
-          canSave={ide.dirty || Boolean(activeFile?.untitled)}
-          onRun={handleRun}
-          onStop={() => void executionRef.current?.stop()}
-          runState={executionMeta?.runState}
-          runEnabled={currentLanguage.id === "cpp" && Boolean(executionMeta?.compilerReady ?? executionMeta?.available)}
-          questionOpen={questionDrawerOpen}
-          onToggleQuestion={
-            activeClassroomAssignment ? () => setQuestionDrawerOpen((value) => !value) : undefined
-          }
-          coraOpen={!coraPanelControl?.collapsed}
-          onToggleCora={coraPanelControl ? () => coraPanelControl.toggleCollapse() : undefined}
-          editorExpanded={editorExpanded}
-          onToggleEditorExpanded={() => setEditorExpanded((value) => !value)}
-        />
 
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          {ide.explorerOpen ? (
-            <CodebenchExplorer
-              variant="instructor"
-              headerSlot={<InstructorProjectStructurePreview project={ide.project} />}
-              project={ide.project}
-              projects={ide.projects}
-              activeFileId={activeFile?.id ?? null}
-              onSwitchProject={ide.switchProject}
-              onCreateProject={ide.createProject}
-              onRenameProject={ide.renameProject}
-              onOpenFile={ide.openFile}
-              onCreateFile={(parentId, name) => ide.createFile({ parentId, name })}
-              onCreateFolder={ide.createFolder}
-              onRenameNode={ide.renameNode}
-              onDeleteNode={ide.deleteNode}
-              localRoot={ide.canUseLocalFiles ? ide.localRoot : null}
-              onRevealLocalFolder={ide.canUseLocalFiles ? () => void ide.revealLocalFolder() : undefined}
-              onChooseLocalFolder={ide.canUseLocalFiles ? () => void ide.chooseLocalFolder() : undefined}
-            />
-          ) : null}
-
-          <div
-            ref={editorColumnRef}
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-          >
-            <CodebenchEditorCoraSplit
-              embedded
-              className="min-h-0 flex-1"
-              onPanelResize={layoutMonacoEditor}
-              onCoraPanelControl={setCoraPanelControl}
-              editor={<div className="flex min-h-0 flex-1 flex-col overflow-hidden">{editorPane}</div>}
-              cora={
-                <InstructorCodebenchCoraPanel
-                  ref={coraPanelRef}
-                  code={code}
-                  language={currentLanguage.apiLanguage}
-                  theme={panelTheme}
-                  compilerOutput={lastCompilerOutput}
-                />
-              }
-            />
-            <CodeBenchExecutionDock
-              ref={executionRef}
-              layoutBoundsRef={editorColumnRef}
-              theme={panelTheme}
-              canExecute={currentLanguage.id === "cpp"}
-              unsupportedMessage={
-                currentLanguage.id === "cpp"
-                  ? undefined
-                  : "Local execution is available for C++ in the desktop CodeBench shell."
-              }
-              onMetaChange={setExecutionMeta}
-              onRunResult={handleRunResult}
-              onSuggestFix={handleSuggestFix}
-              onDockResize={layoutMonacoEditor}
-            />
-          </div>
+        <div
+          ref={editorColumnRef}
+          className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", compact && showFiles && "hidden")}
+        >
+          <CodebenchEditorCoraSplit
+            compact={compact}
+            embedded
+            className="min-h-0 flex-1"
+            onPanelResize={layoutMonacoEditor}
+            onCoraPanelControl={setCoraPanelControl}
+            editor={<div className="flex min-h-0 flex-1 flex-col overflow-hidden">{editorPane}</div>}
+            cora={
+              <InstructorCodebenchCoraPanel
+                ref={coraPanelRef}
+                code={code}
+                language={currentLanguage.apiLanguage}
+                theme={panelTheme}
+                compilerOutput={lastCompilerOutput}
+              />
+            }
+          />
+          <CodeBenchExecutionDock
+            ref={executionRef}
+            layoutBoundsRef={editorColumnRef}
+            theme={panelTheme}
+            canExecute={currentLanguage.id === "cpp"}
+            unsupportedMessage={
+              currentLanguage.id === "cpp"
+                ? undefined
+                : "Local execution is available for C++ in the desktop CodeBench shell."
+            }
+            onMetaChange={setExecutionMeta}
+            onRunResult={handleRunResult}
+            onSuggestFix={handleSuggestFix}
+            onDockResize={layoutMonacoEditor}
+          />
         </div>
-
         <InstructorClassroomQuestionDrawer
+          docked={!compact}
           open={questionDrawerOpen}
           onClose={() => setQuestionDrawerOpen(false)}
           assignment={activeClassroomAssignment}
         />
       </div>
+    </div>
   )
 }

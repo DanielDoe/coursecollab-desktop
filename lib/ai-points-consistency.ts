@@ -191,7 +191,7 @@ export function resolveAwardedPointsForAiSubmission(args: {
  * Fix already-stored rows for reports: when DB points clearly disagree with ai_feedback.score.
  */
 export function reconcileStoredQuestionPointsForDisplay(q: {
-  question_type?: string
+  question_type?: string | null
   points_earned?: number | null
   override_points?: number | null
   max_points?: number
@@ -225,7 +225,7 @@ export function reconcileStoredQuestionPointsForDisplay(q: {
     }
   }
 
-  if (!isAiGradedPayload(q.question_type, q.ai_feedback as Record<string, unknown> | null)) return
+  if (!isAiGradedPayload(q.question_type ?? undefined, q.ai_feedback as Record<string, unknown> | null)) return
 
   let af = q.ai_feedback
   if (typeof af === "string") {

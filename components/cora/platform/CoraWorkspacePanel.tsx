@@ -9,6 +9,8 @@ import {
   Settings,
   SquarePen,
 } from "lucide-react"
+import { studentApiFetch } from "@/lib/auth"
+import { CoraBotMark } from "../CoraBotMark"
 import { Button } from "@/components/ui/button"
 import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
 import { EnhancedAIChat } from "@/components/enhanced-ai-chat"
@@ -55,7 +57,7 @@ export function CoraWorkspacePanel({
   onAppNavigate,
 }: Props) {
   const { toast } = useToast()
-  const [artifactsOpen, setArtifactsOpen] = useState(true)
+  const [artifactsOpen, setArtifactsOpen] = useState(false)
   const [sessionSnapshot, setSessionSnapshot] = useState<CoraWorkspaceSessionSnapshot>(EMPTY_SESSION)
   const [isExporting, setIsExporting] = useState(false)
   const [topbarHeight, setTopbarHeight] = useState(64)
@@ -79,14 +81,17 @@ export function CoraWorkspacePanel({
   }, [])
 
   const scrollToMessage = useCallback((messageId: string) => {
+    setArtifactsOpen(false)
     workspaceSessionRef.current?.scrollToMessage(messageId)
   }, [])
 
   const loadSavedConversation = useCallback((conversationId: string) => {
+    setArtifactsOpen(false)
     workspaceSessionRef.current?.loadSavedConversation(conversationId)
   }, [])
 
   const startNewConversation = useCallback(() => {
+    setArtifactsOpen(false)
     workspaceSessionRef.current?.startNewConversation()
   }, [])
 
@@ -114,7 +119,7 @@ export function CoraWorkspacePanel({
     }
     setIsExporting(true)
     try {
-      const res = await fetch("/api/cora/workspace-actions", {
+      const res = await studentApiFetch("/api/cora/workspace-actions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -146,23 +151,19 @@ export function CoraWorkspacePanel({
   return (
     <div
       className={cn(
-        "relative grid min-h-0 grid-rows-1 gap-0 overflow-hidden bg-[#fafbfc] dark:bg-[var(--cc-background)]",
+        "relative grid min-h-0 grid-rows-1 gap-0 overflow-hidden bg-card text-card-foreground",
         immersive
           ? "fixed inset-x-0 bottom-0 z-40 rounded-none border-0"
           : fillHeight
             ? "h-full min-h-0 flex-1"
-            : "h-[min(84vh,900px)] max-h-[900px] rounded-3xl border border-neutral-200/70 dark:border-[var(--border)]",
-        artifactsOpen ? "lg:grid-cols-[1fr_260px]" : "lg:grid-cols-1",
+            : "h-[max(420px,calc(100dvh-242px))] rounded-2xl border border-neutral-200/70 dark:border-[var(--border)]",
+        "grid-cols-[minmax(0,1fr)]",
       )}
       style={immersive ? { top: topbarHeight } : undefined}
       role={immersive ? "dialog" : undefined}
       aria-modal={immersive ? true : undefined}
       aria-label={immersive ? "Cora immersive workspace" : undefined}
     >
-      {!immersive ? (
-        <div className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[radial-gradient(ellipse_at_top,#e8f0fe_0%,transparent_50%)] opacity-70 dark:opacity-25" />
-      ) : null}
-
       <CardWrapper
         variant="inner"
         delay={0}
@@ -170,25 +171,22 @@ export function CoraWorkspacePanel({
         className="relative h-full min-h-0 overflow-visible rounded-none border-0 bg-transparent shadow-none"
         contentClassName="flex h-full min-h-0 flex-col"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-neutral-200/60 px-5 py-3.5 dark:border-[var(--border)]/80">
-          <div>
-            <p className="text-sm font-medium text-neutral-800 dark:text-[var(--cc-text)]">
-              {immersive ? "cora workspace" : "Workspace"}
-            </p>
-            <p className="text-xs text-neutral-500 dark:text-[var(--cc-text-muted)]">
-              {immersive ? "Immersive learning · Esc to exit" : "Ask · explore · build understanding"}
-            </p>
+        <div className="flex shrink-0 items-center justify-between border-b border-neutral-200/60 px-2 py-1.5 sm:px-4 dark:border-[var(--border)]/80">
+          <div className="flex min-w-0 items-center gap-2">
+            <CoraBotMark size="sm" className="shrink-0" />
+            <strong className="text-base tracking-tight">Cora</strong>
+            <span className="hidden truncate text-xs text-muted-foreground sm:block">{preparedStudentContext?.account?.courseCode} · AI study assistant</span>
           </div>
           <div className="flex items-center gap-1">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="hidden rounded-full px-2.5 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-white/[0.06] sm:inline-flex"
-              onClick={startNewConversation}
+              className="rounded-full px-2.5 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-white/[0.06] sm:inline-flex"
+              aria-label="New chat" onClick={startNewConversation}
             >
               <SquarePen className="mr-1 h-3.5 w-3.5" />
-              New chat
+              <span className="hidden sm:inline">New chat</span>
             </Button>
             {onToggleImmersive ? (
               <Button
@@ -207,9 +205,9 @@ export function CoraWorkspacePanel({
               type="button"
               variant="ghost"
               size="icon"
-              className="hidden rounded-full hover:bg-neutral-100 dark:hover:bg-white/[0.06] lg:inline-flex"
+              className="rounded-full hover:bg-neutral-100 dark:hover:bg-white/[0.06] inline-flex"
               onClick={() => setArtifactsOpen((open) => !open)}
-              aria-label={artifactsOpen ? "Hide session artifacts" : "Show session artifacts"}
+              aria-label={artifactsOpen ? "Hide history and resources" : "Show history and resources"}
               aria-pressed={artifactsOpen}
             >
               {artifactsOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
@@ -219,7 +217,7 @@ export function CoraWorkspacePanel({
               variant="ghost"
               size="icon"
               className="rounded-full hover:bg-neutral-100 dark:hover:bg-white/[0.06]"
-              onClick={onOpenSettings}
+              aria-label="Tutor settings" onClick={onOpenSettings}
             >
               <Settings className="h-4 w-4" />
             </Button>
@@ -248,7 +246,7 @@ export function CoraWorkspacePanel({
       </CardWrapper>
 
       {artifactsOpen ? (
-        <div className="relative hidden min-h-0 lg:block">
+        <div className="absolute inset-y-0 right-0 z-30 w-full max-w-sm overflow-y-auto bg-card shadow-xl">
           <CoraSessionSidebar
             snapshot={sessionSnapshot}
             onScrollToMessage={scrollToMessage}

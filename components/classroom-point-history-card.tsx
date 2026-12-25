@@ -28,6 +28,7 @@ type ClassroomPointHistoryCardProps = {
   animationDelay?: number
   className?: string
   embedInDashboard?: boolean
+  initiallyOpen?: boolean
 }
 
 const CATEGORY_ICON = {
@@ -54,13 +55,15 @@ export function ClassroomPointHistoryCard({
   point,
   categoryInfo,
   className,
+  initiallyOpen = false,
 }: ClassroomPointHistoryCardProps) {
-  const [open, setOpen] = useState(false)
   const hasDetails = classroomPointHasSubmissionDetails(point)
   const title = classroomPointHistoryTitle(point)
   const aiFeedback = resolveClassroomPointFeedbackText(point)
   const reasonSubtitle = stripAiSuffixFromReason(point.reason)
   const showReasonSubtitle = Boolean(!aiFeedback && reasonSubtitle && reasonSubtitle !== title)
+  const expandable = Boolean(hasDetails || aiFeedback || showReasonSubtitle)
+  const [open, setOpen] = useState(initiallyOpen && expandable)
   const isProvisional = classroomPointIsProvisional(point)
   const isSubmissionCategory =
     point.category === "code_submission" || point.category === "solution_submission"
@@ -75,32 +78,40 @@ export function ClassroomPointHistoryCard({
     <div className={cn("bg-[var(--card)]", className)}>
       <button
         type="button"
-        onClick={() => (hasDetails || aiFeedback ? setOpen((prev) => !prev) : undefined)}
-        className="flex min-h-[88px] w-full items-center gap-3 px-3 py-2 text-left"
+        disabled={!expandable}
+        aria-expanded={expandable ? open : undefined}
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex min-h-[84px] w-full items-center gap-2 sm:gap-3 px-2 sm:px-4 py-3 enabled:hover:bg-[var(--muted)] text-left"
       >
         <span
-          className="flex size-14 shrink-0 items-center justify-center rounded-[14px]"
+          className="flex size-9 sm:size-11 shrink-0 items-center justify-center rounded-[14px]"
           style={{ backgroundColor: fill, color: "#FFFFFF" }}
         >
-          <Icon className="h-6 w-6" />
+          <Icon className="size-5" />
         </span>
         <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="truncate text-sm font-semibold text-[var(--cc-text)]">{title}</p>
-          <p className="truncate text-xs text-[var(--cc-text-muted)]">
+          <p className="break-words text-sm font-semibold text-[var(--cc-text)]">{title}</p>
+          <p className="flex-wrap text-xs text-[var(--cc-text-secondary)]">
             {categoryInfo.label}
             {isProvisional ? " · provisional" : ""}
             {booster > 1 && isSubmissionCategory ? ` · ${booster}× booster` : ""}
           </p>
-          <p className="flex items-center gap-1 truncate text-xs text-[var(--cc-text-muted)]">
+          <p className="flex items-center gap-1 flex-wrap text-xs text-[var(--cc-text-secondary)]">
             <Calendar className="h-3 w-3 shrink-0" />
-            {point.instructor_name} · {new Date(point.awarded_at).toLocaleDateString()}
+            {point.instructor_name} ·{" "}
+            {new Date(point.awarded_at).toLocaleDateString("en-US", {
+              timeZone: "America/Chicago",
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-sm font-semibold tabular-nums text-[var(--cc-text)]">
-            {displayPoints.toFixed(1)}
+            {displayPoints.toFixed(1)} pts
           </span>
-          {hasDetails || aiFeedback ? (
+          {expandable ? (
             open ? (
               <ChevronUp className="h-4 w-4 text-[var(--cc-text-muted)]" />
             ) : (

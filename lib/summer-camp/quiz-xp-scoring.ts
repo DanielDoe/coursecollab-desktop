@@ -12,10 +12,7 @@ function arraysEqual(a: number[], b: number[]) {
   return sa.every((v, i) => v === sb[i])
 }
 
-export function isQuizAnswerCorrect(
-  question: QuizQuestionScoring,
-  selected: unknown,
-): boolean {
+export function isQuizAnswerCorrect(question: QuizQuestionScoring, selected: unknown): boolean {
   if (selected == null) return false
   if (question.multiSelect && question.correctIndices) {
     return Array.isArray(selected) && arraysEqual(selected as number[], question.correctIndices)
@@ -46,4 +43,39 @@ export function xpForQuizScore(correct: number, total: number): number {
   const perCorrect = 8
   const maxPerBlock = 40
   return Math.min(maxPerBlock, correct * perCorrect)
+}
+
+export type CheckQuestion = QuizQuestionScoring & { options: string[]; prompt: string }
+export function checkQuestions(type: string, content: Record<string, unknown>): CheckQuestion[] {
+  if (type === "interactive" && content.variant === "git_quiz")
+    return [
+      {
+        id: "git",
+        prompt: "What is Git used for?",
+        options: ["Downloading and managing code", "Playing videos", "Connecting cameras", "Updating WiFi"],
+        correctIndex: 0,
+      },
+    ]
+  if (type !== "quiz" || !Array.isArray(content.questions)) return []
+  return content.questions as CheckQuestion[]
+}
+export function validChoice(question: CheckQuestion, answer: unknown) {
+  const valid = (n: unknown) =>
+    typeof n === "number" &&
+    Number.isInteger(n) &&
+    n >= 0 &&
+    Array.isArray(question.options) &&
+    n < question.options.length
+  if (question.multiSelect)
+    return (
+      Array.isArray(answer) && answer.length > 0 && new Set(answer).size === answer.length && answer.every(valid)
+    )
+  return valid(answer)
+}
+export function missingAnswers(questions: CheckQuestion[], answers: unknown) {
+  const values =
+    answers && typeof answers === "object" && !Array.isArray(answers) ? (answers as Record<string, unknown>) : {}
+  return questions.filter(
+    (q) => !q || q.id == null || !Object.hasOwn(values, q.id) || !validChoice(q, values[q.id]),
+  )
 }

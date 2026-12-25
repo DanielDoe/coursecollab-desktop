@@ -33,9 +33,9 @@ export default function CampSupportPage() {
           <Mail className="h-6 w-6 text-violet-500 mb-2" />
           <p className="font-semibold">Account & access issues</p>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Contact your camp coordinator at{" "}
-            <a href="mailto:dmdoe@pvamu.edu" className="text-violet-600 hover:underline">
-              dmdoe@pvamu.edu
+            Contact camp support at{" "}
+            <a href="mailto:support@coursecollab.com" className="text-violet-600 hover:underline">
+              support@coursecollab.com
             </a>
           </p>
         </div>

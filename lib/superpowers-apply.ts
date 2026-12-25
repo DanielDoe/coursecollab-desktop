@@ -27,10 +27,10 @@ export interface AntiCheatConfig {
   keystrokePlaybackEnforced?: boolean
 }
 
-export function applySuperpowerOverrides(
-  base: AntiCheatConfig,
+export function applySuperpowerOverrides<T extends AntiCheatConfig>(
+  base: T,
   overrides: SuperpowerOverrides | null | undefined
-): AntiCheatConfig {
+): T {
   const hasSuperpowers = overrides?.superpowers && overrides.superpowers.length > 0
   const hasColumnOverrides = overrides?.disableTabTracking === true ||
     overrides?.disableAIDetection === true ||

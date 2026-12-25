@@ -1,24 +1,11 @@
 "use client"
 
+import "./camp-slide-paper.css"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { AnimatePresence, motion } from "framer-motion"
-import {
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  LayoutGrid,
-  Layers,
-  Maximize2,
-  Minimize2,
-  Presentation,
-} from "lucide-react"
+import { useReducedMotion } from "framer-motion"
+import { ChevronLeft, ChevronRight, Clock, LayoutGrid, Maximize2, Minimize2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+
 import { cn } from "@/lib/utils"
 import type { CampModuleBlock } from "@/lib/summer-camp/types"
 import type { ModuleLayoutItem } from "@/lib/summer-camp/group-module-blocks"
@@ -93,14 +80,18 @@ function SlideNavigatorList({
   slides,
   activeIndex,
   onSelect,
+  search,
 }: {
   slides: Slide[]
+  search: string
   activeIndex: number
   onSelect: (index: number) => void
 }) {
   return (
-    <div className="max-h-[min(60vh,420px)] overflow-y-auto space-y-1 pr-1">
+    <div className="max-h-[min(42vh,380px)] overflow-y-auto space-y-1 pr-1 scrollbar-themed">
       {slides.map((s, i) => {
+        if (![i + 1, s.title, s.subtitle].join(" ").toLowerCase().includes(search.trim().toLowerCase()))
+          return null
         const isActive = i === activeIndex
         return (
           <button
@@ -110,7 +101,7 @@ function SlideNavigatorList({
             className={cn(
               "w-full text-left rounded-lg px-3 py-2.5 transition-colors",
               isActive
-                ? "bg-[#582c83] text-white shadow-md"
+                ? "bg-[var(--cc-accent-soft)] text-[var(--cc-text)]"
                 : "hover:bg-violet-50 dark:hover:bg-violet-950/40 text-slate-800 dark:text-slate-200",
             )}
           >
@@ -118,20 +109,25 @@ function SlideNavigatorList({
               <span
                 className={cn(
                   "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-xs font-bold",
-                  isActive ? "bg-white/20 text-white" : "bg-violet-100 text-violet-800 dark:bg-violet-900/50 dark:text-violet-200",
+                  isActive
+                    ? "bg-[var(--card)] text-[var(--cc-text)]"
+                    : "bg-violet-100 text-violet-800 dark:bg-violet-900/50 dark:text-violet-200",
                 )}
               >
                 {i + 1}
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold leading-snug">{slideListTitle(s)}</p>
-                {s.kind === "section" && s.subtitle ? (
-                  <p className={cn("text-xs mt-0.5 leading-snug", isActive ? "text-violet-100" : "text-slate-500 dark:text-slate-400")}>
-                    {s.title}
-                  </p>
+                {s.kind === "section" && s.subtitle && s.subtitle !== s.title ? (
+                  <p className={cn("text-xs mt-0.5 leading-snug", "text-[var(--cc-text-secondary)]")}>{s.title}</p>
                 ) : null}
                 {s.kind === "knowledge_check" ? (
-                  <p className={cn("text-[10px] font-bold uppercase tracking-wide mt-1", isActive ? "text-amber-100" : "text-amber-700 dark:text-amber-400")}>
+                  <p
+                    className={cn(
+                      "text-[10px] font-bold uppercase tracking-wide mt-1",
+                      isActive ? "text-amber-100" : "text-amber-700 dark:text-amber-400",
+                    )}
+                  >
                     Knowledge check
                   </p>
                 ) : null}
@@ -145,11 +141,9 @@ function SlideNavigatorList({
 }
 
 type Props = {
+  checkTarget?: { blockId: number }
   layoutItems: ModuleLayoutItem[]
-  renderSectionBlock: (
-    block: CampModuleBlock,
-    omitLeadingSectionHeading: boolean,
-  ) => ReactNode
+  renderSectionBlock: (block: CampModuleBlock, omitLeadingSectionHeading: boolean) => ReactNode
   shouldOmitLeadingSectionHeading: (block: CampModuleBlock, groupTitle: string) => boolean
   renderKnowledgeCheck: (block: CampModuleBlock) => ReactNode
   /** Instructor lecture deck — content-only slides, no student assessments. */
@@ -163,11 +157,11 @@ export function CampPresentationModuleLayout({
   renderSectionBlock,
   shouldOmitLeadingSectionHeading,
   renderKnowledgeCheck,
-  mode = "student",
+
+  checkTarget,
   isFullscreen = false,
   onToggleFullscreen,
 }: Props) {
-  const isLecture = mode === "lecture"
   const slides = useMemo(() => {
     const out: Slide[] = []
     for (const item of layoutItems) {
@@ -177,7 +171,9 @@ export function CampPresentationModuleLayout({
           title: String((item.block.content as { title?: string }).title ?? "Knowledge Check"),
           kind: "knowledge_check",
           render: () => (
-            <CampPresentationContext.Provider value={true}>{renderKnowledgeCheck(item.block)}</CampPresentationContext.Provider>
+            <CampPresentationContext.Provider value={true}>
+              {renderKnowledgeCheck(item.block)}
+            </CampPresentationContext.Provider>
           ),
         })
         continue
@@ -186,8 +182,7 @@ export function CampPresentationModuleLayout({
       const meta = parsePartMeta(group.title)
       const coverHero = group.blocks.find(
         (b) =>
-          b.block_type === "hero" &&
-          String((b.content as { variant?: string } | null)?.variant ?? "") === "cover",
+          b.block_type === "hero" && String((b.content as { variant?: string } | null)?.variant ?? "") === "cover",
       )
       const blockChunks = chunkSectionBlocks(group.blocks)
 
@@ -207,9 +202,7 @@ export function CampPresentationModuleLayout({
                 {chunkBlocks.map((block, blockIndex) => {
                   const node = renderSectionBlock(
                     block,
-                    blockIndex === 0 &&
-                      chunkIndex === 0 &&
-                      shouldOmitLeadingSectionHeading(block, group.title),
+                    blockIndex === 0 && chunkIndex === 0 && shouldOmitLeadingSectionHeading(block, group.title),
                   )
                   const isHero = block.block_type === "hero"
                   const isCoverChunk = Boolean(coverHero) && chunkIndex === 0
@@ -244,17 +237,30 @@ export function CampPresentationModuleLayout({
 
   const [index, setIndex] = useState(0)
   const [navOpen, setNavOpen] = useState(false)
-  const activePillRef = useRef<HTMLButtonElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  const reduced = useReducedMotion()
+  const [search, setSearch] = useState("")
+
   const slide = slides[index]
   const total = slides.length
 
   const goTo = useCallback(
     (next: number) => {
+      setSearch("")
+      setNavOpen(false)
+      bar.current?.scrollIntoView({ block: "nearest" })
       setIndex(Math.min(Math.max(next, 0), Math.max(total - 1, 0)))
     },
     [total],
   )
 
+  const checkIndex = checkTarget ? slides.findIndex((s) => s.id === "kc-" + checkTarget.blockId) : -1
+  useEffect(() => {
+    if (checkTarget && checkIndex >= 0) {
+      goTo(checkIndex)
+      setNavOpen(false)
+    }
+  }, [checkTarget, checkIndex, goTo])
   const go = useCallback(
     (delta: number) => {
       goTo(index + delta)
@@ -263,11 +269,22 @@ export function CampPresentationModuleLayout({
   )
 
   useEffect(() => {
-    activePillRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" })
-  }, [index])
-
-  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && navOpen) {
+        setNavOpen(false)
+        return
+      }
+      if (
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        navOpen ||
+        (e.target instanceof Element &&
+          e.target.closest("input,textarea,select,button,[contenteditable=true],[role=combobox],[role=slider]"))
+      )
+        return
+      if (["Home", "End", "PageDown", "PageUp", "ArrowRight", "ArrowLeft"].includes(e.key)) e.preventDefault()
       if (e.key === "ArrowRight" || e.key === "PageDown") go(1)
       if (e.key === "ArrowLeft" || e.key === "PageUp") go(-1)
       if (e.key === "Home") goTo(0)
@@ -275,7 +292,7 @@ export function CampPresentationModuleLayout({
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [go, goTo, total])
+  }, [go, goTo, total, navOpen])
 
   if (!slide || total === 0) return null
 
@@ -284,269 +301,128 @@ export function CampPresentationModuleLayout({
     setNavOpen(false)
   }
 
-  const progressPct = total > 1 ? (index / (total - 1)) * 100 : 100
-
+  const query = search.trim().toLowerCase()
+  const hasMatch = slides.some((s, i) => [i + 1, s.title, s.subtitle].join(" ").toLowerCase().includes(query))
   return (
-    <div className={cn("space-y-4", isLecture && isFullscreen && "space-y-3")}>
-      <Dialog open={navOpen} onOpenChange={setNavOpen}>
-        <DialogContent className="max-w-md p-0 gap-0 overflow-hidden">
-          <DialogHeader className="px-4 pt-4 pb-2 border-b border-slate-200/80">
-            <DialogTitle className="text-base">Jump to any slide</DialogTitle>
-          </DialogHeader>
-          <div className="p-2">
-            <SlideNavigatorList slides={slides} activeIndex={index} onSelect={selectSlide} />
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <div
+    <div className="min-w-0 space-y-3">
+      <div ref={bar} className="scroll-mt-3" />
+      <div className="sticky top-0 z-30 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-2 text-[var(--cc-text)]">
+        <div className="flex items-center gap-1 sm:gap-2">
+          <Button size="sm" variant="ghost" aria-label="Previous slide" disabled={!index} onClick={() => go(-1)}>
+            <ChevronLeft size={17} />
+            <span className="hidden sm:inline">Previous</span>
+          </Button>
+          <button
+            className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-1 py-2 text-sm hover:bg-[var(--muted)]"
+            type="button"
+            aria-expanded={navOpen}
+            onClick={() => {
+              setSearch("")
+              setNavOpen((v) => !v)
+            }}
+          >
+            <LayoutGrid className="size-4 shrink-0" />
+            <span className="shrink-0 font-medium tabular-nums">
+              Slide {index + 1} of {total}
+            </span>
+            <span className="hidden truncate text-[var(--cc-text-secondary)] md:inline">
+              {slideListTitle(slide)}
+            </span>
+          </button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Next slide"
+            disabled={index === total - 1}
+            onClick={() => go(1)}
+          >
+            <span className="hidden sm:inline">Next</span>
+            <ChevronRight size={17} />
+          </Button>
+          {onToggleFullscreen && (
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-8 shrink-0 shadow-none"
+              aria-label={isFullscreen ? "Exit fullscreen" : "Present fullscreen"}
+              onClick={onToggleFullscreen}
+            >
+              {isFullscreen ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          )}
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Slide progress"
+          aria-valuemin={1}
+          aria-valuenow={index + 1}
+          aria-valuemax={total}
+          className="mt-1 h-1 overflow-hidden rounded-full bg-[var(--muted)]"
+        >
+          <div
+            className={cn("h-full rounded-full bg-[var(--primary)]", !reduced && "transition-[width]")}
+            style={{ width: ((index + 1) / total) * 100 + "%" }}
+          />
+        </div>
+        {navOpen && (
+          <section className="pt-2">
+            <input
+              aria-label="Search slides"
+              placeholder="Find a slide by title or number"
+              className="mb-2 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {hasMatch ? (
+              <SlideNavigatorList slides={slides} activeIndex={index} onSelect={selectSlide} search={search} />
+            ) : (
+              <p role="status" className="p-3 text-sm">
+                No matching slides
+              </p>
+            )}
+          </section>
+        )}
+      </div>
+      <article
+        key={slide.id}
         className={cn(
-          "rounded-xl border px-3 sm:px-4 py-3 pb-4 space-y-3 overflow-visible",
-          isLecture
-            ? isFullscreen
-              ? "border-white/10 bg-white/5"
-              : "border-indigo-500/25 bg-indigo-500/8 dark:border-indigo-400/20 dark:bg-indigo-950/30"
-            : "border-violet-500/20 bg-violet-500/5 dark:border-violet-400/15 dark:bg-violet-950/20",
+          "min-w-0 overflow-hidden rounded-2xl border border-[var(--border)]",
+          slide.isCoverSlide ? "bg-slate-950" : "bg-[var(--card)]",
         )}
       >
-        {isLecture ? (
-          <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-            <motion.div
-              className="h-full rounded-full bg-gradient-to-r from-violet-400 via-indigo-400 to-sky-400"
-              initial={false}
-              animate={{ width: `${progressPct}%` }}
-              transition={{ type: "spring", stiffness: 120, damping: 20 }}
-            />
-          </div>
-        ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            className={cn(
-              "flex items-center gap-2 text-xs sm:text-sm",
-              isLecture
-                ? isFullscreen
-                  ? "text-violet-100"
-                  : "text-indigo-900 dark:text-indigo-200"
-                : "text-violet-800 dark:text-violet-200",
-            )}
-          >
-            {isLecture ? (
-              <Presentation className="h-4 w-4 shrink-0" />
-            ) : (
-              <Layers className="h-4 w-4 shrink-0" />
-            )}
-            <span className="font-medium">{isLecture ? "Lecture mode" : "Presentation mode"}</span>
-            <span
-              className={cn(
-                "hidden sm:inline",
-                isLecture
-                  ? isFullscreen
-                    ? "text-violet-200/70"
-                    : "text-indigo-700/70 dark:text-indigo-300/80"
-                  : "text-violet-600/70 dark:text-violet-300/70",
+        {!slide.isCoverSlide && slide.kind !== "knowledge_check" && (
+          <header className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-4 sm:px-6">
+            <div className="min-w-0">
+              {slide.subtitle && slide.subtitle !== slide.title && (
+                <p className="mb-1 text-xs font-medium text-[var(--cc-text-secondary)]">{slide.title}</p>
               )}
-            >
-              · ← → navigate · Home/End jump
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {isLecture && onToggleFullscreen ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onToggleFullscreen}
-                className={cn(
-                  "gap-1.5",
-                  isFullscreen
-                    ? "border-white/20 bg-white/10 text-white hover:bg-white/15"
-                    : "border-indigo-300/60 bg-white/80 text-indigo-900 hover:bg-indigo-50 dark:border-indigo-400/30 dark:bg-indigo-950/50 dark:text-indigo-100 dark:hover:bg-indigo-900/40",
-                )}
-              >
-                {isFullscreen ? (
-                  <>
-                    <Minimize2 className="h-4 w-4" />
-                    Exit fullscreen
-                  </>
-                ) : (
-                  <>
-                    <Maximize2 className="h-4 w-4" />
-                    Fullscreen
-                  </>
-                )}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setNavOpen(true)}
-              className={cn(
-                "gap-1.5",
-                isLecture
-                  ? isFullscreen
-                    ? "border-white/20 bg-white/10 text-white hover:bg-white/15"
-                    : "border-indigo-300/60 bg-white/80 text-indigo-900 hover:bg-indigo-50"
-                  : "border-violet-300/60 bg-white/80 text-violet-900 hover:bg-violet-50 dark:border-violet-400/30 dark:bg-violet-950/40 dark:text-violet-100",
-              )}
-            >
-              <LayoutGrid className="h-4 w-4" />
-              Slide {index + 1} of {total}
-            </Button>
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto overflow-y-visible py-1.5 pb-2.5 -mx-1 px-1 [scrollbar-width:thin]">
-          {slides.map((s, i) => (
-            <button
-              key={s.id}
-              ref={i === index ? activePillRef : undefined}
-              type="button"
-              aria-label={`Slide ${i + 1}: ${slideListTitle(s)}`}
-              aria-current={i === index ? "step" : undefined}
-              title={slideListTitle(s)}
-              onClick={() => goTo(i)}
-              className={cn(
-                "size-7 sm:size-8 shrink-0 rounded-lg text-[10px] sm:text-xs font-bold transition-all",
-                i === index
-                  ? "bg-[#582c83] text-white shadow-md ring-2 ring-violet-300/50"
-                  : s.kind === "knowledge_check"
-                    ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
-                    : "bg-[#582c83]/12 text-violet-900 hover:bg-[#582c83]/25 dark:text-violet-100 dark:bg-white/10",
-              )}
-            >
-              {i + 1}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.article
-          key={slide.id}
-          initial={{ opacity: 0, x: isLecture ? 48 : 24, scale: isLecture ? 0.985 : 1 }}
-          animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: isLecture ? -48 : -24, scale: isLecture ? 0.985 : 1 }}
-          transition={{ duration: isLecture ? 0.38 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className={cn(
-            "relative overflow-hidden rounded-2xl sm:rounded-3xl border shadow-xl",
-            isLecture ? "border-white/10" : "border-violet-500/25 dark:border-violet-400/20",
-            slide.kind === "knowledge_check"
-              ? "bg-gradient-to-br from-amber-50 via-white to-orange-50 dark:from-amber-950/40 dark:via-slate-900 dark:to-orange-950/30"
-              : slide.isCoverSlide
-                ? "bg-slate-950"
-                : isLecture
-                  ? "bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#020617]"
-                  : "bg-gradient-to-br from-[#1a0a2e] via-[#2d1b4e] to-[#0f172a]",
-          )}
-        >
-        {!slide.isCoverSlide ? (
-          <div
-            className="pointer-events-none absolute inset-0 opacity-40 bg-[radial-gradient(circle_at_15%_20%,#a78bfa_0%,transparent_45%),radial-gradient(circle_at_85%_75%,#38bdf8_0%,transparent_40%)]"
-            aria-hidden
-          />
-        ) : null}
-
-        {!slide.isCoverSlide ? (
-          <header className="relative z-10 border-b border-white/10 px-4 sm:px-6 py-4 sm:py-5">
-            <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
-              <div className="min-w-0 flex-1">
-                <p
-                  className={cn(
-                    "text-[10px] sm:text-xs font-semibold uppercase tracking-widest",
-                    slide.kind === "knowledge_check"
-                      ? "text-amber-200"
-                      : "text-violet-200",
-                  )}
-                >
-                  {slide.kind === "knowledge_check" ? "Assessment" : slide.title}
-                </p>
-                <h2 className="mt-1 text-lg sm:text-2xl md:text-3xl font-bold leading-tight break-words text-white">
-                  {slide.kind === "knowledge_check" ? slide.title : slide.subtitle ?? slide.title}
-                </h2>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setNavOpen(true)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors hover:ring-2 hover:ring-white/20",
-                    slide.kind === "knowledge_check"
-                      ? "bg-amber-500/15 text-amber-800 dark:text-amber-200"
-                      : "bg-white/10 text-violet-100",
-                  )}
-                >
-                  {index + 1} / {total}
-                </button>
-                {slide.estimatedMinutes ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-xs text-violet-100">
-                    <Clock className="h-3 w-3" />
-                    ~{slide.estimatedMinutes} min
-                  </span>
-                ) : null}
-              </div>
+              <h2 className="break-words text-xl font-semibold tracking-tight text-[var(--cc-text)] sm:text-2xl">
+                {slide.subtitle || slide.title}
+              </h2>
             </div>
+            {slide.estimatedMinutes ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--cc-text-secondary)]">
+                <Clock size={14} />
+                {slide.estimatedMinutes} min
+              </span>
+            ) : null}
           </header>
-        ) : (
-          <div className="absolute top-4 right-4 z-20">
-            <button
-              type="button"
-              onClick={() => setNavOpen(true)}
-              className="inline-flex items-center gap-1 rounded-full bg-black/40 backdrop-blur-sm px-3 py-1 text-xs font-medium text-white/90 hover:bg-black/55 transition-colors"
-            >
-              {index + 1} / {total}
-            </button>
-          </div>
         )}
-
-        <div
-          className={cn(
-            "relative z-10 w-full min-w-0",
-            slide.isCoverSlide ? "px-0 py-0" : "px-4 sm:px-6 py-4 sm:py-6",
-          )}
-        >
-          <div className={cn(slide.isCoverSlide && "p-0")}>{slide.render()}</div>
+        <div className={cn("min-w-0", !slide.isCoverSlide && slide.kind !== "knowledge_check" && "p-3 sm:p-5")}>
+          {slide.render()}
         </div>
-        </motion.article>
-      </AnimatePresence>
-
-      <div className="flex items-center justify-between gap-2 sm:gap-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={index === 0}
-          onClick={() => go(-1)}
-          className="gap-1 shrink-0"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          <span className="hidden sm:inline">Previous</span>
-        </Button>
-        <button
-          type="button"
-          onClick={() => setNavOpen(true)}
-          className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 text-center hover:text-violet-700 dark:hover:text-violet-300 transition-colors min-w-0 px-2"
-        >
-          <span className="font-semibold text-violet-800 dark:text-violet-300">
-            Slide {index + 1} of {total}
-          </span>
-          <span className="hidden sm:block truncate max-w-[min(100%,28rem)] mx-auto mt-0.5">
-            {slideListTitle(slide)}
-          </span>
-        </button>
-        <Button
-          type="button"
-          size="sm"
-          disabled={index >= total - 1}
-          onClick={() => go(1)}
-          className={cn(
-            "gap-1 shrink-0 text-white",
-            isLecture ? "bg-indigo-600 hover:bg-indigo-500" : "bg-[#582c83] hover:bg-[#6d3a9e]",
-          )}
-        >
-          <span className="hidden sm:inline">Next</span>
-          <ChevronRight className="h-4 w-4" />
-        </Button>
-      </div>
+      </article>
+      {total > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="outline" size="sm" onClick={() => go(-1)} disabled={index === 0}>
+            Previous
+          </Button>
+          <Button size="sm" disabled={index === total - 1} onClick={() => go(1)}>
+            {index === total - 1 ? "Last slide" : "Continue"}
+            <ChevronRight size={15} />
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

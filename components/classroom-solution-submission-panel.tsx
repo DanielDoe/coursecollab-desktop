@@ -121,6 +121,7 @@ export function ClassroomSolutionSubmissionPanel({
       const data = (await res.json()) as {
         error?: string
         success?: boolean
+        pointBooster?: number
         pointsAwarded?: number
         status?: string
         autoApproved?: boolean

@@ -3,7 +3,7 @@ import type { OriginalSchedulesPayload } from "@/lib/schedule-adjustment/types"
 import type { ParsedClassSchedule } from "@/lib/syllabus/calendar-export"
 
 export function originalScheduleText(
-  original: OriginalSchedulesPayload | null | undefined,
+  original: Partial<Record<"lecture" | "laboratory", { scheduleText?: string | null } | null>> | null | undefined,
   meetingType?: string,
 ): string {
   const key = meetingType === "laboratory" ? "laboratory" : "lecture"

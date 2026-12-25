@@ -63,7 +63,7 @@ export function CoraCanvas({
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white p-2 dark:bg-slate-950"
+                className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-2"
               >
                 <Image
                   src={step.diagram.mediaUrl}

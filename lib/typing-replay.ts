@@ -79,7 +79,7 @@ export function isKnownInitialTemplate(content: string): boolean {
 export function getTimeSpentMs(replay: TypingReplay | null | undefined): number {
   if (!replay?.events?.length) return 0
   const times = replay.events.map((e) => e.t)
-  return Math.max(0, Math.max(...times) - Math.min(...times))
+  return Math.max(0, times.reduce((a,b)=>Math.max(a,b),0) - times.reduce((a,b)=>Math.min(a,b),Infinity))
 }
 
 /**
@@ -87,7 +87,7 @@ export function getTimeSpentMs(replay: TypingReplay | null | undefined): number 
  */
 export function getFinalDocumentLength(replay: TypingReplay | null | undefined): number {
   if (!replay?.events?.length) return (replay?.initialDocument ?? "").length
-  const lastT = Math.max(...replay.events.map((e) => e.t))
+  const lastT = replay.events.reduce((a,e)=>Math.max(a,e.t),0)
   return getDocumentAtTime(replay, lastT + 1).length
 }
 
@@ -182,7 +182,7 @@ export function analyzeReplayForSuspicion(replay: TypingReplay | null | undefine
   // Very short time for substantial code = suspicious (unless it's template + minimal edits)
   const timeSpentMs = getTimeSpentMs(replay)
   const finalLen = getFinalDocumentLength(replay)
-  const finalDoc = getDocumentAtTime(replay, Math.max(...events.map((e) => e.t), 0) + 1000)
+  const finalDoc = getDocumentAtTime(replay, events.reduce((a,e)=>Math.max(a,e.t),0) + 1000)
   const hasTemplateBoilerplate =
     finalDoc.includes("#include <iostream>") &&
     finalDoc.includes("using namespace std") &&

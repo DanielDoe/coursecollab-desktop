@@ -1,5 +1,6 @@
 "use client";
 
+import { studentApiFetch } from "@/lib/auth"
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -66,7 +67,7 @@ const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false 
 function assignmentSuggestsPlot(title: string, description: string): boolean {
   const t = `${title || ""} ${description || ""}`.toLowerCase()
   return (
-    /\b(plot|plotting|fplot|figure|figures|graph|graphs|subplot|legend|mesh|surf|contour|stem|stairs|histogram|fft|bode|nyquist|visualize|visualization|gnuplot|matplotlib|matlab|array\s*plot|discrete)\b/.test(
+    /\b(plot|plotting|fplot|figure|figures|graph|graphs|subplot|legend|mesh|surf|contour|stem|stairs|histogram|fft|bode|nyquist|visualize|visualization|gnuplot|matplotlib|array\s*plot|discrete)\b/.test(
       t,
     ) ||
     /\b(code\s*write\s*plot|writeplot|code\s*\+\s*plot|plot\s*upload)\b/.test(t) ||
@@ -328,7 +329,7 @@ export function StudentClassroomPoints({ studentId, studentSession }: { studentI
       console.log("[Student Classroom Points] Fetching leaderboard from:", leaderboardUrl);
       const leaderboardResponse = await fetch(leaderboardUrl);
       const leaderboardData = await leaderboardResponse.json();
-      const leaderboardArray = classroomPointsLeaderboardForCurrentOffering(
+      const leaderboardArray = classroomPointsLeaderboardForCurrentOffering<LeaderboardEntry>(
         leaderboardData.leaderboard || [],
         { section: session },
       );
@@ -1265,7 +1266,13 @@ export function StudentClassroomPoints({ studentId, studentSession }: { studentI
                     <div className="border-2 border-slate-300 dark:border-slate-600 rounded-xl overflow-hidden shadow-lg">
                       <MonacoEditor
                         height="450px"
-                        language="cpp"
+                        language={
+                          /\bmatlab\b/i.test(
+                            availableSubmissions.find((s) => s.id.toString() === selectedSubmissionId)?.title || "",
+                          )
+                            ? "matlab"
+                            : "cpp"
+                        }
                         value={code}
                         onChange={(value) => setCode(value || "")}
                         theme="vs-dark"

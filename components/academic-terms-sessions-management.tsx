@@ -814,7 +814,7 @@ export function AcademicTermsSessionsManagement({ userType = "instructor", embed
     setSessionFormData({
       code: session.code,
       description: session.description || "",
-      academic_term_id: session.academic_term_id
+      academic_term_id: session.academic_term_id ?? 0
     })
     setShowEditSessionDialog(true)
   }

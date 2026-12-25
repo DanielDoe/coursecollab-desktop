@@ -1,20 +1,26 @@
 "use client"
-
+import { getInstructorScopeHeaders } from "@/lib/instructor-client-scope-headers"
 import { Suspense } from "react"
-import { motion } from "framer-motion"
-import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { MessagesInbox } from "@/components/messages/MessagesInbox"
+import dynamic from "next/dynamic"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
 
+const MessagesInbox = dynamic(() => import("@/components/messages/MessagesInbox").then((m) => m.MessagesInbox), {
+  loading: () => <ModuleListSkeleton rows={5} />,
+})
 export default function FacultyMessagesPage() {
+  // Scope events can repeat with identical headers. Keep the active draft in that case.
+  useInstructorDashboardV2()
+  const scope = JSON.stringify(getInstructorScopeHeaders())
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }} className="w-full min-w-0">
-      <CardWrapper delay={0} hover={false}>
-        <div className="p-3 sm:p-4 md:p-5 lg:p-6 w-full min-w-0 overflow-x-hidden">
-          <Suspense fallback={null}>
-            <MessagesInbox portal="instructor" />
-          </Suspense>
-        </div>
-      </CardWrapper>
-    </motion.div>
+    <div className={dashboardV2PageRootClass}>
+      <EmbedModuleCard>
+        <Suspense fallback={<ModuleListSkeleton rows={5} />}>
+          <MessagesInbox key={scope} portal="instructor" />
+        </Suspense>
+      </EmbedModuleCard>
+    </div>
   )
 }

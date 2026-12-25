@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { DirectoryPager, useDirectoryPage } from "@/components/student/dashboard-v2/DirectoryPager"
+import { useCallback, useEffect, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -19,18 +20,19 @@ import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { studentApiFetch } from "@/lib/auth"
 import { buildStudentScopedSearchParams } from "@/lib/student-session-ids"
-import { UserPlus, Send, X, Check, MessageSquare, Search, Users, Globe, Zap, Star, Sparkles, Crown } from "lucide-react"
+import { UserPlus, Send, X, Check, MessageSquare, Search, Users, Globe, Zap, Sparkles } from "lucide-react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
-import { getFacultyModuleTheme } from "@/lib/faculty-module-themes"
-import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { formatCentralDate } from "@/lib/timezone"
+
 import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { GroupDiscoverPanelSkeleton } from "@/components/student/dashboard-v2/GroupsPageSkeleton"
-import { portalOutlineButtonClass, portalSolidButton } from "@/lib/portal-module-themes"
+
 
 const groupsTheme = getStudentModuleTheme("groups")
 
 interface GroupRequestsPanelProps {
+  hasActiveGroup?: boolean
   studentDatabaseId: number
   studentSection: string
   embedInDashboard?: boolean
@@ -101,14 +103,14 @@ interface LinkRequest {
 }
 
 export function GroupRequestsPanel({
+  hasActiveGroup = false,
   studentDatabaseId,
   studentSection,
   embedInDashboard = false,
   sharedDiscoveryData,
   onDiscoveryDataChange,
 }: GroupRequestsPanelProps) {
-  const fp = getFacultyModuleTheme("groups").page
-  const cardBase = PORTAL_CARD
+
 
   const { toast } = useToast()
   const [openGroups, setOpenGroups] = useState<OpenGroup[]>([])
@@ -124,6 +126,48 @@ export function GroupRequestsPanel({
   const [callMessage, setCallMessage] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
+
+
+  const refreshDiscoveryData = async () => {
+    if (sharedDiscoveryData && onDiscoveryDataChange) {
+      onDiscoveryDataChange()
+      return
+    }
+    await fetchDiscoveryData()
+    await fetchMyRequests()
+  }
+
+  const fetchDiscoveryData = useCallback(async () => {
+    try {
+      const params = buildStudentScopedSearchParams({ session: studentSection })
+      const res = await studentApiFetch(`/api/groups/requests/discover?${params}`)
+      const data = await res.json()
+      if (data.ok) {
+        setOpenGroups(data.data.openGroups || [])
+        setStudentsWithoutGroup(data.data.studentsWithoutGroup || [])
+        setOpenCalls(data.data.openCalls || [])
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [studentSection])
+
+  const fetchMyRequests = useCallback(async () => {
+    try {
+      const params = buildStudentScopedSearchParams({
+        studentId: String(studentDatabaseId),
+        session: studentSection,
+      })
+      const res = await studentApiFetch(`/api/groups/requests/my-requests?${params}`)
+      const data = await res.json()
+      if (data.ok) {
+        setIncomingJoinRequests(data.data.incomingJoinRequests || [])
+        setOutgoingJoinRequests(data.data.outgoingJoinRequests || [])
+        setIncomingLinkRequests(data.data.incomingLinkRequests || [])
+        setOutgoingLinkRequests(data.data.outgoingLinkRequests || [])
+      }
+    } catch {}
+  }, [studentSection, studentDatabaseId])
 
   useEffect(() => {
     if (sharedDiscoveryData) {
@@ -143,63 +187,11 @@ export function GroupRequestsPanel({
     }
     fetchDiscoveryData()
     fetchMyRequests()
-  }, [
-    studentSection,
-    studentDatabaseId,
-    sharedDiscoveryData?.loading,
-    sharedDiscoveryData?.openGroups,
-    sharedDiscoveryData?.studentsWithoutGroup,
-    sharedDiscoveryData?.openCalls,
-    sharedDiscoveryData?.incomingJoinRequests,
-    sharedDiscoveryData?.outgoingJoinRequests,
-    sharedDiscoveryData?.incomingLinkRequests,
-    sharedDiscoveryData?.outgoingLinkRequests,
-  ])
-
-  const refreshDiscoveryData = async () => {
-    if (sharedDiscoveryData && onDiscoveryDataChange) {
-      onDiscoveryDataChange()
-      return
-    }
-    await fetchDiscoveryData()
-    await fetchMyRequests()
-  }
-
-  const fetchDiscoveryData = async () => {
-    try {
-      const params = buildStudentScopedSearchParams({ session: studentSection })
-      const res = await studentApiFetch(`/api/groups/requests/discover?${params}`)
-      const data = await res.json()
-      if (data.ok) {
-        setOpenGroups(data.data.openGroups || [])
-        setStudentsWithoutGroup(data.data.studentsWithoutGroup || [])
-        setOpenCalls(data.data.openCalls || [])
-      }
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const fetchMyRequests = async () => {
-    try {
-      const params = buildStudentScopedSearchParams({
-        studentId: String(studentDatabaseId),
-        session: studentSection,
-      })
-      const res = await studentApiFetch(`/api/groups/requests/my-requests?${params}`)
-      const data = await res.json()
-      if (data.ok) {
-        setIncomingJoinRequests(data.data.incomingJoinRequests || [])
-        setOutgoingJoinRequests(data.data.outgoingJoinRequests || [])
-        setIncomingLinkRequests(data.data.incomingLinkRequests || [])
-        setOutgoingLinkRequests(data.data.outgoingLinkRequests || [])
-      }
-    } catch {}
-  }
+  }, [sharedDiscoveryData, fetchDiscoveryData, fetchMyRequests])
 
   const handleJoinGroup = async (groupId: number) => {
     try {
-      const res = await fetch("/api/groups/requests/join", {
+      const res = await studentApiFetch("/api/groups/requests/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ groupId, requesterStudentId: studentDatabaseId }),
@@ -216,7 +208,7 @@ export function GroupRequestsPanel({
 
   const handleRespondToJoinRequest = async (requestId: number, action: "accept" | "reject") => {
     try {
-      const res = await fetch("/api/groups/requests/respond", {
+      const res = await studentApiFetch("/api/groups/requests/respond", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ requestId, action, leaderId: studentDatabaseId }),
@@ -233,7 +225,7 @@ export function GroupRequestsPanel({
 
   const handleLinkStudent = async (toStudentId: number) => {
     try {
-      const res = await fetch("/api/groups/requests/link", {
+      const res = await studentApiFetch("/api/groups/requests/link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fromStudentId: studentDatabaseId, toStudentId, session: studentSection }),
@@ -250,7 +242,7 @@ export function GroupRequestsPanel({
 
   const handleRespondToLinkRequest = async (requestId: number, action: "accept" | "reject") => {
     try {
-      const res = await fetch("/api/groups/requests/link/respond", {
+      const res = await studentApiFetch("/api/groups/requests/link/respond", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ requestId, action, responderId: studentDatabaseId }),
@@ -272,7 +264,7 @@ export function GroupRequestsPanel({
     }
     setIsSubmitting(true)
     try {
-      const res = await fetch("/api/groups/requests/open-call", {
+      const res = await studentApiFetch("/api/groups/requests/open-call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -297,7 +289,7 @@ export function GroupRequestsPanel({
 
   const handleCloseOpenCall = async (openCallId: number) => {
     try {
-      const res = await fetch("/api/groups/requests/open-call/close", {
+      const res = await studentApiFetch("/api/groups/requests/open-call/close", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ openCallId, studentId: studentDatabaseId }),
@@ -335,10 +327,27 @@ export function GroupRequestsPanel({
             .some((x) => x!.toLowerCase().includes(searchQuery.toLowerCase())),
         )
 
-  const primaryBtn =
-    "bg-[#1E3A8A] text-white hover:bg-[#172c6b] rounded-full transition-all"
-  const outlineBtn =
-  "border border-[#1E3A8A] text-[#1E3A8A] hover:bg-[#1E3A8A] hover:text-white hover:border-[#1E3A8A] rounded-full transition-all"
+  const scope = JSON.stringify([studentSection,studentDatabaseId,searchQuery])
+  const available = useDirectoryPage(filterGroups(openGroups),3,scope)
+  const classmates = useDirectoryPage(filterStudents(studentsWithoutGroup.filter(s=>Number(s.id)!==Number(studentDatabaseId))),4,scope)
+  const calls = useDirectoryPage(filterOpenCalls(openCalls),4,scope)
+  const requests = useDirectoryPage([
+    ...incomingJoinRequests.map(r=>({...r,incoming:true,join:true,label:(r.requester_name || "Classmate")+" · "+r.group_name})),
+    ...outgoingJoinRequests.map(r=>({...r,incoming:false,join:true,label:r.group_name})),
+    ...incomingLinkRequests.map(r=>({...r,incoming:true,join:false,label:r.from_student_name || "Classmate"})),
+    ...outgoingLinkRequests.map(r=>({...r,incoming:false,join:false,label:r.to_student_name || "Classmate"})),
+  ].filter(r=>[r.label,r.status].join(" ").toLowerCase().includes(searchQuery.trim().toLowerCase()))
+    .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)),5,scope)
+  const [busy,setBusy] = useState(false)
+  const run = async (action:()=>Promise<void>) => {
+    if (busy) return
+    setBusy(true)
+    try {await action()} finally {setBusy(false)}
+  }
+  const rowClass = "flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm [overflow-wrap:anywhere]"
+  const primary = "h-10 shrink-0 rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700"
+  const secondary = "h-10 shrink-0 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-xs font-semibold text-[var(--cc-text)] hover:bg-[var(--muted)]"
+  const hint = "mt-1 text-xs text-[var(--cc-text-secondary)]"
 
   if (loading) {
     if (embedInDashboard) {
@@ -352,12 +361,12 @@ export function GroupRequestsPanel({
   }
 
   const cardClass = embedInDashboard
-    ? "gap-0 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] py-0 shadow-none"
+    ? "min-w-0 gap-0 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] py-0 shadow-none"
     : "h-[600px] sm:h-[650px] md:h-[700px] border border-slate-200/60 dark:border-slate-700/60 bg-white/85 dark:bg-slate-800/85 backdrop-blur-sm shadow-[0_8px_32px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.3)] rounded-xl sm:rounded-2xl overflow-hidden"
 
   return (
     <Card className={cardClass}>
-      <CardHeader className={cn(embedInDashboard ? "gap-1 px-3 py-3 sm:px-4" : "pb-3 sm:pb-4 p-4 sm:p-6")}>
+      <CardHeader className={cn(embedInDashboard ? "gap-0 p-3 sm:p-4" : "pb-3 sm:pb-4 p-4 sm:p-6")}>
         <CardTitle className={cn(
           embedInDashboard
             ? "text-sm font-semibold text-[var(--cc-text)]"
@@ -385,13 +394,13 @@ export function GroupRequestsPanel({
             </>
           )}
         </CardDescription>
-        <div className="pt-3 sm:pt-4">
+        <div className="pt-3">
           <Input
-            placeholder="Search..."
+            placeholder="Search teams and classmates"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className={cn(
-              "rounded-lg sm:rounded-xl w-full sm:max-w-md h-9 sm:h-10 text-sm sm:text-base placeholder:text-xs sm:placeholder:text-sm",
+              "rounded-lg sm:rounded-xl w-full h-11 text-sm sm:text-base placeholder:text-xs sm:placeholder:text-sm",
               embedInDashboard
                 ? "border-[var(--border)] bg-[var(--muted)]/40 text-[var(--cc-text)]"
                 : "border border-slate-200/70 dark:border-slate-700/60 bg-white dark:bg-slate-900/80 dark:text-slate-200 dark:placeholder:text-slate-500 focus:ring-emerald-500 dark:focus:ring-emerald-400",
@@ -404,28 +413,28 @@ export function GroupRequestsPanel({
       <CardContent className={cn(embedInDashboard ? "px-3 pb-3 sm:px-4" : "pt-0 px-4 sm:px-6 pb-4 sm:pb-6")}>
         <Tabs defaultValue="discover" className="w-full">
           <TabsList className={cn(
-            "w-full rounded-xl mb-4 sm:mb-6 p-1 gap-0.5 sm:gap-1 grid grid-cols-3 h-10 sm:h-11 min-h-10 overflow-hidden",
+            "w-full rounded-xl mb-1 p-1 gap-0.5 sm:gap-1 grid grid-cols-3 h-12 min-h-10 overflow-hidden",
             embedInDashboard
               ? "border border-[var(--border)] bg-[var(--muted)]/40"
               : "bg-slate-100/80 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 dark:bg-slate-800/80 dark:border-slate-700/60",
           )}>
             <TabsTrigger value="discover" className={cn(
               "rounded-lg font-semibold min-w-0 overflow-hidden inline-flex items-center justify-center gap-1 px-1 sm:px-2",
-              embedInDashboard ? "text-[11px] sm:text-xs data-[state=active]:bg-[var(--cc-accent)] data-[state=active]:text-white" : "text-xs sm:text-sm data-[state=active]:bg-emerald-500 dark:data-[state=active]:bg-emerald-600 data-[state=active]:text-white",
+              embedInDashboard ? "text-[11px] sm:text-xs data-[state=active]:bg-indigo-600 data-[state=active]:text-white" : "text-xs sm:text-sm data-[state=active]:bg-emerald-500 dark:data-[state=active]:bg-emerald-600 data-[state=active]:text-white",
             )}>
               <Globe className={cn("shrink-0", embedInDashboard ? "h-3 w-3" : "h-3.5 w-3.5 sm:h-4 sm:w-4")} />
               <span className="truncate">Discover</span>
             </TabsTrigger>
             <TabsTrigger value="requests" className={cn(
               "rounded-lg font-semibold min-w-0 overflow-hidden inline-flex items-center justify-center gap-1 px-1 sm:px-2",
-              embedInDashboard ? "text-[11px] sm:text-xs data-[state=active]:bg-[var(--cc-accent)] data-[state=active]:text-white" : "text-xs sm:text-sm data-[state=active]:bg-purple-500 dark:data-[state=active]:bg-purple-600 data-[state=active]:text-white",
+              embedInDashboard ? "text-[11px] sm:text-xs data-[state=active]:bg-indigo-600 data-[state=active]:text-white" : "text-xs sm:text-sm data-[state=active]:bg-purple-500 dark:data-[state=active]:bg-purple-600 data-[state=active]:text-white",
             )}>
               <Users className={cn("shrink-0", embedInDashboard ? "h-3 w-3" : "h-3.5 w-3.5 sm:h-4 sm:w-4")} />
               <span className="truncate">Requests</span>
             </TabsTrigger>
             <TabsTrigger value="open-calls" className={cn(
               "rounded-lg font-semibold min-w-0 overflow-hidden inline-flex items-center justify-center gap-1 px-1 sm:px-2",
-              embedInDashboard ? "text-[11px] sm:text-xs data-[state=active]:bg-[var(--cc-accent)] data-[state=active]:text-white" : "text-xs sm:text-sm data-[state=active]:bg-blue-500 dark:data-[state=active]:bg-blue-600 data-[state=active]:text-white",
+              embedInDashboard ? "text-[11px] sm:text-xs data-[state=active]:bg-indigo-600 data-[state=active]:text-white" : "text-xs sm:text-sm data-[state=active]:bg-blue-500 dark:data-[state=active]:bg-blue-600 data-[state=active]:text-white",
             )}>
               <MessageSquare className={cn("shrink-0", embedInDashboard ? "h-3 w-3" : "h-3.5 w-3.5 sm:h-4 sm:w-4")} />
               {embedInDashboard ? (
@@ -439,153 +448,66 @@ export function GroupRequestsPanel({
             </TabsTrigger>
           </TabsList>
 
-          {/* DISCOVER TAB */}
-          <TabsContent value="discover" className="space-y-6 sm:space-y-8 overflow-y-auto max-h-[400px] sm:max-h-[450px] pr-1 sm:pr-2 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-600 scrollbar-track-transparent">
-            <section>
-              <div className="flex items-center gap-2 sm:gap-3 mb-3 sm:mb-4">
-                <div className={cn(
-                  "p-1.5 sm:p-2 rounded-lg shrink-0",
-                  embedInDashboard ? groupsTheme.page.iconBg : "bg-blue-100 dark:bg-blue-900/50"
-                )}>
-                  <Users className={cn(
-                    "h-4 w-4 sm:h-5 sm:w-5",
-                    embedInDashboard ? groupsTheme.page.iconText : "text-blue-600 dark:text-blue-400"
-                  )} />
-                </div>
-                <h4 className="text-base sm:text-lg font-bold text-slate-800 dark:text-slate-200">
-                  <span className="sm:hidden">Groups</span>
-                  <span className="hidden sm:inline">Available Groups</span>
-                </h4>
-              </div>
-              {filterGroups(openGroups).length === 0 ? (
-                <div className="text-center py-6 sm:py-8">
-                  <div className="p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-slate-100 dark:bg-slate-700 w-fit mx-auto mb-3 sm:mb-4">
-                    <Users className="h-6 w-6 sm:h-8 sm:w-8 text-slate-600 dark:text-slate-400" />
-                  </div>
-                  <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">No groups available.</p>
-                </div>
-              ) : (
-                <div className={embedInDashboard ? "overflow-hidden rounded-xl border border-[var(--border)] divide-y divide-[var(--border)]" : "space-y-3 sm:space-y-4"}>
-                  {filterGroups(openGroups).map((g, index) => (
-                    <motion.div
-                      key={g.id}
-                      initial={{ opacity: 0, y: 20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.3, delay: index * 0.1 }}
-                    >
-                      <Card className={cn(
-                        embedInDashboard
-                          ? "gap-0 rounded-none border-0 bg-transparent px-3 py-2.5 shadow-none hover:bg-muted/40"
-                          : "border border-slate-200/60 dark:border-slate-700/60 bg-white/85 dark:bg-slate-800/85 backdrop-blur-sm shadow-[0_4px_16px_rgba(0,0,0,0.1)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.3)] rounded-lg sm:rounded-xl p-3 sm:p-4 hover:shadow-[0_8px_24px_rgba(0,0,0,0.15)] dark:hover:shadow-[0_8px_24px_rgba(0,0,0,0.4)] transition-all duration-300",
-                      )}>
-                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3">
-                          <div className="flex-1 min-w-0">
-                            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 mb-1 sm:mb-2">
-                              <h5 className={cn(
-                                "break-words",
-                                embedInDashboard ? "text-sm font-semibold text-[var(--cc-text)]" : "font-bold text-slate-800 dark:text-slate-200 text-base sm:text-lg",
-                              )}>{g.name}</h5>
-                              <Badge className="bg-amber-500 dark:bg-amber-600 text-white border-0 px-2 py-0.5 sm:py-1 rounded-full text-xs w-fit">
-                                <Crown className="h-2.5 w-2.5 sm:h-3 sm:w-3 mr-1" />
-                                Leader
-                              </Badge>
-                            </div>
-                            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 break-words">
-                              <span className="sm:hidden">
-                                {g.leader_name.split(' ')[0]} • {g.member_count}
-                              </span>
-                              <span className="hidden sm:inline">
-                                Led by {g.leader_name} • {g.member_count} members
-                              </span>
-                            </p>
-                          </div>
-                          <Button 
-                            size="sm" 
-                            className={cn(
-                              "rounded-lg px-3 font-semibold gap-1.5 text-xs w-full sm:w-auto shrink-0",
-                              embedInDashboard
-                                ? cn("h-8", portalSolidButton("amber"))
-                                : "bg-emerald-500 hover:bg-emerald-600 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white shadow-[0_4px_16px_rgba(16,185,129,0.3)] hover:shadow-[0_8px_24px_rgba(16,185,129,0.4)] transition-all duration-300",
-                            )}
-                            onClick={() => handleJoinGroup(g.id)}
-                          >
-                            <UserPlus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                            Request
-                          </Button>
-                        </div>
-                      </Card>
-                    </motion.div>
-                  ))}
-                </div>
-              )}
+          <TabsContent value="discover" className="min-w-0 space-y-4">
+            {hasActiveGroup && (
+              <p className="rounded-xl bg-[var(--muted)] p-3 text-sm text-[var(--cc-text)]">
+                You’re on a team. You can browse other groups, but you can only join one at a time.
+              </p>
+            )}
+            <section className="space-y-2">
+              <h4 className="text-sm font-semibold">Available groups</h4>
+              <DirectoryPager label="available groups" data={available}/>
+              {!available.count && <p className={hint}>No open groups match this view.</p>}
+              <ul className="divide-y divide-[var(--border)]">
+                {available.rows.map(g=>{
+                  const sent=outgoingJoinRequests.some(r=>Number(r.group_id)===Number(g.id)&&r.status==="pending")
+                  return <li key={g.id} className={rowClass}>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold">{g.name}</p>
+                      <p className={hint}>Led by {g.leader_name} · {g.member_count} {Number(g.member_count)===1?"member":"members"}</p>
+                    </div>
+                    {!hasActiveGroup && (<Button disabled={busy||sent} className={primary} onClick={()=>void run(()=>handleJoinGroup(g.id))}><UserPlus size={15}/>{sent?"Sent":"Request"}</Button>)}
+                  </li>
+                })}
+              </ul>
             </section>
-
-            <section>
-              <div className="flex items-center gap-2 sm:gap-3 mb-3 sm:mb-4">
-                <div className={cn(
-                  "p-1.5 sm:p-2 rounded-lg shrink-0",
-                  embedInDashboard ? groupsTheme.page.iconBg : "bg-purple-100 dark:bg-purple-900/50"
-                )}>
-                  <Star className={cn(
-                    "h-4 w-4 sm:h-5 sm:w-5",
-                    embedInDashboard ? groupsTheme.page.iconText : "text-purple-600 dark:text-purple-400"
-                  )} />
-                </div>
-                <h4 className="text-base sm:text-lg font-bold text-slate-800 dark:text-slate-200">
-                  <span className="sm:hidden">Students</span>
-                  <span className="hidden sm:inline">Students Looking for Group</span>
-                </h4>
-              </div>
-              {filterStudents(studentsWithoutGroup.filter((s) => s.id !== studentDatabaseId)).length === 0 ? (
-                <div className="text-center py-6 sm:py-8">
-                  <div className="p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-slate-100 dark:bg-slate-700 w-fit mx-auto mb-3 sm:mb-4">
-                    <Star className="h-6 w-6 sm:h-8 sm:w-8 text-slate-600 dark:text-slate-400" />
-                  </div>
-                  <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">No available students found.</p>
-                </div>
-              ) : (
-                <div className={embedInDashboard ? "overflow-hidden rounded-xl border border-[var(--border)] divide-y divide-[var(--border)]" : "space-y-3 sm:space-y-4"}>
-                  {filterStudents(studentsWithoutGroup.filter((s) => s.id !== studentDatabaseId)).map((s, index) => (
-                    <motion.div
-                      key={s.id}
-                      initial={{ opacity: 0, y: 20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.3, delay: index * 0.1 }}
-                    >
-                      <Card className={cn(
-                        embedInDashboard
-                          ? "gap-0 rounded-none border-0 bg-transparent px-3 py-2.5 shadow-none hover:bg-muted/40"
-                          : "border border-slate-200/60 dark:border-slate-700/60 bg-white/85 dark:bg-slate-800/85 backdrop-blur-sm shadow-[0_4px_16px_rgba(0,0,0,0.1)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.3)] rounded-lg sm:rounded-xl p-3 sm:p-4",
-                      )}>
-                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3">
-                          <div className="flex-1 min-w-0">
-                            <h5 className={cn("break-words", embedInDashboard ? "text-sm font-semibold text-[var(--cc-text)]" : "font-bold text-slate-800 dark:text-slate-200 text-base sm:text-lg")}>{s.full_name}</h5>
-                          </div>
-                          <Button 
-                            variant="outline" 
-                            size="sm" 
-                            className={cn(
-                              "rounded-lg sm:rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 font-semibold gap-1.5 sm:gap-2 text-xs sm:text-sm w-full sm:w-auto shrink-0 transition-all duration-300",
-                              embedInDashboard
-                                ? portalOutlineButtonClass(groupsTheme)
-                                : "border border-purple-500 dark:border-purple-600 text-purple-600 dark:text-purple-400 hover:bg-purple-500 dark:hover:bg-purple-600 hover:text-white dark:hover:text-white",
-                            )}
-                            onClick={() => handleLinkStudent(s.id)}
-                          >
-                            <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                            Link
-                          </Button>
-                        </div>
-                      </Card>
-                    </motion.div>
-                  ))}
-                </div>
-              )}
+            <section className="space-y-2 border-t border-[var(--border)] pt-4">
+              <h4 className="text-sm font-semibold">Looking for a team</h4>
+              <DirectoryPager label="classmates" data={classmates}/>
+              {!classmates.count && <p className={hint}>No classmates match this view.</p>}
+              <ul className="divide-y divide-[var(--border)]">
+                {classmates.rows.map(s=>{
+                  const sent=outgoingLinkRequests.some(r=>Number(r.to_student_id)===Number(s.id)&&r.status==="pending")
+                  return <li key={s.id} className={rowClass}>
+                    <span className="min-w-0 flex-1 font-medium">{s.full_name}</span>
+                    {!hasActiveGroup && (<Button disabled={busy||sent} className={secondary} onClick={()=>void run(()=>handleLinkStudent(s.id))}><Send size={15}/>{sent?"Sent":"Link"}</Button>)}
+                  </li>
+                })}
+              </ul>
             </section>
+          </TabsContent>
+          <TabsContent value="requests" className="min-w-0 space-y-3">
+            <DirectoryPager label="team requests" data={requests}/>
+            {!requests.count && <p className="rounded-xl bg-[var(--muted)] p-5 text-center text-sm">{searchQuery ? "No matching requests." : "No incoming or outgoing requests yet."}</p>}
+            <ul className="divide-y divide-[var(--border)]">
+              {requests.rows.map(r=>{
+                const respond=r.join?handleRespondToJoinRequest:handleRespondToLinkRequest
+                return <li className={rowClass} key={[r.join,r.incoming,r.id].join("-")}>
+                  <div className="min-w-0">
+                    <p className="font-semibold">{r.label}</p>
+                    <p className={hint}>{r.incoming?"Received":"Sent"} · {r.join?"Join":"Link"} · {r.status} · {formatCentralDate(r.created_at)}</p>
+                  </div>
+                  {r.incoming&&r.status==="pending"&&<div className="flex flex-wrap gap-2">
+                    <Button disabled={busy} className={primary} onClick={()=>void run(()=>respond(r.id,"accept"))}><Check size={15}/>Accept</Button>
+                    <Button disabled={busy} className={secondary} onClick={()=>void run(()=>respond(r.id,"reject"))}><X size={15}/>Decline</Button>
+                  </div>}
+                </li>
+              })}
+            </ul>
           </TabsContent>
 
           {/* OPEN CALLS TAB */}
-          <TabsContent value="open-calls" className="space-y-4 sm:space-y-6 overflow-y-auto max-h-[400px] sm:max-h-[450px] pr-1 sm:pr-2 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-600 scrollbar-track-transparent">
+          <TabsContent value="open-calls" className="space-y-3 min-w-0">
             <Button 
               className={cn(
                 "rounded-lg sm:rounded-xl w-full mb-3 sm:mb-4 px-4 sm:px-6 py-2 sm:py-3 font-semibold gap-1.5 sm:gap-2 text-xs sm:text-sm md:text-base h-10 sm:h-11",
@@ -601,7 +523,8 @@ export function GroupRequestsPanel({
               <span className="hidden sm:inline">Create Open Call</span>
             </Button>
 
-            {filterOpenCalls(openCalls).length === 0 ? (
+            <DirectoryPager label="open calls" data={calls}/>
+            {calls.count === 0 ? (
               <div className="text-center py-8 sm:py-12">
                 <div className="p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-slate-100 dark:bg-slate-700 w-fit mx-auto mb-3 sm:mb-4">
                   <MessageSquare className="h-6 w-6 sm:h-8 sm:w-8 text-slate-600 dark:text-slate-400" />
@@ -610,7 +533,7 @@ export function GroupRequestsPanel({
               </div>
             ) : (
               <div className="space-y-3 sm:space-y-4">
-                {filterOpenCalls(openCalls).map((c, index) => (
+                {calls.rows.map((c, index) => (
                   <motion.div
                     key={c.id}
                     initial={{ opacity: 0, y: 20 }}
@@ -679,7 +602,7 @@ export function GroupRequestsPanel({
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
               <span className="sm:hidden">Find group members</span>
-              <span className="hidden sm:inline">Let others know you're looking for group members</span>
+              <span className="hidden sm:inline">Let others know you’re looking for group members</span>
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 sm:space-y-6 py-4 px-4 sm:px-6">

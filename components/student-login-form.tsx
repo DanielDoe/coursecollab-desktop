@@ -62,6 +62,7 @@ interface RosterStudent {
 }
 
 interface StudentLoginFormProps {
+  embedded?: boolean
   defaultTab?: "guest" | "roster"
   className?: string
   /** Native shell — hide duplicate chrome; links keep ?native=1 */
@@ -69,6 +70,7 @@ interface StudentLoginFormProps {
 }
 
 export function StudentLoginForm({
+  embedded = false,
   defaultTab = "roster",
   className,
   nativeApp = false,
@@ -239,8 +241,18 @@ export function StudentLoginForm({
       setSelectedStudentId("")
     }
   }, [rosterSessionId, selectedCourseId, fetchRoster])
-  const handleLogin = async (data: any) => {
-    const s = data.student
+  const handleLogin = async (data: Record<string, unknown>) => {
+    const s = data.student as {
+      id: number | string
+      student_id: string
+      full_name: string
+      section: string
+      course_id?: number | string
+      membership_tier?: string
+      is_platform_guest?: boolean
+      guest_access_purpose?: string
+      has_changed_password?: boolean
+    }
     const isGuest = Boolean(s.is_platform_guest)
     const guestPurpose = isGuest
       ? normalizeGuestOnboardingPurpose(s.guest_access_purpose)
@@ -259,11 +271,11 @@ export function StudentLoginForm({
 
     const membershipTier =
       data.effectiveMembershipTier || s.membership_tier || "Scholar"
-    sessionStorage.setItem("studentMembershipTier", membershipTier)
-    localStorage.setItem("studentMembershipTier", membershipTier)
+    sessionStorage.setItem("studentMembershipTier", String(membershipTier))
+    localStorage.setItem("studentMembershipTier", String(membershipTier))
 
     if (data.hasApprovedResetRequest) {
-      sessionStorage.setItem("resetRequestId", data.resetRequestId)
+      sessionStorage.setItem("resetRequestId", String(data.resetRequestId))
       router.push("/student/reset-password")
       return
     }
@@ -276,7 +288,7 @@ export function StudentLoginForm({
       return
     }
 
-    if (!data.student.has_changed_password) {
+    if (!s.has_changed_password) {
       router.push("/student/change-password?firstLogin=true")
     } else {
       const appearanceSetupCompleted = await syncAppearanceSetupFromServer(String(s.id))
@@ -446,23 +458,23 @@ export function StudentLoginForm({
     )
   }
 
+  const Container = embedded ? "div" : "main"
   return (
-    <main
-      id="main-content"
+    <Container
+      data-roster-login={embedded || undefined}
+      id={embedded ? undefined : "main-content"}
       tabIndex={-1}
       className={cn(
-        "w-full min-w-0 max-w-full rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-slate-900/60 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] dark:shadow-none overflow-hidden",
+        !embedded && "w-full min-w-0 max-w-full rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-slate-900/60 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] dark:shadow-none overflow-hidden",
         className
       )}
     >
       <div
         className={cn(
-          "px-4 sm:px-8 pt-8 pb-6 border-b border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/5 min-w-0 max-w-full",
+          embedded ? "mb-5" : "px-4 sm:px-8 pt-8 pb-6 border-b border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/5 min-w-0 max-w-full",
         )}
       >
-        <div className="flex justify-center mb-4">
-          <CourseCollabLogo size="sm" />
-        </div>
+        {!embedded && <div className="mb-4 flex justify-center"><CourseCollabLogo size="sm" /></div>}
         <div className="text-balance px-1 sm:px-0 min-w-0">
         <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white text-center break-words">
           Student sign in
@@ -480,7 +492,7 @@ export function StudentLoginForm({
         </div>
       </div>
 
-      <div className="p-4 sm:p-6 sm:p-8 min-w-0">
+      <div className={embedded ? "min-w-0" : "p-4 sm:p-8 min-w-0"}>
         <div
           id="student-login-course"
           className="rounded-2xl border-2 border-violet-300/70 dark:border-violet-500/40 bg-violet-50/50 dark:bg-violet-500/10 p-4 sm:p-5 mb-6 space-y-3 scroll-mt-4 min-w-0"
@@ -903,7 +915,7 @@ export function StudentLoginForm({
                     <Label className={labelClass}>Your name</Label>
                   </div>
                   {loadingRoster ? (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/50 py-4 text-center text-sm text-slate-500">
+                    <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)] py-4 text-center text-sm text-[var(--cc-text-secondary)]">
                       Loading roster…
                     </div>
                   ) : rosterStudents.length === 0 ? (
@@ -993,6 +1005,6 @@ export function StudentLoginForm({
         </Tabs>
         )}
       </div>
-    </main>
+    </Container>
   )
 }

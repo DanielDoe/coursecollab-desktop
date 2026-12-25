@@ -1,24 +1,16 @@
 "use client"
 
 import { use } from "react"
-import { motion } from "framer-motion"
+import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { QuizResults } from "@/components/quiz-results"
 
-export default function InstructorDashboardV2ResultDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>
-}) {
+export default function InstructorDashboardV2ResultDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
 
+  const { courseScopeVersion } = useInstructorDashboardV2()
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className="w-full min-w-0 overflow-x-hidden"
-    >
+    <div key={id + ":" + courseScopeVersion} className="w-full min-w-0 overflow-x-hidden">
       <QuizResults attemptId={id} isAdminView userType="instructor" embedInDashboard />
-    </motion.div>
+    </div>
   )
 }

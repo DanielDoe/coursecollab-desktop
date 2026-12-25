@@ -14,6 +14,7 @@ import {
   recommendationRecipientSalutationName,
 } from "@/lib/recommendation-letterhead-recipient"
 import { letterPurposeLineDisplay, formatRecommendationReLine } from "@/lib/recommendation-letters-shared"
+import { letterTemplate } from "@/lib/recommendation-letterhead-types"
 
 /**
  * Students often paste a full memo (salutation → closing sign-off). Letterhead renders
@@ -107,6 +108,7 @@ export function buildLetterheadPreviewContentForStudentDraft(input: {
     instructorPhone: typeof s.letterhead_instructor_phone === "string" ? s.letterhead_instructor_phone : null,
     instructorOffice: typeof s.letterhead_instructor_office === "string" ? s.letterhead_instructor_office : null,
     signatureBlock: typeof s.signature_block === "string" ? s.signature_block : null,
+    template: letterTemplate(s.letterhead_template),
     logoUrl: typeof s.letterhead_logo_url === "string" ? s.letterhead_logo_url : null,
     signatureUrl:
       typeof s.letterhead_signature_image_url === "string" ? s.letterhead_signature_image_url : null,

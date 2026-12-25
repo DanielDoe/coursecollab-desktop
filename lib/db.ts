@@ -1,7 +1,7 @@
 import { Pool } from "pg"
 import { neon, neonConfig } from "@neondatabase/serverless"
 import { trackDbQuery } from "@/lib/perf/context"
-import { composeSql, isAlreadyAppliedSchemaDdl, isSqlFragment } from "@/lib/sql-compose"
+import { composeSql, inlineSqlPlaceholders, isAlreadyAppliedSchemaDdl, isSqlFragment } from "@/lib/sql-compose"
 
 // GLOBAL TIMEZONE CONVENTION: naive DB timestamps are UTC wall-clock; UI converts
 // to Central via lib/timezone.ts. Force the server process to UTC so the Neon
@@ -175,11 +175,7 @@ export async function executeParameterizedSql(
       return result.rows as Record<string, unknown>[]
     }
 
-    let finalQuery = queryText
-    for (let idx = params.length; idx >= 1; idx--) {
-      const paramValue = formatValueForNeonUnsafeInline(params[idx - 1])
-      finalQuery = finalQuery.replaceAll(new RegExp(`\\$${idx}(?!\\d)`, "g"), paramValue)
-    }
+    const finalQuery = inlineSqlPlaceholders(queryText, params, formatValueForNeonUnsafeInline)
     const neonClient = getOrCreateNeonSql()
     const template = Object.assign([finalQuery], { raw: [finalQuery] })
     // @ts-ignore neon tagged template

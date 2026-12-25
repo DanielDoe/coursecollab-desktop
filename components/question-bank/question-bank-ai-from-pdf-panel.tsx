@@ -1,6 +1,5 @@
 "use client"
 
-
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -22,15 +21,7 @@ import { QuestionBankDraftReviewPanel } from "@/components/question-bank/questio
 import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 import { QuestionBankFlowStepIndicator } from "@/components/question-bank/question-bank-flow-step-indicator"
-import {
-  FileText,
-  Loader2,
-  Minus,
-  Plus,
-  Sparkles,
-  Upload,
-  X,
-} from "lucide-react"
+import { FileText, Loader2, Minus, Plus, Sparkles, Upload, X } from "lucide-react"
 
 type Step = "configure" | "preview"
 
@@ -51,7 +42,6 @@ function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
-
 
 export function QuestionBankAiFromPdfPanel({
   questionType,
@@ -206,8 +196,9 @@ export function QuestionBankAiFromPdfPanel({
     return (
       <div className={cn(PORTAL_CARD, "p-5 sm:p-6")}>
         <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>
-          PDF generation is not available for <strong className={PORTAL_TEXT}>{meta?.label ?? questionType}</strong> yet.
-          Switch to <strong>Build manually</strong> or <strong>Describe to AI</strong>.
+          PDF generation is not available for{" "}
+          <strong className={PORTAL_TEXT}>{meta?.label ?? questionType}</strong> yet. Switch to{" "}
+          <strong>Build manually</strong> or <strong>Describe to AI</strong>.
         </p>
       </div>
     )
@@ -256,10 +247,7 @@ export function QuestionBankAiFromPdfPanel({
             </Badge>
           </div>
           <div className="mt-5 flex justify-center border-t border-slate-100 pt-5 dark:border-white/[0.06]">
-            <QuestionBankFlowStepIndicator
-              steps={[...PDF_FLOW_STEPS]}
-              currentIndex={step === "preview" ? 2 : pdfFile ? 1 : 0}
-            />
+            <QuestionBankFlowStepIndicator steps={[...PDF_FLOW_STEPS]} currentIndex={pdfFile ? 1 : 0} />
           </div>
         </div>
 
@@ -368,7 +356,9 @@ export function QuestionBankAiFromPdfPanel({
             </div>
 
             <div className="space-y-2">
-              <Label className={cn("text-xs font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Difficulty</Label>
+              <Label className={cn("text-xs font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+                Difficulty
+              </Label>
               <div className="flex rounded-lg border border-slate-200/80 p-1 dark:border-white/[0.08]">
                 {DIFFICULTIES.map((d) => (
                   <button
@@ -408,7 +398,9 @@ export function QuestionBankAiFromPdfPanel({
                   min={1}
                   max={15}
                   value={spec.questionCount}
-                  onChange={(e) => patch({ questionCount: Math.min(15, Math.max(1, Number(e.target.value) || 1)) })}
+                  onChange={(e) =>
+                    patch({ questionCount: Math.min(15, Math.max(1, Number(e.target.value) || 1)) })
+                  }
                   className="h-9 text-center font-medium tabular-nums"
                 />
                 <Button

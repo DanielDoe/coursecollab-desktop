@@ -1,7 +1,11 @@
 "use client"
 
-
+import { useMemo } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { assessmentBankPicker } from "@/lib/data/faculty-assessment-queries"
+import { DEFAULT_TIME_LIMITS, windowError } from "@/lib/assessments/authoring"
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
+import {useCanvasCreation} from "@/components/canvas-assessment-sync"
 import { useState, useEffect } from "react"
 import { useToast } from "@/components/ui/use-toast"
 import { CheckCircle2, Eye, FileText, ListChecks } from "lucide-react"
@@ -21,31 +25,18 @@ interface Question {
 }
 
 interface CreateQuizFromBankWizardProps {
+  seed?: { title: string; count: number } | null
   onSuccess?: () => void
   assessmentType?: "quiz" | "mid_semester" | "final" | "homework"
   variant?: "default" | "embedded"
 }
 
-const DEFAULT_TIME_LIMITS: Record<string, number> = {
-  true_false: 30,
-  mcq: 50,
-  select_all: 60,
-  fill_blank: 45,
-  code_output: 75,
-  code_debug: 90,
-  fill_code: 60,
-  trace_logic: 80,
-  scenario_match: 70,
-  multi_output: 80,
-  code_reorder: 100,
-  code_problem: 150,
-  trace_output: 90,
-  debug_code: 120,
-  code_write: 180,
-  code_explain: 120,
-}
-
-export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", variant = "default" }: CreateQuizFromBankWizardProps = {}) {
+export function CreateQuizFromBankWizard({
+  seed,
+  onSuccess,
+  assessmentType = "quiz",
+  variant = "default",
+}: CreateQuizFromBankWizardProps = {}) {
   const isEmbedded = variant === "embedded"
   const facultyModuleId =
     assessmentType === "homework"
@@ -63,7 +54,9 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
     ? cn(chrome!.success, "h-9 rounded-lg sm:h-10")
     : "bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white shadow-lg shadow-green-500/25 rounded-xl"
   const quietBtn = isEmbedded ? cn(chrome!.quiet, "h-9 rounded-lg sm:h-10") : "rounded-xl border-slate-200"
-  const stepCard = isEmbedded ? AM_PANEL : "border-slate-200/60 shadow-sm bg-white/80 backdrop-blur-sm rounded-2xl border"
+  const stepCard = isEmbedded
+    ? AM_PANEL
+    : "border-slate-200/60 shadow-sm bg-white/80 backdrop-blur-sm rounded-2xl border"
   const eLabel = isEmbedded ? cn("text-sm font-medium", PORTAL_TEXT) : "text-sm font-semibold text-slate-700"
   const eInput = isEmbedded
     ? "h-11 rounded-lg border-[var(--border)] bg-[var(--card)] focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)]/25 focus-visible:border-[var(--cc-accent)]"
@@ -83,21 +76,24 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
   const { toast } = useToast()
   const assessment = useAssessment()
   const [currentStep, setCurrentStep] = useState(1)
+  const canvas=useCanvasCreation(currentStep===3)
   const [creating, setCreating] = useState(false)
-  const [questionsLoading, setQuestionsLoading] = useState(true)
-  const [questions, setQuestions] = useState<Question[]>([])
-  const [filteredQuestions, setFilteredQuestions] = useState<Question[]>([])
+  const bank = useQuery(assessmentBankPicker<Question>())
+  const questionsLoading = bank.isLoading
+  const questions = useMemo(() => bank.data?.questions ?? [], [bank.data])
+  const lookup = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions])
+  const [search, setSearch] = useState("")
   const [selectedQuestions, setSelectedQuestions] = useState<number[]>([])
   const [selectionMode, setSelectionMode] = useState<"random" | "manual">("random")
-  const [customTimeLimits, setCustomTimeLimits] = useState<Record<number, number>>({})
+  const [customTimeLimits] = useState<Record<number, number>>({})
   const [randomConfig, setRandomConfig] = useState({
-    count: 10,
+    count: seed?.count || 10,
     difficulty: "all",
     topic: "all",
     question_types: [] as string[],
   })
   const [quizData, setQuizData] = useState({
-    title: "",
+    title: seed?.title ?? "",
     description: "",
     time_limit: 0,
     available_from: "",
@@ -110,20 +106,9 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
   })
 
   useEffect(() => {
-    fetchQuestions()
-    const onScope = () => fetchQuestions()
-    window.addEventListener("instructor-course-scope-changed", onScope)
-    return () => window.removeEventListener("instructor-course-scope-changed", onScope)
-  }, [])
-
-  useEffect(() => {
-    if (selectionMode === "manual") applyFilters()
-  }, [manualFilters, questions, selectionMode])
-
-  useEffect(() => {
     if (selectedQuestions.length > 0) {
       const totalSeconds = selectedQuestions.reduce((sum, qid) => {
-        const question = questions.find((q) => q.id === qid)
+        const question = lookup.get(qid)
         if (!question) return sum
         const timeLimit = customTimeLimits[qid] ?? DEFAULT_TIME_LIMITS[question.question_type] ?? 60
         return sum + timeLimit
@@ -132,33 +117,9 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
     } else {
       setQuizData((prev) => ({ ...prev, time_limit: 0 }))
     }
-  }, [selectedQuestions, customTimeLimits, questions])
+  }, [selectedQuestions, customTimeLimits, lookup])
 
-  const fetchQuestions = async () => {
-    setQuestionsLoading(true)
-    try {
-      const response = await instructorApiFetch("/api/instructor/question-bank", { headers: getInstructorScopeHeaders() })
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch questions: ${response.status}`)
-      }
-
-      const data = await response.json()
-      setQuestions(data.questions || [])
-      setFilteredQuestions(data.questions || [])
-    } catch (error) {
-      console.error("Failed to fetch questions:", error)
-      toast({
-        title: "Failed to load questions",
-        description: "Could not retrieve questions from the question bank. Please refresh and try again.",
-        variant: "destructive",
-      })
-    } finally {
-      setQuestionsLoading(false)
-    }
-  }
-
-  const applyFilters = () => {
+  const filteredQuestions = useMemo(() => {
     let result = [...questions]
 
     if (manualFilters.difficulty !== "all") {
@@ -173,15 +134,17 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
       result = result.filter((q) => manualFilters.question_types.includes(q.question_type))
     }
 
-    setFilteredQuestions(result)
-  }
+    return result.filter((q) =>
+      [q.question_text, q.question_type, q.topic].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
+    )
+  }, [questions, manualFilters, search])
 
   const toggleQuestion = (qid: number) => {
     setSelectedQuestions((prev) => (prev.includes(qid) ? prev.filter((id) => id !== qid) : [...prev, qid]))
   }
 
   const selectAll = () => {
-    setSelectedQuestions(filteredQuestions.map((q) => q.id))
+    setSelectedQuestions((prev) => Array.from(new Set([...prev, ...filteredQuestions.map((q) => q.id)])))
   }
 
   const clearSelection = () => {
@@ -203,7 +166,19 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
       pool = pool.filter((q) => randomConfig.question_types.includes(q.question_type))
     }
 
-    const shuffled = pool.sort(() => Math.random() - 0.5)
+    if (!Number.isInteger(randomConfig.count) || randomConfig.count <= 0 || pool.length < randomConfig.count) {
+      toast({
+        title: "Check the question count",
+        description: "Choose a positive whole number up to " + pool.length + " for these filters.",
+        variant: "destructive",
+      })
+      return
+    }
+    const shuffled = pool
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+    }
     const selected = shuffled.slice(0, Math.min(randomConfig.count, pool.length))
 
     setSelectedQuestions(selected.map((q) => q.id))
@@ -213,7 +188,10 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
     })
   }
 
+  const timingError = windowError(quizData.available_from, quizData.available_until)
   const handleSubmit = async () => {
+    if (creating || timingError) return
+    if(!canvas.ready){toast({title:"Verify Canvas or uncheck the Canvas option to create locally."});return}
     if (!quizData.title.trim()) {
       toast({
         title: "Title required",
@@ -235,8 +213,6 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
     setCreating(true)
 
     try {
-      const instructorId = sessionStorage.getItem("adminId") || localStorage.getItem("instructorId") || "1"
-
       const assessmentTypeMap: Record<string, string> = {
         quiz: "quiz",
         homework: "homework",
@@ -262,7 +238,7 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
           available_from: quizData.available_from || null,
           available_until: quizData.available_until || null,
           assessment_type: apiAssessmentType,
-          instructor_id: Number(instructorId),
+
           sendNotifications: false,
         }),
       })
@@ -272,21 +248,15 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
         throw new Error(errorData.error || "Failed to create assessment")
       }
 
-      await response.json()
-
+      const created = await response.json()
+      const syncMessage = await canvas.after(Number(created.quizId))
       toast({
         title: `${assessment.label} created`,
-        description: `"${quizData.title}" has ${selectedQuestions.length} questions (${quizData.time_limit} min total).`,
+        description: syncMessage || `"${quizData.title}" has ${selectedQuestions.length} questions (${quizData.time_limit} min total).`,
       })
 
-      setCurrentStep(4)
-
-      setTimeout(() => {
-        setQuizData({ title: "", description: "", time_limit: 0, available_from: "", available_until: "" })
-        setSelectedQuestions([])
-        setCurrentStep(1)
-        onSuccess?.()
-      }, 3000)
+      if (onSuccess) onSuccess()
+      else setCurrentStep(4)
     } catch (error: unknown) {
       console.error("Failed to create assessment:", error)
       toast({
@@ -318,7 +288,7 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
       number: 3,
       title: "Review & create",
       icon: Eye,
-      description: "Confirm and publish",
+      description: "Confirm and save",
     },
     {
       number: 4,
@@ -328,8 +298,20 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
     },
   ]
 
+  if (bank.isError)
+    return (
+      <div role="alert">
+        Could not load your bank.{" "}
+        <button className="underline" onClick={() => void bank.refetch()}>
+          Retry
+        </button>
+      </div>
+    )
   return (
     <CreateFromBankWizardView
+      canvasControl={canvas.control}
+      search={search}
+      onSearch={setSearch}
       isEmbedded={isEmbedded}
       chrome={chrome}
       assessmentLabel={assessment.label}
@@ -350,7 +332,7 @@ export function CreateQuizFromBankWizard({ onSuccess, assessmentType = "quiz", v
       setManualFilters={setManualFilters}
       uniqueTopics={uniqueTopics}
       creating={creating}
-      canProceedToStep2={quizData.title.trim().length > 0}
+      canProceedToStep2={!timingError && quizData.title.trim().length > 0}
       canProceedToStep3={selectedQuestions.length > 0}
       onRandomSelect={handleRandomSelect}
       onSubmit={handleSubmit}

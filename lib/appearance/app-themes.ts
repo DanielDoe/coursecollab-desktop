@@ -1,3 +1,4 @@
+import { studentPalette, studentInk } from "./student-contrast"
 /**
  * Premium appearance themes — enterprise SaaS tokens.
  * Neutral surfaces + accent-only color; shared design language across all themes.
@@ -1667,6 +1668,24 @@ export function themePrefersDarkInSystemMode(themeId: ThemeId): boolean {
 export function darkFirstThemeNames(): string {
   return DARK_FIRST_THEME_IDS.map((id) => THEME_CATALOG[id]?.name ?? id).join(", ")
 }
+
+/** Include the public faculty URL and the internal dashboard rewrite. */
+export function usesDashboardPalette(path: string | null) {
+  return !!path && (path.startsWith("/student/") ||
+    /^\/(faculty|instructor)\/(dashboard|dashboard-v2)(?:\/|$)/.test(path))
+}
+
+export function resolveDashboardTheme(themeId: ThemeId, mode: AppearanceMode, system: "light" | "dark" | null) {
+  const def = THEME_CATALOG[themeId] ?? THEME_CATALOG[DEFAULT_THEME_ID]
+  const isDark = mode === "dark" || (mode === "system" && system === "dark")
+  const raw = isDark || def.forceDark ? def.dark : def.light
+  const palette = studentPalette({ ...raw, isDark }, Boolean(def.forceDark && !isDark))
+  const result = buildTokens(def, palette)
+  result.accentDark = studentInk(raw.accent, palette)
+  return result
+}
+
+export const resolveStudentTheme = resolveDashboardTheme
 
 export function resolveThemeTokens(
   themeId: ThemeId,

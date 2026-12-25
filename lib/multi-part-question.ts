@@ -66,7 +66,7 @@ export function parseSubquestions(raw: unknown): MultiPartSubQuestion[] {
   }
   if (!Array.isArray(arr)) return []
   return arr
-    .map((item) => {
+    .map((item): MultiPartSubQuestion | null => {
       if (!item || typeof item !== "object") return null
       const o = item as Record<string, unknown>
       const id = String(o.id ?? "").trim()

@@ -148,7 +148,7 @@ export function SolutionCameraDialog({
 
     const isMobile = isMobileOrTablet()
 
-    const tryConstraints: MediaTrackConstraints[] = [
+    const tryConstraints: Array<MediaTrackConstraints | true> = [
 
       {
 
@@ -180,7 +180,7 @@ export function SolutionCameraDialog({
 
         const stream = await navigator.mediaDevices.getUserMedia({
 
-          video: typeof video === "boolean" ? video : video,
+          video,
 
           audio: false,
 

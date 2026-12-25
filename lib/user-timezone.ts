@@ -38,19 +38,19 @@ export function getDeviceTimezone(): string {
 
 export function getDisplayTimezone(): string {
   if (typeof window !== "undefined") {
-    return getDeviceTimezone()
+    try {return normalizeTimezone(localStorage.getItem(USER_TIMEZONE_STORAGE_KEY+".selected"))} catch {return runtimeDisplayTimezone}
   }
   return runtimeDisplayTimezone
 }
 
 export function setDisplayTimezone(tz: string): string {
   if (typeof window !== "undefined") {
-    const normalized = normalizeTimezone(getDeviceTimezone())
+    const normalized = normalizeTimezone(tz)
     runtimeDisplayTimezone = normalized
     const w = window as Window & { __CC_DISPLAY_TZ?: string }
     w.__CC_DISPLAY_TZ = normalized
     try {
-      localStorage.setItem(USER_TIMEZONE_STORAGE_KEY, normalized)
+      localStorage.setItem(USER_TIMEZONE_STORAGE_KEY+".selected", normalized)
     } catch {
       /* ignore */
     }

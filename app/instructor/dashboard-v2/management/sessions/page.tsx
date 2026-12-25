@@ -1,6 +1,6 @@
 "use client"
 
-import { AcademicTermsManagement } from "@/components/academic-terms-management"
+import { FacultyTerms } from "@/components/instructor/FacultyTerms"
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
@@ -10,7 +10,7 @@ export default function ManagementSessionsPage() {
     <PageEnter className={dashboardV2PageRootClass}>
       <EmbedModuleCard>
         <div className="w-full min-w-0 p-3 sm:p-4 md:p-5">
-          <AcademicTermsManagement userType="instructor" embedInDashboard />
+          <FacultyTerms />
         </div>
       </EmbedModuleCard>
     </PageEnter>

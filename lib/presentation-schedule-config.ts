@@ -15,6 +15,7 @@ export interface SessionSchedule {
   endMinute: number;
   location: string;
   daysOfWeek: number[]; // 0 = Sunday, 1 = Monday, etc.
+  slotDurationMinutes?: number;
 }
 
 const SCHEDULE_1304_BODY = {
@@ -26,7 +27,7 @@ const SCHEDULE_1304_BODY = {
   endMinute: 0,
   location: "New Electrical Engineering Bldg 119",
   daysOfWeek: [1, 3],
-} as const;
+};
 
 const SCHEDULE_1301_BODY = {
   lectureTime: "Mon & Wed 6:00 PM – 7:00 PM",
@@ -37,7 +38,18 @@ const SCHEDULE_1301_BODY = {
   endMinute: 0,
   location: "New Electrical Engineering Bldg 119",
   daysOfWeek: [1, 3],
-} as const;
+};
+
+const SCHEDULE_4325_BODY = {
+  lectureTime: "Mon 1:00 PM – 2:30 PM",
+  days: ["Monday"],
+  startHour: 13,
+  startMinute: 0,
+  endHour: 14,
+  endMinute: 30,
+  location: "ELEG 4325 classroom",
+  daysOfWeek: [1],
+};
 
 const FALLBACK_SPAN = { start: [2026, 3, 20] as [number, number, number], end: [2026, 3, 29] as [number, number, number] };
 
@@ -49,6 +61,7 @@ export const SESSION_SCHEDULES: Record<string, SessionSchedule> = {
   ELEG1301P01: { session: "ELEG1301P01", ...SCHEDULE_1301_BODY },
   /** @deprecated Prefer ELEG1301P01 */
   E1301P01: { session: "E1301P01", ...SCHEDULE_1301_BODY },
+  ELEG4325P01: { session: "ELEG4325P01", ...SCHEDULE_4325_BODY, slotDurationMinutes: 8 },
 };
 
 /** Local calendar range [y, m0, d] for fallback date lists (month 0-indexed). */
@@ -59,6 +72,7 @@ const SESSION_PRESENTATION_FALLBACK_SPAN: Partial<
   E1304P01: FALLBACK_SPAN,
   ELEG1301P01: FALLBACK_SPAN,
   E1301P01: FALLBACK_SPAN,
+  ELEG4325P01: { start: [2026, 10, 23], end: [2026, 10, 23] },
 };
 
 function ymdFromCalendarParts(ymdParts: [number, number, number]): string {
@@ -105,7 +119,8 @@ export function generateSessionTimeSlots(session: string): string[] {
   if (!schedule) return [];
 
   const slots: string[] = [];
-  const slotDuration = 20;
+  const slotDuration = schedule.slotDurationMinutes;
+  if (!slotDuration || slotDuration <= 0) return [];
 
   let currentMinute = schedule.startHour * 60 + schedule.startMinute;
   const endMinute = schedule.endHour * 60 + schedule.endMinute;

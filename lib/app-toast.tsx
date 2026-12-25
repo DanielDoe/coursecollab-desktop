@@ -1,169 +1,116 @@
 "use client"
 
-import type { ReactNode } from "react"
-import { X } from "lucide-react"
-import { toast as sonnerToast, type ExternalToast } from "sonner"
-import {
-  SYSTEM_ALERT_CLOSE,
-  SystemAlertShell,
-  systemAlertButtonClass,
-} from "@/components/ui/system-alert-shell"
-import {
-  defaultAlertActionLabel,
-  type SystemAlertVariant,
-} from "@/lib/system-alert-theme"
-import { cn } from "@/lib/utils"
+import { isValidElement, type ReactNode } from "react"
+import type { ExternalToast } from "sonner"
+import { dismissToast, toast as publish } from "@/hooks/use-toast"
+import type { SystemAlertVariant } from "@/lib/system-alert-theme"
 
-type ToastContent = ReactNode | string
-type ToastOptions = ExternalToast & { description?: ToastContent }
+type Options = Omit<ExternalToast, "description"> & { description?: ReactNode; variant?: SystemAlertVariant }
+type Input = ReactNode | Options
+const key = (id: string | number) => "alert-" + id
+let serial = 0
 
-type ToastAction = {
-  label: ReactNode
-  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void
+function options(input: Input): Options {
+  if (
+    input &&
+    typeof input === "object" &&
+    !isValidElement(input) &&
+    !Array.isArray(input) &&
+    !(Symbol.iterator in input)
+  ) {
+    return input as Options
+  }
+  return { description: input as ReactNode }
 }
 
-function isToastAction(action: ExternalToast["action"]): action is ToastAction {
-  return (
-    typeof action === "object" &&
-    action !== null &&
-    "label" in action &&
-    "onClick" in action
-  )
-}
-
-const DEFAULT_DURATION = 5000
-
-function isToastOptions(value: ToastContent | ToastOptions): value is ToastOptions {
-  if (value == null || typeof value !== "object" || Array.isArray(value)) return false
-  return (
-    "description" in value ||
-    "duration" in value ||
-    "action" in value ||
-    "id" in value ||
-    "variant" in value
-  )
-}
-
-function normalizeOptions(
-  descriptionOrOptions?: ToastContent | ToastOptions,
-): ToastOptions | undefined {
-  if (descriptionOrOptions == null) return undefined
-  if (isToastOptions(descriptionOrOptions)) return descriptionOrOptions
-  return { description: descriptionOrOptions as ToastContent }
-}
-
-function alertVariant(opts?: ToastOptions): SystemAlertVariant {
-  const raw = (opts as { variant?: string } | undefined)?.variant
-  if (raw === "destructive" || raw === "error") return "error"
-  if (raw === "success" || raw === "warning" || raw === "info" || raw === "loading") return raw
-  return "default"
-}
-
-function renderAction(
-  variant: SystemAlertVariant,
-  dismiss: () => void,
-  toastAction: ToastAction | null,
-  fallbackAction?: ExternalToast["action"],
-) {
-  if (toastAction) {
+function actionButton(value: Options["action"], id: string) {
+  if (value && typeof value === "object" && "label" in value && "onClick" in value) {
     return (
       <button
         type="button"
-        className={systemAlertButtonClass(variant)}
+        className="rounded-lg border bg-[var(--card)] px-3 py-1.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--muted)]"
         onClick={(event) => {
-          toastAction.onClick(event)
-          dismiss()
+          value.onClick(event)
+          if (!event.defaultPrevented) dismissToast(id)
         }}
       >
-        {toastAction.label}
+        {value.label}
       </button>
     )
   }
-
-  if (fallbackAction && !isToastAction(fallbackAction)) {
-    return fallbackAction as ReactNode
-  }
-
-  return (
-    <button type="button" className={systemAlertButtonClass(variant)} onClick={dismiss}>
-      {defaultAlertActionLabel(variant)}
-    </button>
-  )
+  return value
 }
 
-function showAlert(variant: SystemAlertVariant, title: ToastContent, opts?: ToastOptions) {
-  const duration = opts?.duration ?? DEFAULT_DURATION
-
-  return sonnerToast.custom(
-    (toastId) => {
-      const toastAction = isToastAction(opts?.action) ? opts.action : null
-      const dismiss = () => sonnerToast.dismiss(toastId)
-
-      return (
-        <SystemAlertShell
-          variant={variant}
-          title={title}
-          description={opts?.description}
-          duration={duration}
-          action={renderAction(variant, dismiss, toastAction, opts?.action)}
-          onClose={
-            <button
-              type="button"
-              aria-label="Dismiss notification"
-              className={cn(
-                "absolute right-3 top-3.5 rounded-md p-0.5 transition-colors",
-                SYSTEM_ALERT_CLOSE,
-              )}
-              onClick={dismiss}
-            >
-              <X className="size-4" />
-            </button>
-          }
-        />
-      )
-    },
+function show(title: ReactNode, input?: Input, tone?: SystemAlertVariant) {
+  const opts = options(input)
+  const variant = tone ?? opts.variant ?? "default"
+  const id = opts.id ?? ++serial
+  const action = opts.action || opts.cancel
+  publish(
     {
-      ...opts,
-      action: undefined,
-      cancel: undefined,
-      duration,
-      unstyled: true,
-      className: "cc-system-alert-sonner-wrap",
+      title,
+      description: opts.description,
+      tone: variant,
+      duration: variant === "loading" ? Infinity : opts.duration,
+      action: action ? (
+        <>
+          {actionButton(opts.action, key(id))}
+          {actionButton(opts.cancel, key(id))}
+        </>
+      ) : undefined,
+      onOpenChange: (open) => {
+        if (!open) opts.onDismiss?.({ id, title })
+      },
     },
+    key(id),
   )
+  return id
+}
+const typed = (tone: SystemAlertVariant) => (title: ReactNode, input?: Input) => show(title, input, tone)
+function dismiss(id?: string | number) {
+  dismissToast(id == null ? undefined : key(id))
 }
 
-function showToast(title: ToastContent, descriptionOrOptions?: ToastContent | ToastOptions) {
-  const opts = normalizeOptions(descriptionOrOptions)
-  const variant = alertVariant(opts)
-  if (variant === "loading") {
-    return showAlert("loading", title, { ...opts, duration: Infinity })
+type Result<T> = ReactNode | ((value: T) => ReactNode | Promise<ReactNode>)
+function promise<T>(
+  input: Promise<T> | (() => Promise<T>),
+  config: Options & {
+    loading?: ReactNode
+    success?: Result<T>
+    error?: Result<unknown>
+    finally?: () => void
+  } = {},
+) {
+  const id = config.id ?? ++serial
+  const task = typeof input === "function" ? Promise.resolve().then(input) : input
+  if (config.loading != null) show(config.loading, { ...config, id }, "loading")
+  const done = async <V,>(kind: "error" | "success", result: Result<V>, value: V) => {
+    const message = typeof result === "function" ? await result(value) : result
+    if (message == null) dismiss(id)
+    else show(message, { ...config, id }, kind)
   }
-  return showAlert(variant, title, opts)
+  void task
+    .then(
+      (value) => done("success", config.success, value),
+      (error) => done("error", config.error, error),
+    )
+    .finally(config.finally)
+  return Object.assign(Object(id), { unwrap: () => task })
 }
 
-export const toast = Object.assign(showToast, {
-  success: (title: ToastContent, descriptionOrOptions?: ToastContent | ToastOptions) =>
-    showAlert("success", title, normalizeOptions(descriptionOrOptions)),
-
-  error: (title: ToastContent, descriptionOrOptions?: ToastContent | ToastOptions) =>
-    showAlert("error", title, normalizeOptions(descriptionOrOptions)),
-
-  warning: (title: ToastContent, descriptionOrOptions?: ToastContent | ToastOptions) =>
-    showAlert("warning", title, normalizeOptions(descriptionOrOptions)),
-
-  info: (title: ToastContent, descriptionOrOptions?: ToastContent | ToastOptions) =>
-    showAlert("info", title, normalizeOptions(descriptionOrOptions)),
-
-  message: (title: ToastContent, descriptionOrOptions?: ToastContent | ToastOptions) =>
-    showAlert("default", title, normalizeOptions(descriptionOrOptions)),
-
-  loading: (title: ToastContent, descriptionOrOptions?: ToastContent | ToastOptions) =>
-    showAlert("loading", title, { ...normalizeOptions(descriptionOrOptions), duration: Infinity }),
-
-  dismiss: sonnerToast.dismiss,
-  promise: sonnerToast.promise,
-  custom: sonnerToast.custom,
+export const toast = Object.assign((title: ReactNode, input?: Input) => show(title, input), {
+  success: typed("success"),
+  error: typed("error"),
+  info: typed("info"),
+  warning: typed("warning"),
+  loading: typed("loading"),
+  message: typed("default"),
+  dismiss,
+  promise,
+  custom: (render: (id: string | number) => React.ReactElement, opts: Options = {}) => {
+    const id = opts.id ?? ++serial
+    publish({ customContent: render(id), duration: opts.duration }, key(id))
+    return id
+  },
 })
-
 export default toast

@@ -42,6 +42,7 @@ export type ConfirmCoraActionResult = {
     route?: string
   }
   data?: Record<string, unknown>
+  changes?: Array<{ label: string; before?: string; after: string }>
   undo?: {
     method: "delete" | "archive"
     entityType: string

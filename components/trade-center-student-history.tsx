@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { History } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -26,7 +27,7 @@ function formatTime(v: unknown): string {
   if (v == null) return "—"
   const d = new Date(v as string)
   if (Number.isNaN(d.getTime())) return "—"
-  return d.toLocaleString()
+  return d.toLocaleString("en-US",{timeZone:"America/Chicago",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"})
 }
 
 const CAT_BADGE: Record<string, { label: string }> = {
@@ -114,7 +115,8 @@ export function TradeHistoryCard({
   max?: number
 }) {
   const theme = getStudentModuleTheme("trade-center")
-  const shown = rows.slice(0, max)
+  const [limit, setLimit] = useState(max)
+  const shown = rows.slice(0, limit)
 
   return (
     <div className={cn("rounded-2xl border p-5 shadow-sm", PORTAL_CARD)}>
@@ -149,6 +151,15 @@ export function TradeHistoryCard({
             )
           })}
         </ul>
+      )}
+      {rows.length > max && (
+        <button
+          type="button"
+          className="mt-3 min-h-11 rounded-xl px-3 text-sm font-medium text-indigo-700 hover:bg-[var(--muted)] dark:text-indigo-300"
+          onClick={() => setLimit(limit >= rows.length ? max : limit + max)}
+        >
+          {limit >= rows.length ? "Show fewer" : "Show more"} · {shown.length} of {rows.length}
+        </button>
       )}
     </div>
   )

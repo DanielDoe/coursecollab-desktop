@@ -47,6 +47,15 @@ function persistStore(store: HistoryStore, ownerKey?: string) {
   }
 }
 
+export function projectHistoryIndex(ownerKey: string) {
+  const index = new Map<string, InstructorProjectSnapshot[]>()
+  for (const entry of loadStore(ownerKey).snapshots.sort((a, b) => b.createdAt - a.createdAt)) {
+    const list = index.get(entry.projectId) ?? []
+    list.push(entry)
+    index.set(entry.projectId, list)
+  }
+  return index
+}
 export function listProjectSnapshots(projectId: string, ownerKey?: string): InstructorProjectSnapshot[] {
   return loadStore(ownerKey)
     .snapshots.filter((entry) => entry.projectId === projectId)
@@ -69,11 +78,7 @@ export function recordProjectSnapshot(input: {
   }
   const projectSnapshots = store.snapshots.filter((entry) => entry.projectId === input.projectId)
   const kept = projectSnapshots.slice(0, MAX_SNAPSHOTS_PER_PROJECT - 1)
-  store.snapshots = [
-    snapshot,
-    ...store.snapshots.filter((entry) => entry.projectId !== input.projectId),
-    ...kept,
-  ]
+  store.snapshots = [snapshot, ...store.snapshots.filter((entry) => entry.projectId !== input.projectId), ...kept]
   persistStore(store, input.ownerKey)
   return snapshot
 }

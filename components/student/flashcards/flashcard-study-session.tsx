@@ -3,21 +3,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import Link from "next/link"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useSearchParams } from "next/navigation"
 import confetti from "canvas-confetti"
-import { AnimatePresence, motion } from "framer-motion"
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { Button } from "@/components/ui/button"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
 import type { FlashcardCard, FlashcardDeck } from "@/lib/flashcards"
+import { FLASHCARD_TIMED_SECONDS, type FlashcardStudyMode } from "@/lib/flashcard-gamification"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { useQueryClient } from "@tanstack/react-query"
 import {
-  FLASHCARD_BOSS_BONUS,
-  FLASHCARD_TIMED_BONUS,
-  FLASHCARD_TIMED_SECONDS,
-  resolveFlashcardLevel,
-  type FlashcardStudyMode,
-} from "@/lib/flashcard-gamification"
-import { ENGAGEMENT_POINTS } from "@/lib/engagement-points-system"
-import { buildFlashcardMcq, canUseFlashcardMcq, gradeFlashcardMcqChoice, type FlashcardMcq } from "@/lib/flashcard-quiz"
+  buildFlashcardMcq,
+  canUseFlashcardMcq,
+  gradeFlashcardMcqChoice,
+  type FlashcardMcq,
+} from "@/lib/flashcard-quiz"
 import {
   DEFAULT_FLASHCARD_BATCH_SIZE,
   splitFlashcardBatches,
@@ -31,13 +31,12 @@ import {
   FlashcardAwardCelebration,
   useFlashcardAwardQueue,
 } from "@/components/flashcards/flashcard-award-celebration"
-import { FlashcardKnownCelebration, type FlashcardCelebrationPayload } from "@/components/student/flashcards/FlashcardKnownCelebration"
 import {
-  buildFlashcardAward,
-  levelUpAward,
-  shouldCelebrateDailyGoal,
-} from "@/lib/flashcard-awards"
-import { invalidateFlashcardMasteryCache } from "@/components/student/flashcards/use-flashcard-deck-mastery"
+  FlashcardKnownCelebration,
+  type FlashcardCelebrationPayload,
+} from "@/components/student/flashcards/FlashcardKnownCelebration"
+import { buildFlashcardAward, levelUpAward } from "@/lib/flashcard-awards"
+import { useDeckStats } from "@/components/student/flashcards/use-flashcard-deck-mastery"
 import { cn } from "@/lib/utils"
 import {
   Lock,
@@ -48,7 +47,6 @@ import {
   ChevronRight,
   Flame,
   ListChecks,
-  Loader2,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -76,6 +74,7 @@ function shuffleCards(cards: FlashcardCard[]): FlashcardCard[] {
 }
 
 function burstConfetti() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   const end = Date.now() + 700
   const frame = () => {
     confetti({
@@ -97,21 +96,6 @@ function burstConfetti() {
   frame()
 }
 
-function estimateKnownPoints(
-  streak: number,
-  firstInSession: boolean,
-  bonusType?: "timed" | "boss",
-): number {
-  if (!firstInSession) return 0
-  let points = ENGAGEMENT_POINTS.flashcardKnownPoints
-  if (streak > 0 && streak % ENGAGEMENT_POINTS.flashcardStreakBonusEvery === 0) {
-    points += ENGAGEMENT_POINTS.flashcardStreakBonusPoints
-  }
-  if (bonusType === "timed") points += FLASHCARD_TIMED_BONUS
-  if (bonusType === "boss") points += FLASHCARD_BOSS_BONUS
-  return points
-}
-
 function buildCelebrationPayload(
   data: {
     pointsEarned: number
@@ -131,6 +115,7 @@ function buildCelebrationPayload(
 }
 
 type DeckStudySettings = {
+  timedModeSeconds?: number
   tierAccess: FlashcardTierAccessClient
   totalCards: number
   unlockedCards: number
@@ -141,7 +126,13 @@ type Props = {
 }
 
 export function FlashcardStudySession({ deckId }: Props) {
-  const router = useRouter()
+  const client = useQueryClient()
+  const reduce = useReducedMotion()
+  const quizTimeout = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(quizTimeout.current), [])
+  const [loadError, setLoadError] = useState(false)
+  const [syncError, setSyncError] = useState(false)
+  const [timedSeconds, setTimedSeconds] = useState<number>(FLASHCARD_TIMED_SECONDS)
   const searchParams = useSearchParams()
   const previewQuiz = searchParams.get("previewQuiz") === "1"
   const { study: SWATCH } = useFlashcardChrome()
@@ -170,8 +161,9 @@ export function FlashcardStudySession({ deckId }: Props) {
   const [selectedMcqChoiceId, setSelectedMcqChoiceId] = useState<string | null>(null)
   const [mcqLocked, setMcqLocked] = useState(false)
   const [cardTimer, setCardTimer] = useState(FLASHCARD_TIMED_SECONDS)
-  const [totalMasteredAtStart, setTotalMasteredAtStart] = useState(0)
-  const [dailyProgressAtStart, setDailyProgressAtStart] = useState(0)
+  const { data: stats, refetch: refreshStats } = useDeckStats()
+  const pending = useRef(new Set<Promise<unknown>>())
+  const failedSession = useRef<string | null>(null)
   const [batchIndex, setBatchIndex] = useState(0)
   const [studyPhase, setStudyPhase] = useState<FlashcardBatchStudyPhase>("learn")
   const [learnIndex, setLearnIndex] = useState(0)
@@ -181,16 +173,19 @@ export function FlashcardStudySession({ deckId }: Props) {
 
   const { activeAward, pushAward, dismissAward, resetAwards } = useFlashcardAwardQueue()
 
-  const recordStudy = useCallback(
+  const saveEvent = useCallback(
     async (payload: {
       cardId?: number
       outcome: "known" | "learning" | "session_complete"
+      responseMode?: "quiz" | "self"
       streak?: number
       bonusType?: "timed" | "boss"
     }) => {
+      const session = sessionIdRef.current
       try {
         const res = await studentApiFetch(`/api/student/flashcards/decks/${deckId}/study`, {
           method: "POST",
+          signal: AbortSignal.timeout(35000),
           headers: { ...getStudentAuthHeaders(), "Content-Type": "application/json" },
           body: JSON.stringify({
             ...payload,
@@ -198,17 +193,33 @@ export function FlashcardStudySession({ deckId }: Props) {
           }),
         })
         const data = await res.json()
-        if (!res.ok) return null
+        if (!res.ok) throw new Error(data.error || "Study progress could not be saved")
+        void client.invalidateQueries({ queryKey: ["flashcard-stats"], refetchType: "none" })
+        if (session !== sessionIdRef.current) return null
         if (data.pointsEarned > 0) {
           setSessionXp((x) => x + data.pointsEarned)
           setXpPulseKey((k) => k + 1)
         }
         return data
-      } catch {
+      } catch (error) {
+        if (session !== sessionIdRef.current) return null
+        failedSession.current = session
+        setSyncError(true)
+        toast.error(error instanceof Error ? error.message : "Study progress could not be saved")
         return null
       }
     },
-    [deckId],
+    [deckId, client],
+  )
+
+  const recordStudy = useCallback(
+    (payload: Parameters<typeof saveEvent>[0]) => {
+      const operation = saveEvent(payload)
+      pending.current.add(operation)
+      void operation.finally(() => pending.current.delete(operation))
+      return operation
+    },
+    [saveEvent],
   )
 
   const resetBatchStudy = useCallback(() => {
@@ -220,95 +231,125 @@ export function FlashcardStudySession({ deckId }: Props) {
     setWaterBreakSeconds(0)
   }, [])
 
-  const loadDeck = useCallback(async (signal?: AbortSignal) => {
-    const fetchDeck = async () => {
-      const headers = getStudentAuthHeaders()
-      return Promise.all([
-        studentApiFetch(`/api/student/flashcards/decks/${deckId}`, { headers, signal }),
-        studentApiFetch(`/api/student/flashcards/decks/${deckId}/study`, { headers, signal }),
-        studentApiFetch(`/api/student/flashcards/gamification`, { headers, signal }),
-      ])
-    }
-
-    setLoading(true)
-    try {
-      let [deckRes, progressRes, profileRes] = await fetchDeck()
-      if (!deckRes.ok && deckRes.status >= 500 && !signal?.aborted) {
-        ;[deckRes, progressRes, profileRes] = await fetchDeck()
-      }
-      if (signal?.aborted) return
-
-      const data = await deckRes.json()
-      if (!deckRes.ok) throw new Error(data.error || "Failed to load deck")
-
-      const loadedCards = (data.cards || []) as FlashcardCard[]
-      const settings = data.studySettings as DeckStudySettings | undefined
-      setDeck(data.deck)
-      setStudySettings(
-        settings?.tierAccess
-          ? {
-              tierAccess: settings.tierAccess,
-              totalCards: Number(settings.totalCards) || loadedCards.length,
-              unlockedCards: Number(settings.unlockedCards) || loadedCards.length,
-            }
-          : null,
-      )
-      setCards(loadedCards)
-      setQueue(loadedCards)
-      setIndex(0)
-      setFlipped(false)
-      setStreak(0)
-      setBestStreak(0)
-      setSessionXp(0)
-      setFinished(false)
-      setCelebration(null)
-      resetBatchStudy()
-      resetAwards()
-      if (previewQuiz && usesFlashcardBatchQuiz(data.deck?.requireMcqValidation !== false, loadedCards.length)) {
-        setStudyPhase("batch_quiz")
-        setBatchIndex(0)
-        setQuizIndex(0)
-      }
-      if (data.deck?.requireMcqValidation === false) {
-        setStudyMode((m) => (m === "quiz" ? "normal" : m))
-      }
-      sessionIdRef.current = crypto.randomUUID()
-
-      if (profileRes.ok) {
-        const profileData = await profileRes.json()
-        setTotalMasteredAtStart(Number(profileData.profile?.totalMastered) || 0)
-        setDailyProgressAtStart(Number(profileData.profile?.dailyProgress) || 0)
+  const loadDeck = useCallback(
+    async (signal?: AbortSignal) => {
+      const fetchDeck = async () => {
+        const timeout = AbortSignal.timeout(18000)
+        const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout
+        const headers = getStudentAuthHeaders()
+        return Promise.all([
+          studentApiFetch(`/api/student/flashcards/decks/${deckId}`, {
+            headers,
+            signal: bounded,
+            cache: "no-store",
+          }),
+          studentApiFetch(`/api/student/flashcards/decks/${deckId}/study`, {
+            headers,
+            signal: bounded,
+            cache: "no-store",
+          }),
+        ])
       }
 
-      if (progressRes.ok) {
-        const progress = await progressRes.json()
-        const ids = new Set<number>((progress.masteredCardIds || []) as number[])
-        setPriorMastered(ids)
-        setSessionMastered(new Set())
+      setLoading(true)
+      setLoadError(false)
+      try {
+        const [deckRes, progressRes] = await fetchDeck()
+        if (signal?.aborted) return
+        if (!progressRes.ok) throw new Error("Unable to load your study progress")
+        const data = await deckRes.json()
+        if (!deckRes.ok) throw new Error(data.error || "Failed to load deck")
+
+        const loadedCards = (data.cards || []) as FlashcardCard[]
+        const settings = data.studySettings as DeckStudySettings | undefined
+        setTimedSeconds(Number(settings?.timedModeSeconds) || FLASHCARD_TIMED_SECONDS)
+        setDeck(data.deck)
+        setStudySettings(
+          settings?.tierAccess
+            ? {
+                tierAccess: settings.tierAccess,
+                totalCards: Number(settings.totalCards) || loadedCards.length,
+                unlockedCards: Number(settings.unlockedCards) || loadedCards.length,
+              }
+            : null,
+        )
+        setCards(loadedCards)
+        setQueue(loadedCards)
+        setIndex(0)
+        setFlipped(false)
+        setStreak(0)
+        setBestStreak(0)
+        setSessionXp(0)
+        setFinished(false)
+        setCelebration(null)
+        resetBatchStudy()
+        resetAwards()
+        if (
+          previewQuiz &&
+          usesFlashcardBatchQuiz(data.deck?.requireMcqValidation !== false, loadedCards.length)
+        ) {
+          setStudyPhase("batch_quiz")
+          setBatchIndex(0)
+          setQuizIndex(0)
+        }
+        if (data.deck?.requireMcqValidation === false) {
+          setStudyMode((m) => (m === "quiz" ? "normal" : m))
+        }
+        sessionIdRef.current = crypto.randomUUID()
+
+        if (progressRes.ok) {
+          const progress = await progressRes.json()
+          const available = new Set(loadedCards.map((card) => card.id))
+          const ids = new Set<number>(
+            ((progress.masteredCardIds || []) as number[]).filter((id) => available.has(id)),
+          )
+          if (!previewQuiz && ids.size && ids.size < loadedCards.length) {
+            // Start with the first unmastered card, preserving complete batches for quizzes.
+            const first = loadedCards.findIndex((card) => !ids.has(card.id))
+            if (usesFlashcardBatchQuiz(data.deck?.requireMcqValidation !== false, loadedCards.length)) {
+              const batchSize = data.deck?.cardsBeforeQuiz || DEFAULT_FLASHCARD_BATCH_SIZE
+              setBatchIndex(Math.floor(first / batchSize))
+              setLearnIndex(first % batchSize)
+            } else setIndex(first)
+          }
+          if (!signal?.aborted && !previewQuiz && data.deck?.deckKind === "course" && loadedCards.length) {
+            // Count a successful study screen open once, separately from graded work and XP.
+            void studentApiFetch(`/api/student/flashcards/decks/${deckId}/study`, {
+              method: "POST",
+              headers: { ...getStudentAuthHeaders(), "Content-Type": "application/json" },
+              signal: AbortSignal.timeout(15000),
+              body: JSON.stringify({ outcome: "open", sessionId: sessionIdRef.current }),
+            }).catch(() => undefined)
+          }
+          setPriorMastered(ids)
+          setSessionMastered(new Set())
+        }
+      } catch (err: unknown) {
+        if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) return
+        toast.error("Could not load flashcards", {
+          description: err instanceof Error ? err.message : undefined,
+        })
+        setLoadError(true)
+      } finally {
+        if (!signal?.aborted) setLoading(false)
       }
-    } catch (err: unknown) {
-      if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) return
-      toast.error("Could not load flashcards", {
-        description: err instanceof Error ? err.message : undefined,
-      })
-      router.push("/student/dashboard-v2/flashcards")
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }, [deckId, router, resetBatchStudy, resetAwards, previewQuiz])
+    },
+    [deckId, resetBatchStudy, resetAwards, previewQuiz],
+  )
 
   useEffect(() => {
     const ac = new AbortController()
-    void loadDeck(ac.signal)
+    queueMicrotask(() => {
+      if (!ac.signal.aborted) void loadDeck(ac.signal)
+    })
     return () => ac.abort()
   }, [loadDeck])
 
   const batches = useMemo(
-    () => splitFlashcardBatches(cards, deck?.cardsBeforeQuiz ?? DEFAULT_FLASHCARD_BATCH_SIZE),
-    [cards, deck?.cardsBeforeQuiz],
+    () => splitFlashcardBatches(queue, deck?.cardsBeforeQuiz ?? DEFAULT_FLASHCARD_BATCH_SIZE),
+    [queue, deck?.cardsBeforeQuiz],
   )
-  const batchMode =
-    deck != null && usesFlashcardBatchQuiz(deck.requireMcqValidation !== false, cards.length)
+  const batchMode = deck != null && usesFlashcardBatchQuiz(deck.requireMcqValidation !== false, cards.length)
   const currentBatch = batchMode ? (batches[batchIndex] ?? []) : []
 
   const current = batchMode
@@ -319,11 +360,7 @@ export function FlashcardStudySession({ deckId }: Props) {
         : undefined
     : queue[index]
 
-  const cardPositionIndex = batchMode
-    ? studyPhase === "batch_quiz"
-      ? quizIndex
-      : learnIndex
-    : index
+  const cardPositionIndex = batchMode ? (studyPhase === "batch_quiz" ? quizIndex : learnIndex) : index
   const cardPositionTotal = batchMode ? currentBatch.length : queue.length
 
   const beginBatchQuiz = useCallback(() => {
@@ -335,10 +372,9 @@ export function FlashcardStudySession({ deckId }: Props) {
   }, [])
 
   const totalCards = cards.length
-  const inlineMcqEnabled =
-    !batchMode && deck?.requireMcqValidation !== false && canUseFlashcardMcq(cards)
+  const inlineMcqEnabled = !batchMode && deck?.requireMcqValidation !== false && canUseFlashcardMcq(cards)
   const batchQuizActive = batchMode && studyPhase === "batch_quiz"
-  const mcqEnabled = inlineMcqEnabled || batchQuizActive
+  const mcqEnabled = (inlineMcqEnabled && studyMode === "quiz") || batchQuizActive
   const currentMcq = useMemo((): FlashcardMcq | null => {
     if (!current || !mcqEnabled) return null
     return buildFlashcardMcq(current, cards)
@@ -373,19 +409,28 @@ export function FlashcardStudySession({ deckId }: Props) {
     (studySettings?.totalCards ?? 0) > 0 &&
     studySettings?.tierAccess != null &&
     !studySettings.tierAccess.canStudyCourseDeck
-  const deckEmpty =
-    !finished && cards.length === 0 && !tierBlocked && (studySettings?.totalCards ?? 0) === 0
+  const deckEmpty = !finished && cards.length === 0 && !tierBlocked && (studySettings?.totalCards ?? 0) === 0
 
-  const isBossCard = !batchMode && !finished && !tierBlocked && !deckEmpty && queue.length === 1 && current != null
+  const isBossCard =
+    !batchMode && !finished && !tierBlocked && !deckEmpty && queue.length === 1 && current != null
 
   const restart = (shuffled = false) => {
+    if (answerLocked) return
     const next = shuffled ? shuffleCards(cards) : [...cards]
+    window.clearTimeout(quizTimeout.current)
+    setMcqLocked(false)
+    setMcqFeedback(null)
+    setSelectedMcqChoiceId(null)
+    setBestStreak(0)
+    setSessionXp(0)
+    setSyncError(false)
+    setPriorMastered((prev) => new Set([...prev, ...sessionMastered]))
     setQueue(next)
     setIndex(0)
     setFlipped(false)
     setStreak(0)
     setSessionMastered(new Set())
-    setCardTimer(FLASHCARD_TIMED_SECONDS)
+    setCardTimer(timedSeconds)
     setFinished(false)
     setCelebration(null)
     resetBatchStudy()
@@ -393,54 +438,48 @@ export function FlashcardStudySession({ deckId }: Props) {
     sessionIdRef.current = crypto.randomUUID()
   }
 
-  const finishSession = useCallback(async (masteredThisSession?: number) => {
+  const finishSession = useCallback(async () => {
+    const session = sessionIdRef.current
     setFinished(true)
-    burstConfetti()
-    invalidateFlashcardMasteryCache()
+    await Promise.all([...pending.current])
+    if (session !== sessionIdRef.current || failedSession.current === session) return
     const result = await recordStudy({ outcome: "session_complete" })
-    const sessionCount = masteredThisSession ?? sessionMastered.size
-    const newTotal = totalMasteredAtStart + sessionCount
-    const oldLevel = resolveFlashcardLevel(totalMasteredAtStart)
-    const newLevel = resolveFlashcardLevel(newTotal)
-    if (result?.sessionCompleteBonus) {
+    if (!result || session !== sessionIdRef.current) return
+    burstConfetti()
+    if (result.sessionCompleteBonus) {
       pushAward(
         buildFlashcardAward("deck_cleared", {
-          subtitle: `+${result.pointsEarned} engagement points toward Trade Center`,
+          title: "Session complete",
+          subtitle: "You finished the round.",
           xp: result.pointsEarned,
         }),
         { oncePerSession: true },
       )
     }
-    if (newLevel.level > oldLevel.level) {
-      pushAward(levelUpAward(newLevel), { oncePerSession: true })
+    const updated = await refreshStats()
+    if (updated.isError || !stats?.profile || session !== sessionIdRef.current) return
+    const profile = updated.data?.profile
+    if (profile && profile.level.level > stats.profile.level.level) {
+      pushAward(levelUpAward(profile.level), { oncePerSession: true })
     }
-    if (shouldCelebrateDailyGoal(dailyProgressAtStart, sessionCount)) {
+    if (profile?.dailyGoalMet && !stats.profile.dailyGoalMet) {
       pushAward(buildFlashcardAward("daily_goal"), { oncePerSession: true })
     }
-  }, [
-    recordStudy,
-    sessionMastered.size,
-    totalMasteredAtStart,
-    dailyProgressAtStart,
-    pushAward,
-  ])
+  }, [recordStudy, stats, refreshStats, pushAward])
 
-  const startNextBatchOrFinish = useCallback(
-    async (masteredCount: number) => {
-      const nextBatch = batchIndex + 1
-      if (nextBatch >= batches.length) {
-        await finishSession(masteredCount)
-        return
-      }
-      setBatchIndex(nextBatch)
-      setLearnIndex(0)
-      setQuizIndex(0)
-      setStudyPhase("learn")
-      setFlipped(false)
-      setExitDirection(null)
-    },
-    [batchIndex, batches.length, finishSession],
-  )
+  const startNextBatchOrFinish = useCallback(async () => {
+    const nextBatch = batchIndex + 1
+    if (nextBatch >= batches.length) {
+      await finishSession()
+      return
+    }
+    setBatchIndex(nextBatch)
+    setLearnIndex(0)
+    setQuizIndex(0)
+    setStudyPhase("learn")
+    setFlipped(false)
+    setExitDirection(null)
+  }, [batchIndex, batches.length, finishSession])
 
   const completeLearnBatch = useCallback(() => {
     setFlipped(false)
@@ -450,72 +489,36 @@ export function FlashcardStudySession({ deckId }: Props) {
   }, [])
 
   const advanceBatchQuiz = useCallback(
-    async (correct: boolean) => {
+    async (correct: boolean, responseMode: "self" | "quiz" = "self") => {
       if (!current || !currentBatch.length || answerLocked) return
       setAnswerLocked(true)
-      let masteredDelta = 0
       try {
-        if (correct) {
-          const nextStreak = streak + 1
-          const firstInSession = !sessionMastered.has(current.id)
-          const optimistic = estimateKnownPoints(nextStreak, firstInSession)
-          if (optimistic > 0) {
-            setCelebration(buildCelebrationPayload({ pointsEarned: optimistic }, nextStreak))
-          }
-          setStreak(nextStreak)
-          setBestStreak((b) => Math.max(b, nextStreak))
-          if (firstInSession) masteredDelta = 1
-          setSessionMastered((prev) => new Set(prev).add(current.id))
-
-          const nextQuiz = quizIndex + 1
-          setMcqFeedback(null)
-          setMcqLocked(false)
-          setFlipped(false)
-          if (nextQuiz >= currentBatch.length) {
-            void recordStudy({
-              cardId: current.id,
-              outcome: "known",
-              streak: nextStreak,
-            }).then(async (data) => {
-              const earned = data?.pointsEarned ?? 0
-              if (earned > 0 && data) {
-                setCelebration(buildCelebrationPayload(data, nextStreak))
-              } else {
-                setCelebration(null)
-              }
-            })
-            pushAward(buildFlashcardAward("batch_quiz_cleared"))
-            await startNextBatchOrFinish(sessionMastered.size + masteredDelta)
-          } else {
-            setQuizIndex(nextQuiz)
-            void recordStudy({
-              cardId: current.id,
-              outcome: "known",
-              streak: nextStreak,
-            }).then((data) => {
-              const earned = data?.pointsEarned ?? 0
-              if (earned > 0 && data) {
-                setCelebration(buildCelebrationPayload(data, nextStreak))
-              } else {
-                setCelebration(null)
-              }
-            })
-          }
-        } else {
-          setStreak(0)
-          setExitDirection("left")
-          void recordStudy({ cardId: current.id, outcome: "learning" })
-          const nextQuiz = quizIndex + 1
-          setMcqFeedback(null)
-          setMcqLocked(false)
-          setFlipped(false)
-          if (nextQuiz >= currentBatch.length) {
-            pushAward(buildFlashcardAward("batch_quiz_cleared"))
-            await startNextBatchOrFinish(sessionMastered.size + masteredDelta)
-          } else {
-            setQuizIndex(nextQuiz)
-          }
-        }
+        const nextStreak = correct ? streak + 1 : 0
+        setStreak(nextStreak)
+        setBestStreak((best) => Math.max(best, nextStreak))
+        if (correct) setSessionMastered((prev) => new Set(prev).add(current.id))
+        const bonusType = correct && studyMode === "timed" && cardTimer > 0 ? "timed" : undefined
+        void recordStudy({
+          cardId: current.id,
+          responseMode,
+          outcome: correct ? "known" : "learning",
+          streak: nextStreak,
+          bonusType,
+        }).then((data) => {
+          if (data?.pointsEarned > 0) setCelebration(buildCelebrationPayload(data, nextStreak, bonusType))
+        })
+        setMcqFeedback(null)
+        setMcqLocked(false)
+        setFlipped(false)
+        if (quizIndex + 1 >= currentBatch.length) {
+          pushAward(
+            buildFlashcardAward("batch_quiz_cleared", {
+              title: "Quiz complete",
+              subtitle: "You finished this batch.",
+            }),
+          )
+          await startNextBatchOrFinish()
+        } else setQuizIndex(quizIndex + 1)
       } finally {
         setAnswerLocked(false)
         setExitDirection(null)
@@ -523,11 +526,12 @@ export function FlashcardStudySession({ deckId }: Props) {
     },
     [
       answerLocked,
+      studyMode,
+      cardTimer,
       current,
       currentBatch.length,
       quizIndex,
       recordStudy,
-      sessionMastered,
       streak,
       startNextBatchOrFinish,
       pushAward,
@@ -542,11 +546,7 @@ export function FlashcardStudySession({ deckId }: Props) {
       try {
         if (known) {
           const nextStreak = streak + 1
-          const firstInSession = !sessionMastered.has(current.id)
-          const optimistic = estimateKnownPoints(nextStreak, firstInSession)
-          if (optimistic > 0) {
-            setCelebration(buildCelebrationPayload({ pointsEarned: optimistic }, nextStreak))
-          }
+
           setStreak(nextStreak)
           setBestStreak((b) => Math.max(b, nextStreak))
           setSessionMastered((prev) => new Set(prev).add(current.id))
@@ -559,8 +559,9 @@ export function FlashcardStudySession({ deckId }: Props) {
           }
           void recordStudy({
             cardId: current.id,
-            outcome: "known",
+            outcome: "known", responseMode: "self",
             streak: nextStreak,
+            bonusType: studyMode === "timed" && cardTimer > 0 ? "timed" : undefined,
           }).then((data) => {
             const earned = data?.pointsEarned ?? 0
             if (earned > 0 && data) {
@@ -571,7 +572,7 @@ export function FlashcardStudySession({ deckId }: Props) {
           })
         } else {
           setStreak(0)
-          void recordStudy({ cardId: current.id, outcome: "learning" })
+          void recordStudy({ cardId: current.id, outcome: "learning", responseMode: "self" })
           const nextLearn = learnIndex + 1
           setFlipped(false)
           if (nextLearn >= currentBatch.length) {
@@ -585,7 +586,17 @@ export function FlashcardStudySession({ deckId }: Props) {
         setExitDirection(null)
       }
     },
-    [answerLocked, completeLearnBatch, current, currentBatch.length, learnIndex, recordStudy, streak],
+    [
+      answerLocked,
+      studyMode,
+      cardTimer,
+      completeLearnBatch,
+      current,
+      currentBatch.length,
+      learnIndex,
+      recordStudy,
+      streak,
+    ],
   )
 
   const goToIndex = (nextIndex: number) => {
@@ -601,8 +612,12 @@ export function FlashcardStudySession({ deckId }: Props) {
     setIndex(nextIndex)
   }
 
-  const advance = async (known: boolean) => {
+  const advance = async (known: boolean, responseMode: "self" | "quiz" = "self") => {
     if (!current || answerLocked) return
+    if (batchMode && studyPhase === "batch_quiz") {
+      await advanceBatchQuiz(known, responseMode)
+      return
+    }
     if (batchMode && studyPhase === "learn") {
       await advanceLearnBatch(known)
       return
@@ -614,14 +629,10 @@ export function FlashcardStudySession({ deckId }: Props) {
     try {
       if (known) {
         const nextStreak = streak + 1
-        const firstInSession = !sessionMastered.has(current.id)
+
         const isBoss = queue.length === 1
         const timedBonus = studyMode === "timed" && cardTimer > 0
         const bonusType = isBoss ? "boss" : timedBonus ? "timed" : undefined
-        const optimistic = estimateKnownPoints(nextStreak, firstInSession, bonusType)
-        if (optimistic > 0) {
-          setCelebration(buildCelebrationPayload({ pointsEarned: optimistic }, nextStreak, bonusType))
-        }
 
         setSessionMastered((prev) => new Set(prev).add(current.id))
         setStreak(nextStreak)
@@ -630,14 +641,14 @@ export function FlashcardStudySession({ deckId }: Props) {
         const newQueue = queue.filter((_, i) => i !== index)
         setQueue(newQueue)
         setFlipped(false)
-        setCardTimer(FLASHCARD_TIMED_SECONDS)
+        setCardTimer(timedSeconds)
         if (index >= newQueue.length && newQueue.length > 0) {
           setIndex(newQueue.length - 1)
         }
 
         const studyPromise = recordStudy({
           cardId: current.id,
-          outcome: "known",
+          outcome: "known", responseMode,
           streak: nextStreak,
           bonusType,
         })
@@ -651,17 +662,27 @@ export function FlashcardStudySession({ deckId }: Props) {
         })
 
         if (newQueue.length === 0) {
-          await studyPromise
-          await finishSession(sessionMastered.size + 1)
+          const saved = await studyPromise
+          if (!saved) {
+            setQueue([current])
+            setIndex(0)
+            setSessionMastered((prev) => {
+              const next = new Set(prev)
+              next.delete(current.id)
+              return next
+            })
+            return
+          }
+          await finishSession()
         }
       } else {
         setStreak(0)
-        void recordStudy({ cardId: current.id, outcome: "learning" })
+        void recordStudy({ cardId: current.id, outcome: "learning", responseMode })
         const card = queue[index]
         const newQueue = [...queue.slice(0, index), ...queue.slice(index + 1), card]
         setQueue(newQueue)
         setFlipped(false)
-        setCardTimer(FLASHCARD_TIMED_SECONDS)
+        setCardTimer(timedSeconds)
         if (index >= newQueue.length) setIndex(Math.max(0, newQueue.length - 1))
       }
     } finally {
@@ -670,29 +691,45 @@ export function FlashcardStudySession({ deckId }: Props) {
     }
   }
 
-  const handleMcqAnswer = useCallback(
-    (choiceId: string) => {
-      if (mcqLocked || !currentMcq) return
-      const choice = currentMcq.choices.find((c) => c.id === choiceId)
-      if (!choice) return
-      const isCorrect = gradeFlashcardMcqChoice(choice)
-      setSelectedMcqChoiceId(choiceId)
-      setMcqLocked(true)
-      setMcqFeedback(isCorrect ? "correct" : "incorrect")
-      window.setTimeout(() => {
+  const handleMcqAnswer = (choiceId: string) => {
+    if (mcqLocked || answerLocked || !currentMcq) return
+    const choice = currentMcq.choices.find((c) => c.id === choiceId)
+    if (!choice) return
+    const isCorrect = gradeFlashcardMcqChoice(choice)
+    setSelectedMcqChoiceId(choiceId)
+    setMcqLocked(true)
+    setMcqFeedback(isCorrect ? "correct" : "incorrect")
+    quizTimeout.current = window.setTimeout(
+      () => {
         if (batchQuizActive) {
-          void advanceBatchQuiz(isCorrect)
+          void advanceBatchQuiz(isCorrect, "quiz")
         } else {
-          void advance(isCorrect)
+          void advance(isCorrect, "quiz")
         }
-      }, isCorrect ? 280 : 900)
-    },
-    [advance, advanceBatchQuiz, batchQuizActive, currentMcq, mcqLocked],
-  )
+      },
+      isCorrect ? 280 : 900,
+    )
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (finished || !current) return
+      if (
+        finished ||
+        !current ||
+        e.repeat ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.defaultPrevented ||
+        waterBreakPickerOpen
+      )
+        return
+      if (
+        e.target instanceof HTMLElement &&
+        (e.target.closest("input,textarea,select,[contenteditable=true]") ||
+          (e.target.closest("a,button") && [" ", "Enter"].includes(e.key)))
+      )
+        return
       if (currentMcq && !mcqLocked) {
         const num = Number(e.key)
         if (num >= 1 && num <= currentMcq.choices.length) {
@@ -716,33 +753,21 @@ export function FlashcardStudySession({ deckId }: Props) {
       }
       if (e.key === "ArrowUp") {
         e.preventDefault()
-        goToIndex(index - 1)
+        goToIndex(cardPositionIndex - 1)
       }
       if (e.key === "ArrowDown") {
         e.preventDefault()
-        goToIndex(index + 1)
+        goToIndex(cardPositionIndex + 1)
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [
-    finished,
-    current,
-    currentMcq,
-    mcqLocked,
-    studyMode,
-    flipped,
-    index,
-    queue.length,
-    advance,
-    goToIndex,
-    handleMcqAnswer,
-  ])
+  })
 
   useEffect(() => {
     if (finished || !current || studyMode !== "timed") return
-    setCardTimer(FLASHCARD_TIMED_SECONDS)
-  }, [current?.id, index, studyMode, finished, current])
+    setCardTimer(timedSeconds)
+  }, [current?.id, index, studyMode, finished, current, timedSeconds])
 
   useEffect(() => {
     if (finished || !current || studyMode !== "timed") return
@@ -750,12 +775,9 @@ export function FlashcardStudySession({ deckId }: Props) {
       setCardTimer((t) => (t <= 1 ? 0 : t - 1))
     }, 1000)
     return () => window.clearInterval(id)
-  }, [current?.id, index, studyMode, finished, current])
+  }, [current?.id, index, studyMode, finished, current, timedSeconds])
 
-  const backLabel = useMemo(
-    () => (deck?.deckKind === "course" ? "Flashcards" : "My decks"),
-    [deck?.deckKind],
-  )
+  const backLabel = useMemo(() => (deck?.deckKind === "course" ? "Flashcards" : "My decks"), [deck?.deckKind])
 
   useEffect(() => {
     if (!immersive) return
@@ -773,13 +795,15 @@ export function FlashcardStudySession({ deckId }: Props) {
     }
   }, [immersive])
 
-  if (loading) {
+  if (loading) return <ModuleListSkeleton rows={4} />
+  if (loadError)
     return (
-      <div className="flex min-h-[50vh] items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
+      <div role="alert" className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
+        <p>Couldn’t open this deck.</p>
+        <Button onClick={() => void loadDeck()}>Try again</Button>{" "}
+        <Link href="/student/dashboard-v2/flashcards">Back to decks</Link>
       </div>
     )
-  }
 
   if (!deck) return null
 
@@ -826,11 +850,6 @@ export function FlashcardStudySession({ deckId }: Props) {
 
   const renderStudyBody = (focus: boolean) => (
     <>
-      {batchStatusLabel && !focus ? (
-        <p className="text-center text-sm font-medium text-[var(--cc-text-muted)]">
-          {batchStatusLabel}
-        </p>
-      ) : null}
       {batchStatusLabel && focus ? (
         <p className="text-center text-xs font-medium uppercase tracking-wider text-cyan-200/80">
           {batchStatusLabel}
@@ -842,15 +861,13 @@ export function FlashcardStudySession({ deckId }: Props) {
           animate={{ opacity: 1, scale: 1 }}
           className={cn(
             "rounded-2xl border p-6 text-center shadow-sm",
-            focus
-              ? "border-white/10 bg-white/5 text-white"
-              : "border-[var(--border)] bg-[var(--card)]",
+            focus ? "border-white/10 bg-white/5 text-white" : "border-[var(--border)] bg-[var(--card)]",
           )}
         >
           <div
             className={cn(
               "mx-auto flex h-14 w-14 items-center justify-center rounded-full",
-              focus ? "bg-white/10 text-white/80" : "bg-[var(--muted)] text-[var(--cc-text-muted)]",
+              focus ? "bg-white/10 text-white/80" : "bg-[var(--muted)] text-[var(--cc-text)]/75",
             )}
           >
             <Lock className="h-7 w-7" />
@@ -858,7 +875,7 @@ export function FlashcardStudySession({ deckId }: Props) {
           <h2 className={cn("mt-4 text-xl font-bold", focus ? "text-white" : "text-[var(--cc-text)]")}>
             Course deck locked
           </h2>
-          <p className={cn("mt-1 text-sm", focus ? "text-white/60" : "text-[var(--cc-text-muted)]")}>
+          <p className={cn("mt-1 text-sm", focus ? "text-white/60" : "text-[var(--cc-text)]/75")}>
             This deck has {studySettings.totalCards} cards, but none are unlocked on your current membership.
           </p>
           {!focus ? (
@@ -878,15 +895,13 @@ export function FlashcardStudySession({ deckId }: Props) {
           animate={{ opacity: 1, scale: 1 }}
           className={cn(
             "rounded-2xl border p-6 text-center shadow-sm",
-            focus
-              ? "border-white/10 bg-white/5 text-white"
-              : "border-[var(--border)] bg-[var(--card)]",
+            focus ? "border-white/10 bg-white/5 text-white" : "border-[var(--border)] bg-[var(--card)]",
           )}
         >
           <h2 className={cn("text-xl font-bold", focus ? "text-white" : "text-[var(--cc-text)]")}>
             No cards yet
           </h2>
-          <p className={cn("mt-1 text-sm", focus ? "text-white/60" : "text-[var(--cc-text-muted)]")}>
+          <p className={cn("mt-1 text-sm", focus ? "text-white/60" : "text-[var(--cc-text)]/75")}>
             Add flashcards to this deck before studying.
           </p>
           {!focus ? (
@@ -903,23 +918,23 @@ export function FlashcardStudySession({ deckId }: Props) {
           animate={{ opacity: 1, scale: 1 }}
           className={cn(
             "rounded-2xl border p-6 text-center shadow-sm",
-            focus
-              ? "border-white/10 bg-white/5 text-white"
-              : "border-[var(--border)] bg-[var(--card)]",
+            focus ? "border-white/10 bg-white/5 text-white" : "border-[var(--border)] bg-[var(--card)]",
           )}
         >
           <div
             className={cn(
               "mx-auto flex h-14 w-14 items-center justify-center rounded-full",
-              focus ? "bg-emerald-500/20 text-emerald-200" : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+              focus
+                ? "bg-emerald-500/20 text-emerald-200"
+                : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
             )}
           >
             <Trophy className="h-7 w-7" />
           </div>
           <h2 className={cn("mt-4 text-xl font-bold", focus ? "text-white" : "text-[var(--cc-text)]")}>
-            Deck cleared!
+            {allMasteredCount >= totalCards ? "Deck mastered!" : "Round complete"}
           </h2>
-          <p className={cn("mt-1 text-sm", focus ? "text-white/60" : "text-[var(--cc-text-muted)]")}>
+          <p className={cn("mt-1 text-sm", focus ? "text-white/60" : "text-[var(--cc-text)]/75")}>
             You mastered {sessionMastered.size} card{sessionMastered.size !== 1 ? "s" : ""} this round
             {priorMastered.size > 0 ? ` · ${priorMastered.size} already learned before` : ""}.
           </p>
@@ -936,7 +951,11 @@ export function FlashcardStudySession({ deckId }: Props) {
                 ) : null}
               </div>
               <div className="mt-6 flex flex-wrap justify-center gap-2">
-                <Button onClick={() => restart(true)} className="h-10 gap-2 rounded-full bg-[var(--cc-accent)] hover:bg-[var(--cc-accent-dark)]">
+                <Button
+                  disabled={answerLocked}
+                  onClick={() => restart(true)}
+                  className="h-10 gap-2 rounded-full bg-[var(--cc-accent)] hover:bg-[var(--cc-accent-dark)]"
+                >
                   <Shuffle className="h-4 w-4" strokeWidth={1.75} />
                   Shuffle &amp; play again
                 </Button>
@@ -975,100 +994,103 @@ export function FlashcardStudySession({ deckId }: Props) {
               Boss card — master it for +3 bonus XP
             </div>
           ) : null}
-          <div
-            className={cn(
-              "relative mx-auto w-full max-w-[560px]",
-              currentMcq ? "" : "min-h-[380px] sm:min-h-[440px]",
+          <div className={cn("relative mx-auto w-full max-w-2xl", "min-w-0")}>
+            {currentMcq ? (
+              <FlashcardMcqPanel
+                mcq={currentMcq}
+                badge={`${batchQuizActive || studyMode === "quiz" ? "Quiz" : "Check"} · ${cardPositionLabel}`}
+                variant={batchQuizActive || studyMode === "quiz" ? "quiz" : "check"}
+                focus={focus}
+                feedback={mcqFeedback}
+                selectedChoiceId={selectedMcqChoiceId}
+                locked={mcqLocked}
+                onSelect={handleMcqAnswer}
+                hint={
+                  focus
+                    ? undefined
+                    : batchQuizActive
+                      ? "Answer each question to earn engagement points"
+                      : studyMode === "quiz"
+                        ? "Quiz mode — wrong answers send the card back into your queue"
+                        : "Answer the check question to prove you know this card"
+                }
+              />
+            ) : (
+              <div className="relative h-full w-full">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={`${current.id}-${cardPositionIndex}`}
+                    initial={{
+                      opacity: 0,
+                      x: exitDirection === "left" ? -40 : exitDirection === "right" ? 40 : 0,
+                    }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{
+                      opacity: 0,
+                      x: exitDirection === "left" ? -120 : exitDirection === "right" ? 120 : 0,
+                      rotate: exitDirection === "left" ? -6 : exitDirection === "right" ? 6 : 0,
+                    }}
+                    transition={{ duration: reduce ? 0 : 0.14 }}
+                    className="w-full"
+                  >
+                    <FlashcardWabiCard
+                      frontText={current.frontText}
+                      backText={current.backText}
+                      flipped={flipped}
+                      disabled={answerLocked}
+                      onFlip={() => setFlipped((f) => !f)}
+                      difficulty={current.difficulty}
+                      badge={
+                        <span className="inline-flex items-center gap-1">
+                          {isBossCard ? <Crown className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
+                          {isBossCard ? "Boss · " : ""}Question · {cardPositionLabel}
+                        </span>
+                      }
+                    />
+                  </motion.div>
+                </AnimatePresence>
+              </div>
             )}
-          >
-          {currentMcq ? (
-            <FlashcardMcqPanel
-              mcq={currentMcq}
-              badge={`${batchQuizActive || studyMode === "quiz" ? "Quiz" : "Check"} · ${cardPositionLabel}`}
-              variant={batchQuizActive || studyMode === "quiz" ? "quiz" : "check"}
-              focus={focus}
-              feedback={mcqFeedback}
-              selectedChoiceId={selectedMcqChoiceId}
-              locked={mcqLocked}
-              onSelect={handleMcqAnswer}
-              hint={
-                focus
-                  ? undefined
-                  : batchQuizActive
-                    ? "Answer each question to earn engagement points"
-                    : studyMode === "quiz"
-                      ? "Quiz mode — wrong answers send the card back into your queue"
-                      : "Answer the check question to prove you know this card"
-              }
-            />
-          ) : (
-            <div className="relative h-full w-full">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={`${current.id}-${cardPositionIndex}`}
-                  initial={{ opacity: 0, x: exitDirection === "left" ? -40 : exitDirection === "right" ? 40 : 0 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{
-                    opacity: 0,
-                    x: exitDirection === "left" ? -120 : exitDirection === "right" ? 120 : 0,
-                    rotate: exitDirection === "left" ? -6 : exitDirection === "right" ? 6 : 0,
-                  }}
-                  transition={{ duration: 0.22 }}
-                  className="w-full"
-                >
-                  <FlashcardWabiCard
-                    frontText={current.frontText}
-                    backText={current.backText}
-                    flipped={flipped}
-                    onFlip={() => setFlipped((f) => !f)}
-                    difficulty={current.difficulty}
-                    badge={
-                      <span className="inline-flex items-center gap-1">
-                        {isBossCard ? <Crown className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
-                        {isBossCard ? "Boss · " : ""}Question · {cardPositionLabel}
-                      </span>
-                    }
-                  />
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          )}
-          {celebration ? (
-            <FlashcardKnownCelebration
-              payload={celebration}
-              onComplete={() => setCelebration(null)}
-              focus={focus}
-              accent={SWATCH.mango}
-            />
-          ) : null}
-        </div>
+            {celebration ? (
+              <FlashcardKnownCelebration
+                payload={celebration}
+                onComplete={() => setCelebration(null)}
+                focus={focus}
+                accent={SWATCH.mango}
+              />
+            ) : null}
+          </div>
 
           {!currentMcq ? (
-          <div className="mx-auto grid w-full max-w-[560px] grid-cols-2 gap-3">
-            <button
-              type="button"
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-full text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-              style={studySolidStyle(focus ? "rgba(255,255,255,0.16)" : SWATCH.magenta)}
-              onClick={() => void advance(false)}
-              disabled={!flipped || answerLocked}
-            >
-              <X className="h-4 w-4" fill="currentColor" strokeWidth={2} />
-              Still learning
-            </button>
-            <button
-              type="button"
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-full text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-              style={studySolidStyle(focus ? "#10B981" : SWATCH.mango)}
-              onClick={() => void advance(true)}
-              disabled={!flipped || answerLocked}
-            >
-              <Check className="h-4 w-4" fill="currentColor" strokeWidth={2} />
-              Know it
-            </button>
-          </div>
+            <div className="mx-auto grid w-full max-w-2xl grid-cols-2 gap-3">
+              <button
+                type="button"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white shadow-sm motion-safe:transition enabled:hover:shadow-lg motion-safe:enabled:hover:-translate-y-0.5 disabled:opacity-60"
+                style={studySolidStyle("#574899")}
+                onClick={() => void advance(false)}
+                disabled={!flipped || answerLocked}
+              >
+                <X className="h-4 w-4" fill="currentColor" strokeWidth={2} />
+                Still learning{" "}
+                <kbd className="hidden rounded border border-white/40 px-1.5 text-xs sm:inline">1</kbd>
+              </button>
+              <button
+                type="button"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white shadow-sm motion-safe:transition enabled:hover:shadow-lg motion-safe:enabled:hover:-translate-y-0.5 disabled:opacity-60"
+                style={studySolidStyle("#047857")}
+                onClick={() => void advance(true)}
+                disabled={!flipped || answerLocked}
+              >
+                <Check className="h-4 w-4" fill="currentColor" strokeWidth={2} />
+                Know it{" "}
+                <kbd className="hidden rounded border border-white/40 px-1.5 text-xs sm:inline">2</kbd>
+              </button>
+            </div>
           ) : null}
           {!currentMcq && !flipped && !focus ? (
-            <p className="text-center text-xs text-[var(--cc-text-muted)]">Flip the card first, then rate yourself</p>
+            <p className="text-center text-xs text-[var(--cc-text)]/75">
+              Recall your answer, then flip the card to check it.
+            </p>
           ) : null}
         </>
       ) : null}
@@ -1079,7 +1101,8 @@ export function FlashcardStudySession({ deckId }: Props) {
     <>
       {previewQuiz ? (
         <div className="rounded-xl border border-amber-300/60 bg-amber-50/90 px-3 py-2 text-center text-xs text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-100">
-          Quiz preview mode — add <code className="font-mono">?previewQuiz=1</code> to skip the learn batch. Remove the param for normal study.
+          Quiz preview mode — add <code className="font-mono">?previewQuiz=1</code> to skip the learn batch.
+          Remove the param for normal study.
         </div>
       ) : null}
 
@@ -1087,34 +1110,36 @@ export function FlashcardStudySession({ deckId }: Props) {
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <Link
             href="/student/dashboard-v2/flashcards"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--muted)]/40 text-[var(--cc-text-muted)] transition-colors hover:text-[var(--cc-text)]"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--muted)]/40 text-[var(--cc-text)]/75 transition-colors hover:text-[var(--cc-text)]"
             aria-label={backLabel}
           >
             <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
           </Link>
 
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold text-[var(--cc-text)] sm:text-base">{deck.title}</h1>
+            <h1 className="truncate text-sm font-semibold text-[var(--cc-text)] sm:text-base">
+              {deck.title}
+            </h1>
             {batchStatusLabel ? (
-              <p className="mt-0.5 truncate text-[11px] text-[var(--cc-text-muted)]">{batchStatusLabel}</p>
+              <p className="mt-0.5 truncate text-[11px] text-[var(--cc-text)]/75">{batchStatusLabel}</p>
             ) : deck.description ? (
-              <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--cc-text-muted)]">{deck.description}</p>
+              <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--cc-text)]/75">{deck.description}</p>
             ) : null}
           </div>
 
           <motion.div
             key={xpPulseKey}
             initial={{ scale: 1 }}
-            animate={{ scale: [1, 1.08, 1] }}
+            animate={{ scale: reduce ? 1 : [1, 1.08, 1] }}
             transition={{ duration: 0.35, ease: "easeOut" }}
-            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--muted)]/40 px-2.5 text-xs font-bold tabular-nums text-[var(--cc-text)]"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-amber-500/15 px-3 text-xs font-bold tabular-nums text-amber-900 dark:text-amber-200"
           >
             <Zap className="h-3.5 w-3.5 text-[var(--cc-accent)]" fill="currentColor" strokeWidth={1.75} />
-            {sessionXp}
+            {sessionXp} XP
           </motion.div>
 
           <div
-            className="flex w-full shrink-0 items-center justify-end gap-0.5 rounded-full border border-[var(--border)] bg-[var(--muted)]/30 p-0.5 sm:ml-0 sm:w-auto"
+            className="flex w-full shrink-0 items-center justify-evenly gap-0.5 rounded-full border border-[var(--border)] bg-[var(--muted)]/30 p-0.5 sm:ml-0 sm:w-auto"
             role="toolbar"
             aria-label="Study options"
           >
@@ -1135,21 +1160,25 @@ export function FlashcardStudySession({ deckId }: Props) {
               active={studyMode === "timed"}
               onClick={() => setStudyMode((m) => (m === "timed" ? "normal" : "timed"))}
             />
-            <StudyToolbarButton
-              icon={Maximize2}
-              label="Focus mode"
-              onClick={() => setImmersive(true)}
-            />
+            <StudyToolbarButton icon={Maximize2} label="Focus mode" onClick={() => setImmersive(true)} />
             <StudyToolbarButton icon={Shuffle} label="Shuffle deck" onClick={() => restart(true)} />
             <StudyToolbarButton icon={RotateCcw} label="Restart session" onClick={() => restart(false)} />
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-3">
+        <div className="mt-2 flex items-center gap-1 border-t border-[var(--border)] pt-2">
           <div className="flex items-center gap-2">
             <div className="relative flex size-10 shrink-0 items-center justify-center">
               <svg className="absolute inset-0 -rotate-90" viewBox="0 0 48 48">
-                <circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" strokeWidth="4" className="text-[var(--muted)]" />
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                  className="text-[var(--muted)]"
+                />
                 <circle
                   cx="24"
                   cy="24"
@@ -1166,10 +1195,10 @@ export function FlashcardStudySession({ deckId }: Props) {
               </svg>
               <span className="text-[10px] font-bold tabular-nums text-[var(--cc-text)]">{progressPct}%</span>
             </div>
-            <span className="text-xs text-[var(--cc-text-muted)]">Mastered</span>
+            <span className="hidden text-xs text-[var(--cc-text)]/75 sm:inline">Mastered</span>
           </div>
 
-          <div className="ml-auto flex flex-wrap items-stretch justify-end gap-2">
+          <div className="ml-auto flex items-stretch justify-end gap-1">
             {studyMode === "timed" && !finished ? (
               <StudyStatChip
                 icon={Timer}
@@ -1198,19 +1227,20 @@ export function FlashcardStudySession({ deckId }: Props) {
       </div>
 
       {!finished && (batchMode ? currentBatch.length > 0 && studyPhase === "learn" : queue.length > 0) ? (
-        <div className="flex items-center gap-2">
+        <div className="mx-auto flex w-full max-w-2xl items-center gap-2">
           <button
             type="button"
             className={studySolidBtnClass()}
-            style={studySolidStyle(SWATCH.teal)}
+            style={studySolidStyle("#4f46e5")}
             disabled={batchMode ? cardPositionIndex <= 0 : index <= 0}
             onClick={() => goToIndex(batchMode ? cardPositionIndex - 1 : index - 1)}
             aria-label="Previous card"
           >
             <ChevronLeft className="h-4 w-4" fill="currentColor" strokeWidth={1.75} />
           </button>
-          <div className="flex flex-1 justify-center gap-1.5 overflow-x-auto py-1 scrollbar-thin">
+          <div className="flex min-w-0 flex-1 justify-center gap-1.5 overflow-x-auto py-1 scrollbar-thin">
             {(batchMode ? currentBatch : queue).map((card, i) => {
+              if (cardPositionTotal > 11 && Math.abs(i - cardPositionIndex) > 5) return null
               const state =
                 i === cardPositionIndex
                   ? "current"
@@ -1220,13 +1250,14 @@ export function FlashcardStudySession({ deckId }: Props) {
               return (
                 <button
                   key={`${card.id}-${i}`}
+                  aria-current={state === "current" ? "step" : undefined}
                   type="button"
                   onClick={() => goToIndex(i)}
                   title={`Card ${i + 1}`}
                   className={cn(
-                    "h-2 w-2 shrink-0 rounded-full transition-all",
+                    "relative h-2 w-2 shrink-0 rounded-full transition-all after:absolute after:-inset-x-1 after:-inset-y-3",
                     state === "current" && "w-5",
-                    state === "pending" && "bg-[var(--muted)] hover:opacity-80",
+                    state === "pending" && "bg-[var(--cc-text)]/25 hover:opacity-80",
                   )}
                   style={
                     state === "current"
@@ -1242,7 +1273,7 @@ export function FlashcardStudySession({ deckId }: Props) {
           <button
             type="button"
             className={studySolidBtnClass()}
-            style={studySolidStyle(SWATCH.teal)}
+            style={studySolidStyle("#4f46e5")}
             disabled={batchMode ? cardPositionIndex >= cardPositionTotal - 1 : index >= queue.length - 1}
             onClick={() => goToIndex(batchMode ? cardPositionIndex + 1 : index + 1)}
             aria-label="Next card"
@@ -1253,72 +1284,83 @@ export function FlashcardStudySession({ deckId }: Props) {
       ) : null}
 
       {renderStudyBody(false)}
+      {studySettings && studySettings.totalCards > cards.length && cards.length > 0 && (
+        <FlashcardTierAccessBanner tierAccess={studySettings.tierAccess} compact />
+      )}
     </>
   )
 
   if (immersive && typeof document !== "undefined") {
     return createPortal(
       <>
-      <div
-        className="fixed inset-0 z-[9999] flex flex-col text-white"
-        style={{ backgroundColor: SWATCH.navy }}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Focus study: ${deck.title}`}
-      >
         <div
-          className="pointer-events-none absolute inset-0 opacity-40"
-          style={{
-            backgroundImage: `radial-gradient(ellipse at 20% 20%, ${SWATCH.blue}55, transparent 50%), radial-gradient(ellipse at 80% 80%, ${SWATCH.cyan}40, transparent 45%)`,
-          }}
-        />
-
-        <header className="relative z-10 flex shrink-0 items-center justify-between px-4 py-3 sm:px-6">
-          <button
-            type="button"
-            onClick={() => setImmersive(false)}
-            className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors hover:text-white"
-          >
-            <Minimize2 className="h-4 w-4" />
-            <span className="hidden sm:inline">Exit</span>
-            <span className="text-white/30 sm:ml-1">· Esc</span>
-          </button>
-          <span className="text-sm tabular-nums text-white/60">
-            {finished ? "Complete" : cardPositionLabel}
-          </span>
-          {studyMode === "timed" && !finished ? (
-            <span className={cn("text-sm tabular-nums", cardTimer > 10 ? "text-white/50" : "text-rose-400")}>
-              {cardTimer}s
-            </span>
-          ) : (
-            <span className="w-8" aria-hidden />
-          )}
-        </header>
-
-        <div className="relative z-10 mx-4 h-px bg-white/10 sm:mx-6">
+          className="fixed inset-0 z-[9999] flex flex-col overflow-y-auto text-white"
+          style={{ backgroundColor: "#101424" }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Focus study: ${deck.title}`}
+        >
           <div
-            className="h-full bg-white/40 transition-all duration-500"
-            style={{ width: `${progressPct}%` }}
+            className="pointer-events-none absolute inset-0 opacity-40"
+            style={{
+              backgroundImage: `radial-gradient(ellipse at 20% 20%, ${SWATCH.blue}55, transparent 50%), radial-gradient(ellipse at 80% 80%, ${SWATCH.cyan}40, transparent 45%)`,
+            }}
           />
-        </div>
 
-        <main className="relative z-10 mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-5 px-4 py-6 sm:px-6">
-          {renderStudyBody(true)}
-        </main>
-      </div>
-      {waterBreakUi}
-      <FlashcardAwardCelebration
-        award={activeAward}
-        onDismiss={dismissAward}
-        focus={immersive}
-      />
+          <header className="relative z-10 flex shrink-0 items-center justify-between px-4 py-3 sm:px-6">
+            <button
+              type="button"
+              onClick={() => setImmersive(false)}
+              className="inline-flex items-center gap-1.5 text-sm text-white/90 transition-colors hover:text-white"
+            >
+              <Minimize2 className="h-4 w-4" />
+              <span>Exit focus</span>
+              <span className="hidden text-white/80 sm:ml-1 sm:inline">· Esc</span>
+            </button>
+            <span className="text-sm tabular-nums text-white/60">
+              {finished ? "Complete" : cardPositionLabel}
+            </span>
+            {studyMode === "timed" && !finished ? (
+              <span
+                className={cn("text-sm tabular-nums", cardTimer > 10 ? "text-white/90" : "text-rose-400")}
+              >
+                {cardTimer}s
+              </span>
+            ) : (
+              <span className="w-8" aria-hidden />
+            )}
+          </header>
+
+          <div className="relative z-10 mx-4 h-px bg-white/10 sm:mx-6">
+            <div
+              className="h-full bg-white/40 transition-all duration-500"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+
+          <main className="relative z-10 mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-5 px-4 py-4 sm:px-6">
+            {renderStudyBody(true)}
+          </main>
+        </div>
+        {waterBreakUi}
+        <FlashcardAwardCelebration award={activeAward} onDismiss={dismissAward} focus={immersive} />
       </>,
       document.body,
     )
   }
 
   return (
-    <div className="flex w-full flex-col gap-5">
+    <div className="flex w-full flex-col gap-3">
+      {finished && answerLocked && (
+        <p role="status" className="text-center text-sm">
+          Saving session…
+        </p>
+      )}
+      {syncError && (
+        <p role="alert" className="rounded-xl border border-orange-500 p-3">
+          Some results could not be saved. Reload to check your recorded progress.
+        </p>
+      )}
       {studyUi}
       {waterBreakUi}
       <FlashcardAwardCelebration award={activeAward} onDismiss={dismissAward} />
@@ -1349,13 +1391,14 @@ function StudyToolbarButton({
     <button
       type="button"
       aria-label={label}
+      aria-pressed={label.endsWith("mode") ? active : undefined}
       title={label}
       onClick={onClick}
       className={cn(
-        "inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors",
+        "inline-flex size-10 items-center justify-center rounded-full transition-colors",
         active
           ? "bg-[var(--cc-accent)] text-white"
-          : "text-[var(--cc-text-muted)] hover:bg-[var(--muted)]/80 hover:text-[var(--cc-text)]",
+          : "text-[var(--cc-text)]/75 hover:bg-[var(--muted)]/80 hover:text-[var(--cc-text)]",
       )}
     >
       <Icon className="h-4 w-4" strokeWidth={1.75} />
@@ -1379,10 +1422,13 @@ function StudyStatChip({
   pulse?: boolean
 }) {
   return (
-    <div className="flex h-[3.25rem] min-w-[4.75rem] flex-col items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--muted)]/20 px-2.5 text-center">
+    <div className="flex h-10 min-w-12 sm:h-[3.25rem] sm:min-w-[4.75rem] flex-col items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--muted)]/20 px-1 sm:px-2.5 text-center">
       <div className="flex items-center gap-1">
         <Icon
-          className={cn("h-3.5 w-3.5 shrink-0 text-[var(--cc-text-muted)]", pulse && "animate-pulse text-[var(--cc-accent)]")}
+          className={cn(
+            "h-3.5 w-3.5 shrink-0 text-[var(--cc-text)]/75",
+            pulse && "animate-pulse text-[var(--cc-accent)]",
+          )}
           strokeWidth={1.75}
         />
         <motion.span
@@ -1392,12 +1438,14 @@ function StudyStatChip({
           className="text-sm font-bold tabular-nums leading-none text-[var(--cc-text)]"
         >
           {value}
-          {suffix ? <span className="text-[10px] font-semibold text-[var(--cc-text-muted)]">{suffix}</span> : null}
+          {suffix ? (
+            <span className="text-[10px] font-semibold text-[var(--cc-text)]/75">{suffix}</span>
+          ) : null}
         </motion.span>
       </div>
-      <span className="mt-1 whitespace-nowrap text-[10px] leading-none text-[var(--cc-text-muted)]">
+      <span className="mt-1 whitespace-nowrap text-[10px] leading-none text-[var(--cc-text)]/75">
         {label}
-        {detail ? <span className="text-[var(--cc-text-muted)]/65"> · {detail}</span> : null}
+        {detail ? <span className="hidden sm:inline text-[var(--cc-text)]/75"> · {detail}</span> : null}
       </span>
     </div>
   )

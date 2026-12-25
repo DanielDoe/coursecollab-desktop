@@ -27,6 +27,8 @@ interface AssessmentActionButtonsProps {
   onViewReport?: () => void
   onRetake?: () => void
   onContinue?: () => void
+  onRequestContinue?: () => void
+  requestingContinue?: boolean
   onExtend?: () => void
   /** Extend button loading state */
   extending?: boolean
@@ -38,6 +40,7 @@ interface AssessmentActionButtonsProps {
     report?: boolean
     retake?: boolean
     continue?: boolean
+    requestContinue?: boolean
     extend?: boolean
     locked?: boolean
     /** Overdue/closed state - red disabled */
@@ -71,6 +74,8 @@ export function AssessmentActionButtons({
   onViewReport,
   onRetake,
   onContinue,
+  onRequestContinue,
+  requestingContinue = false,
   onExtend,
   extending = false,
   extendLabel = "Extend",
@@ -167,6 +172,26 @@ export function AssessmentActionButtons({
         >
           <RefreshCw className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
           Retake
+        </Button>
+      )}
+
+      {show.requestContinue && !show.continue && onRequestContinue && (
+        <Button
+          onClick={onRequestContinue}
+          disabled={disabled || requestingContinue}
+          variant="outline"
+          className={cn(
+            baseButtonClass,
+            btnBase,
+            minH,
+            "rounded-xl",
+            "text-xs sm:text-sm px-4 sm:px-5",
+            "flex items-center justify-center gap-2",
+            PORTAL_OUTLINE_BTN,
+          )}
+        >
+          <AlertCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+          {requestingContinue ? "Requesting..." : "Request to continue"}
         </Button>
       )}
 

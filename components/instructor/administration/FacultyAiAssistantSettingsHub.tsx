@@ -1,4 +1,5 @@
 "use client"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
 
 import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
@@ -22,11 +23,16 @@ import { AITutorSettings } from "@/components/ai-tutor-settings"
 import { FacultyCoraCopilotSettings } from "@/components/instructor/administration/FacultyCoraCopilotSettings"
 import { FacultyCoraPlatformUsage } from "@/components/instructor/administration/FacultyCoraPlatformUsage"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import {
+  FacultyModuleSideMenu,
+  facultyInnerMenuProps,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { useQuery } from "@tanstack/react-query"
+import { facultyReadQuery } from "@/lib/data/faculty-read"
 
-type Section = "settings" | "copilot" | "usage" | "overview" | "students" | "conversations" | "struggles" | "analytics"
+type Section =
+  "settings" | "copilot" | "usage" | "overview" | "students" | "conversations" | "struggles" | "analytics"
 
 interface AIStats {
   totalQuestions: number
@@ -51,49 +57,44 @@ const SECTION_META: Record<Section, { label: string; icon: LucideIcon }> = {
 export function FacultyAiAssistantSettingsHub() {
   const router = useRouter()
   const [section, setSection] = useState<Section>("settings")
-  const [loading, setLoading] = useState(true)
-  const [stats, setStats] = useState<AIStats>({
-    totalQuestions: 0,
-    activeStudents: 0,
-    averageResponseTime: 0,
-    satisfactionScore: 0,
-    strugglingStudents: 0,
-    weeklyGrowth: 0,
+  const statsQuery = useQuery({
+    ...facultyReadQuery<{ stats: AIStats }>(
+      "faculty-cora-stats",
+      "instructor/ai-tutor/stats",
+      60000,
+      section === "overview",
+    ),
+    meta: { persist: false },
   })
-
+  const stats = statsQuery.data?.stats
   useEffect(() => {
     const instructorSession = localStorage.getItem("instructorSession")
     if (!instructorSession) {
       router.push("/faculty/login")
       return
     }
-    void instructorApiFetch("/api/instructor/ai-tutor/stats", { headers: buildInstructorApiHeaders() })
-      .then(async (response) => {
-        const data = await response.json()
-        if (response.ok && data.stats) setStats(data.stats)
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false))
   }, [router])
 
   const sideMenuItems = useMemo(
     () =>
       (Object.keys(SECTION_META) as Section[]).map((id) => ({
         id,
+        section: "Cora",
         label: SECTION_META[id].label,
         icon: SECTION_META[id].icon,
-        badge: id === "struggles" && stats.strugglingStudents > 0 ? stats.strugglingStudents : undefined,
-        tone: id === "struggles" && stats.strugglingStudents > 0 ? ("warning" as const) : undefined,
+        badge:
+          id === "struggles" && (stats?.strugglingStudents ?? 0) > 0
+            ? (stats?.strugglingStudents ?? 0)
+            : undefined,
+        tone: id === "struggles" && (stats?.strugglingStudents ?? 0) > 0 ? ("warning" as const) : undefined,
       })),
-    [stats.strugglingStudents],
+    [stats?.strugglingStudents],
   )
-
-  if (loading) {
-    return <InstructorPolicyLoadingState moduleId="ai-assistant-settings" label="Loading Cora Assistant…" />
-  }
 
   return (
     <FacultyModuleSplitLayout
+      menuWidthClass="lg:w-48 xl:w-52"
+      className="min-h-0 flex-1 lg:gap-4"
       menu={
         <FacultyModuleSideMenu
           moduleId="ai-assistant-settings"
@@ -101,15 +102,27 @@ export function FacultyAiAssistantSettingsHub() {
           activeId={section}
           onSelect={(id) => setSection(id as Section)}
           items={sideMenuItems}
-          accent="theme"
+          {...facultyInnerMenuProps}
+          mobileHorizontal
         />
       }
     >
-      <div className="min-w-0">
+      <div
+        key={section}
+        className="min-h-0 flex-1 min-w-0 space-y-4 overflow-y-auto overscroll-contain pr-1 motion-safe:animate-in motion-safe:fade-in"
+      >
         {section === "settings" ? <AITutorSettings embedInDashboard /> : null}
         {section === "copilot" ? <FacultyCoraCopilotSettings /> : null}
         {section === "usage" ? <FacultyCoraPlatformUsage /> : null}
-        {section === "overview" ? <AITutorOverview stats={stats} embedInDashboard /> : null}
+        {section === "overview" ? (
+          stats ? (
+            <AITutorOverview stats={stats} embedInDashboard />
+          ) : statsQuery.isFetching ? (
+            <InstructorPolicyLoadingState moduleId="ai-assistant-settings" label="Loading overview…" />
+          ) : (
+            <PolicyRetry retry={() => void statsQuery.refetch()} />
+          )
+        ) : null}
         {section === "students" ? <AITutorStudents embedInDashboard /> : null}
         {section === "conversations" ? <AITutorConversations embedInDashboard /> : null}
         {section === "struggles" ? <AITutorStruggles embedInDashboard /> : null}

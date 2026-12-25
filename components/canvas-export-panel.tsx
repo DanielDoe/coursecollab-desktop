@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { canvasMatrixToCsv } from "@/lib/canvas-gradebook-export"
+import { buildInstructorApiHeaders as canvasScopeHeaders } from "@/lib/instructor-api-headers"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -130,16 +132,16 @@ function getExportParams(
   return { ready: true, assignmentIds: ids }
 }
 
-function readStoredExcluded(sectionKey: string): number[] {
-  if (typeof window === "undefined") return []
+function readStoredExcluded(sectionKey: string): number[] | null {
+  if (typeof window === "undefined") return null
   try {
     const raw = localStorage.getItem(EXCLUDED_STORAGE_KEY)
-    if (!raw) return []
+    if (!raw) return null
     const map = JSON.parse(raw) as Record<string, number[]>
     const list = map[sectionKey]
-    return Array.isArray(list) ? list.filter((n) => Number.isFinite(n)) : []
+    return Array.isArray(list) ? list.filter((n) => Number.isFinite(n)) : null
   } catch {
-    return []
+    return null
   }
 }
 
@@ -160,6 +162,8 @@ export function CanvasExportPanel({
   sections,
   sessionCatalog,
   syncSectionFilter,
+  gradebook = false,
+  compact = false,
   refreshKey = 0,
   onRefresh,
   isRefreshing = false,
@@ -167,6 +171,8 @@ export function CanvasExportPanel({
   quizzes: CanvasExportQuizOption[]
   sections: string[]
   sessionCatalog?: CanvasExportSessionRef[]
+  gradebook?: boolean
+  compact?: boolean
   syncSectionFilter?: string
   refreshKey?: number
   onRefresh?: () => void | Promise<void>
@@ -177,9 +183,9 @@ export function CanvasExportPanel({
   const [mode, setMode] = useState<AssignmentMode>("entire")
   const [singleId, setSingleId] = useState<string>("")
   const [multiIds, setMultiIds] = useState<Set<number>>(new Set())
-  const [sectionFilter, setSectionFilter] = useState<string>("All")
+  const [sectionFilter, setSectionFilter] = useState<string>(gradebook && syncSectionFilter ? syncSectionFilter : "All")
   const [loading, setLoading] = useState(false)
-  const [previewRows, setPreviewRows] = useState<string[][] | null>(null)
+  const [preview, setPreview] = useState<{key:string; rows:string[][]} | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [missingGradeCells, setMissingGradeCells] = useState<CanvasExportMissingScoreDisplay>("zero")
@@ -234,7 +240,12 @@ export function CanvasExportPanel({
     return sortedAssignmentOptions.map((q) => q.id).sort((a, b) => a - b).join(",")
   }, [mode, sortedQuizzes, sortedAssignmentOptions])
 
-  const sectionStorageKey = sectionFilter.trim().toLowerCase() || "all"
+  const scope = canvasScopeHeaders()
+  const sectionStorageKey = [scope["x-instructor-id"], scope["x-course-id"], scope["x-academic-term-id"], resolvedSessionId, sectionFilter.trim().toLowerCase() || "all"].join(":")
+  const [rosterError, setRosterError] = useState(false)
+  const previewCache = useRef(new Map<string, {time:number;rows:string[][]}>())
+  const previewKey = JSON.stringify([sectionStorageKey, scope["x-session-id"], refreshKey, courseScopeVersion, mode, previewScopeKey, missingGradeCells, rosterAllowlistCsv, [...excludedIds], mode==="single"?singleId:mode==="multiple"?[...multiIds]:null])
+  const previewRows = preview?.key === previewKey ? preview.rows : null
 
   useEffect(() => {
     setExclusionsInitialized(false)
@@ -244,6 +255,8 @@ export function CanvasExportPanel({
   useEffect(() => {
     const ac = new AbortController()
     ;(async () => {
+      setRosterStudents([])
+      setRosterError(false)
       setRosterLoading(true)
       try {
         const headers = buildInstructorAuthorizedApiHeaders()
@@ -255,9 +268,10 @@ export function CanvasExportPanel({
         })
         if (!res.ok) throw new Error("Could not load roster")
         const data = (await res.json()) as { students?: CanvasExportRosterStudent[] }
+        if (ac.signal.aborted) return
         setRosterStudents(Array.isArray(data.students) ? data.students : [])
       } catch {
-        if (!ac.signal.aborted) setRosterStudents([])
+        if (!ac.signal.aborted) setRosterError(true)
       } finally {
         if (!ac.signal.aborted) setRosterLoading(false)
       }
@@ -269,14 +283,14 @@ export function CanvasExportPanel({
     if (exclusionsInitialized || rosterStudents.length === 0) return
     const stored = readStoredExcluded(sectionStorageKey)
     const defaults = rosterStudents.filter((s) => s.suggestedExclude).map((s) => s.internalId)
-    setExcludedIds(new Set(stored.length > 0 ? stored : defaults))
+    setExcludedIds(new Set(stored ?? defaults))
     setExclusionsInitialized(true)
   }, [rosterStudents, sectionStorageKey, exclusionsInitialized])
 
   useEffect(() => {
-    if (!exclusionsInitialized) return
+    if (!exclusionsInitialized || rosterLoading) return
     writeStoredExcluded(sectionStorageKey, Array.from(excludedIds))
-  }, [excludedIds, sectionStorageKey, exclusionsInitialized])
+  }, [excludedIds, sectionStorageKey, exclusionsInitialized, rosterLoading])
 
   useEffect(() => {
     if (mode === "entire") {
@@ -287,6 +301,7 @@ export function CanvasExportPanel({
 
     const ac = new AbortController()
     ;(async () => {
+      setAssignmentOptions([])
       setAssignmentsLoading(true)
       try {
         const headers = buildInstructorAuthorizedApiHeaders()
@@ -299,6 +314,7 @@ export function CanvasExportPanel({
         })
         if (!res.ok) throw new Error("Failed to load columns")
         const data = (await res.json()) as { quizzes?: CanvasExportQuizOption[] }
+        if (ac.signal.aborted) return
         setAssignmentOptions(Array.isArray(data.quizzes) ? data.quizzes : [])
       } catch {
         if (!ac.signal.aborted) setAssignmentOptions([])
@@ -389,14 +405,23 @@ export function CanvasExportPanel({
   )
 
   useEffect(() => {
-    if (!exportParams.ready) {
-      setPreviewRows(null)
-      setPreviewError(null)
+    if (!exportParams.ready || rosterLoading || rosterError || assignmentsLoading || (rosterStudents.length && !exclusionsInitialized)) {
+      setPreview(null)
+      setPreviewError(rosterError ? "Roster unavailable. Refresh to retry." : null)
       setPreviewLoading(false)
       return
     }
 
+    const cached = previewCache.current.get(previewKey)
+    if (cached && Date.now() - cached.time < 60000) {
+      setPreview({key:previewKey,rows:cached.rows})
+      setPreviewError(null)
+      setPreviewLoading(false)
+      return
+    }
     const ac = new AbortController()
+    setPreview(null)
+    setPreviewLoading(true)
     const timer = window.setTimeout(async () => {
       setPreviewLoading(true)
       setPreviewError(null)
@@ -421,10 +446,15 @@ export function CanvasExportPanel({
         if (!isCanvasGradebookMatrix(clipped)) {
           throw new Error("Preview data is not in Canvas Gradebook format")
         }
-        setPreviewRows(clipped)
+        if (!ac.signal.aborted) {
+          const cache = previewCache.current
+          if (cache.size >= 3) cache.delete(cache.keys().next().value!)
+          cache.set(previewKey, {time:Date.now(), rows:clipped})
+          setPreview({key:previewKey, rows:clipped})
+        }
       } catch (e) {
         if (ac.signal.aborted) return
-        setPreviewRows(null)
+        setPreview(null)
         setPreviewError(e instanceof Error ? e.message : "Could not load preview")
       } finally {
         if (!ac.signal.aborted) setPreviewLoading(false)
@@ -441,11 +471,12 @@ export function CanvasExportPanel({
     sectionFilter,
     resolvedSessionId,
     refreshKey,
-    previewScopeKey,
+    rosterLoading, rosterError, assignmentsLoading, rosterStudents.length, exclusionsInitialized,
+    previewScopeKey, previewKey,
     mode,
     missingGradeCells,
     rosterAllowlistCsv,
-    excludeList.join(","),
+    excludeList,
     buildExportBody,
     courseScopeVersion,
   ])
@@ -474,8 +505,9 @@ export function CanvasExportPanel({
 
   const includeAllStudents = () => setExcludedIds(new Set())
 
-  const runDownload = async () => {
-    if (!exportParams.ready) {
+  const runDownload = () => {
+    if (!previewRows || previewLoading || previewError || isRefreshing) return
+    if (!exportParams.ready || rosterLoading || rosterError || assignmentsLoading || (rosterStudents.length && !exclusionsInitialized)) {
       if (mode === "single") {
         toast({ title: "Select an assignment", variant: "destructive" })
         return
@@ -490,18 +522,8 @@ export function CanvasExportPanel({
 
     setLoading(true)
     try {
-      const headers = buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
-      const res = await fetch("/api/export/canvas", {
-        method: "POST",
-        cache: "no-store",
-        headers,
-        body: JSON.stringify(buildExportBody(false)),
-      })
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}))
-        throw new Error((err as { error?: string }).error || res.statusText)
-      }
-      downloadCanvasCSV(await res.text(), suggestedFilename)
+      // Export exactly the validated matrix on screen. Refresh explicitly for newer grades.
+      downloadCanvasCSV(canvasMatrixToCsv(previewRows), suggestedFilename)
       toast({ title: "Download started", description: `${suggestedFilename} is ready for Canvas.` })
     } catch (e) {
       toast({
@@ -522,7 +544,7 @@ export function CanvasExportPanel({
     void runDownload()
   }
 
-  if (quizzes.length === 0) return null
+  if (!gradebook && quizzes.length === 0) return null
 
   const pickerBusy = (mode === "single" || mode === "multiple") && assignmentsLoading
   const previewHeader = previewRows?.[0] ?? null
@@ -563,9 +585,9 @@ export function CanvasExportPanel({
         <div className={cn(AN_PANEL_INNER, "space-y-5")}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 space-y-1">
-              <h2 className={AN_TITLE}>Export to Canvas</h2>
+              <h2 className={AN_TITLE}>{compact?"Gradebook CSV":gradebook?"Gradebook export":"Export to Canvas"}</h2>
               <p className={AN_DESC}>
-                Build a Canvas gradebook CSV. Exclude test accounts before your final upload.
+                {compact?"Import the downloaded file in Canvas.":"Download a CSV for Canvas. Grades stay unchanged until you import it."}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -587,7 +609,7 @@ export function CanvasExportPanel({
                 size="sm"
                 className={cn("rounded-lg gap-1.5 px-4", anCtaClass())}
                 onClick={handleDownload}
-                disabled={loading || !exportParams.ready}
+                disabled={loading || previewBusy || !previewRows || !!previewError || !exportParams.ready}
               >
                 {loading ? (
                   <Loader2 className={cn("h-4 w-4 animate-spin", AN_SPINNER)} />
@@ -599,13 +621,13 @@ export function CanvasExportPanel({
             </div>
           </div>
 
-          <div className="grid gap-5 lg:grid-cols-[minmax(280px,340px)_1fr]">
+          <div className="grid min-w-0 gap-5 grid-cols-[repeat(auto-fit,minmax(min(100%,23rem),1fr))]">
             <div className="space-y-4">
               <div className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/50 p-4 space-y-3">
                 <p className={CANVAS_FIELD_LABEL}>Scope</p>
                 <div className="space-y-2">
                   <Label className={cn("text-sm", PORTAL_TEXT)}>Section</Label>
-                  <Select value={sectionFilter} onValueChange={setSectionFilter}>
+                  <Select disabled={gradebook && syncSectionFilter !== "All"} value={sectionFilter} onValueChange={setSectionFilter}>
                     <SelectTrigger className={CANVAS_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
@@ -623,7 +645,7 @@ export function CanvasExportPanel({
                   <RadioGroup
                     value={mode}
                     onValueChange={(v) => setMode(v as AssignmentMode)}
-                    className="flex flex-wrap gap-x-4 gap-y-2"
+                    className={gradebook?"flex flex-wrap gap-1 rounded-xl border border-[var(--border)] p-1":"flex flex-wrap gap-x-4 gap-y-2"}
                   >
                     {(
                       [
@@ -632,7 +654,7 @@ export function CanvasExportPanel({
                         ["multiple", "Multiple"],
                       ] as const
                     ).map(([value, label]) => (
-                      <div key={value} className="flex items-center gap-2">
+                      <div key={value} className={cn("flex items-center gap-2",gradebook&&"grow justify-center rounded-lg px-2 py-2",gradebook&&mode===value&&"bg-[color-mix(in_srgb,var(--cc-accent)_14%,transparent)]")}>
                         <RadioGroupItem value={value} id={`canvas-${value}`} className={CANVAS_RADIO_ITEM} />
                         <Label
                           htmlFor={`canvas-${value}`}
@@ -720,16 +742,16 @@ export function CanvasExportPanel({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/50 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+              <details open={compact?undefined:true} className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/50 p-4 space-y-3">
+                <summary className="flex cursor-pointer items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <UserMinus className="h-4 w-4 shrink-0 text-[var(--cc-accent)]" />
                     <p className={cn("text-sm font-semibold truncate", PORTAL_TEXT)}>Exclude students</p>
                   </div>
                   <span className={cn("text-xs tabular-nums shrink-0", PORTAL_TEXT_MUTED)}>
-                    {excludedIds.size} excluded
+                    {excludedIds.size} excluded · Edit
                   </span>
-                </div>
+                </summary>
                 <p className={AN_DESC}>
                   Beta testers and instructor dummy rows are excluded by default. Uncheck to include them.
                 </p>
@@ -805,7 +827,7 @@ export function CanvasExportPanel({
                     )}
                   </div>
                 </ScrollArea>
-              </div>
+              </details>
 
               <details className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/30 px-4 py-3">
                 <summary className={cn("cursor-pointer text-sm font-medium list-none", PORTAL_TEXT)}>
@@ -833,7 +855,7 @@ export function CanvasExportPanel({
                 <div className="flex flex-wrap items-center gap-3">
                   {exportParams.ready && !previewError && previewRows ? (
                     <span className={AN_META}>
-                      {exportStudentCount} students · {assignmentColumnCount} grade columns
+                      {exportStudentCount} students · {assignmentColumnCount} grade {assignmentColumnCount === 1 ? "column" : "columns"}
                     </span>
                   ) : null}
                   {previewBusy ? (

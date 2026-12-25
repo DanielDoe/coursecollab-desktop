@@ -6,6 +6,7 @@ export function notifyInstructorCalendarChanged() {
 }
 
 export type InstructorCalendarEventType =
+  | "canvas_event" | "canvas_assignment"
   | "class_meeting"
   | "regular_office_hours"
   | "booked_office_hours"
@@ -27,6 +28,7 @@ export type InstructorCalendarEvent = {
   studentName?: string
   topic?: string
   officeHoursRequestId?: number
+  allDay?: boolean
   href?: string
   lastModified?: string
   courseId?: number
@@ -57,6 +59,7 @@ export type InstructorCalendarScheduleSummary = {
 }
 
 export type InstructorCalendarPayload = {
+  unavailableCount?: number
   events: InstructorCalendarEvent[]
   scheduleText: string | null
   location: string | null

@@ -615,9 +615,9 @@ export function courseObjectPromptAppendix(kind: "walkthrough" | "checkpoint" | 
   const shared = "Write one short sentence, then a single ```json fence. Do not invent buttons or say the object was saved."
   switch (kind) {
     case "walkthrough":
-      return `\n\nThe attachment is a course object. ${shared} Use {"type":"walkthrough","title":"","objective":"","steps":[{"id":"1","title":"","explanation":"","equation":"","code":"","hint":"","checkpoint":{"id":"c1","prompt":"","options":[{"id":"a","label":"","correct":false}]}}]}.`
+      return `\n\nFor each checkpoint give at least two distinct options, exactly one correct, and concise feedback explaining each choice. The attachment is a course object. ${shared} Use {"type":"walkthrough","title":"","objective":"","steps":[{"id":"1","title":"","explanation":"","equation":"","code":"","hint":"","checkpoint":{"id":"c1","prompt":"","options":[{"id":"a","label":"","correct":false}]}}]}.`
     case "checkpoint":
-      return `\n\nQuiz as a course object, one checkpoint only. ${shared} Use {"type":"walkthrough","title":"","steps":[{"id":"1","title":"","explanation":"","hint":"","expectedAnswer":"","checkpoint":{"id":"c1","prompt":"","options":[{"id":"a","label":"","correct":true}]}}]}. The hint must not contain the answer.`
+      return `\n\nGive at least two distinct options, exactly one correct, and concise feedback explaining each choice. Quiz as a course object, one checkpoint only. ${shared} Use {"type":"walkthrough","title":"","steps":[{"id":"1","title":"","explanation":"","hint":"","expectedAnswer":"","checkpoint":{"id":"c1","prompt":"","options":[{"id":"a","label":"","correct":true}]}}]}. The hint must not contain the answer.`
     case "code_patch":
       return `\n\nPropose the edit as a course object. ${shared} Use {"type":"code_patch","message":"","data":{"diff":"unified diff against the open buffer"}} or a \`\`\`diff fence. Do not claim the editor changed.`
     case "analytics":

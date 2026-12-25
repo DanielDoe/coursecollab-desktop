@@ -157,7 +157,7 @@ import {
   X,
   Zap,
 } from "lucide-react"
-export type DrawerNavIconName = keyof typeof ION_TO_LUCIDE
+export type DrawerNavIconName = string
 
 /** Ionicons name → Lucide component. Brand logos use __brand__. */
 export const ION_TO_LUCIDE: Partial<Record<DrawerNavIconName, LucideIcon | "__brand__">> = {

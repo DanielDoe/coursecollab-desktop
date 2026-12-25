@@ -10,6 +10,8 @@ export type PracticeAnswerReviewOption = {
 }
 
 export type PracticeAnswerReview = {
+  solution?: string
+  explanation?: string
   isCorrect: boolean
   /** True when score/points are between 0 and full credit (select-all partial). */
   isPartialCredit?: boolean
@@ -40,11 +42,12 @@ type OptionMap = Record<string, string>
 
 function letterOptions(
   question: {
-    option_a?: string
-    option_b?: string
-    option_c?: string
-    option_d?: string
-    option_e?: string
+    option_a?: string | null
+    option_b?: string | null
+    option_c?: string | null
+    option_d?: string | null
+    option_e?: string | null
+    option_f?: string | null
   },
   qType?: string,
 ): OptionMap {
@@ -55,6 +58,7 @@ function letterOptions(
     C: question.option_c ?? "",
     D: question.option_d ?? "",
     E: question.option_e ?? "",
+    F: question.option_f ?? "",
   }
   if (normalized === "true_false") {
     if (!options.A?.trim()) options.A = TRUE_FALSE_OPTIONS[0]
@@ -88,7 +92,7 @@ function correctLettersFromOptionText(correctAnswer: unknown, options: OptionMap
   const letters: string[] = []
   for (const item of parsed) {
     const s = String(item).trim()
-    if (/^[A-E]$/i.test(s)) {
+    if (/^[A-F]$/i.test(s)) {
       letters.push(s.toUpperCase())
       continue
     }
@@ -104,43 +108,64 @@ function correctLettersFromOptionText(correctAnswer: unknown, options: OptionMap
 
 function parseCorrectLetters(raw: unknown): string[] {
   if (Array.isArray(raw)) {
-    return raw.map(String).filter((v) => ["A", "B", "C", "D", "E"].includes(v.toUpperCase()))
+    return raw.map(String).filter((v) => ["A", "B", "C", "D", "E", "F"].includes(v.toUpperCase()))
   }
   if (typeof raw === "string") {
     try {
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed)) {
-        return parsed.map(String).filter((v) => ["A", "B", "C", "D", "E"].includes(v.toUpperCase()))
+        return parsed.map(String).filter((v) => ["A", "B", "C", "D", "E", "F"].includes(v.toUpperCase()))
       }
     } catch {
       /* fall through */
     }
-    if (["A", "B", "C", "D", "E"].includes(raw.trim().toUpperCase())) {
+    if (["A", "B", "C", "D", "E", "F"].includes(raw.trim().toUpperCase())) {
       return [raw.trim().toUpperCase()]
     }
     return raw
       .split(",")
       .map((s) => s.trim().toUpperCase())
-      .filter((v) => ["A", "B", "C", "D", "E"].includes(v))
+      .filter((v) => ["A", "B", "C", "D", "E", "F"].includes(v))
   }
   return []
 }
 
-/** Letters that count as correct for a select_all / multi_output question (drops stale keys like F). */
-export function resolveSelectAllCorrectLetters(question: {
+type ObjectiveLetterQuestion = {
   option_a?: string | null
   option_b?: string | null
   option_c?: string | null
   option_d?: string | null
   option_e?: string | null
+  option_f?: string | null
   correct_answer?: unknown
-}): string[] {
-  const options = letterOptions(question)
+  question_type?: string | null
+}
+
+/** Letters that count as correct for MCQ / T/F / select_all (drops stale keys like F). */
+export function resolveObjectiveCorrectLetters(
+  question: ObjectiveLetterQuestion,
+  questionType?: string,
+): string[] {
+  const qt = String(questionType ?? question.question_type ?? "").toLowerCase()
+  const options = letterOptions(question, qt)
   let correctLetters = parseCorrectLetters(question.correct_answer)
   if (correctLetters.length === 0) {
     correctLetters = correctLettersFromOptionText(question.correct_answer, options)
   }
-  return correctLetters.filter((letter) => Boolean(options[letter]?.trim()))
+  if (correctLetters.length === 0 && (qt === "true_false" || qt === "truefalse" || qt === "tf")) {
+    const ca = String(question.correct_answer ?? "")
+      .toLowerCase()
+      .trim()
+    if (ca === "a" || ca === "true" || ca === "t") correctLetters = ["A"]
+    else if (ca === "b" || ca === "false" || ca === "f") correctLetters = ["B"]
+  }
+  const filtered = correctLetters.filter((letter) => Boolean(options[letter]?.trim()))
+  return filtered.length > 0 ? filtered : correctLetters
+}
+
+/** Letters that count as correct for a select_all / multi_output question (drops stale keys like F). */
+export function resolveSelectAllCorrectLetters(question: ObjectiveLetterQuestion): string[] {
+  return resolveObjectiveCorrectLetters(question, "select_all")
 }
 
 function lettersFromTexts(texts: string[], options: OptionMap): string[] {
@@ -156,11 +181,13 @@ function lettersFromTexts(texts: string[], options: OptionMap): string[] {
 
 export function buildPracticeAnswerReview(input: {
   question: {
-    option_a?: string
-    option_b?: string
-    option_c?: string
-    option_d?: string
-    option_e?: string
+    option_a?: string | null
+    option_b?: string | null
+    option_c?: string | null
+    option_d?: string | null
+    option_e?: string | null
+    option_f?: string | null
+    explanation?: unknown
     correct_answer?: unknown
     question_type?: string
   }
@@ -190,12 +217,10 @@ export function buildPracticeAnswerReview(input: {
     correctLetters = lettersFromTexts(input.correctTexts, options)
   }
 
-  const correctTexts =
-    input.correctTexts ??
-    correctLetters.map((l) => options[l] ?? l).filter(Boolean)
+  const correctTexts = input.correctTexts ?? correctLetters.map((l) => options[l] ?? l).filter(Boolean)
 
   const selectedLetters = new Set((input.selectedLetters ?? []).map((l) => l.toUpperCase()))
-  const optionRows: PracticeAnswerReviewOption[] = ["A", "B", "C", "D", "E"]
+  const optionRows: PracticeAnswerReviewOption[] = ["A", "B", "C", "D", "E", "F"]
     .filter((letter) => options[letter]?.trim())
     .map((letter) => ({
       letter,
@@ -225,6 +250,7 @@ export function buildPracticeAnswerReview(input: {
 
   return {
     isCorrect: input.isCorrect,
+    explanation: typeof input.question.explanation === "string" ? input.question.explanation.trim() || undefined : undefined,
     isPartialCredit,
     score: input.score,
     pointsEarned: input.pointsEarned,
@@ -244,6 +270,8 @@ export function practiceAnswerReviewForEvaluateResponse(input: {
     option_c?: string | null
     option_d?: string | null
     option_e?: string | null
+    option_f?: string | null
+    explanation?: unknown
     correct_answer?: unknown
     question_type?: string
   }
@@ -257,6 +285,7 @@ export function practiceAnswerReviewForEvaluateResponse(input: {
 }): PracticeAnswerReview | null {
   const qType = String(input.question.question_type ?? "").toLowerCase()
   const options = letterOptions(input.question, qType)
+  if (qType === "multi_output" && !options.A) return null
   let selectedLetters: string[] = []
   let selectedTexts: string[] = []
 
@@ -266,11 +295,11 @@ export function practiceAnswerReviewForEvaluateResponse(input: {
     if (selectedLetters.length === 0) {
       selectedLetters = input.studentAnswer
         .map(String)
-        .filter((v) => ["A", "B", "C", "D", "E"].includes(v.toUpperCase()))
+        .filter((v) => ["A", "B", "C", "D", "E", "F"].includes(v.toUpperCase()))
     }
   } else if (typeof input.studentAnswer === "string") {
     const raw = input.studentAnswer.trim()
-    if (["A", "B", "C", "D", "E"].includes(raw.toUpperCase())) {
+    if (["A", "B", "C", "D", "E", "F"].includes(raw.toUpperCase())) {
       selectedLetters = [raw.toUpperCase()]
     } else {
       selectedTexts = [raw]

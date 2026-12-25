@@ -1,16 +1,11 @@
-"use client";
+"use client"
 
-import { useEffect, useState, useMemo } from "react";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { projectsQuery, projectQuery, projectScope, setupsQuery } from "@/lib/data/faculty-projects"
+import { useEffect, useState, useMemo } from "react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,7 +15,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+} from "@/components/ui/alert-dialog"
 import {
   Dialog,
   DialogContent,
@@ -28,7 +23,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
+} from "@/components/ui/dialog"
 import {
   FolderKanban,
   Trash2,
@@ -41,32 +36,26 @@ import {
   AlertCircle,
   ExternalLink,
   Download,
-} from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import type { Project } from "@/lib/types/project";
-import { buildProjectsListUrl } from "@/lib/build-projects-list-url"
+} from "lucide-react"
+import { useToast } from "@/hooks/use-toast"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { Input } from "@/components/ui/input"
+
+import type { Project } from "@/lib/types/project"
+
 import { ProjectListPaginationBar } from "@/components/project-list-pagination-bar"
 import type { ProjectListPageSize } from "@/lib/pagination-ui"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
+
 import { getInstructorScopeHeaders } from "@/lib/instructor-client-scope-headers"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { uniqueSessionCodes } from "@/lib/unique-session-codes"
+
 import {
   FacultyIntegratedToolbar,
   facultyToolbarFilterButtonClass,
 } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { portalListStripe } from "@/lib/portal-module-themes"
 import { cn } from "@/lib/utils"
@@ -104,180 +93,167 @@ function filenameFromContentDisposition(header: string | null): string | null {
 }
 
 interface ProjectReport {
-  id: number;
-  project_id: number;
-  student_id: number;
-  progress: string;
-  challenges: string | null;
-  deliverables_status: string | null;
-  created_at: string;
-  student_name: string;
-  student_number: string;
+  id: number
+  project_id: number
+  student_id: number
+  progress: string
+  challenges: string | null
+  deliverables_status: string | null
+  created_at: string
+  student_name: string
+  student_number: string
 }
 
 export function InstructorProjectsManagement() {
   const chrome = facultyEmbedChrome("projects")
-  const { toast } = useToast();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedSession, setSelectedSession] = useState<string>("all");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [viewMode, setViewMode] = useState<"card" | "list">("card");
-  const [viewDialogOpen, setViewDialogOpen] = useState(false);
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [reportsDialogOpen, setReportsDialogOpen] = useState(false);
-  const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [clearAllDialogOpen, setClearAllDialogOpen] = useState(false);
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [projectReports, setProjectReports] = useState<ProjectReport[]>([]);
-  const [rejectionReason, setRejectionReason] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [instructorId, setInstructorId] = useState<number | null>(null);
-  const [listPage, setListPage] = useState(1);
-  const [listPageSize, setListPageSize] = useState<ProjectListPageSize>(30);
-  const { courseScopeVersion } = useInstructorDashboardV2();
+  const { toast } = useToast()
+  const client = useQueryClient()
+  const list = useQuery(projectsQuery())
+  const projects = useMemo(() => list.data?.projects ?? [], [list.data]),
+    loading = list.isLoading
+  const fetchProjects = () => client.invalidateQueries({ queryKey: projectScope() })
+  const [selectedSession, setSelectedSession] = useState<string>("all")
+  const [statusFilter, setStatusFilter] = useState<string>("all")
+  const [searchQuery, setSearchQuery] = useState("")
+  const [viewMode, setViewMode] = useState<"card" | "list">("list")
+  const [viewDialogOpen, setViewDialogOpen] = useState(false)
+  const [editDialogOpen, setEditDialogOpen] = useState(false)
+  const [reportsDialogOpen, setReportsDialogOpen] = useState(false)
+  const [rejectDialogOpen, setRejectDialogOpen] = useState(false)
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null)
+
+  const [rejectionReason, setRejectionReason] = useState("")
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [instructorId, setInstructorId] = useState<number | null>(null)
+  const [listPage, setListPage] = useState(1)
+  const [listPageSize, setListPageSize] = useState<ProjectListPageSize>(30)
 
   // Edit form state
-  const [editTitle, setEditTitle] = useState("");
-  const [editSummary, setEditSummary] = useState("");
-  const [editDeliverables, setEditDeliverables] = useState("");
-  const [editPlatform, setEditPlatform] = useState("");
-  const [editTimeline, setEditTimeline] = useState("");
-  const [sessions, setSessions] = useState<string[]>(["all"]);
-
-  // Get instructor ID from localStorage
+  const [editTitle, setEditTitle] = useState("")
+  const [editSummary, setEditSummary] = useState("")
+  const [editDeliverables, setEditDeliverables] = useState("")
+  const [editPlatform, setEditPlatform] = useState("")
+  const [editTimeline, setEditTimeline] = useState("")
+  const sessions = [
+    "all",
+    ...Array.from(new Set(projects.map((p) => p.group?.session).filter((v): v is string => !!v))).sort(),
+  ]
+  const courseAssignments = useQuery(setupsQuery()).data?.assignments ?? []
+  const id = selectedProject?.id
+  const link = useQuery(
+    projectQuery<{ assignmentId?: number }>(
+      "instructor/projects/" + id + "/assignment",
+      15000,
+      !!id && viewDialogOpen,
+    ),
+  )
+  const [draftLink, setLinkedAssignmentId] = useState<string | null>(null)
+  const linkedAssignmentId = draftLink ?? String(link.data?.assignmentId ?? "none")
+  const workspaceInsights = useQuery(
+    projectQuery<Record<string, unknown>>(
+      "instructor/projects/" + id + "/workspace-insights",
+      15000,
+      !!id && viewDialogOpen,
+    ),
+  ).data
+  const reports = useQuery(
+    projectQuery<{ reports: ProjectReport[] }>("projects/" + id + "/reports", 15000, !!id && reportsDialogOpen),
+  )
+  const projectReports = reports.data?.reports ?? []
   useEffect(() => {
-    fetchSessions()
-  }, [courseScopeVersion])
+    const instructorSession = localStorage.getItem("instructorSession")
+    if (instructorSession) {
+      try {
+        const session = JSON.parse(instructorSession)
+        setInstructorId(session.databaseId || session.id)
+      } catch (error) {
+        console.error("Error parsing instructor session:", error)
+      }
+    }
+  }, [])
 
-  const fetchSessions = async () => {
+  useEffect(() => {
+    setListPage(1)
+  }, [selectedSession, statusFilter, searchQuery, listPageSize])
+
+  const saveProjectAssignmentLink = async () => {
+    if (!selectedProject) return
+    setIsSubmitting(true)
     try {
-      const response = await instructorApiFetch("/api/instructor/sessions", { headers: getInstructorScopeHeaders() })
-      if (!response.ok) throw new Error("Failed to fetch sessions")
-      const data = await response.json()
-      const sessionCodes = uniqueSessionCodes(data.sessions || []).map((s: { code: string }) => s.code)
-      setSessions(["all", ...sessionCodes])
-    } catch (error) {
-      console.error("[Projects Management] Failed to fetch sessions:", error)
-      setSessions(["all"])
+      const assignmentId = linkedAssignmentId === "none" ? null : Number(linkedAssignmentId)
+      const res = await instructorApiFetch(`/api/instructor/projects/${selectedProject.id}/assignment`, {
+        method: "PATCH",
+        headers: { ...buildInstructorAuthorizedApiHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ assignmentId }),
+      })
+      if (!res.ok) throw new Error("Failed")
+      toast({
+        title: "Project setup linked",
+        description: "Group workspace will use this structured report template.",
+      })
+      await fetchProjects()
+      setLinkedAssignmentId(null)
+    } catch {
+      toast({ title: "Link failed", variant: "destructive" })
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
-  useEffect(() => {
-    const instructorSession = localStorage.getItem("instructorSession");
-    if (instructorSession) {
-      try {
-        const session = JSON.parse(instructorSession);
-        setInstructorId(session.databaseId || session.id);
-      } catch (error) {
-        console.error("Error parsing instructor session:", error);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    setListPage(1);
-  }, [selectedSession, statusFilter, searchQuery, listPageSize]);
-
-  useEffect(() => {
-    fetchProjects();
-  }, [selectedSession, statusFilter, courseScopeVersion]);
-
-  const fetchProjects = async () => {
+  const handleApproveProject = async (projectId: number, projectTitle: string) => {
     try {
-      const url = buildProjectsListUrl(selectedSession, statusFilter);
-      const response = await fetch(url, { headers: getInstructorScopeHeaders() });
-      const data = await response.json();
-      setProjects(data.projects || []);
-    } catch (error) {
-      console.error("[v0] Failed to fetch projects:", error);
-      toast({
-        title: "❌ Failed to Load Projects",
-        description:
-          "Could not retrieve project data from the database. Please refresh the page or check your connection.",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchProjectReports = async (projectId: number) => {
-    try {
-      const response = await fetch(`/api/projects/${projectId}/reports`);
-      const data = await response.json();
-      setProjectReports(data.reports || []);
-    } catch (error) {
-      console.error("[v0] Failed to fetch project reports:", error);
-      toast({
-        title: "Error",
-        description: "Failed to load project reports",
-        variant: "destructive",
-      });
-    }
-  };
-
-  const handleApproveProject = async (
-    projectId: number,
-    projectTitle: string
-  ) => {
-    try {
-      const response = await fetch(`/api/projects/${projectId}/approve`, {
+      const response = await instructorApiFetch(`/api/projects/${projectId}/approve`, {
         method: "POST",
-      });
+        headers: getInstructorScopeHeaders(),
+      })
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to approve project");
+        const error = await response.json()
+        throw new Error(error.error || "Failed to approve project")
       }
 
-      const data = await response.json();
+      const data = await response.json()
 
       toast({
         title: data.deleted ? "🗑️ Project Deleted" : "✅ Project Approved",
         description: data.deleted
           ? `Project "${projectTitle}" was a duplicate and has been removed automatically.`
           : `Project "${projectTitle}" has been approved and is now active. The team can proceed with development.`,
-      });
+      })
 
-      fetchProjects();
-    } catch (error: any) {
-      console.error("[v0] Failed to approve project:", error);
+      fetchProjects()
+    } catch (error) {
+      console.error("[v0] Failed to approve project:", error)
       toast({
         title: "❌ Failed to Approve Project",
-        description: `Could not approve "${projectTitle}". ${
-          error.message || "Please try again."
-        }`,
+        description: `Could not approve "${projectTitle}". ${(error instanceof Error && error.message) || "Please try again."}`,
         variant: "destructive",
-      });
+      })
     }
-  };
+  }
 
   const openRejectDialog = (project: Project) => {
-    setSelectedProject(project);
-    setRejectionReason("");
-    setRejectDialogOpen(true);
-  };
+    setSelectedProject(project)
+    setRejectionReason("")
+    setRejectDialogOpen(true)
+  }
 
   const handleRejectProject = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) return
 
-    setIsSubmitting(true);
+    setIsSubmitting(true)
     try {
-      const response = await fetch(
-        `/api/projects/${selectedProject.id}/reject`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reason: rejectionReason || null }),
-        }
-      );
+      const response = await instructorApiFetch(`/api/projects/${selectedProject.id}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getInstructorScopeHeaders() },
+        body: JSON.stringify({ reason: rejectionReason || null }),
+      })
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to reject project");
+        const error = await response.json()
+        throw new Error(error.error || "Failed to reject project")
       }
 
       toast({
@@ -285,57 +261,54 @@ export function InstructorProjectsManagement() {
         description: rejectionReason
           ? `Project "${selectedProject.title}" has been rejected. Reason: "${rejectionReason}". The team will be notified and can resubmit.`
           : `Project "${selectedProject.title}" has been rejected. The team will be notified and can make improvements before resubmitting.`,
-      });
+      })
 
-      setRejectDialogOpen(false);
-      setSelectedProject(null);
-      setRejectionReason("");
-      fetchProjects();
-    } catch (error: any) {
-      console.error("[v0] Failed to reject project:", error);
+      setRejectDialogOpen(false)
+      setSelectedProject(null)
+      setRejectionReason("")
+      fetchProjects()
+    } catch (error) {
+      console.error("[v0] Failed to reject project:", error)
       toast({
         title: "❌ Failed to Reject Project",
-        description: `Could not reject project. ${
-          error.message || "Please try again."
-        }`,
+        description: `Could not reject project. ${(error instanceof Error && error.message) || "Please try again."}`,
         variant: "destructive",
-      });
+      })
     } finally {
-      setIsSubmitting(false);
+      setIsSubmitting(false)
     }
-  };
+  }
 
   const openEditDialog = (project: Project) => {
-    setSelectedProject(project);
-    setEditTitle(project.title);
-    setEditSummary(project.summary || "");
-    setEditDeliverables(project.deliverables || "");
-    setEditPlatform(project.target_platform || "");
+    setSelectedProject(project)
+    setEditTitle(project.title)
+    setEditSummary(project.summary || "")
+    setEditDeliverables(project.deliverables || "")
+    setEditPlatform(project.target_platform || "")
     // Convert timeline array to string representation for editing
     if (Array.isArray(project.timeline) && project.timeline.length > 0) {
-      setEditTimeline(JSON.stringify(project.timeline, null, 2));
+      setEditTimeline(JSON.stringify(project.timeline, null, 2))
     } else {
-      setEditTimeline(project.timeline ? String(project.timeline) : "");
+      setEditTimeline(project.timeline ? String(project.timeline) : "")
     }
-    setEditDialogOpen(true);
-  };
+    setEditDialogOpen(true)
+  }
 
   const handleEditProject = async () => {
     if (!selectedProject || !editTitle.trim()) {
       toast({
         title: "⚠️ Title Required",
-        description:
-          "Please enter a project title before saving. The title is required to identify the project.",
+        description: "Please enter a project title before saving. The title is required to identify the project.",
         variant: "destructive",
-      });
-      return;
+      })
+      return
     }
 
-    setIsSubmitting(true);
+    setIsSubmitting(true)
     try {
-      const response = await fetch(`/api/projects/${selectedProject.id}`, {
+      const response = await instructorApiFetch(`/api/projects/${selectedProject.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getInstructorScopeHeaders() },
         body: JSON.stringify({
           title: editTitle,
           summary: editSummary || null,
@@ -343,11 +316,11 @@ export function InstructorProjectsManagement() {
           targetPlatform: editPlatform || null,
           timeline: editTimeline || null,
         }),
-      });
+      })
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to update project");
+        const error = await response.json()
+        throw new Error(error.error || "Failed to update project")
       }
 
       toast({
@@ -356,12 +329,8 @@ export function InstructorProjectsManagement() {
           [
             editTitle !== selectedProject.title ? "title" : null,
             editSummary !== selectedProject.summary ? "summary" : null,
-            editDeliverables !== selectedProject.deliverables
-              ? "deliverables"
-              : null,
-            editPlatform !== selectedProject.target_platform
-              ? "platform"
-              : null,
+            editDeliverables !== selectedProject.deliverables ? "deliverables" : null,
+            editPlatform !== selectedProject.target_platform ? "platform" : null,
             editTimeline !==
             (typeof selectedProject.timeline === "string"
               ? selectedProject.timeline
@@ -372,103 +341,74 @@ export function InstructorProjectsManagement() {
             .filter(Boolean)
             .join(", ") || "project details"
         }. The team will be notified.`,
-      });
+      })
 
-      setEditDialogOpen(false);
-      setSelectedProject(null);
-      fetchProjects();
-    } catch (error: any) {
-      console.error("[v0] Failed to update project:", error);
+      setEditDialogOpen(false)
+      setSelectedProject(null)
+      fetchProjects()
+    } catch (error) {
+      console.error("[v0] Failed to update project:", error)
       toast({
         title: "❌ Failed to Update Project",
-        description: `Could not save changes to "${editTitle}". ${
-          error.message || "Please try again."
-        }`,
+        description: `Could not save changes to "${editTitle}". ${(error instanceof Error && error.message) || "Please try again."}`,
         variant: "destructive",
-      });
+      })
     } finally {
-      setIsSubmitting(false);
+      setIsSubmitting(false)
     }
-  };
+  }
 
   const handleDeleteProject = async (project: Project) => {
-    setSelectedProject(project);
-    setDeleteDialogOpen(true);
-  };
+    setSelectedProject(project)
+    setDeleteDialogOpen(true)
+  }
 
   const confirmDeleteProject = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) return
 
     try {
-      const response = await fetch(`/api/projects/${selectedProject.id}`, {
+      const response = await instructorApiFetch(`/api/projects/${selectedProject.id}`, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getInstructorScopeHeaders() },
         body: JSON.stringify({}),
-      });
+      })
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to delete project");
+        const error = await response.json()
+        throw new Error(error.error || "Failed to delete project")
       }
 
       toast({
         title: "🗑️ Project Deleted",
         description: `Project "${selectedProject.title}" (ID: ${selectedProject.id}) has been permanently deleted along with all progress reports. This action cannot be undone.`,
-      });
+      })
 
-      setDeleteDialogOpen(false);
-      setSelectedProject(null);
-      fetchProjects();
-    } catch (error: any) {
-      console.error("[v0] Failed to delete project:", error);
+      setDeleteDialogOpen(false)
+      setSelectedProject(null)
+      fetchProjects()
+    } catch (error) {
+      console.error("[v0] Failed to delete project:", error)
       toast({
         title: "❌ Failed to Delete Project",
         description: `Could not delete project "${selectedProject?.title}". ${
-          error.message || "Please try again."
+          (error instanceof Error && error.message) || "Please try again."
         }`,
         variant: "destructive",
-      });
+      })
     }
-  };
-
-  const handleClearAllProjects = async () => {
-    try {
-      const response = await fetch("/api/admin/projects/clear", {
-        method: "DELETE",
-      });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to clear all projects");
-      }
-
-      toast({
-        title: "Success",
-        description: "All projects have been cleared",
-      });
-
-      setClearAllDialogOpen(false);
-      fetchProjects();
-    } catch (error: any) {
-      console.error("[v0] Failed to clear all projects:", error);
-      toast({
-        title: "Error",
-        description: error.message || "Failed to clear all projects",
-        variant: "destructive",
-      });
-    }
-  };
+  }
 
   const openViewDialog = (project: Project) => {
-    setSelectedProject(project);
-    setViewDialogOpen(true);
-  };
+    setSelectedProject(project)
+    setLinkedAssignmentId(null)
+    setViewDialogOpen(true)
+  }
 
   const openReportsDialog = async (project: Project) => {
-    setSelectedProject(project);
-    await fetchProjectReports(project.id);
-    setReportsDialogOpen(true);
-  };
+    setSelectedProject(project)
+
+    setReportsDialogOpen(true)
+  }
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -478,25 +418,25 @@ export function InstructorProjectsManagement() {
             <CheckCircle className="h-3 w-3" aria-hidden />
             Approved
           </span>
-        );
+        )
       case "pending":
         return (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[var(--cc-sem-warning)]/15 text-[var(--cc-sem-warning)]">
             <Clock className="h-3 w-3" aria-hidden />
             Pending
           </span>
-        );
+        )
       case "rejected":
         return (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[var(--cc-sem-danger)]/15 text-[var(--cc-sem-danger)]">
             <XCircle className="h-3 w-3" aria-hidden />
             Rejected
           </span>
-        );
+        )
       default:
-        return null;
+        return null
     }
-  };
+  }
 
   const handleExportPDF = async () => {
     // Show loading toast
@@ -516,13 +456,13 @@ export function InstructorProjectsManagement() {
       if (selectedSession !== "all") {
         params.append("session", selectedSession)
       }
-      
+
       if (statusFilter !== "all") {
         params.append("status", statusFilter)
       }
 
-      const url = `/api/projects/export${params.toString() ? `?${params.toString()}` : ''}`
-      const response = await fetch(url, {
+      const url = `/api/projects/export${params.toString() ? `?${params.toString()}` : ""}`
+      const response = await instructorApiFetch(url, {
         headers: buildInstructorAuthorizedApiHeaders(),
       })
 
@@ -564,9 +504,9 @@ export function InstructorProjectsManagement() {
         ),
         duration: 5000,
       })
-    } catch (error: any) {
+    } catch (error) {
       console.error("Failed to export PDF:", error)
-      
+
       // Update toast to error
       loadingToast.update({
         id: loadingToast.id,
@@ -576,7 +516,8 @@ export function InstructorProjectsManagement() {
             <span>Export Failed</span>
           </div>
         ),
-        description: error.message || "Failed to export projects to PDF. Please try again.",
+        description:
+          (error instanceof Error && error.message) || "Failed to export projects to PDF. Please try again.",
         variant: "destructive",
         duration: 5000,
       })
@@ -584,43 +525,47 @@ export function InstructorProjectsManagement() {
   }
 
   const filteredProjects = useMemo(() => {
-    let filtered = projects;
+    let filtered = projects
 
     if (selectedSession !== "all") {
-      filtered = filtered.filter((p) => p.group?.session === selectedSession);
+      filtered = filtered.filter((p) => p.group?.session === selectedSession)
     }
 
     if (statusFilter !== "all") {
-      filtered = filtered.filter((p) => p.status === statusFilter);
+      filtered = filtered.filter((p) => p.status === statusFilter)
     }
 
     if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
+      const query = searchQuery.trim().toLowerCase()
       filtered = filtered.filter(
         (p) =>
           p.title.toLowerCase().includes(query) ||
-          p.group?.name.toLowerCase().includes(query) ||
-          p.leader?.full_name.toLowerCase().includes(query) ||
+          p.group?.name?.toLowerCase().includes(query) ||
+          p.leader?.full_name?.toLowerCase().includes(query) ||
           p.summary?.toLowerCase().includes(query) ||
           p.deliverables?.toLowerCase().includes(query) ||
           p.target_platform?.toLowerCase().includes(query) ||
           p.members?.some(
             (m) =>
-              m.full_name.toLowerCase().includes(query) ||
-              m.student_id.toLowerCase().includes(query)
-          )
-      );
+              String(m.full_name ?? "")
+                .toLowerCase()
+                .includes(query) ||
+              String(m.student_id ?? "")
+                .toLowerCase()
+                .includes(query),
+          ),
+      )
     }
 
-    return filtered;
-  }, [projects, selectedSession, statusFilter, searchQuery]);
+    return filtered
+  }, [projects, selectedSession, statusFilter, searchQuery])
 
-  const listTotalPages = Math.max(1, Math.ceil(filteredProjects.length / listPageSize));
-  const listPageClamped = Math.min(listPage, listTotalPages);
+  const listTotalPages = Math.max(1, Math.ceil(filteredProjects.length / listPageSize))
+  const listPageClamped = Math.min(listPage, listTotalPages)
   const paginatedProjects = useMemo(() => {
-    const start = (listPageClamped - 1) * listPageSize;
-    return filteredProjects.slice(start, start + listPageSize);
-  }, [filteredProjects, listPageClamped, listPageSize]);
+    const start = (listPageClamped - 1) * listPageSize
+    return filteredProjects.slice(start, start + listPageSize)
+  }, [filteredProjects, listPageClamped, listPageSize])
 
   const cardActionClass =
     "h-7 w-7 text-[var(--cc-text-muted)] hover:bg-[var(--cc-accent-soft)]/45 hover:text-[var(--cc-text)]"
@@ -628,71 +573,187 @@ export function InstructorProjectsManagement() {
   const renderProjectCard = (project: Project, index: number) => {
     const stripe = portalListStripe(index, chrome.theme.family)
     return (
-    <article
-      key={project.id}
-      className={cn(
-        "group flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] transition-colors hover:bg-[var(--cc-accent-soft)]/45",
-      )}
-    >
-      <button
-        type="button"
-        onClick={() => openViewDialog(project)}
-        className="flex flex-1 flex-col gap-3 p-3 text-left sm:p-4"
+      <article
+        key={project.id}
+        className={cn(
+          "group flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] transition-colors hover:bg-[var(--cc-accent-soft)]/45",
+        )}
       >
-        <div className="flex items-start gap-3">
-          <div className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}>
-            <FolderKanban className={cn("h-5 w-5", stripe.iconText)} />
+        <button
+          type="button"
+          onClick={() => openViewDialog(project)}
+          className="flex flex-1 flex-col gap-3 p-3 text-left sm:p-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}>
+              <FolderKanban className={cn("h-5 w-5", stripe.iconText)} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
+                <h3
+                  className={cn("min-w-0 flex-1 text-sm font-semibold leading-snug line-clamp-2", PORTAL_TEXT)}
+                  title={project.title}
+                >
+                  {project.title}
+                </h3>
+                {getStatusBadge(project.status)}
+              </div>
+              <p className={cn("mt-0.5 text-xs line-clamp-1", PORTAL_TEXT_MUTED)}>{projectCardMeta(project)}</p>
+            </div>
+          </div>
+          {project.summary ? (
+            <p className={cn("text-xs leading-relaxed line-clamp-2", PORTAL_TEXT_MUTED)}>{project.summary}</p>
+          ) : null}
+        </button>
+        <div
+          className="flex items-center justify-between gap-2 border-t border-[var(--border)]/60 px-2 py-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-0.5">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cardActionClass}
+              aria-label={"View · " + project.title}
+              onClick={() => openViewDialog(project)}
+              title="View"
+            >
+              <Eye className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cardActionClass}
+              aria-label={"Edit · " + project.title}
+              onClick={() => openEditDialog(project)}
+              title="Edit"
+            >
+              <Edit className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cardActionClass}
+              aria-label={"Reports · " + project.title}
+              onClick={() => openReportsDialog(project)}
+              title="Reports"
+            >
+              <FileText className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          <div className="flex items-center gap-0.5">
+            {project.status === "pending" && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-[var(--cc-sem-success)] hover:bg-[var(--cc-sem-success)]/10"
+                  aria-label={"Approve · " + project.title}
+                  onClick={() => handleApproveProject(project.id, project.title)}
+                  title="Approve"
+                >
+                  <CheckCircle className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-[var(--cc-sem-danger)] hover:bg-[var(--cc-sem-danger)]/10"
+                  aria-label={"Reject · " + project.title}
+                  onClick={() => openRejectDialog(project)}
+                  title="Reject"
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-[var(--cc-text-muted)] hover:bg-[var(--cc-sem-danger)]/10 hover:text-[var(--cc-sem-danger)]"
+              aria-label={"Delete · " + project.title}
+              onClick={() => handleDeleteProject(project)}
+              title="Delete"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      </article>
+    )
+  }
+
+  const renderProjectListItem = (project: Project, index: number) => {
+    const stripe = portalListStripe(index, chrome.theme.family)
+    return (
+      <div
+        key={project.id}
+        className={cn(
+          "flex flex-col items-stretch @[500px]/projects-panel:flex-row @[500px]/projects-panel:items-center gap-3 px-3 py-2.5 transition-colors hover:bg-[var(--cc-accent-soft)]/45 sm:gap-4 sm:px-4 sm:py-3",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => openViewDialog(project)}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left sm:gap-4"
+        >
+          <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}>
+            <FolderKanban className={cn("h-4 w-4", stripe.iconText)} />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-2">
-              <h3
-                className={cn("min-w-0 flex-1 text-sm font-semibold leading-snug line-clamp-2", PORTAL_TEXT)}
-                title={project.title}
-              >
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className={cn("truncate text-sm font-medium", PORTAL_TEXT)} title={project.title}>
                 {project.title}
               </h3>
               {getStatusBadge(project.status)}
             </div>
-            <p className={cn("mt-0.5 text-xs line-clamp-1", PORTAL_TEXT_MUTED)}>{projectCardMeta(project)}</p>
+            <p className={cn("truncate text-xs", PORTAL_TEXT_MUTED)}>{projectCardMeta(project)}</p>
           </div>
-        </div>
-        {project.summary ? (
-          <p className={cn("text-xs leading-relaxed line-clamp-2", PORTAL_TEXT_MUTED)}>{project.summary}</p>
-        ) : null}
-      </button>
-      <div
-        className="flex items-center justify-between gap-2 border-t border-[var(--border)]/60 px-2 py-1.5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-0.5">
-          <Button variant="ghost" size="icon" className={cardActionClass} onClick={() => openViewDialog(project)} title="View">
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cardActionClass}
+            aria-label={"View · " + project.title}
+            onClick={() => openViewDialog(project)}
+          >
             <Eye className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon" className={cardActionClass} onClick={() => openEditDialog(project)} title="Edit">
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cardActionClass}
+            aria-label={"Edit · " + project.title}
+            onClick={() => openEditDialog(project)}
+          >
             <Edit className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon" className={cardActionClass} onClick={() => openReportsDialog(project)} title="Reports">
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cardActionClass}
+            aria-label={"Reports · " + project.title}
+            onClick={() => openReportsDialog(project)}
+          >
             <FileText className="h-3.5 w-3.5" />
           </Button>
-        </div>
-        <div className="flex items-center gap-0.5">
           {project.status === "pending" && (
             <>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 text-[var(--cc-sem-success)] hover:bg-[var(--cc-sem-success)]/10"
+                className="h-7 w-7 text-[var(--cc-sem-success)]"
+                aria-label={"Approve · " + project.title}
                 onClick={() => handleApproveProject(project.id, project.title)}
-                title="Approve"
               >
                 <CheckCircle className="h-3.5 w-3.5" />
               </Button>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 text-[var(--cc-sem-danger)] hover:bg-[var(--cc-sem-danger)]/10"
+                className="h-7 w-7 text-[var(--cc-sem-danger)]"
+                aria-label={"Reject · " + project.title}
                 onClick={() => openRejectDialog(project)}
-                title="Reject"
               >
                 <XCircle className="h-3.5 w-3.5" />
               </Button>
@@ -701,88 +762,44 @@ export function InstructorProjectsManagement() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-[var(--cc-text-muted)] hover:bg-[var(--cc-sem-danger)]/10 hover:text-[var(--cc-sem-danger)]"
+            className="h-7 w-7 text-[var(--cc-text-muted)] hover:text-[var(--cc-sem-danger)]"
+            aria-label={"Delete · " + project.title}
             onClick={() => handleDeleteProject(project)}
-            title="Delete"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
-    </article>
     )
-  };
+  }
 
-  const renderProjectListItem = (project: Project, index: number) => {
-    const stripe = portalListStripe(index, chrome.theme.family)
+  if (list.isError)
     return (
-    <div
-      key={project.id}
-      className={cn(
-        "flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-[var(--cc-accent-soft)]/45 sm:gap-4 sm:px-4 sm:py-3",
-      )}
-    >
-      <button
-        type="button"
-        onClick={() => openViewDialog(project)}
-        className="flex min-w-0 flex-1 items-center gap-3 text-left sm:gap-4"
-      >
-        <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}>
-          <FolderKanban className={cn("h-4 w-4", stripe.iconText)} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className={cn("truncate text-sm font-medium", PORTAL_TEXT)} title={project.title}>
-              {project.title}
-            </h3>
-            {getStatusBadge(project.status)}
-          </div>
-          <p className={cn("truncate text-xs", PORTAL_TEXT_MUTED)}>{projectCardMeta(project)}</p>
-        </div>
-      </button>
-      <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-        <Button variant="ghost" size="icon" className={cardActionClass} onClick={() => openViewDialog(project)}>
-          <Eye className="h-3.5 w-3.5" />
-        </Button>
-        <Button variant="ghost" size="icon" className={cardActionClass} onClick={() => openEditDialog(project)}>
-          <Edit className="h-3.5 w-3.5" />
-        </Button>
-        <Button variant="ghost" size="icon" className={cardActionClass} onClick={() => openReportsDialog(project)}>
-          <FileText className="h-3.5 w-3.5" />
-        </Button>
-        {project.status === "pending" && (
-          <>
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-[var(--cc-sem-success)]" onClick={() => handleApproveProject(project.id, project.title)}>
-              <CheckCircle className="h-3.5 w-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-[var(--cc-sem-danger)]" onClick={() => openRejectDialog(project)}>
-              <XCircle className="h-3.5 w-3.5" />
-            </Button>
-          </>
-        )}
-        <Button variant="ghost" size="icon" className="h-7 w-7 text-[var(--cc-text-muted)] hover:text-[var(--cc-sem-danger)]" onClick={() => handleDeleteProject(project)}>
-          <Trash2 className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-    </div>
+      <Button variant="outline" onClick={() => void list.refetch()}>
+        Retry loading projects
+      </Button>
     )
-  };
-
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
         <div className={cn("flex items-center gap-3 text-sm", PORTAL_TEXT_MUTED)}>
-          <div className="size-5 animate-spin rounded-full border-2 border-[var(--cc-accent)] border-t-transparent" aria-hidden />
+          <div
+            className="size-5 animate-spin rounded-full border-2 border-[var(--cc-accent)] border-t-transparent"
+            aria-hidden
+          />
           Loading projects…
         </div>
       </div>
-    );
+    )
   }
 
   return (
     <div className="space-y-4">
       <FacultyIntegratedToolbar
         moduleId="projects"
+        wrapControls
+        embedded
+        searchFill
         search={searchQuery}
         onSearchChange={setSearchQuery}
         onSearchClear={() => setSearchQuery("")}
@@ -800,11 +817,13 @@ export function InstructorProjectsManagement() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All sections ({projects.length})</SelectItem>
-                {sessions.filter((s) => s !== "all").map((session) => (
-                  <SelectItem key={session} value={session}>
-                    {session} ({projects.filter((p) => p.group?.session === session).length})
-                  </SelectItem>
-                ))}
+                {sessions
+                  .filter((s) => s !== "all")
+                  .map((session) => (
+                    <SelectItem key={session} value={session}>
+                      {session} ({projects.filter((p) => p.group?.session === session).length})
+                    </SelectItem>
+                  ))}
               </SelectContent>
             </Select>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -839,20 +858,16 @@ export function InstructorProjectsManagement() {
             <Button
               variant="ghost"
               size="sm"
+              aria-label="Export"
+              title="Export projects for this section and status"
               onClick={handleExportPDF}
               className={facultyToolbarFilterButtonClass()}
             >
               <Download className="h-3.5 w-3.5 shrink-0 opacity-70" />
               <span className="hidden sm:inline">Export</span>
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setClearAllDialogOpen(true)}
-              className={cn(facultyToolbarFilterButtonClass(), "text-red-600 hover:text-red-700")}
-            >
-              <Trash2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span className="hidden sm:inline">Clear all</span>
+            <Button variant="ghost" size="sm" disabled={list.isFetching} onClick={() => void fetchProjects()}>
+              Refresh
             </Button>
           </>
         }
@@ -895,76 +910,120 @@ export function InstructorProjectsManagement() {
 
       {/* View Project Dialog */}
       <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
-        <DialogContent className="rounded-xl border-slate-200 dark:border-white/10 max-w-4xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-semibold flex items-center gap-2">
-              <Eye className="h-4 w-4 text-slate-500" />
+        <DialogContent className="flex max-h-[min(90vh,860px)] max-w-4xl flex-col gap-0 overflow-hidden rounded-xl border-[var(--border)] p-0 sm:max-w-4xl">
+          <DialogHeader className="shrink-0 border-b border-[var(--border)] px-6 py-4 pr-12">
+            <DialogTitle className="flex items-center gap-2 text-lg font-semibold text-[var(--cc-text,var(--foreground))]">
+              <Eye className="h-4 w-4 text-[var(--cc-text-muted,var(--muted-foreground))]" />
               Project Details
             </DialogTitle>
-            <DialogDescription className="text-slate-600">
+            <DialogDescription className="text-[var(--cc-text-muted,var(--muted-foreground))]">
               View complete project information
             </DialogDescription>
           </DialogHeader>
           {selectedProject && (
-            <div className="space-y-6">
+            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Project Title
                   </Label>
-                  <p className="text-slate-800 font-medium">
-                    {selectedProject.title}
-                  </p>
+                  <p className="font-medium text-[var(--cc-text,var(--foreground))]">{selectedProject.title}</p>
                 </div>
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Status
                   </Label>
-                  <div className="mt-1">
-                    {getStatusBadge(selectedProject.status)}
-                  </div>
+                  <div className="mt-1">{getStatusBadge(selectedProject.status)}</div>
                 </div>
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Group
                   </Label>
-                  <p className="text-slate-800">
-                    {selectedProject.group?.name}
-                  </p>
+                  <p className="text-[var(--cc-text,var(--foreground))]">{selectedProject.group?.name}</p>
                 </div>
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Section
                   </Label>
-                  <p className="text-slate-800">
-                    {selectedProject.group?.session}
-                  </p>
+                  <p className="text-[var(--cc-text,var(--foreground))]">{selectedProject.group?.session}</p>
                 </div>
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Leader
                   </Label>
-                  <p className="text-slate-800">
-                    {selectedProject.leader?.full_name} (
-                    {selectedProject.leader?.student_id})
+                  <p className="text-[var(--cc-text,var(--foreground))]">
+                    {selectedProject.leader?.full_name} ({selectedProject.leader?.student_id})
                   </p>
                 </div>
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Target Platform
                   </Label>
-                  <p className="text-slate-800">
+                  <p className="text-[var(--cc-text,var(--foreground))]">
                     {selectedProject.target_platform || "Not specified"}
                   </p>
                 </div>
               </div>
 
+              <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--cc-modal-muted)] p-4">
+                <Label className="text-sm font-semibold text-[var(--cc-text,var(--foreground))]">
+                  Structured report setup
+                </Label>
+                <p className="text-sm text-[var(--cc-text-muted,var(--muted-foreground))]">
+                  Link a Project Setup template so the group gets one shared workspace.
+                </p>
+                {link.isError && <button onClick={() => void link.refetch()}>Retry setup link</button>}
+                <Select
+                  disabled={!link.isSuccess}
+                  value={linkedAssignmentId}
+                  onValueChange={setLinkedAssignmentId}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select setup" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None (freeform)</SelectItem>
+                    {courseAssignments.map((a) => (
+                      <SelectItem key={a.id} value={String(a.id)}>
+                        {a.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isSubmitting || !link.isSuccess || draftLink === null}
+                    onClick={() => void saveProjectAssignmentLink()}
+                  >
+                    Save link
+                  </Button>
+                  {selectedProject.status === "approved" ? (
+                    <Button type="button" size="sm" variant="outline" asChild>
+                      <a
+                        href={`/api/projects/workspace/${selectedProject.id}/preview?format=html`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Preview assembled report
+                      </a>
+                    </Button>
+                  ) : null}
+                </div>
+                {workspaceInsights ? (
+                  <p className="text-xs text-[var(--cc-text-muted,var(--muted-foreground))]">
+                    Workspace status: {String(workspaceInsights.submissionStatus ?? "—")}
+                  </p>
+                ) : null}
+              </div>
+
               {selectedProject.summary && (
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Summary
                   </Label>
-                  <p className="text-slate-800 mt-1 whitespace-pre-wrap">
+                  <p className="mt-1 whitespace-pre-wrap text-[var(--cc-text,var(--foreground))]">
                     {selectedProject.summary}
                   </p>
                 </div>
@@ -972,10 +1031,10 @@ export function InstructorProjectsManagement() {
 
               {selectedProject.deliverables && (
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Deliverables
                   </Label>
-                  <p className="text-slate-800 mt-1 whitespace-pre-wrap">
+                  <p className="mt-1 whitespace-pre-wrap text-[var(--cc-text,var(--foreground))]">
                     {selectedProject.deliverables}
                   </p>
                 </div>
@@ -983,44 +1042,53 @@ export function InstructorProjectsManagement() {
 
               {selectedProject.timeline && (
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Timeline
                   </Label>
-                  <div className="text-slate-800 mt-1 space-y-2">
+                  <div className="mt-1 space-y-2 text-[var(--cc-text,var(--foreground))]">
                     {(() => {
                       // Handle different timeline formats
-                      let timelineData: unknown = selectedProject.timeline;
-                      
+                      let timelineData: unknown = selectedProject.timeline
+
                       // If it's an object with phases, extract the phases array
-                      if (timelineData && typeof timelineData === 'object' && !Array.isArray(timelineData)) {
-                        if ('phases' in timelineData && Array.isArray(timelineData.phases)) {
-                          timelineData = timelineData.phases;
+                      if (timelineData && typeof timelineData === "object" && !Array.isArray(timelineData)) {
+                        if ("phases" in timelineData && Array.isArray(timelineData.phases)) {
+                          timelineData = timelineData.phases
                         } else {
                           // If it's an object but not an array, try to render it as JSON
                           return (
-                            <pre className="text-xs bg-slate-50 p-2 rounded border border-slate-200 overflow-auto">
+                            <pre className="overflow-auto rounded border border-[var(--border)] bg-[var(--cc-modal-muted)] p-2 text-xs text-[var(--cc-text,var(--foreground))]">
                               {JSON.stringify(timelineData, null, 2)}
                             </pre>
-                          );
+                          )
                         }
                       }
-                      
+
                       // Now handle as array
                       if (Array.isArray(timelineData) && timelineData.length > 0) {
-                        return timelineData.map((milestone: any, index: number) => (
-                          <div key={milestone.id || index} className="p-2 bg-slate-50 rounded-lg border border-slate-200">
-                            <p className="font-medium text-sm">{milestone.title || milestone.name || `Milestone ${index + 1}`}</p>
+                        return timelineData.map((milestone, index: number) => (
+                          <div
+                            key={milestone.id || index}
+                            className="rounded-lg border border-[var(--border)] bg-[var(--cc-modal-muted)] p-2"
+                          >
+                            <p className="text-sm font-medium text-[var(--cc-text,var(--foreground))]">
+                              {milestone.title || milestone.name || `Milestone ${index + 1}`}
+                            </p>
                             {milestone.deadline && (
-                              <p className="text-xs text-slate-600 mt-1">
+                              <p className="mt-1 text-xs text-[var(--cc-text-muted,var(--muted-foreground))]">
                                 Deadline: {new Date(milestone.deadline).toLocaleDateString()}
                               </p>
                             )}
                           </div>
-                        ));
-                      } else if (typeof timelineData === 'string') {
-                        return <p className="whitespace-pre-wrap">{timelineData}</p>;
+                        ))
+                      } else if (typeof timelineData === "string") {
+                        return <p className="whitespace-pre-wrap">{timelineData}</p>
                       } else {
-                        return <p className="text-sm text-slate-600">No timeline milestones</p>;
+                        return (
+                          <p className="text-sm text-[var(--cc-text-muted,var(--muted-foreground))]">
+                            No timeline milestones
+                          </p>
+                        )
                       }
                     })()}
                   </div>
@@ -1029,7 +1097,7 @@ export function InstructorProjectsManagement() {
 
               {selectedProject.project_link && (
                 <div>
-                  <Label className="text-sm font-semibold text-slate-700">
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                     Project Link
                   </Label>
                   <div className="mt-1">
@@ -1046,50 +1114,47 @@ export function InstructorProjectsManagement() {
                 </div>
               )}
 
-              {selectedProject.members &&
-                selectedProject.members.length > 0 && (
-                  <div>
-                    <Label className="text-sm font-semibold text-slate-700">
-                      Team Members ({selectedProject.members.length})
-                    </Label>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
-                      {selectedProject.members.map((member) => (
-                        <div
-                          key={member.id}
-                          className="p-3 bg-slate-50 rounded-lg border border-slate-200"
-                        >
-                          <p className="font-medium text-slate-800">
-                            {member.full_name}
-                          </p>
-                          <p className="text-sm text-slate-600">
-                            {member.student_id}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
+              {selectedProject.members && selectedProject.members.length > 0 && (
+                <div>
+                  <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
+                    Team Members ({selectedProject.members.length})
+                  </Label>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
+                    {selectedProject.members.map((member) => (
+                      <div
+                        key={member.id}
+                        className="rounded-lg border border-[var(--border)] bg-[var(--cc-modal-muted)] p-3"
+                      >
+                        <p className="font-medium text-[var(--cc-text,var(--foreground))]">{member.full_name}</p>
+                        <p className="text-sm text-[var(--cc-text-muted,var(--muted-foreground))]">
+                          {member.student_id}
+                        </p>
+                      </div>
+                    ))}
                   </div>
-                )}
+                </div>
+              )}
 
               {/* Instructor Voting Section */}
-              {instructorId && selectedProject.status === 'approved' && (
-                <div className="pt-6 border-t border-slate-200">
+              {instructorId && selectedProject.status === "approved" && (
+                <div className="border-t border-[var(--border)] pt-6">
                   <ProjectStarVoting
                     projectId={selectedProject.id}
                     voterId={instructorId}
                     voterType="instructor"
                     onVoteUpdate={() => {
-                      fetchProjects();
+                      fetchProjects()
                     }}
                   />
                 </div>
               )}
             </div>
           )}
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t border-[var(--border)] px-6 py-4">
             <Button
               variant="outline"
               onClick={() => setViewDialogOpen(false)}
-              className="border-slate-200 hover:bg-slate-50 rounded-xl"
+              className="rounded-xl border-[var(--border)] text-[var(--cc-text,var(--foreground))] hover:bg-[var(--cc-modal-muted)]"
             >
               Close
             </Button>
@@ -1105,16 +1170,11 @@ export function InstructorProjectsManagement() {
               <Edit className="h-4 w-4 text-slate-500" />
               Edit Project
             </DialogTitle>
-            <DialogDescription className="text-slate-600">
-              Update project details
-            </DialogDescription>
+            <DialogDescription className="text-[var(--cc-text-muted)]">Update project details</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label
-                htmlFor="edit-title"
-                className="text-sm font-semibold text-slate-700"
-              >
+              <Label htmlFor="edit-title" className="text-sm font-semibold text-[var(--cc-text)]">
                 Project Title *
               </Label>
               <Input
@@ -1126,10 +1186,7 @@ export function InstructorProjectsManagement() {
               />
             </div>
             <div>
-              <Label
-                htmlFor="edit-summary"
-                className="text-sm font-semibold text-slate-700"
-              >
+              <Label htmlFor="edit-summary" className="text-sm font-semibold text-[var(--cc-text)]">
                 Summary
               </Label>
               <Textarea
@@ -1141,10 +1198,7 @@ export function InstructorProjectsManagement() {
               />
             </div>
             <div>
-              <Label
-                htmlFor="edit-deliverables"
-                className="text-sm font-semibold text-slate-700"
-              >
+              <Label htmlFor="edit-deliverables" className="text-sm font-semibold text-[var(--cc-text)]">
                 Deliverables
               </Label>
               <Textarea
@@ -1157,10 +1211,7 @@ export function InstructorProjectsManagement() {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <Label
-                  htmlFor="edit-platform"
-                  className="text-sm font-semibold text-slate-700"
-                >
+                <Label htmlFor="edit-platform" className="text-sm font-semibold text-[var(--cc-text)]">
                   Target Platform
                 </Label>
                 <Input
@@ -1172,10 +1223,7 @@ export function InstructorProjectsManagement() {
                 />
               </div>
               <div>
-                <Label
-                  htmlFor="edit-timeline"
-                  className="text-sm font-semibold text-slate-700"
-                >
+                <Label htmlFor="edit-timeline" className="text-sm font-semibold text-[var(--cc-text)]">
                   Timeline
                 </Label>
                 <Input
@@ -1192,7 +1240,7 @@ export function InstructorProjectsManagement() {
             <Button
               variant="outline"
               onClick={() => setEditDialogOpen(false)}
-              className="border-slate-200 hover:bg-slate-50 rounded-xl"
+              className="border-[var(--border)] hover:bg-[var(--sidebar-accent)] rounded-xl"
             >
               Cancel
             </Button>
@@ -1215,29 +1263,28 @@ export function InstructorProjectsManagement() {
               <FileText className="h-4 w-4 text-slate-500" />
               Project Reports
             </DialogTitle>
-            <DialogDescription className="text-slate-600">
+            <DialogDescription className="text-[var(--cc-text-muted)]">
               View progress reports from team members
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            {projectReports.length === 0 ? (
+            {reports.isError ? (
+              <button onClick={() => void reports.refetch()}>Retry reports</button>
+            ) : reports.isLoading ? (
+              <p>Loading reports…</p>
+            ) : projectReports.length === 0 ? (
               <div className="text-center py-8">
                 <FileText className="h-12 w-12 text-slate-400 mx-auto mb-4" />
-                <p className="text-slate-600">No reports submitted yet.</p>
+                <p className="text-[var(--cc-text-muted)]">No reports submitted yet.</p>
               </div>
             ) : (
               projectReports.map((report) => (
-                <Card
-                  key={report.id}
-                  className="border border-slate-200 rounded-xl"
-                >
+                <Card key={report.id} className="border border-slate-200 rounded-xl">
                   <CardHeader className="p-4">
                     <div className="flex items-center justify-between">
                       <div>
-                        <CardTitle className="text-lg text-slate-800">
-                          {report.student_name}
-                        </CardTitle>
-                        <CardDescription className="text-slate-600">
+                        <CardTitle className="text-lg text-slate-800">{report.student_name}</CardTitle>
+                        <CardDescription className="text-[var(--cc-text-muted)]">
                           {report.student_number}
                         </CardDescription>
                       </div>
@@ -1248,31 +1295,25 @@ export function InstructorProjectsManagement() {
                   </CardHeader>
                   <CardContent className="p-4 pt-0 space-y-3">
                     <div>
-                      <Label className="text-sm font-semibold text-slate-700">
+                      <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                         Progress
                       </Label>
-                      <p className="text-slate-800 whitespace-pre-wrap">
-                        {report.progress}
-                      </p>
+                      <p className="text-slate-800 whitespace-pre-wrap">{report.progress}</p>
                     </div>
                     {report.challenges && (
                       <div>
-                        <Label className="text-sm font-semibold text-slate-700">
+                        <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                           Challenges
                         </Label>
-                        <p className="text-slate-800 whitespace-pre-wrap">
-                          {report.challenges}
-                        </p>
+                        <p className="text-slate-800 whitespace-pre-wrap">{report.challenges}</p>
                       </div>
                     )}
                     {report.deliverables_status && (
                       <div>
-                        <Label className="text-sm font-semibold text-slate-700">
+                        <Label className="text-sm font-semibold text-[var(--cc-text-muted,var(--muted-foreground))]">
                           Deliverables Status
                         </Label>
-                        <p className="text-slate-800 whitespace-pre-wrap">
-                          {report.deliverables_status}
-                        </p>
+                        <p className="text-slate-800 whitespace-pre-wrap">{report.deliverables_status}</p>
                       </div>
                     )}
                   </CardContent>
@@ -1284,7 +1325,7 @@ export function InstructorProjectsManagement() {
             <Button
               variant="outline"
               onClick={() => setReportsDialogOpen(false)}
-              className="border-slate-200 hover:bg-slate-50 rounded-xl"
+              className="border-[var(--border)] hover:bg-[var(--sidebar-accent)] rounded-xl"
             >
               Close
             </Button>
@@ -1300,16 +1341,13 @@ export function InstructorProjectsManagement() {
               <XCircle className="h-4 w-4 text-red-500" />
               Reject Project
             </DialogTitle>
-            <DialogDescription className="text-slate-600">
+            <DialogDescription className="text-[var(--cc-text-muted)]">
               Provide a reason for rejecting this project
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label
-                htmlFor="rejection-reason"
-                className="text-sm font-semibold text-slate-700"
-              >
+              <Label htmlFor="rejection-reason" className="text-sm font-semibold text-[var(--cc-text)]">
                 Rejection Reason (Optional)
               </Label>
               <Textarea
@@ -1325,7 +1363,7 @@ export function InstructorProjectsManagement() {
             <Button
               variant="outline"
               onClick={() => setRejectDialogOpen(false)}
-              className="border-slate-200 hover:bg-slate-50 rounded-xl"
+              className="border-[var(--border)] hover:bg-[var(--sidebar-accent)] rounded-xl"
             >
               Cancel
             </Button>
@@ -1348,14 +1386,13 @@ export function InstructorProjectsManagement() {
               <Trash2 className="h-4 w-4 text-red-500" />
               Delete Project
             </AlertDialogTitle>
-            <AlertDialogDescription className="text-slate-600">
-              Are you sure you want to delete "{selectedProject?.title}"? This
-              action cannot be undone and will remove all associated reports and
-              data.
+            <AlertDialogDescription className="text-[var(--cc-text-muted)]">
+              Are you sure you want to delete “{selectedProject?.title}”? This action cannot be undone and will
+              remove all associated reports and data.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="border-slate-200 hover:bg-slate-50 rounded-xl">
+            <AlertDialogCancel className="border-[var(--border)] hover:bg-[var(--sidebar-accent)] rounded-xl">
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
@@ -1367,37 +1404,6 @@ export function InstructorProjectsManagement() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* Clear All Projects Dialog */}
-      <AlertDialog
-        open={clearAllDialogOpen}
-        onOpenChange={setClearAllDialogOpen}
-      >
-        <AlertDialogContent className="rounded-xl border-slate-200 dark:border-white/10">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-lg font-semibold flex items-center gap-2">
-              <Trash2 className="h-4 w-4 text-red-500" />
-              Clear All Projects
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-slate-600">
-              Are you sure you want to delete ALL projects? This action cannot
-              be undone and will permanently remove all projects and their
-              associated data from the database.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="border-slate-200 hover:bg-slate-50 rounded-xl">
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleClearAllProjects}
-              className="bg-red-600 hover:bg-red-700 text-white rounded-lg"
-            >
-              Clear All Projects
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
-  );
+  )
 }

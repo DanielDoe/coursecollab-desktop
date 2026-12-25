@@ -1,3 +1,4 @@
+export type InstructorBillingCadence = "semester" | "annual"
 export type InstructorMembershipTier = "Free" | "Pro" | "Teams"
 /** Legacy stored/Stripe value. Canonical public tier is Teams. */
 export type LegacyInstructorEnterpriseTier = "Enterprise"

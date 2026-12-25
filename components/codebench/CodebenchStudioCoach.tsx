@@ -41,7 +41,7 @@ export function CodebenchStudioCoach({
               style={{ backgroundColor: roles.cta.fill, color: roles.cta.icon }}
               onClick={onOpenEditor}
             >
-              Open editor and fix this
+              Open editor
               <ChevronRight className="ml-1 h-3.5 w-3.5" />
             </Button>
           ) : null}
@@ -51,7 +51,7 @@ export function CodebenchStudioCoach({
               className="h-11 w-full rounded-xl px-3 text-sm text-[var(--cc-text)] hover:bg-[color-mix(in_srgb,var(--cc-accent-soft)_35%,var(--muted))] sm:h-9 sm:w-auto"
               onClick={onSeeDetails}
             >
-              See the full read
+              View analytics
             </Button>
           ) : null}
         </div>

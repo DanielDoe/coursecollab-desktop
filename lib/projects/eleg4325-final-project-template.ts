@@ -157,6 +157,8 @@ export function eleg4325FinalProjectRubric(): ProjectRubric {
       id: `eleg4325-s${i + 1}`,
       title: s.title,
       description: `Worth ${s.points} ${s.points === 1 ? "point" : "points"} of ${total}. ${s.focus}`,
+      max_points: s.points,
+      levels: [],
       weight_percent: Math.round((s.points / total) * 1000) / 10,
     })),
   }

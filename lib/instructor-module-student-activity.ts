@@ -29,6 +29,7 @@ export type ModuleStudentActivityRow = {
 }
 
 export type ModuleStudentActivityPayload = {
+  insights?: ReturnType<typeof import("@/lib/flashcard-insights").summarizeStudy>
   module: InstructorModuleActivityKind
   summary: {
     totalStudents: number

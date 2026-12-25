@@ -56,6 +56,10 @@ export type AssessmentRetakePolicy = {
   review_before_retake_default: boolean
   forfeit_retake_on_report_view_default: boolean
   lock_student_results_review_default: boolean
+  /** Student reopen requests are granted immediately, up to the limit. */
+  auto_approve_reopen: boolean
+  /** How many automatic reopens one student can use on one assessment. Instructor reopen is not counted. */
+  auto_approve_reopen_limit: number
 }
 
 export type AssessmentAntiCheatPolicy = {
@@ -130,6 +134,8 @@ export const DEFAULT_ASSESSMENT_RETAKE_POLICY: AssessmentRetakePolicy = {
   review_before_retake_default: false,
   forfeit_retake_on_report_view_default: false,
   lock_student_results_review_default: false,
+  auto_approve_reopen: false,
+  auto_approve_reopen_limit: 1,
 }
 
 export const DEFAULT_ASSESSMENT_ANTI_CHEAT_POLICY: AssessmentAntiCheatPolicy = {
@@ -260,6 +266,8 @@ function parseRetakes(raw: unknown): AssessmentRetakePolicy {
       o.lock_student_results_review_default,
       d.lock_student_results_review_default,
     ),
+    auto_approve_reopen: parseBool(o.auto_approve_reopen, d.auto_approve_reopen),
+    auto_approve_reopen_limit: parseNum(o.auto_approve_reopen_limit, d.auto_approve_reopen_limit, 0, 10),
   }
 }
 

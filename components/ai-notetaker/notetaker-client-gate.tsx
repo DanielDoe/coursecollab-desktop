@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Loader2 } from "lucide-react"
 
 /**
  * Renders children only after mount so WebView pages avoid SSR/client hydration mismatches
@@ -17,14 +16,19 @@ export function NotetakerClientGate({ children }: { children: ReactNode }) {
 
   if (!mounted) {
     return (
-      <div
-        data-notetaker-native-root
-        className="flex min-h-[40vh] items-center justify-center p-8"
-      >
-        <Loader2 className="h-8 w-8 animate-spin text-indigo-500" aria-hidden />
+      <div data-notetaker-native-root className="flex min-h-[40vh] items-center justify-center p-8">
+        <div
+          role="status"
+          aria-label="Loading AI Notetaker"
+          className="h-48 w-full rounded-2xl bg-[var(--muted)] motion-safe:animate-pulse"
+        />
       </div>
     )
   }
 
-  return <div data-notetaker-native-root className="min-h-0">{children}</div>
+  return (
+    <div data-notetaker-native-root className="min-h-0">
+      {children}
+    </div>
+  )
 }

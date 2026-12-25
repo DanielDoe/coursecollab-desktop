@@ -1344,7 +1344,7 @@ export function CircuitWorkspaceCanvas({
             ? "cursor-none"
             : hasSelectedImage && !isDrawing
               ? "cursor-move"
-              : isEraser || (isDrawing && tool === "eraser")
+              : isEraser
                 ? "cursor-cell"
                 : isInkTool || isSelectTool || isDrawing
                   ? "cursor-crosshair"

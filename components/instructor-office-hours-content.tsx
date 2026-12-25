@@ -1,9 +1,12 @@
 "use client"
 
+import { formatCentralDateTime, formatCentralDate } from "@/lib/timezone"
+
 import { getFacultyModuleTheme } from "@/lib/faculty-module-themes"
-import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+import { PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
+import { List } from "lucide-react"
 import { useState, useEffect } from "react"
 import Link from "next/link"
 import {
@@ -57,7 +60,7 @@ import {
   FacultyIntegratedToolbar,
   facultyToolbarFilterButtonClass,
 } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { AM_EMPTY } from "@/lib/assessments/assessment-management-surface-classes"
+
 
 const DAY_OPTIONS = [
   { value: 0, label: "Sunday" },
@@ -99,8 +102,7 @@ function toDatetimeLocalValue(value: unknown): string {
   if (!value) return ""
   const date = new Date(value as string)
   if (Number.isNaN(date.getTime())) return ""
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return formatCentralDateTime(date, "yyyy-MM-dd'T'HH:mm")
 }
 
 const OFFICE_HOUR_MINUTES = [0, 15, 30, 45]
@@ -161,68 +163,68 @@ function OfficeHourDateTimeField({
       </PopoverTrigger>
       <PopoverContent align="start" className="w-fit overflow-hidden p-0">
         <div className="flex w-fit flex-col">
-        <Calendar
-          mode="single"
-          selected={selected ?? undefined}
-          onSelect={(day) => {
-            if (!day) return
-            write(day, selected?.getHours() ?? 9, selected?.getMinutes() ?? 0)
-          }}
-        />
-        <div className="grid w-0 min-w-full grid-cols-3 gap-2 border-t border-[var(--border)] p-3">
-          <label className="min-w-0 space-y-1 text-xs text-[var(--cc-text-muted)]">
-            Hour
-            <select
-              aria-label="Hour"
-              className="mt-1 h-9 w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm text-[var(--cc-text)]"
-              value={hour12}
-              onChange={(e) => {
-                const day = selected ?? new Date()
-                write(day, toHours24(Number(e.target.value), period), minutes)
-              }}
-            >
-              {Array.from({ length: 12 }, (_, index) => index + 1).map((hour) => (
-                <option key={hour} value={hour}>
-                  {hour}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="min-w-0 space-y-1 text-xs text-[var(--cc-text-muted)]">
-            Minute
-            <select
-              aria-label="Minute"
-              className="mt-1 h-9 w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm text-[var(--cc-text)]"
-              value={minutes}
-              onChange={(e) => {
-                const day = selected ?? new Date()
-                write(day, selected?.getHours() ?? toHours24(hour12, period), Number(e.target.value))
-              }}
-            >
-              {minuteOptions.map((minute) => (
-                <option key={minute} value={minute}>
-                  {pad2(minute)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="min-w-0 space-y-1 text-xs text-[var(--cc-text-muted)]">
-            AM/PM
-            <select
-              aria-label="AM or PM"
-              className="mt-1 h-9 w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm text-[var(--cc-text)]"
-              value={period}
-              onChange={(e) => {
-                const nextPeriod = e.target.value === "PM" ? "PM" : "AM"
-                const day = selected ?? new Date()
-                write(day, toHours24(hour12, nextPeriod), minutes)
-              }}
-            >
-              <option value="AM">AM</option>
-              <option value="PM">PM</option>
-            </select>
-          </label>
-        </div>
+          <Calendar
+            mode="single"
+            selected={selected ?? undefined}
+            onSelect={(day) => {
+              if (!day) return
+              write(day, selected?.getHours() ?? 9, selected?.getMinutes() ?? 0)
+            }}
+          />
+          <div className="grid w-0 min-w-full grid-cols-3 gap-2 border-t border-[var(--border)] p-3">
+            <label className="min-w-0 space-y-1 text-xs text-[var(--cc-text-muted)]">
+              Hour
+              <select
+                aria-label="Hour"
+                className="mt-1 h-9 w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm text-[var(--cc-text)]"
+                value={hour12}
+                onChange={(e) => {
+                  const day = selected ?? new Date()
+                  write(day, toHours24(Number(e.target.value), period), minutes)
+                }}
+              >
+                {Array.from({ length: 12 }, (_, index) => index + 1).map((hour) => (
+                  <option key={hour} value={hour}>
+                    {hour}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="min-w-0 space-y-1 text-xs text-[var(--cc-text-muted)]">
+              Minute
+              <select
+                aria-label="Minute"
+                className="mt-1 h-9 w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm text-[var(--cc-text)]"
+                value={minutes}
+                onChange={(e) => {
+                  const day = selected ?? new Date()
+                  write(day, selected?.getHours() ?? toHours24(hour12, period), Number(e.target.value))
+                }}
+              >
+                {minuteOptions.map((minute) => (
+                  <option key={minute} value={minute}>
+                    {pad2(minute)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="min-w-0 space-y-1 text-xs text-[var(--cc-text-muted)]">
+              AM/PM
+              <select
+                aria-label="AM or PM"
+                className="mt-1 h-9 w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm text-[var(--cc-text)]"
+                value={period}
+                onChange={(e) => {
+                  const nextPeriod = e.target.value === "PM" ? "PM" : "AM"
+                  const day = selected ?? new Date()
+                  write(day, toHours24(hour12, nextPeriod), minutes)
+                }}
+              >
+                <option value="AM">AM</option>
+                <option value="PM">PM</option>
+              </select>
+            </label>
+          </div>
         </div>
       </PopoverContent>
     </Popover>
@@ -253,9 +255,20 @@ function formFromOfficeHourRequest(request: {
   }
 }
 
+type FacultyRequest = Parameters<typeof formFromOfficeHourRequest>[0] & {
+  id:number
+  status:string
+  student_code:string
+  full_name:string
+  created_at?:string
+  requested_at?:string
+  attachments:{id:number;content:string}[]
+  preferredDates:string[]
+}
+type RegularHour = { dayName:string;dayOfWeek:number;startTime:string;endTime:string }
+
 export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDashboard?: boolean }) {
   const fp = getFacultyModuleTheme("office-hours").page
-  const cardBase = PORTAL_CARD
   const { toast } = useToast()
   const { courseScopeVersion } = useInstructorDashboardV2()
 
@@ -263,14 +276,13 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
     ...buildInstructorApiHeaders(),
     "Content-Type": "application/json",
   })
-  const [requests, setRequests] = useState<any[]>([])
+  const [requests, setRequests] = useState<FacultyRequest[]>([])
   const [loading, setLoading] = useState(true)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<{ id: number; topic: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [scheduleForm, setScheduleForm] = useState<OfficeHourEditForm>(emptyOfficeHourEditForm)
-  const [regularHours, setRegularHours] = useState<any[]>([])
+  const [regularHours, setRegularHours] = useState<RegularHour[]>([])
   const [configOpen, setConfigOpen] = useState(false)
   const [configSlots, setConfigSlots] = useState<{ dayOfWeek: number; startTime: string; endTime: string }[]>([])
   const [savingConfig, setSavingConfig] = useState(false)
@@ -290,7 +302,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
       if (res.ok && data.regularHours) {
         setRegularHours(data.regularHours)
         setConfigSlots(
-          data.regularHours.map((h: any) => ({
+          data.regularHours.map((h: RegularHour) => ({
             dayOfWeek: h.dayOfWeek,
             startTime: h.startTime || "12:00",
             endTime: h.endTime || "13:00",
@@ -418,29 +430,6 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
     }
   }
 
-  const handleDelete = async (id: number) => {
-    setSaving(true)
-    try {
-      const res = await instructorApiFetch(`/api/instructor/office-hours/${id}`, {
-        method: "DELETE",
-        headers: apiHeaders(),
-      })
-      if (res.ok) {
-        toast({ title: "Deleted", description: "The request was removed and the student was notified." })
-        setDeleteTarget(null)
-        setEditingId(null)
-        loadRequests()
-      } else {
-        const d = await res.json().catch(() => ({}))
-        toast({ title: "Error", description: d.error || "Failed to delete", variant: "destructive" })
-      }
-    } catch {
-      toast({ title: "Error", description: "Failed to delete", variant: "destructive" })
-    } finally {
-      setSaving(false)
-    }
-  }
-
   const handleReject = async (id: number) => {
     setSaving(true)
     try {
@@ -538,7 +527,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
       </div>
       <div className="grid sm:grid-cols-2 gap-4">
         <div className="space-y-2">
-          <Label>Date & time</Label>
+          <Label>Date & time (Central)</Label>
           <OfficeHourDateTimeField
             value={scheduleForm.scheduledDate}
             onChange={(scheduledDate) => setScheduleForm((p) => ({ ...p, scheduledDate }))}
@@ -595,10 +584,10 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
     }
   }
 
-  const pendingCount = requests.filter((r: any) => r.status === "pending").length
+  const pendingCount = requests.filter((r) => r.status === "pending").length
 
   const filteredRequests = (() => {
-    let filtered = requests.filter((r: any) => {
+    const filtered = requests.filter((r) => {
       if (statusFilter !== "all" && r.status !== statusFilter) return false
       if (!searchQuery) return true
       const q = searchQuery.toLowerCase()
@@ -610,23 +599,23 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
         (r.description ?? "").toLowerCase().includes(q)
       )
     })
-    const getDate = (r: any) => {
+    const getDate = (r: FacultyRequest) => {
       if (r.created_at) return new Date(r.created_at).getTime()
       if (r.requested_at) return new Date(r.requested_at).getTime()
       if (r.scheduled_date) return new Date(r.scheduled_date).getTime()
       if (r.preferredDates?.[0]) return new Date(r.preferredDates[0]).getTime()
       return r.id ?? 0
     }
-    return filtered.sort((a: any, b: any) => {
+    return filtered.sort((a, b) => {
       const da = getDate(a)
       const db = getDate(b)
       return sortOrder === "newest" ? db - da : da - db
     })
   })()
 
-  const scheduledThisWeek = requests.filter((r: any) => {
+  const scheduledThisWeek = requests.filter((r) => {
     if (r.status !== "scheduled" && r.status !== "approved") return false
-    const d = r.scheduledDate || r.preferredDates?.[0]
+    const d = r.scheduled_date
     if (!d) return false
     const date = new Date(d)
     const now = new Date()
@@ -638,7 +627,6 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
     return date >= startOfWeek && date < endOfWeek
   }).length
 
-  const completedCount = requests.filter((r: any) => r.status === "completed").length
 
   return (
     <div className="space-y-3 sm:space-y-4">
@@ -778,7 +766,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
             </Link>
             <div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight flex items-center gap-2">
-                <Clock className="h-6 w-6 sm:h-7 sm:w-7 fp.iconText" />
+                <Clock className="h-6 w-6 sm:h-7 sm:w-7 text-teal-700 dark:text-teal-300" />
                 Office Hours
               </h1>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
@@ -874,7 +862,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
               </DialogContent>
             </Dialog>
             {pendingCount > 0 && (
-              <Badge variant="secondary" className="rounded-lg text-xs font-medium bg-teal-500/10 fp.iconText border-teal-300/50">
+              <Badge variant="secondary" className="rounded-lg text-xs font-medium bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-300/50">
                 {pendingCount} pending
               </Badge>
             )}
@@ -889,8 +877,8 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
         </div>
       ) : requests.length === 0 ? (
         <div className="bg-white/80 dark:bg-white/[0.02] backdrop-blur-sm border border-slate-200/60 dark:border-white/[0.08] rounded-xl sm:rounded-2xl shadow-sm p-8 sm:p-12 text-center">
-          <div className="p-3 sm:p-4 rounded-xl fp.iconBg w-14 h-14 sm:w-16 sm:h-16 mx-auto mb-3 sm:mb-4 flex items-center justify-center">
-            <Clock className="h-7 w-7 sm:h-8 sm:w-8 fp.iconText" />
+          <div className="p-3 sm:p-4 rounded-xl bg-teal-500/10 w-14 h-14 sm:w-16 sm:h-16 mx-auto mb-3 sm:mb-4 flex items-center justify-center">
+            <Clock className="h-7 w-7 sm:h-8 sm:w-8 text-teal-700 dark:text-teal-300" />
           </div>
           <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
             No office hour requests yet. Students can request from Support → Office Hours.
@@ -943,7 +931,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                   size="sm"
                   onClick={() => setViewMode("grid")}
                   className={`rounded-md h-8 w-8 p-0 ${
-                    viewMode === "grid" ? "bg-teal-500/20 fp.iconText" : "hover:bg-white/50 dark:hover:bg-white/5"
+                    viewMode === "grid" ? "bg-teal-500/20 text-teal-700 dark:text-teal-300" : "hover:bg-white/50 dark:hover:bg-white/5"
                   }`}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
@@ -953,7 +941,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                   size="sm"
                   onClick={() => setViewMode("list")}
                   className={`rounded-md h-8 w-8 p-0 ${
-                    viewMode === "list" ? "bg-teal-500/20 fp.iconText" : "hover:bg-white/50 dark:hover:bg-white/5"
+                    viewMode === "list" ? "bg-teal-500/20 text-teal-700 dark:text-teal-300" : "hover:bg-white/50 dark:hover:bg-white/5"
                   }`}
                 >
                   <List className="h-3.5 w-3.5" />
@@ -977,7 +965,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
             </div>
           ) : viewMode === "grid" ? (
         <div className="grid grid-cols-1 items-start md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
-          {filteredRequests.map((r: any) => (
+          {filteredRequests.map((r) => (
             <div
               key={r.id}
               className="group bg-white/80 dark:bg-white/[0.02] backdrop-blur-sm border border-slate-200/60 dark:border-white/[0.08] rounded-xl sm:rounded-2xl shadow-sm overflow-hidden hover:shadow-md hover:border-teal-300/50 dark:hover:border-teal-500/30 transition-all flex flex-col"
@@ -998,7 +986,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                       r.status === "pending"
                         ? "text-amber-600 dark:text-amber-400"
                         : r.status === "approved" || r.status === "scheduled" || r.status === "completed"
-                          ? "fp.iconText"
+                          ? "text-teal-700 dark:text-teal-300"
                           : "text-slate-500 dark:text-slate-400"
                     }`} />
                   </div>
@@ -1061,7 +1049,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                       <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Preferred times</span>
                       <ul className="list-disc list-inside mt-1 text-sm text-slate-600 dark:text-slate-400 space-y-0.5">
                         {r.preferredDates.map((d: string, i: number) => (
-                          <li key={i}>{new Date(d).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</li>
+                          <li key={i}>{formatCentralDateTime(d)}</li>
                         ))}
                       </ul>
                     </div>
@@ -1069,7 +1057,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                   {r.attachments?.length > 0 && (
                     <div className="space-y-2">
                       <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Attachments</span>
-                      {r.attachments.map((a: any) => (
+                      {r.attachments.map((a) => (
                         <pre
                           key={a.id}
                           className="text-xs bg-slate-100 dark:bg-white/5 p-3 rounded-lg overflow-x-auto max-h-32 overflow-y-auto border border-slate-200/60 dark:border-white/[0.08]"
@@ -1082,7 +1070,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                   {r.scheduled_date && (
                     <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
                       <CalendarIcon className="h-4 w-4 shrink-0 text-teal-500" />
-                      Scheduled: {new Date(r.scheduled_date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                      Scheduled: {formatCentralDateTime(r.scheduled_date)}
                     </div>
                   )}
                   {r.meeting_link && (
@@ -1090,7 +1078,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                       href={r.meeting_link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sm fp.iconText flex items-center gap-2 hover:underline"
+                      className="text-sm text-teal-700 dark:text-teal-300 flex items-center gap-2 hover:underline"
                     >
                       <Link2 className="h-4 w-4 shrink-0" /> Meeting link
                     </a>
@@ -1107,32 +1095,21 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                     </p>
                   )}
 
-                  {editingId !== r.id && (
+                  {["pending", "approved", "scheduled", "completed"].includes(r.status) && editingId !== r.id && (
                     <div className="flex flex-wrap gap-2 pt-2">
                       {r.status === "pending" && (
                         <Button size="sm" onClick={() => handleApprove(r.id)} disabled={saving} className={fp.cta}>
                           <CheckCircle2 className="h-4 w-4 mr-1.5 shrink-0" /> Approve
                         </Button>
                       )}
-                      {["pending", "approved", "scheduled", "completed"].includes(r.status) && (
-                        <Button size="sm" variant="secondary" onClick={() => openEdit(r)} disabled={saving}>
-                          <Pencil className="h-4 w-4 mr-1.5 shrink-0" /> Edit
-                        </Button>
-                      )}
+                      <Button size="sm" variant="secondary" onClick={() => openEdit(r)} disabled={saving}>
+                        <Pencil className="h-4 w-4 mr-1.5 shrink-0" /> Edit
+                      </Button>
                       {r.status === "pending" && (
                         <Button size="sm" variant="outline" onClick={() => handleReject(r.id)} disabled={saving} className="border-red-200 dark:border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
                           <XCircle className="h-4 w-4 mr-1.5 shrink-0" /> Reject
                         </Button>
                       )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setDeleteTarget({ id: r.id, topic: r.topic || "this request" })}
-                        disabled={saving}
-                        className="border-red-200 dark:border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
-                      >
-                        <Trash2 className="h-4 w-4 mr-1.5 shrink-0" /> Delete
-                      </Button>
                     </div>
                   )}
 
@@ -1144,7 +1121,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
         </div>
           ) : (
             <div className="bg-white/80 dark:bg-white/[0.02] backdrop-blur-sm border border-slate-200/60 dark:border-white/[0.08] rounded-xl sm:rounded-2xl shadow-sm overflow-hidden">
-              {filteredRequests.map((r: any) => (
+              {filteredRequests.map((r) => (
                 <div key={r.id} className="border-b border-slate-200/60 dark:border-white/[0.08] last:border-0">
                   <div
                     className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 p-4 sm:p-5 hover:bg-slate-50/50 dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
@@ -1166,9 +1143,9 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                     </div>
                     <div className="flex items-center gap-4 text-xs text-slate-500 shrink-0">
                       {r.scheduled_date ? (
-                        <span>{new Date(r.scheduled_date).toLocaleDateString()}</span>
+                        <span>{formatCentralDate(r.scheduled_date)}</span>
                       ) : r.preferredDates?.[0] ? (
-                        <span>{new Date(r.preferredDates[0]).toLocaleDateString()}</span>
+                        <span>{formatCentralDate(r.preferredDates[0])}</span>
                       ) : null}
                       {expandedId === r.id ? (
                         <ChevronUp className="h-4 w-4" />
@@ -1196,7 +1173,7 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Preferred times</span>
                           <ul className="list-disc list-inside mt-1 text-sm text-slate-600 dark:text-slate-400 space-y-0.5">
                             {r.preferredDates.map((d: string, i: number) => (
-                              <li key={i}>{new Date(d).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</li>
+                              <li key={i}>{formatCentralDateTime(d)}</li>
                             ))}
                           </ul>
                         </div>
@@ -1204,11 +1181,11 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                       {r.scheduled_date && (
                         <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
                           <CalendarIcon className="h-4 w-4 shrink-0 text-teal-500" />
-                          Scheduled: {new Date(r.scheduled_date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                          Scheduled: {formatCentralDateTime(r.scheduled_date)}
                         </div>
                       )}
                       {r.meeting_link && (
-                        <a href={r.meeting_link} target="_blank" rel="noopener noreferrer" className="text-sm fp.iconText flex items-center gap-2 hover:underline">
+                        <a href={r.meeting_link} target="_blank" rel="noopener noreferrer" className="text-sm text-teal-700 dark:text-teal-300 flex items-center gap-2 hover:underline">
                           <Link2 className="h-4 w-4 shrink-0" /> Meeting link
                         </a>
                       )}
@@ -1218,32 +1195,21 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
                           {r.meeting_venue}
                         </div>
                       )}
-                      {editingId !== r.id && (
+                      {["pending", "approved", "scheduled", "completed"].includes(r.status) && editingId !== r.id && (
                         <div className="flex flex-wrap gap-2 pt-2">
                           {r.status === "pending" && (
                             <Button size="sm" onClick={() => handleApprove(r.id)} disabled={saving} className={fp.cta}>
                               <CheckCircle2 className="h-4 w-4 mr-1.5 shrink-0" /> Approve
                             </Button>
                           )}
-                          {["pending", "approved", "scheduled", "completed"].includes(r.status) && (
-                            <Button size="sm" variant="secondary" onClick={() => openEdit(r)} disabled={saving}>
-                              <Pencil className="h-4 w-4 mr-1.5 shrink-0" /> Edit
-                            </Button>
-                          )}
+                          <Button size="sm" variant="secondary" onClick={() => openEdit(r)} disabled={saving}>
+                            <Pencil className="h-4 w-4 mr-1.5 shrink-0" /> Edit
+                          </Button>
                           {r.status === "pending" && (
                             <Button size="sm" variant="outline" onClick={() => handleReject(r.id)} disabled={saving} className="border-red-200 dark:border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
                               <XCircle className="h-4 w-4 mr-1.5 shrink-0" /> Reject
                             </Button>
                           )}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setDeleteTarget({ id: r.id, topic: r.topic || "this request" })}
-                            disabled={saving}
-                            className="border-red-200 dark:border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
-                          >
-                            <Trash2 className="h-4 w-4 mr-1.5 shrink-0" /> Delete
-                          </Button>
                         </div>
                       )}
                       {editingId === r.id && renderEditForm(r.id)}
@@ -1255,30 +1221,6 @@ export function InstructorOfficeHoursContent({ embedInDashboard }: { embedInDash
           )}
         </>
       )}
-      <Dialog open={deleteTarget != null} onOpenChange={(open) => { if (!open) setDeleteTarget(null) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete this request?</DialogTitle>
-            <DialogDescription>
-              {deleteTarget
-                ? `“${deleteTarget.topic}” will be removed. The student will be notified.`
-                : "This office hours request will be removed."}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={saving}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => deleteTarget && void handleDelete(deleteTarget.id)}
-              disabled={saving}
-            >
-              {saving ? "Deleting…" : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

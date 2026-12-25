@@ -10,7 +10,7 @@ export default function FlashcardEditPage({ params }: { params: Promise<{ deckId
 
   return (
     <div className={dashboardV2PageRootClass}>
-      {Number.isFinite(id) ? <FlashcardDeckEditor deckId={id} /> : null}
+      {Number.isSafeInteger(id) && id > 0 ? <FlashcardDeckEditor key={id} deckId={id} /> : <p role="alert">Invalid flashcard deck.</p>}
     </div>
   )
 }

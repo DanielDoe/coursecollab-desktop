@@ -18,7 +18,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/components/ui/use-toast";
 import { GradeBreakdown } from "@/components/grade-breakdown";
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers";
+import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers";
 
 interface InstructorGradesManageProps {
   instructorId: number;
@@ -50,7 +50,7 @@ export function InstructorGradesManage({ instructorId, session = "ALL", dataRefr
         limit: "15",
       });
       if (search.trim()) params.set("search", search.trim());
-      const response = await studentApiFetch(`/api/grades/list?${params}`, {
+      const response = await instructorApiFetch(`/api/grades/list?${params}`, {
         headers: buildInstructorApiHeaders(),
       });
       const data = await response.json();
@@ -126,7 +126,7 @@ export function InstructorGradesManage({ instructorId, session = "ALL", dataRefr
   const handleBulkCalculate = async () => {
     setCalculating(true);
     try {
-      const response = await studentApiFetch("/api/grades/bulk-calculate", {
+      const response = await instructorApiFetch("/api/grades/bulk-calculate", {
         method: "POST",
         headers: {
           ...buildInstructorApiHeaders(),
@@ -174,7 +174,7 @@ export function InstructorGradesManage({ instructorId, session = "ALL", dataRefr
 
     setSaving(true);
     try {
-      const response = await studentApiFetch("/api/grades/update", {
+      const response = await instructorApiFetch("/api/grades/update", {
         method: "POST",
         headers: {
           ...buildInstructorApiHeaders(),
@@ -212,7 +212,7 @@ export function InstructorGradesManage({ instructorId, session = "ALL", dataRefr
   };
 
   const formatScore = (v: number | null | undefined) =>
-    v != null && !Number.isNaN(Number(v)) ? `${Number(v).toFixed(1)}%` : "—";
+    v != null && !Number.isNaN(Number(v)) ? Number(v).toFixed(1) : "—";
 
   if (!loading && grades.length === 0) {
     return (
@@ -296,7 +296,7 @@ export function InstructorGradesManage({ instructorId, session = "ALL", dataRefr
                   <div className="mt-4 flex items-end justify-between gap-3">
                     <div>
                       <p className="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        Total Score
+                        Course points
                       </p>
                       <p className="text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                         {formatScore(grade.total_score)}

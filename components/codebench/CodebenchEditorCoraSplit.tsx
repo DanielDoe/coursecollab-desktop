@@ -205,17 +205,57 @@ function CodebenchEmbeddedSplit({ editor, cora, className, onPanelResize, onCora
 }
 
 type Props = SplitProps & {
+  compact?: boolean
   embedded?: boolean
 }
 
 export function CodebenchEditorCoraSplit({
   embedded,
+  compact,
   editor,
   cora,
   className,
   onPanelResize,
   onCoraPanelControl,
 }: Props) {
+  const [showCora, setShowCora] = useState(false)
+  useEffect(() => {
+    if (!compact) return
+    onCoraPanelControl?.({
+      collapsed: !showCora,
+      toggleCollapse: () => setShowCora((v) => !v),
+      expand: () => setShowCora(true),
+    })
+  }, [compact, showCora, onCoraPanelControl])
+  useEffect(() => {
+    if (compact) onPanelResize?.()
+  }, [compact, showCora, onPanelResize])
+  if (compact)
+    return (
+      <CodebenchCoraPanelProvider
+        value={{ collapsed: !showCora, toggleCollapse: () => setShowCora((v) => !v) }}
+      >
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 gap-1 border-b border-[var(--border)] p-1">
+            {["Code", "Cora"].map((label, index) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={showCora === Boolean(index)}
+                className="h-8 flex-1 rounded-lg text-xs font-semibold text-[var(--cc-text-muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--cc-text)]"
+                onClick={() => setShowCora(Boolean(index))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", showCora && "hidden")}>{editor}</div>
+          <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", !showCora && "hidden")}>
+            {cora}
+          </div>
+        </div>
+      </CodebenchCoraPanelProvider>
+    )
   if (embedded) {
     return (
       <CodebenchEmbeddedSplit

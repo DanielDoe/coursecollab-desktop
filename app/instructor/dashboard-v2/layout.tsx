@@ -12,9 +12,11 @@ import { InstructorCourseSwitchSplash } from "@/components/instructor/dashboard-
 import { dashboardV2ShellMainClass, isInstructorImmersivePreviewPath } from "@/lib/dashboard-v2-layout"
 import { magnificShellClass, magnificShellCardClass, magnificMergedMainClass } from "@/lib/appearance/magnific-shell"
 import { cn } from "@/lib/utils"
+import { DocumentTitle } from "@/components/a11y/document-title"
 import { FacultyPermissionRouteGuard } from "@/components/instructor/FacultyPermissionRouteGuard"
 import { FacultyCourseScopeContentGate } from "@/components/instructor/FacultyCourseScopeContentGate"
 import { PlatformActivityTracker } from "@/components/platform-activity-tracker"
+import { EcoursesConnectPrompt } from "@/components/canvas/EcoursesConnectPrompt"
 import { PresenceSelfProvider } from "@/components/presence/PresenceSelfProvider"
 import { FacultyModuleThemeProvider } from "@/components/instructor/dashboard-v2/FacultyModuleThemeProvider"
 import {
@@ -26,6 +28,7 @@ import { hasFacultyExplicitSignOut } from "@/lib/faculty-session-restore-client"
 import { restoreFacultySessionWithRetry } from "@/lib/faculty-session-restore-retry"
 import { readDesktopRefreshToken } from "@/lib/desktop-refresh-token"
 import { isDesktopAppShell } from "@/lib/desktop-auth-policy"
+import { useDesktopAppChrome } from "@/hooks/use-desktop-app-chrome"
 import { FacultyAccessRequestsMobileStrip } from "@/components/instructor/FacultyAccessRequestsMobileStrip"
 import {
   DashboardChromeTitleProvider,
@@ -76,10 +79,14 @@ function DashboardContent({
   children: React.ReactNode
   merged?: boolean
 }) {
-  const { coraImmersive } = useInstructorDashboardV2()
+  const { coraImmersive, sidebarCollapsed } = useInstructorDashboardV2()
+  const desktopChrome = useDesktopAppChrome()
   const pathname = usePathname()
   const isImmersive = isInstructorImmersivePreviewPath(pathname) || coraImmersive
+  const hideSidebar = coraImmersive
   const showBreadcrumbs = !merged && !isImmersive
+  const sidebarOffset =
+    desktopChrome || hideSidebar ? "" : sidebarCollapsed ? "lg:ml-20" : "lg:ml-72"
   const contentPadding = isImmersive
     ? "p-0"
     : merged
@@ -89,15 +96,16 @@ function DashboardContent({
     ? "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-hidden"
     : merged
       ? "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain has-[_[data-scroll-mode=panel]]:overflow-y-hidden"
-      : "min-h-0 flex-1 min-w-0 overflow-x-hidden overflow-y-auto"
+      : "flex min-h-0 flex-1 min-w-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain has-[_[data-scroll-mode=panel]]:overflow-y-hidden"
 
   return (
-    <main className={cn(mainLayoutClass, contentPadding)}>
+    <main id="main-content" tabIndex={-1} className={cn(mainLayoutClass, contentPadding, sidebarOffset)}>
+      <DocumentTitle />
       {showBreadcrumbs ? <InstructorDashboardBreadcrumbs /> : null}
       {showBreadcrumbs ? <FacultyExchangeProvenanceStrip /> : null}
       {showBreadcrumbs ? <FacultyAccessRequestsMobileStrip className="mb-3 lg:hidden" /> : null}
       {merged && !isImmersive ? <DashboardChromeTitleSlots /> : null}
-      <div className={cn(!isImmersive && "flex min-h-0 min-w-0 flex-1 flex-col")}>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <FacultyModuleThemeProvider>
           <FacultyPermissionRouteGuard>
             <FacultyCourseScopeContentGate>{children}</FacultyCourseScopeContentGate>
@@ -111,8 +119,21 @@ function DashboardContent({
 function DashboardShellBody({ children }: { children: React.ReactNode }) {
   const { coraImmersive } = useInstructorDashboardV2()
   const pathname = usePathname()
+  const desktopChrome = useDesktopAppChrome()
   const isImmersive = isInstructorImmersivePreviewPath(pathname) || coraImmersive
-  const useMergedCard = !isImmersive
+  const useMergedCard = desktopChrome && !isImmersive
+
+  if (!desktopChrome) {
+    return (
+      <>
+        {!coraImmersive ? <InstructorTopbarV2 /> : null}
+        <div className="flex min-h-0 flex-1 overflow-hidden pt-16">
+          {!coraImmersive ? <InstructorSidebarV2 /> : null}
+          <DashboardContent>{children}</DashboardContent>
+        </div>
+      </>
+    )
+  }
 
   return (
     <DashboardChromeTitleProvider>
@@ -290,6 +311,7 @@ export default function InstructorDashboardV2Layout({ children }: { children: Re
 
         <DashboardShell>{children}</DashboardShell>
         <InstructorCourseSwitchSplash />
+        <EcoursesConnectPrompt role="instructor" />
         <PlatformActivityTracker />
         </div>
       </InstructorV2CourseScopeGate>

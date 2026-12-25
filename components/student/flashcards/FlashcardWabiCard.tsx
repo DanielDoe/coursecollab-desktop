@@ -1,19 +1,15 @@
 "use client"
 
-import type { ReactNode } from "react"
-import { motion } from "framer-motion"
+import { useId, type ReactNode } from "react"
+import { CardOrbit } from "./deck-art"
+import { RotateCw, Lightbulb } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { FlashcardDifficulty } from "@/lib/flashcards-types"
-import { flashcardWabiThemeFromRaw, type FlashcardWabiFace } from "@/lib/flashcard-wabi-theme"
 import { FlashcardDifficultyBadge } from "@/components/student/flashcards/flashcard-difficulty-badge"
 import { QuestionTextRenderer } from "@/components/question-text-renderer"
-import { useFlashcardChrome } from "@/hooks/use-flashcard-chrome"
 
 const FLASHCARD_MATH_CLASS =
-  "text-center text-xl font-semibold leading-snug sm:text-[1.65rem] [&_.question-text-content]:text-inherit [&_.question-text-content]:text-center [&_.katex-display]:my-2 [&_.katex-display]:text-[1.05rem] [&_.katex-display]:overflow-x-auto"
-
-const FLASHCARD_BODY_MATH_CLASS =
-  "text-center text-base leading-relaxed [&_.question-text-content]:text-inherit [&_.question-text-content]:text-center [&_.katex-display]:my-1.5 [&_.katex-display]:text-[0.95rem]"
+  "text-center font-semibold leading-snug [&_.question-text-content]:text-inherit [&_.question-text-content]:text-center [&_.katex-display]:my-2 [&_.katex-display]:text-[1.05rem] [&_.katex-display]:overflow-x-auto"
 
 type Props = {
   frontText: string
@@ -26,89 +22,6 @@ type Props = {
   disabled?: boolean
 }
 
-/** Glossy pearl — soft specular only, no hard discs (those read as a pupil). */
-function PearlOrb({ color }: { color: string }) {
-  return (
-    <div
-      className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full sm:h-[88px] sm:w-[88px]"
-      style={{
-        background: [
-          `radial-gradient(circle at 30% 26%, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.35) 18%, transparent 42%)`,
-          `radial-gradient(circle at 72% 74%, rgba(255,255,255,0.28) 0%, transparent 22%)`,
-          `radial-gradient(circle at 50% 50%, ${color} 0%, ${color} 100%)`,
-        ].join(", "),
-        boxShadow: [
-          "inset 0 0 0 1px rgba(255,255,255,0.35)",
-          "inset 6px 8px 14px rgba(255,255,255,0.28)",
-          "0 10px 20px -8px rgba(0,0,0,0.28)",
-        ].join(", "),
-      }}
-    />
-  )
-}
-
-function WabiFace({
-  face,
-  label,
-  title,
-  body,
-  badge,
-  isBack,
-}: {
-  face: FlashcardWabiFace
-  label: string
-  title: string
-  body?: string
-  badge?: ReactNode
-  isBack?: boolean
-}) {
-  return (
-    <div
-      className="absolute inset-0 flex flex-col rounded-[28px] border-2 p-6 sm:p-8"
-      style={{
-        backgroundColor: face.background,
-        borderColor: face.border,
-        boxShadow: `0 22px 44px -18px ${face.shadow}`,
-        backfaceVisibility: "hidden",
-        transform: isBack ? "rotateY(180deg)" : undefined,
-      }}
-    >
-      <div className="flex w-full items-center justify-between gap-2">
-        {badge ? (
-          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider opacity-80">
-            {badge}
-          </span>
-        ) : (
-          <span />
-        )}
-        <span className="text-[10px] font-bold uppercase tracking-wider opacity-70" style={{ color: face.title }}>
-          {label}
-        </span>
-      </div>
-
-      <div className="mt-5 mb-5 flex justify-center">
-        <PearlOrb color={face.orb} />
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-1">
-        <div style={{ color: face.title }}>
-          <QuestionTextRenderer text={title} className={FLASHCARD_MATH_CLASS} />
-        </div>
-        {body ? (
-          <div className="mt-3" style={{ color: face.body }}>
-            <QuestionTextRenderer text={body} className={FLASHCARD_BODY_MATH_CLASS} />
-          </div>
-        ) : null}
-      </div>
-
-      <p className="mt-5 text-center text-xs font-medium" style={{ color: face.footer }}>
-        {isBack ? "Tap to flip back" : "Tap to reveal the answer"}
-      </p>
-    </div>
-  )
-}
-
-/** Mobile-inspired Wabi flashcard — Appearance family chrome for faces + stack. */
 export function FlashcardWabiCard({
   frontText,
   backText,
@@ -119,85 +32,77 @@ export function FlashcardWabiCard({
   className,
   disabled,
 }: Props) {
-  const chrome = useFlashcardChrome()
-  const theme = flashcardWabiThemeFromRaw(difficulty, chrome.isDark, chrome)
-
+  const id = useId()
   return (
-    <div className={cn("relative mx-auto w-full max-w-[560px] px-8 pb-10 pt-2", className)}>
+    <div className={cn("relative mx-auto w-full max-w-2xl pb-3 [perspective:1200px]", className)}>
       <div
-        className="pointer-events-none absolute inset-x-8 inset-y-2 -z-10 overflow-hidden rounded-[36px]"
         aria-hidden
+        className="absolute inset-x-6 bottom-0 h-10 rounded-b-3xl border border-transparent motion-safe:transition-colors"
+        style={{ backgroundColor: flipped ? "#33857e" : "#9984ec" }}
+      />
+      <div
+        aria-hidden
+        className="absolute inset-x-3 bottom-1.5 h-10 rounded-b-3xl border border-transparent motion-safe:transition-colors"
+        style={{ backgroundColor: flipped ? "#81d8c6" : "#bcb4ff" }}
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onFlip}
+        aria-label={flipped ? "Show question" : "Show answer"}
+        aria-describedby={id}
+        className="relative block h-[clamp(16rem,39dvh,25rem)] w-full rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 [transform-style:preserve-3d] motion-safe:transition-transform motion-safe:duration-[500ms] motion-safe:ease-[cubic-bezier(.2,.7,.2,1)]"
+        style={{ transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)" }}
       >
-        <span
-          className="absolute top-4 left-8 h-28 w-28 rounded-full blur-3xl"
-          style={{ backgroundColor: `${chrome.study.gold}55` }}
-        />
-        <span
-          className="absolute right-6 bottom-8 h-32 w-32 rounded-full blur-3xl"
-          style={{ backgroundColor: `${chrome.study.magenta}40` }}
-        />
-        <span
-          className="absolute top-1/2 left-1/3 h-24 w-24 rounded-full blur-3xl"
-          style={{ backgroundColor: `${chrome.study.cyan}30` }}
-        />
-      </div>
-
-      <div className="relative">
-        <div className="pointer-events-none absolute inset-0 z-0">
-          {theme.stack.map((layer, index) => (
-            <div
-              key={index}
-              className="absolute inset-0 rounded-[28px]"
-              style={{
-                backgroundColor: layer.background,
-                transform: `translate(${layer.offsetX}px, ${layer.offsetY}px) rotate(${layer.rotate}) scale(${layer.scale})`,
-              }}
-            />
-          ))}
-        </div>
-
-        <motion.div
-          className="relative z-10 min-h-[380px] w-full sm:min-h-[440px]"
-          whileHover={disabled ? undefined : { scale: 1.015, rotate: flipped ? 0 : -0.4 }}
-          whileTap={disabled ? undefined : { scale: 0.985 }}
-          transition={{ type: "spring", stiffness: 320, damping: 22 }}
-        >
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={onFlip}
-            className="absolute inset-0 z-20 rounded-[28px] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)]/50"
-            aria-label={flipped ? "Show question" : "Show answer"}
+        {[false, true].map((back) => (
+          <div
+            key={String(back)}
+            aria-hidden={back !== flipped}
+            className={cn(
+              "absolute inset-0 isolate flex flex-col overflow-hidden rounded-3xl border p-4 text-white shadow-[0_14px_26px_-14px_rgba(35,29,89,.65)] [backface-visibility:hidden] sm:p-6",
+              back ? "border-[#418c89] bg-[#103f42]" : "border-[#524b98] bg-[#252252]",
+              back !== flipped && "pointer-events-none",
+            )}
+            style={{ transform: back ? "rotateY(180deg)" : "rotateY(0deg)" }}
           >
-            <motion.div
-              className="relative h-full w-full"
-              style={{ transformStyle: "preserve-3d" }}
-              animate={{ rotateY: flipped ? 180 : 0 }}
-              transition={{ type: "spring", stiffness: 260, damping: 22 }}
+            <CardOrbit back={back} />
+            <div className="relative flex items-center justify-between gap-2 text-xs font-semibold">
+              <span className="inline-flex min-h-8 items-center gap-2 rounded-full bg-black/20 px-3 text-[#f4f2ff]">
+                {back ? (
+                  <>
+                    <Lightbulb size={15} className="text-[#80edd3]" />
+                    Answer
+                  </>
+                ) : (
+                  (badge ?? "Question")
+                )}
+              </span>
+              {difficulty && <FlashcardDifficultyBadge difficulty={difficulty} compact />}
+            </div>
+            <div
+              id={back === flipped ? id : undefined}
+              aria-live={back === flipped ? "polite" : "off"}
+              className="relative my-3 flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain [overflow-wrap:anywhere]"
             >
-              <WabiFace
-                face={theme.front}
-                label="Question"
-                title={frontText}
-                badge={
-                  difficulty ? (
-                    <FlashcardDifficultyBadge difficulty={difficulty} compact />
-                  ) : badge ? (
-                    badge
-                  ) : null
-                }
-              />
-              <WabiFace
-                face={theme.back}
-                label="Answer"
-                title={backText}
-                isBack
-                badge={badge}
-              />
-            </motion.div>
-          </button>
-        </motion.div>
-      </div>
+              <div className="my-auto px-3 sm:px-8 [&_.question-text-content]:!text-white [&_p]:!text-white [&_strong]:!text-white">
+                <QuestionTextRenderer
+                  text={back ? backText : frontText}
+                  className={cn(
+                    FLASHCARD_MATH_CLASS,
+                    (back ? backText : frontText).length > 110
+                      ? "text-base sm:text-xl"
+                      : "text-xl sm:text-[1.65rem]",
+                  )}
+                />
+              </div>
+            </div>
+            <span className="relative mx-auto inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 text-sm font-medium">
+              <RotateCw size={15} />
+              {back ? "Show question" : "Reveal answer"}
+            </span>
+          </div>
+        ))}
+      </button>
     </div>
   )
 }

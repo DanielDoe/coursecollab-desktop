@@ -1,5 +1,4 @@
 import {
-  isCompressibleImageMime,
   jpegFileName,
   UPLOAD_IMAGE_JPEG_QUALITY,
   UPLOAD_IMAGE_MAX_EDGE,
@@ -7,9 +6,21 @@ import {
 } from "@/lib/media/compress-image"
 
 /** Browser-side resize/JPEG. Safe to start before UI upload lock. */
+function looksLikeImageFile(file: File) {
+  const type = (file.type || "").toLowerCase()
+  if (type.startsWith("image/")) return true
+  return /\.(png|jpe?g|webp|gif|heic|heif|bmp|avif|tiff?)$/i.test(file.name)
+}
+
+function alreadyJpeg(file: File) {
+  const type = (file.type || "").toLowerCase()
+  return type === "image/jpeg" || type === "image/jpg" || /\.jpe?g$/i.test(file.name)
+}
+
+/** Turn a photo into a JPEG. The caller checks the original file size first. */
 export async function compressUploadImageFile(file: File): Promise<File> {
-  if (!isCompressibleImageMime(file.type)) return file
-  if (file.size <= UPLOAD_IMAGE_SKIP_BYTES) return file
+  if (!looksLikeImageFile(file)) return file
+  if (alreadyJpeg(file) && file.size <= UPLOAD_IMAGE_SKIP_BYTES) return file
   if (typeof createImageBitmap !== "function") return file
 
   try {
@@ -19,8 +30,9 @@ export async function compressUploadImageFile(file: File): Promise<File> {
     const scale = Math.min(1, UPLOAD_IMAGE_MAX_EDGE / Math.max(srcW, srcH))
     const w = Math.max(1, Math.round(srcW * scale))
     const h = Math.max(1, Math.round(srcH * scale))
+    const jpeg = alreadyJpeg(file)
 
-    if (scale === 1 && file.size < 400_000 && file.type.includes("jpeg")) {
+    if (jpeg && scale === 1 && file.size < 400_000) {
       bitmap.close()
       return file
     }
@@ -39,9 +51,8 @@ export async function compressUploadImageFile(file: File): Promise<File> {
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob((next) => resolve(next), "image/jpeg", UPLOAD_IMAGE_JPEG_QUALITY)
     })
-    if (!blob || (blob.size >= file.size && file.type.includes("jpeg") && scale === 1)) {
-      return file
-    }
+    if (!blob) return file
+    if (jpeg && scale === 1 && blob.size >= file.size) return file
     return new File([blob], jpegFileName(file.name), { type: "image/jpeg" })
   } catch {
     return file

@@ -106,7 +106,7 @@ export function MultiPartQuestionFields({
   const activeStepIndex = guided.enabled
     ? guidedMultiPartActiveIndex(subquestions, verifiedPartIds, guided)
     : subquestions.length
-  const revealAllParts = showFeedback || locked
+  const revealAllParts = Boolean(showFeedback || locked)
 
   const sync = useCallback(
     (next: MultiPartStudentAnswer) => {
@@ -240,7 +240,7 @@ export function MultiPartQuestionFields({
         const showPartPrompt =
           sq.prompt.trim().length > 0 &&
           promptNorm !== stemNorm &&
-          !isGenericSamplePracticePartPrompt(sq.prompt, sq.type)
+          !isGenericSamplePracticePartPrompt()
 
         return (
           <div

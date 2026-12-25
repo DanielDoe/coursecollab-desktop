@@ -1,9 +1,10 @@
 "use client"
 
 
+import {CollaborationHeader} from "@/components/student/dashboard-v2/CollaborationHeader"
 import { studentApiFetch } from "@/lib/auth"
 import type React from "react"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useMemo,useRef } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
   MessageSquare,
@@ -12,48 +13,28 @@ import {
   Users,
   Trophy,
   Plus,
-  Search,
   ThumbsUp,
   ThumbsDown,
   MessageCircle,
   Award,
-  TrendingUp,
   Clock,
   Send,
   Star,
   Filter,
   SortAsc,
-  SortDesc,
   Zap,
-  Flame,
   Crown,
-  Target,
-  Brain,
-  Rocket,
   Heart,
-  Bookmark,
-  Share2,
-  Eye,
   ChevronRight,
-  Sparkles,
   Activity,
   BarChart3,
   Calendar,
   UserPlus,
-  HelpCircle,
-  CheckCircle,
-  AlertCircle,
-  XCircle,
-  PlayCircle,
-  Code,
-  FileText,
-  Image,
-  Link as LinkIcon,
 } from "lucide-react"
 import Link from "next/link"
-import { motion, AnimatePresence, PageEnter } from "@/components/student/dashboard-v2/light-motion"
+import { motion, PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -75,7 +56,7 @@ import {
   EmbedToolbar,
   EmbedToolbarActions,
 } from "@/components/student/dashboard-v2/embed-module-ui"
-import { getStudentModuleTheme, studentModuleIconBadgeClass, studentModuleSpinnerClass } from "@/lib/student-module-themes"
+import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { cn } from "@/lib/utils"
 
 const forumTheme = getStudentModuleTheme("forum")
@@ -128,10 +109,9 @@ type TutoringOffer = {
   student_id: number
   subject: string
   description: string
-  hourly_rate: number
-  availability: string
-  rating: number
-  total_sessions: number
+  offer_type:string
+  contact_method:string|null
+  availability:string
   created_at: string
   author_name: string
   author_reputation: number
@@ -172,7 +152,7 @@ function ForumLeaderboard({
             {view === "weekly" ? "This week" : "All time"}
           </p>
           <p className="mt-0.5 text-sm text-[var(--cc-text-muted)]">
-            Top contributors by threads, replies, and upvotes
+            Points from discussions, replies and tutoring
           </p>
         </div>
         <div
@@ -193,7 +173,7 @@ function ForumLeaderboard({
               aria-selected={view === option.id}
               onClick={() => onViewChange(option.id)}
               className={cn(
-                "min-h-[36px] rounded-lg px-3 text-xs font-medium touch-manipulation sm:text-sm",
+                "min-h-11 transition-colors rounded-lg px-3 text-xs font-medium touch-manipulation sm:text-sm",
                 view === option.id
                   ? "bg-[var(--cc-accent)] text-white"
                   : "text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]",
@@ -284,19 +264,31 @@ export default function ForumHub() {
   const searchParams = useSearchParams()
   const { toast } = useToast()
   const [studentId, setStudentId] = useState<string | null>(null)
-  const [studentName, setStudentName] = useState("")
-  const [sessionId, setSessionId] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [failed,setFailed]=useState(false)
+  const latest=useRef(0)
+  const [ready, setReady] = useState({ discussions: false, tutoring: false, leaderboard: false })
 
-  const [threads, setThreads] = useState<Thread[]>([])
-  const [tutoringOffers, setTutoringOffers] = useState<TutoringOffer[]>([])
+  const [sourceThreads, setThreads] = useState<Thread[]>([])
+  const [sourceOffers, setTutoringOffers] = useState<TutoringOffer[]>([])
   const [weeklyLeaderboard, setWeeklyLeaderboard] = useState<LeaderboardEntry[]>([])
   const [allTimeLeaderboard, setAllTimeLeaderboard] = useState<LeaderboardEntry[]>([])
 
   const [searchQuery, setSearchQuery] = useState("")
   const [sortBy, setSortBy] = useState("recent")
-  const [selectedTag, setSelectedTag] = useState("")
-  const [selectedStatus, setSelectedStatus] = useState("all")
+  const [unanswered,setUnanswered]=useState(false)
+  const query=searchQuery.trim().toLowerCase()
+  const threads=useMemo(()=>{
+    const matches=sourceThreads.filter(t=>(!unanswered||!Number(t.reply_count))&&[t.title,t.description,...(t.tags??[])].join(" ").toLowerCase().includes(query))
+    const score=(t:Thread)=>Number(t.upvotes)-Number(t.downvotes)
+    if(sortBy==="popular")matches.sort((a,b)=>score(b)-score(a))
+    if(sortBy==="trending"){
+      const now=Date.now()
+      const heat=(t:Thread)=>(1+Number(t.reply_count)+Math.max(0,score(t)))/(2+Math.max(0,(now-Date.parse(t.created_at))/3600000))
+      matches.sort((a,b)=>heat(b)-heat(a))
+    }
+    return matches
+  },[sourceThreads,query,sortBy,unanswered])
+  const tutoringOffers=sourceOffers.filter(t=>[t.subject,t.description,t.author_name].join(" ").toLowerCase().includes(query))
 
   // Dialog states
   const [showNewThread, setShowNewThread] = useState(false)
@@ -313,17 +305,17 @@ export default function ForumHub() {
   const [newTutoring, setNewTutoring] = useState({
     subject: "",
     description: "",
-    hourlyRate: "",
+    contactMethod: "",
     availability: "",
   })
 
-  const activeTab = searchParams.get("tab") || "overview"
+  const activeTab = FORUM_TAB_ITEMS.find(item => item.id === searchParams.get("tab"))?.id ?? "overview"
   const [leaderboardView, setLeaderboardView] = useState<"weekly" | "alltime">("weekly")
 
   useEffect(() => {
     const id = sessionStorage.getItem("studentDatabaseId")
-    const name = sessionStorage.getItem("studentName")
-    const session = sessionStorage.getItem("studentSection")
+
+
 
     if (!id) {
       router.push("/student/login")
@@ -331,50 +323,37 @@ export default function ForumHub() {
     }
 
     setStudentId(id)
-    setStudentName(name || "")
-    if (session) {
-      fetchSessionId(session)
-    }
-    setLoading(false)
+    void fetchForumData()
+    const requests = latest
+    return () => { requests.current++ }
   }, [router])
 
-  const fetchSessionId = async (sectionCode: string) => {
-    try {
-      const response = await studentApiFetch(`/api/student/sessions?section=${sectionCode}`)
-      const data = await response.json()
-      if (response.ok && data.sessions.length > 0) {
-        setSessionId(data.sessions[0].id.toString())
-        fetchForumData(data.sessions[0].id.toString())
-      }
-    } catch (error) {
-      console.error("Failed to fetch session:", error)
-    }
-  }
+  const loading = activeTab === "overview"
+    ? !Object.values(ready).every(Boolean)
+    : !ready[activeTab as keyof typeof ready]
 
-  const fetchForumData = async (sessionId: string) => {
-    try {
-      const [threadsRes, tutoringRes, leaderboardRes] = await Promise.all([
-        fetch(`/api/forum/threads?sortBy=${sortBy}`),
-        fetch(`/api/forum/tutoring?sortBy=${sortBy}`),
-        fetch(`/api/forum/reputation?sessionId=${sessionId}`),
-      ])
-
-      if (threadsRes.ok) {
-        const threadsData = await threadsRes.json()
-        setThreads(threadsData.threads || [])
+  const fetchForumData = async () => {
+    const ticket = ++latest.current
+    setFailed(false)
+    const paths = { discussions: "threads", tutoring: "tutoring", leaderboard: "reputation?rankings=1" }
+    await Promise.all(Object.entries(paths).map(async ([key, path]) => {
+      try {
+        const res = await studentApiFetch("/api/forum/" + path, { signal: AbortSignal.timeout(15000) })
+        if (!res.ok) throw new Error("Forum data unavailable")
+        const data = await res.json()
+        if (ticket !== latest.current) return
+        if (key === "discussions") setThreads(data.threads ?? [])
+        if (key === "tutoring") setTutoringOffers(data.offers ?? [])
+        if (key === "leaderboard") {
+          setWeeklyLeaderboard(data.weekly ?? [])
+          setAllTimeLeaderboard(data.allTime ?? [])
+        }
+      } catch {
+        if (ticket === latest.current) setFailed(true)
+      } finally {
+        if (ticket === latest.current) setReady(prev => ({ ...prev, [key]: true }))
       }
-      if (tutoringRes.ok) {
-        const tutoringData = await tutoringRes.json()
-        setTutoringOffers(tutoringData.offers || [])
-      }
-      if (leaderboardRes.ok) {
-        const leaderboardData = await leaderboardRes.json()
-        setWeeklyLeaderboard(leaderboardData.weekly || [])
-        setAllTimeLeaderboard(leaderboardData.allTime || [])
-      }
-    } catch (error) {
-      console.error("Failed to fetch forum data:", error)
-    }
+    }))
   }
 
   const handleCreateThread = async () => {
@@ -388,7 +367,7 @@ export default function ForumHub() {
     }
 
     try {
-      const response = await fetch("/api/forum/threads", {
+      const response = await studentApiFetch("/api/forum/threads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -401,11 +380,11 @@ export default function ForumHub() {
         toast({ title: "Success", description: "Thread created successfully!" })
         setNewThread({ title: "", description: "", codeSnippet: "", tags: [], isAnonymous: false })
         setShowNewThread(false)
-        fetchForumData(sessionId!)
+        void fetchForumData()
       } else {
         throw new Error("Failed to create thread")
       }
-    } catch (error) {
+    } catch {
       toast({
         title: "Error",
         description: "Failed to create thread",
@@ -425,25 +404,25 @@ export default function ForumHub() {
     }
 
     try {
-      const response = await fetch("/api/forum/tutoring", {
+      const response = await studentApiFetch("/api/forum/tutoring", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId: parseInt(studentId),
           ...newTutoring,
-          hourlyRate: parseFloat(newTutoring.hourlyRate),
+          offerType:"can_tutor", contactMethod:newTutoring.contactMethod||"Messages",
         }),
       })
 
       if (response.ok) {
         toast({ title: "Success", description: "Tutoring offer created successfully!" })
-        setNewTutoring({ subject: "", description: "", hourlyRate: "", availability: "" })
+        setNewTutoring({ subject: "", description: "", contactMethod: "", availability: "" })
         setShowNewTutoring(false)
-        fetchForumData(sessionId!)
+        void fetchForumData()
       } else {
         throw new Error("Failed to create tutoring offer")
       }
-    } catch (error) {
+    } catch {
       toast({
         title: "Error",
         description: "Failed to create tutoring offer",
@@ -456,47 +435,33 @@ export default function ForumHub() {
     if (!studentId) return
 
     try {
-      const response = await fetch("/api/forum/votes", {
+      const response = await studentApiFetch("/api/forum/votes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId: parseInt(studentId),
           type,
-          itemId: id,
-          voteType,
+          threadId:id,
+          voteType:voteType==="up"?"upvote":"downvote",
         }),
       })
 
       if (response.ok) {
-        fetchForumData(sessionId!)
-      }
-    } catch (error) {
-      console.error("Failed to vote:", error)
+        void fetchForumData()
+      } else throw new Error("Vote failed")
+    } catch {
+      toast({title:"Vote could not be saved",variant:"destructive"})
     }
-  }
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className={cn("animate-spin rounded-full h-10 w-10 border-2 border-slate-200 dark:border-slate-700", studentModuleSpinnerClass("forum"))} />
-      </div>
-    )
   }
 
   return (
     <PageEnter className={dashboardV2PageRootClass}>
       <EmbedModuleCard>
         <div className="w-full min-w-0 space-y-4 overflow-x-hidden p-3 sm:p-4 md:p-5">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-              Forum
-            </p>
-            <p className="mt-0.5 text-sm text-[var(--cc-text)]">
-              Discussions, tutoring, and rankings
-              <span className="text-[var(--cc-text-muted)]"> · ask, help, or climb the board</span>
-            </p>
-          </div>
-
+          <CollaborationHeader title="Forum Hub" detail="Ask a question, share a solution or find a study partner.">
+           <button className="rounded-xl bg-teal-200 px-4 py-3 text-sm font-semibold text-slate-950" onClick={()=>{setUnanswered(true);setSearchQuery("");window.history.pushState(null,"",FORUM_BASE+"?tab=discussions")}}>{ready.discussions ? sourceThreads.filter(t=>!Number(t.reply_count)).length + " unanswered" : "Unanswered"}</button>
+          </CollaborationHeader>
+          {failed&&<div role="alert">Some discussions or rankings could not load. <button className="underline" onClick={()=>void fetchForumData()}>Try again</button></div>}
           <div
             className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--muted)]/50 p-1 sm:grid-cols-4"
             role="tablist"
@@ -510,9 +475,9 @@ export default function ForumHub() {
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => router.push(`${FORUM_BASE}?tab=${id}`)}
+                  onClick={() => window.history.pushState(null,"",`${FORUM_BASE}?tab=${id}`)}
                   className={cn(
-                    "flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium touch-manipulation sm:text-sm",
+                    "flex min-h-11 transition-colors items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium touch-manipulation sm:text-sm",
                     isActive
                       ? "bg-[var(--cc-accent)] text-white"
                       : "text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]",
@@ -533,8 +498,8 @@ export default function ForumHub() {
                 placeholder="Search discussions or tutoring…"
               />
               <EmbedToolbarActions>
-                <Select value={sortBy} onValueChange={setSortBy}>
-                  <SelectTrigger className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 sm:w-40">
+                {activeTab!=="tutoring"&&<><Select value={sortBy} onValueChange={setSortBy}>
+                  <SelectTrigger className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 sm:w-48">
                     <SortAsc className="h-4 w-4 mr-2 shrink-0" />
                     <SelectValue />
                   </SelectTrigger>
@@ -547,16 +512,21 @@ export default function ForumHub() {
                 <Button
                   variant="outline"
                   size="icon"
-                  className="h-10 w-10 rounded-xl border border-[var(--border)] bg-[var(--muted)]/40"
+                  aria-pressed={unanswered} title="Unanswered only" onClick={()=>setUnanswered(!unanswered)}
+                  className="h-10 w-10 rounded-xl border aria-pressed:bg-[var(--cc-accent)] aria-pressed:text-white"
                 >
                   <Filter className="h-4 w-4" />
-                  <span className="sr-only">Filters</span>
-                </Button>
+                  <span className="sr-only">Unanswered only</span>
+                </Button></>}
               </EmbedToolbarActions>
             </EmbedToolbar>
           ) : null}
 
-          <div className="w-full min-w-0">
+          {loading ? (
+            <div aria-label="Loading forum" role="status" className="space-y-3 motion-safe:animate-pulse">
+              {[1,2,3].map(n => <div key={n} className="h-28 rounded-2xl bg-muted" />)}
+            </div>
+          ) : <div className="w-full min-w-0">
                   {activeTab === "overview" && (
                     <div className="space-y-6">
             <div className="grid lg:grid-cols-3 gap-6">
@@ -775,13 +745,13 @@ export default function ForumHub() {
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                               <div>
-                                <Label htmlFor="hourlyRate">Hourly Rate ($)</Label>
+                                <Label htmlFor="contactMethod">How to connect</Label>
                                 <Input
-                                  id="hourlyRate"
-                                  type="number"
-                                  value={newTutoring.hourlyRate}
-                                  onChange={(e) => setNewTutoring({ ...newTutoring, hourlyRate: e.target.value })}
-                                  placeholder="25"
+                                  id="contactMethod"
+                                  type="text"
+                                  value={newTutoring.contactMethod}
+                                  onChange={(e) => setNewTutoring({ ...newTutoring, contactMethod: e.target.value })}
+                                  placeholder="Messages"
                                   className={FORUM_FIELD_CLASS}
                                 />
                               </div>
@@ -1053,6 +1023,7 @@ export default function ForumHub() {
               </div>
 
             <div className="grid gap-6">
+              {threads.length===0&&<p className="py-8 text-center text-sm">No discussions match. <button className="underline" onClick={()=>{setSearchQuery("");setUnanswered(false)}}>Clear filters</button></p>}
               {threads.map((thread, index) => (
                 <motion.div
                   key={thread.id}
@@ -1064,45 +1035,25 @@ export default function ForumHub() {
                         onClick={() => router.push(`${FORUM_BASE}/thread/${thread.id}`)}>
                     <CardContent className="p-6">
                       <div className="flex items-start gap-4">
-                        <div className={cn("w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0", forumTheme.page.iconBg)}>
+                        <div className={cn("w-12 h-12 rounded-xl hidden sm:flex items-center justify-center flex-shrink-0", forumTheme.page.iconBg)}>
                           <MessageSquare className={cn("h-6 w-6", forumTheme.page.iconText)} />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between mb-2">
+                          <div className="flex flex-wrap gap-2 items-start justify-between mb-2">
                             <h3 className="text-lg font-semibold text-slate-800 dark:text-white line-clamp-2">
                               {thread.title}
                             </h3>
-                            <div className="flex items-center gap-2 ml-4">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handleVote("thread", thread.id, "up")
-                                }}
-                                className="text-slate-500 hover:text-green-600"
-                            >
-                              <ThumbsUp className="h-4 w-4" />
-                                <span className="ml-1">{thread.upvotes}</span>
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handleVote("thread", thread.id, "down")
-                                }}
-                                className="text-slate-500 hover:text-red-600"
-                            >
-                              <ThumbsDown className="h-4 w-4" />
-                                <span className="ml-1">{thread.downvotes}</span>
-                            </Button>
-                          </div>
+                            <div className="flex shrink-0 items-center rounded-full border bg-muted/30">
+                              {(["up","down"] as const).map(direction=>{
+                                const Icon=direction==="up"?ThumbsUp:ThumbsDown
+                                return <button type="button" key={direction} aria-label={direction+"vote"} className="inline-flex min-h-10 items-center gap-1 px-3 text-xs hover:text-indigo-500" onClick={e=>{e.stopPropagation();void handleVote("thread",thread.id,direction)}}><Icon size={15}/>{direction==="up"?thread.upvotes:thread.downvotes}</button>
+                              })}
                             </div>
+                          </div>
                           <p className="text-slate-600 dark:text-slate-300 line-clamp-2 mb-3">
                             {thread.description}
                           </p>
-                          <div className="flex items-center gap-4 text-sm text-slate-500">
+                          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                             <div className="flex items-center gap-1">
                               <UserPlus className="h-4 w-4" />
                               <span>{thread.is_anonymous ? "Anonymous" : thread.author_name}</span>
@@ -1115,7 +1066,7 @@ export default function ForumHub() {
                               <MessageCircle className="h-4 w-4" />
                               <span>{thread.reply_count} replies</span>
                             </div>
-                            {thread.tags.length > 0 && (
+                            {(thread.tags??[]).length > 0 && (
                               <div className="flex items-center gap-1">
                                 <span>Tags:</span>
                                 {thread.tags.slice(0, 3).map((tag) => (
@@ -1123,8 +1074,8 @@ export default function ForumHub() {
                                     {tag}
                                   </Badge>
                                 ))}
-                                {thread.tags.length > 3 && (
-                                  <span className="text-xs">+{thread.tags.length - 3} more</span>
+                                {(thread.tags??[]).length > 3 && (
+                                  <span className="text-xs">+{(thread.tags??[]).length - 3} more</span>
                                 )}
                               </div>
                             )}
@@ -1180,13 +1131,13 @@ export default function ForumHub() {
                       </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <Label htmlFor="hourlyRate">Hourly Rate ($)</Label>
+                        <Label htmlFor="contactMethod">How to connect</Label>
                         <Input
-                          id="hourlyRate"
-                          type="number"
-                          value={newTutoring.hourlyRate}
-                          onChange={(e) => setNewTutoring({ ...newTutoring, hourlyRate: e.target.value })}
-                          placeholder="25"
+                          id="contactMethod"
+                          type="text"
+                          value={newTutoring.contactMethod}
+                          onChange={(e) => setNewTutoring({ ...newTutoring, contactMethod: e.target.value })}
+                          placeholder="Messages"
                           className="rounded-xl"
                         />
                       </div>
@@ -1225,28 +1176,20 @@ export default function ForumHub() {
                   <Card className={cn(FORUM_SECTION_CARD, "transition-all duration-300")}>
                     <CardContent className="p-6">
                       <div className="flex items-start gap-4">
-                        <div className={cn("w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0", forumTheme.page.iconBg)}>
+                        <div className={cn("w-12 h-12 rounded-xl hidden sm:flex items-center justify-center flex-shrink-0", forumTheme.page.iconBg)}>
                           <Users className={cn("h-6 w-6", forumTheme.page.iconText)} />
                                 </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between mb-2">
+                          <div className="flex flex-wrap gap-2 items-start justify-between mb-2">
                             <h3 className="text-lg font-semibold text-slate-800 dark:text-white line-clamp-2">
                               {offer.subject}
                             </h3>
-                            <div className="flex items-center gap-2 ml-4">
-                              <div className="flex items-center gap-1 text-slate-500">
-                                <Star className="h-4 w-4 text-yellow-500" />
-                                <span className="text-sm">{offer.rating.toFixed(1)}</span>
-                              </div>
-                              <Badge variant="outline" className="text-xs">
-                                ${offer.hourly_rate}/hr
-                              </Badge>
-                            </div>
+                            <Badge variant="outline">{offer.offer_type==="can_tutor"?"Offering help":"Seeking help"}</Badge>
                           </div>
                           <p className="text-slate-600 dark:text-slate-300 line-clamp-2 mb-3">
                             {offer.description}
                           </p>
-                          <div className="flex items-center gap-4 text-sm text-slate-500">
+                          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                                 <div className="flex items-center gap-1">
                               <UserPlus className="h-4 w-4" />
                               <span>{offer.author_name}</span>
@@ -1261,7 +1204,7 @@ export default function ForumHub() {
                               </div>
                             <div className="flex items-center gap-1">
                               <Trophy className="h-4 w-4" />
-                              <span>{offer.total_sessions} sessions</span>
+                              <span>{offer.contact_method||"Messages"}</span>
                                 </div>
                                 </div>
                               </div>
@@ -1281,7 +1224,7 @@ export default function ForumHub() {
                       onViewChange={setLeaderboardView}
                     />
                   )}
-          </div>
+          </div>}
         </div>
       </EmbedModuleCard>
     </PageEnter>

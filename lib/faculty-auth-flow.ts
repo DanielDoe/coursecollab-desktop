@@ -10,8 +10,6 @@ import {
 } from "@/lib/faculty-course-session-sync"
 import type { FacultyCourseOffering } from "@/lib/faculty-course-offerings-shared"
 import {
-  facultyOfferingChipCode,
-  facultyOfferingPrimaryLabel,
   facultyOfferingShowsAsSection,
 } from "@/lib/faculty-course-offerings-shared"
 import {
@@ -170,7 +168,7 @@ export async function logoutFaculty(options?: { sessionExpired?: boolean }): Pro
       await fetch("/api/auth/logout", {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "x-cc-portal": "instructor", "Content-Type": "application/json" },
         body: JSON.stringify({ explicit: true }),
       })
     } catch {
@@ -347,7 +345,7 @@ export async function tryAutoProceedAfterFacultyLogin(
   router: AppRouterInstance,
   session: SessionRecord,
   options?: { nativeApp?: boolean },
-): Promise<"dashboard" | "course" | "password" | "setup"> {
+): Promise<"dashboard" | "password" | "setup" | Awaited<ReturnType<typeof fetchFacultyOfferingsForSession>>> {
   if (facultySessionNeedsPasswordChange(session)) {
     saveFacultySession(session)
     const path = options?.nativeApp ? appendNativeAppQuery("/faculty/change-password") : "/faculty/change-password"
@@ -374,7 +372,8 @@ export async function tryAutoProceedAfterFacultyLogin(
     /* continue normal login flow */
   }
 
-  const { offerings } = await fetchFacultyOfferingsForSession()
+  const courseList = await fetchFacultyOfferingsForSession()
+  const { offerings } = courseList
   let working = applyRememberedCourseToSession(session)
   const { session: reconciled, changed, valid } = reconcileFacultySelectedCourse(working, offerings)
   if (changed) {
@@ -410,7 +409,7 @@ export async function tryAutoProceedAfterFacultyLogin(
     return "dashboard"
   }
 
-  return "course"
+  return courseList
 }
 
 export function findOfferingByKey(

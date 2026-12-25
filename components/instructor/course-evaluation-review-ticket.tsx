@@ -5,11 +5,7 @@ import { Button } from "@/components/ui/button"
 import { gradeMismatch, type EvaluationRow } from "@/components/instructor/course-evaluation-shared"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { portalListStripe } from "@/lib/portal-module-themes"
-import {
-  CE_ROW,
-  PORTAL_TEXT,
-  PORTAL_TEXT_MUTED,
-} from "@/lib/course-evaluations/course-evaluation-surface-classes"
+import { CE_ROW, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/course-evaluations/course-evaluation-surface-classes"
 import { cn } from "@/lib/utils"
 
 function rowInitials(name: string): string {
@@ -74,7 +70,12 @@ export function CourseEvaluationReviewTicket({
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-            <span className={cn("inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5", PORTAL_TEXT_MUTED)}>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md bg-[var(--sidebar-accent)]/40 px-2 py-0.5",
+                PORTAL_TEXT_MUTED,
+              )}
+            >
               <ImageIcon className="h-3 w-3 shrink-0 opacity-70" />
               {proofCount} proof{proofCount === 1 ? "" : "s"}
             </span>
@@ -84,7 +85,7 @@ export function CourseEvaluationReviewTicket({
               </span>
             ) : null}
             {row.actual_letter_grade ? (
-              <span className="rounded-md bg-muted px-2 py-0.5 text-[var(--cc-text-muted)]">
+              <span className="rounded-md bg-[var(--sidebar-accent)]/40 px-2 py-0.5 text-[var(--cc-text-secondary)]">
                 Now {row.actual_letter_grade}
               </span>
             ) : null}
@@ -97,7 +98,7 @@ export function CourseEvaluationReviewTicket({
         </div>
       </div>
 
-      <div className="flex w-full shrink-0 flex-wrap items-center gap-1.5 sm:w-auto sm:flex-col sm:items-stretch">
+      <div className="flex w-full shrink-0 flex-wrap items-center gap-1.5 @[580px]:w-auto @[580px]:flex-row @[580px]:items-center">
         <Button
           type="button"
           size="sm"

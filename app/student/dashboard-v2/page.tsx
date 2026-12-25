@@ -1,8 +1,9 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
-import { ModulePageSkeleton } from "@/components/student/dashboard-v2/ModulePageSkeleton"
+import { useEffect } from "react"
+import { fetchCurrentStudentDashboard } from "@/lib/dashboard-v2/student-stats-client"
+import { DashboardSkeleton } from "@/components/student/dashboard-v2/ModulePageSkeleton"
 import { LazyMount } from "@/components/student/dashboard-v2/LazyMount"
 
 const RoleDashboardPage = dynamic(
@@ -10,7 +11,7 @@ const RoleDashboardPage = dynamic(
     import("@/components/dashboard-v2/RoleDashboardPage").then((m) => ({
       default: m.RoleDashboardPage,
     })),
-  { loading: () => <ModulePageSkeleton className="min-h-[520px]" /> },
+  { loading: () => <DashboardSkeleton /> },
 )
 
 const WelcomeTourCard = dynamic(
@@ -70,8 +71,10 @@ const Ece2202ClassCancelBanner = dynamic(
 )
 
 export default function StudentDashboardV2Page() {
+  // Start the same deduplicated read while the dashboard chunk downloads.
+  useEffect(() => { void fetchCurrentStudentDashboard().catch(() => {}) }, [])
   return (
-    <PageEnter className="space-y-4 sm:space-y-5 md:space-y-6">
+    <div className="w-full min-w-0 space-y-4 sm:space-y-5 md:space-y-6">
       <WelcomeTourCard />
       <LazyMount minHeight={0}>
         <StructuredSessionCheckIn />
@@ -92,6 +95,6 @@ export default function StudentDashboardV2Page() {
         <GradesAwaitingReviewBanner />
       </LazyMount>
       <RoleDashboardPage portal="student" />
-    </PageEnter>
+    </div>
   )
 }

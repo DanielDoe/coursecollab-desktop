@@ -1,12 +1,14 @@
-"use client";
+"use client"
 
-import { useState, useEffect, useRef } from "react";
-import QRCode from "qrcode";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useQuery } from "@tanstack/react-query"
+import { useAttendanceRefresh, useAttendanceSections, attendanceMeetings } from "@/lib/data/faculty-attendance"
+import { useState, useEffect, useMemo, useRef } from "react"
+import QRCode from "qrcode"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   QrCode,
   Download,
@@ -20,40 +22,41 @@ import {
   Users,
   Calendar,
   MapPin,
-} from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+} from "lucide-react"
+import { useToast } from "@/hooks/use-toast"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog"
 import {
   formatCentralDateTime,
   convertCentralDateTimeToUtcISO,
   centralDateISO,
   centralTime24,
   ensureUtcDate,
-} from "@/lib/timezone";
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers";
-import { uniqueSessionCodes } from "@/lib/unique-session-codes";
+} from "@/lib/timezone"
+import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
 import {
   AttendanceMeetingPicker,
   type AttendanceMeetingOption,
-} from "@/components/attendance/attendance-meeting-picker";
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context";
-import { FacultyAttendancePanel, FacultyAttendanceLoading } from "@/components/attendance/faculty-attendance-ui";
-import { PORTAL_CTA, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/attendance/attendance-surface-classes";
-import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome";
-import { portalListStripe } from "@/lib/portal-module-themes";
-import { cn } from "@/lib/utils";
+} from "@/components/attendance/attendance-meeting-picker"
+import { FacultyAttendancePanel, FacultyAttendanceLoading } from "@/components/attendance/faculty-attendance-ui"
+import { PORTAL_CTA, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/attendance/attendance-surface-classes"
+import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
+import { portalListStripe } from "@/lib/portal-module-themes"
+import { cn } from "@/lib/utils"
 
-function paintAttendanceQr(
-  canvas: HTMLCanvasElement,
-  payload: string,
-  size: number,
-) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  canvas.width = size;
-  canvas.height = size;
-  ctx.fillStyle = "#FFFFFF";
-  ctx.fillRect(0, 0, size, size);
+function paintAttendanceQr(canvas: HTMLCanvasElement, payload: string, size: number) {
+  const ctx = canvas.getContext("2d")
+  if (!ctx) return
+  canvas.width = size
+  canvas.height = size
+  ctx.fillStyle = "#FFFFFF"
+  ctx.fillRect(0, 0, size, size)
   QRCode.toCanvas(
     canvas,
     payload,
@@ -64,38 +67,56 @@ function paintAttendanceQr(
       errorCorrectionLevel: "H",
     },
     (error) => {
-      if (error) console.error("QR code generation error:", error);
-      canvas.style.width = "100%";
-      canvas.style.height = "100%";
+      if (error) console.error("QR code generation error:", error)
+      canvas.style.width = "100%"
+      canvas.style.height = "100%"
     },
-  );
+  )
 }
 
-const chrome = facultyEmbedChrome("attendance");
+const chrome = facultyEmbedChrome("attendance")
 
 interface QRGeneratorProps {
-  instructorId: string;
+  instructorId: string
 }
 
 export function QRGenerator({ instructorId }: QRGeneratorProps) {
-  const { toast } = useToast();
-  const { courseScopeVersion } = useInstructorDashboardV2();
+  const { toast } = useToast()
   const instHeaders = (): Record<string, string> => ({
     ...buildInstructorApiHeaders(),
     Authorization: localStorage.getItem("instructorSession") || "",
     "x-instructor-id": localStorage.getItem("instructorId") || instructorId,
-  });
-  const [sessions, setSessions] = useState<AttendanceMeetingOption[]>([]);
-  const [selectedSession, setSelectedSession] = useState<string>("");
-  const [sessionData, setSessionData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [showFullscreen, setShowFullscreen] = useState(false);
-  const [timeRemaining, setTimeRemaining] = useState<string>("");
-  const [showEditor, setShowEditor] = useState(false);
-  const [editorMode, setEditorMode] = useState<"edit" | "duplicate">("edit");
-  const [editorSubmitting, setEditorSubmitting] = useState(false);
-  const [availableSessions, setAvailableSessions] = useState<{ code: string }[]>([]);
-  const [loadingSessions, setLoadingSessions] = useState(true);
+  })
+  const meetings = useQuery(
+    attendanceMeetings<
+      AttendanceMeetingOption & {
+        is_active: boolean
+        is_cancelled?: boolean
+        qr_code?: string
+        fallback_code?: string
+        start_time: string
+        end_time: string
+        qr_expires_at: string
+        location_lat?: number
+        location_long?: number
+        radius_meters?: number
+      }
+    >(instructorId),
+  )
+  const sessions = useMemo(
+    () => (meetings.data?.sessions ?? []).filter((s) => s.is_active && !s.is_cancelled),
+    [meetings.data],
+  )
+  const [focus, setFocus] = useState("")
+  const sessionData = sessions.find((s) => String(s.id) === focus) ?? sessions[0] ?? null
+  const selectedSession = sessionData ? String(sessionData.id) : ""
+  const [showFullscreen, setShowFullscreen] = useState(false)
+  const [timeRemaining, setTimeRemaining] = useState<string>("")
+  const [showEditor, setShowEditor] = useState(false)
+  const [editorMode, setEditorMode] = useState<"edit" | "duplicate">("edit")
+  const [editorSubmitting, setEditorSubmitting] = useState(false)
+  const { availableSessions, loadingSessions, sectionsError } = useAttendanceSections()
+  const refresh = useAttendanceRefresh()
   const [editorForm, setEditorForm] = useState({
     classTitle: "",
     section: "",
@@ -106,139 +127,65 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
     locationLong: "",
     radiusMeters: "100",
     qrExpiryMinutes: "30",
-  });
-  const [processing, setProcessing] = useState(false);
-  const qrCanvasRef = useRef<HTMLCanvasElement>(null);
-  const qrFullscreenCanvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    fetchSessions();
-    fetchAvailableSessions();
-  }, [instructorId, courseScopeVersion]);
+  })
+  const [processing, setProcessing] = useState(false)
+  const qrCanvasRef = useRef<HTMLCanvasElement>(null)
+  const qrFullscreenCanvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
     if (sessionData?.qr_code && qrCanvasRef.current) {
-      paintAttendanceQr(qrCanvasRef.current, sessionData.qr_code, 650);
+      paintAttendanceQr(qrCanvasRef.current, sessionData.qr_code, 650)
     }
-  }, [sessionData?.qr_code]);
+  }, [sessionData?.qr_code])
 
   useEffect(() => {
     if (sessionData?.qr_code && qrFullscreenCanvasRef.current) {
-      paintAttendanceQr(qrFullscreenCanvasRef.current, sessionData.qr_code, 800);
+      paintAttendanceQr(qrFullscreenCanvasRef.current, sessionData.qr_code, 800)
     }
-  }, [sessionData?.qr_code, showFullscreen]);
+  }, [sessionData?.qr_code, showFullscreen])
 
-  const fetchAvailableSessions = async () => {
-    try {
-      setLoadingSessions(true);
-      const response = await instructorApiFetch("/api/instructor/sessions", {
-        headers: buildInstructorApiHeaders(),
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setAvailableSessions(uniqueSessionCodes(data.sessions || []));
-      }
-    } catch (error) {
-    } finally {
-      setLoadingSessions(false);
-    }
-  };
-
+  const expiry = sessionData?.qr_expires_at || sessionData?.end_time
   useEffect(() => {
-    if (sessionData) {
-      const interval = setInterval(() => {
-        const now = new Date();
-        // Check QR expiration time, not session end time
-        // Ensure UTC interpretation of database timestamps
-        const qrExpiresAt = sessionData.qr_expires_at || sessionData.end_time
-          ? ensureUtcDate(sessionData.qr_expires_at || sessionData.end_time)
-          : new Date();
-        const diff = qrExpiresAt.getTime() - now.getTime();
-
-        if (diff <= 0) {
-          setTimeRemaining("Expired");
-          clearInterval(interval);
-        } else {
-          const hours = Math.floor(diff / (1000 * 60 * 60));
-          const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-          setTimeRemaining(`${hours}h ${minutes}m`);
-        }
-      }, 1000);
-
-      return () => clearInterval(interval);
+    if (!expiry) {
+      setTimeRemaining("")
+      return
     }
-  }, [sessionData]);
-
-  const fetchSessions = async (focusSessionId?: string) => {
-    try {
-      setLoading(true);
-
-      const response = await fetch(`/api/attendance/sessions?instructorId=${instructorId}`, {
-        headers: instHeaders(),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        const activeSessions = (data.sessions || [])
-          .filter(Boolean)
-        .filter((s: any) => s && s.is_active);
-        setSessions(activeSessions);
-
-        const target =
-          (focusSessionId
-            ? activeSessions.find(
-                (s: any) => s && s.id?.toString() === focusSessionId
-              )
-            : activeSessions[0]) ?? null;
-
-        setSelectedSession(target?.id?.toString() ?? "");
-        setSessionData(target);
-        if (target) {
-          prepareEditorForm(target);
-        }
-      } else {
-        setSessions([]);
-        setSelectedSession("");
-        setSessionData(null);
+    const expires = ensureUtcDate(expiry).getTime()
+    let timer: ReturnType<typeof setTimeout>
+    const update = () => {
+      const diff = expires - Date.now()
+      if (!(diff > 0)) {
+        setTimeRemaining("Expired")
+        return
       }
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: "Failed to load sessions",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
+      const minutes = Math.ceil(diff / 60000)
+      setTimeRemaining(minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m left`)
+      timer = setTimeout(update, diff % 60000 || 60000)
     }
-  };
-
-  const handleSessionChange = (sessionId: string) => {
-    setSelectedSession(sessionId);
-    const session =
-      sessions.find((s) => s && s.id?.toString() === sessionId) ?? null;
-    setSessionData(session);
-
-    if (session) {
-      prepareEditorForm(session);
-    }
-  };
-
+    update()
+    return () => clearTimeout(timer)
+  }, [expiry])
+  const fetchSessions = async (focus?: string) => {
+    await refresh()
+    if (focus) setFocus(focus)
+  }
+  const handleSessionChange = setFocus
   const downloadQR = async () => {
-    if (!sessionData?.qr_code) return;
+    if (!sessionData?.qr_code) return
 
     try {
       // Create a high-resolution canvas for download
-      const canvas = document.createElement("canvas");
-      const size = 1000; // High resolution for download
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext("2d");
-      
-      if (!ctx) return;
+      const canvas = document.createElement("canvas")
+      const size = 1000 // High resolution for download
+      canvas.width = size
+      canvas.height = size
+      const ctx = canvas.getContext("2d")
+
+      if (!ctx) return
 
       // White background
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = "#FFFFFF"
+      ctx.fillRect(0, 0, size, size)
 
       // Generate QR code
       await QRCode.toCanvas(canvas, sessionData.qr_code, {
@@ -249,74 +196,73 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
           light: "#FFFFFF",
         },
         errorCorrectionLevel: "H",
-      });
+      })
 
       // Download
-      const pngFile = canvas.toDataURL("image/png");
-      const downloadLink = document.createElement("a");
-      downloadLink.download = `attendance-qr-${sessionData.class_title || "session"}.png`;
-      downloadLink.href = pngFile;
-      downloadLink.click();
+      const pngFile = canvas.toDataURL("image/png")
+      const downloadLink = document.createElement("a")
+      downloadLink.download = `attendance-qr-${sessionData.class_title || "session"}.png`
+      downloadLink.href = pngFile
+      downloadLink.click()
 
       toast({
         title: "Downloaded",
         description: "QR code saved successfully",
-      });
-    } catch (error) {
+      })
+    } catch {
       toast({
         title: "Error",
         description: "Failed to download QR code",
         variant: "destructive",
-      });
+      })
     }
-  };
+  }
 
   const handleDelete = async () => {
-    if (!sessionData) return;
+    if (!sessionData) return
     const confirmDelete = window.confirm(
-      "Delete this session? This removes the QR code and attendance records tied to it."
-    );
-    if (!confirmDelete) return;
+      "Delete this session? This removes the QR code and attendance records tied to it.",
+    )
+    if (!confirmDelete) return
 
     try {
-      setProcessing(true);
+      setProcessing(true)
       const response = await fetch(`/api/attendance/sessions?sessionId=${sessionData.id}`, {
         method: "DELETE",
         headers: instHeaders(),
-      });
+      })
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to delete session");
+        const error = await response.json()
+        throw new Error(error.error || "Failed to delete session")
       }
 
       toast({
         title: "Session Deleted",
         description: `${sessionData.class_title} has been removed.`,
-      });
+      })
 
-      await fetchSessions();
-    } catch (error: any) {
+      await fetchSessions()
+    } catch (error) {
       toast({
         title: "Error",
-        description: error.message || "Failed to delete session",
+        description: error instanceof Error ? error.message : "Failed to delete session",
         variant: "destructive",
-      });
+      })
     } finally {
-      setProcessing(false);
+      setProcessing(false)
     }
-  };
+  }
 
-  const prepareEditorForm = (session: any) => {
-    if (!session) return;
+  const prepareEditorForm = (session: typeof sessionData) => {
+    if (!session) return
     // Ensure UTC interpretation for time calculations
     const expiryMinutes = Math.max(
       0,
       Math.round(
-        (ensureUtcDate(session.qr_expires_at).getTime() - ensureUtcDate(session.end_time).getTime()) /
-          60000
-      )
-    );
+        (ensureUtcDate(session.qr_expires_at).getTime() - ensureUtcDate(session.end_time).getTime()) / 60000,
+      ),
+    )
 
     setEditorForm({
       classTitle: session.class_title || "",
@@ -328,57 +274,51 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
       locationLong: session.location_long ? session.location_long.toString() : "",
       radiusMeters: session.radius_meters ? session.radius_meters.toString() : "100",
       qrExpiryMinutes: expiryMinutes.toString(),
-    });
-  };
+    })
+  }
 
   const handleEdit = () => {
-    if (!sessionData) return;
-    setEditorMode("edit");
-    prepareEditorForm(sessionData);
-    setShowEditor(true);
-  };
+    if (!sessionData) return
+    setEditorMode("edit")
+    prepareEditorForm(sessionData)
+    setShowEditor(true)
+  }
 
   const handleDuplicate = () => {
-    if (!sessionData) return;
-    setEditorMode("duplicate");
-    prepareEditorForm(sessionData);
-    setShowEditor(true);
-  };
+    if (!sessionData) return
+    setEditorMode("duplicate")
+    prepareEditorForm(sessionData)
+    setShowEditor(true)
+  }
 
   const handleEditorChange = (field: string, value: string) => {
     setEditorForm((prev) => ({
       ...prev,
       [field]: value,
-    }));
-  };
+    }))
+  }
 
   const handleEditorSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+    e.preventDefault()
     if (!editorForm.startDate || !editorForm.startTime || !editorForm.endTime) {
       toast({
         title: "Missing information",
         description: "Please provide a start date, start time, and end time.",
         variant: "destructive",
-      });
-      return;
+      })
+      return
     }
 
-    const startIso = convertCentralDateTimeToUtcISO(
-      editorForm.startDate,
-      editorForm.startTime
-    );
-    const endIso = convertCentralDateTimeToUtcISO(
-      editorForm.startDate,
-      editorForm.endTime
-    );
+    const startIso = convertCentralDateTimeToUtcISO(editorForm.startDate, editorForm.startTime)
+    const endIso = convertCentralDateTimeToUtcISO(editorForm.startDate, editorForm.endTime)
 
-    if (!startIso || !endIso) {
+    if (!startIso || !endIso || Date.parse(endIso) <= Date.parse(startIso)) {
       toast({
         title: "Invalid time",
         description: "Please verify the time values.",
         variant: "destructive",
-      });
-      return;
+      })
+      return
     }
 
     const payloadBase = {
@@ -386,27 +326,17 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
       section: editorForm.section,
       startTime: startIso,
       endTime: endIso,
-      locationLat:
-        editorForm.locationLat.trim() === ""
-          ? null
-          : parseFloat(editorForm.locationLat),
-      locationLong:
-        editorForm.locationLong.trim() === ""
-          ? null
-          : parseFloat(editorForm.locationLong),
-      radiusMeters: editorForm.radiusMeters
-        ? parseInt(editorForm.radiusMeters, 10)
-        : null,
-      qrExpiryMinutes: editorForm.qrExpiryMinutes
-        ? parseInt(editorForm.qrExpiryMinutes, 10)
-        : null,
-    };
+      locationLat: editorForm.locationLat.trim() === "" ? null : parseFloat(editorForm.locationLat),
+      locationLong: editorForm.locationLong.trim() === "" ? null : parseFloat(editorForm.locationLong),
+      radiusMeters: editorForm.radiusMeters ? parseInt(editorForm.radiusMeters, 10) : null,
+      qrExpiryMinutes: editorForm.qrExpiryMinutes ? parseInt(editorForm.qrExpiryMinutes, 10) : null,
+    }
 
     try {
-      setEditorSubmitting(true);
+      setEditorSubmitting(true)
       if (editorMode === "edit") {
         if (!sessionData) {
-          throw new Error("No session selected to edit");
+          throw new Error("No session selected to edit")
         }
         const response = await fetch("/api/attendance/sessions", {
           method: "PUT",
@@ -418,28 +348,28 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
             sessionId: sessionData.id,
             ...payloadBase,
           }),
-        });
+        })
 
         if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.error || "Failed to update session");
+          const error = await response.json()
+          throw new Error(error.error || "Failed to update session")
         }
 
-        const data = await response.json();
-        const updatedSession = data.session;
+        const data = await response.json()
+        const updatedSession = data.session
 
         if (updatedSession && updatedSession.id) {
-          await fetchSessions(updatedSession.id.toString());
+          await fetchSessions(updatedSession.id.toString())
           toast({
             title: "Session Updated",
             description: `${updatedSession.class_title} has been updated.`,
-          });
+          })
         } else {
-          await fetchSessions();
+          await fetchSessions()
           toast({
             title: "Session Updated",
             description: "Attendance session changes have been saved.",
-          });
+          })
         }
       } else {
         // duplicate
@@ -460,43 +390,45 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
             radiusMeters: payloadBase.radiusMeters ?? undefined,
             qrExpiryMinutes: payloadBase.qrExpiryMinutes ?? undefined,
           }),
-        });
+        })
 
         if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.error || "Failed to duplicate session");
+          const error = await response.json()
+          throw new Error(error.error || "Failed to duplicate session")
         }
 
-        const data = await response.json();
-        const newSession = data.session;
+        const data = await response.json()
+        const newSession = data.session
         if (newSession && newSession.id) {
-          await fetchSessions(newSession.id.toString());
+          await fetchSessions(newSession.id.toString())
           toast({
             title: "Session Duplicated",
             description: `${newSession.class_title} has been created.`,
-          });
+          })
         } else {
-          await fetchSessions();
+          await fetchSessions()
           toast({
             title: "Session Duplicated",
             description: "A new attendance session has been created.",
-          });
+          })
         }
       }
 
-      setShowEditor(false);
-    } catch (error: any) {
+      setShowEditor(false)
+    } catch (error) {
       toast({
         title: "Error",
-        description: error.message || "Failed to save session",
+        description: error instanceof Error ? error.message : "Failed to save session",
         variant: "destructive",
-      });
+      })
     } finally {
-      setEditorSubmitting(false);
+      setEditorSubmitting(false)
     }
-  };
+  }
 
-  if (loading) return <FacultyAttendanceLoading />;
+  if (meetings.error || sectionsError)
+    return <Button onClick={() => void refresh()}>Couldn’t load sessions. Retry</Button>
+  if (meetings.isLoading) return <FacultyAttendanceLoading />
 
   if (sessions.length === 0) {
     return (
@@ -511,159 +443,178 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
           </p>
         </div>
       </FacultyAttendancePanel>
-    );
+    )
   }
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
         <AttendanceMeetingPicker
           meetings={sessions}
           value={selectedSession}
           onValueChange={handleSessionChange}
           allowEmpty={false}
-          loading={loading}
+          loading={meetings.isLoading}
           placeholder="Select a class meeting…"
-          triggerClassName="h-9 w-full max-w-md"
+          triggerClassName="h-9 w-full min-w-0"
         />
-        <Button onClick={fetchSessions} size="icon" className={cn("h-9 w-9", chrome.solid)}>
+        <Button
+          aria-label="Refresh QR sessions"
+          onClick={() => void refresh()}
+          size="icon"
+          className={cn("h-9 w-9", chrome.solid)}
+        >
           <RefreshCw className="h-4 w-4 !text-white" />
         </Button>
-        {timeRemaining ? (
-          <span
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold",
-              timeRemaining === "Expired" ? chrome.danger : chrome.success,
-            )}
-          >
-            <Clock className="h-3.5 w-3.5 !text-white" />
-            <span className="!text-white">{timeRemaining}</span>
-          </span>
-        ) : null}
       </div>
 
-      <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[minmax(220px,240px)_minmax(0,1fr)]">
-          <FacultyAttendancePanel title="QR code">
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-between gap-3">
-                <div className="size-[200px] shrink-0 rounded-xl bg-white p-2">
-                  <canvas
-                    ref={qrCanvasRef}
-                    className="block size-full"
-                    style={{ imageRendering: "pixelated" }}
-                    aria-label="Attendance QR Code"
-                  />
+      <div className="grid grid-cols-1 items-stretch gap-3 @[620px]:grid-cols-[minmax(220px,240px)_minmax(0,1fr)]">
+        <FacultyAttendancePanel
+          title="QR code"
+          action={
+            timeRemaining && (
+              <span
+                role="status"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium tabular-nums",
+                  timeRemaining === "Expired"
+                    ? "border-rose-500/20 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                    : "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                )}
+              >
+                <Clock aria-hidden className="size-3.5" />
+                {timeRemaining}
+              </span>
+            )
+          }
+        >
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-between gap-3">
+            <div className="size-[200px] shrink-0 rounded-xl bg-white p-2">
+              <canvas
+                ref={qrCanvasRef}
+                className="block size-full"
+                style={{ imageRendering: "pixelated" }}
+                aria-label="Attendance QR Code"
+              />
+            </div>
+            <div className="flex w-full flex-col gap-2">
+              <Button
+                onClick={() => setShowFullscreen(true)}
+                className={cn("h-9 w-full shrink-0 px-3", PORTAL_CTA)}
+              >
+                <Maximize2 className="h-4 w-4" />
+                Fullscreen
+              </Button>
+              <Button
+                variant="outline"
+                onClick={downloadQR}
+                className={cn("h-9 w-full shrink-0 px-3", chrome.quiet)}
+              >
+                <Download className="h-4 w-4" />
+                Download
+              </Button>
+            </div>
+            {sessionData?.fallback_code ? (
+              <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--border)] px-3 py-2">
+                <div className="min-w-0">
+                  <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>Fallback code</p>
+                  <p className={cn("font-mono text-lg font-semibold tracking-wider", PORTAL_TEXT)}>
+                    {sessionData.fallback_code}
+                  </p>
                 </div>
-                <div className="flex w-full flex-col gap-2">
-                  <Button
-                    onClick={() => setShowFullscreen(true)}
-                    className={cn("h-9 w-full shrink-0 px-3", PORTAL_CTA)}
-                  >
-                    <Maximize2 className="h-4 w-4" />
-                    Fullscreen
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={downloadQR}
-                    className={cn("h-9 w-full shrink-0 px-3", chrome.quiet)}
-                  >
-                    <Download className="h-4 w-4" />
-                    Download
-                  </Button>
-                </div>
-                {sessionData?.fallback_code ? (
-                  <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--border)] px-3 py-2">
-                    <div className="min-w-0">
-                      <p className={cn("text-[11px]", PORTAL_TEXT_MUTED)}>Fallback code</p>
-                      <p className={cn("font-mono text-lg font-semibold tracking-wider", PORTAL_TEXT)}>
-                        {sessionData.fallback_code}
-                      </p>
-                    </div>
-                    <Button
-                      onClick={() => {
-                        navigator.clipboard.writeText(sessionData.fallback_code);
-                        toast({ title: "Copied", description: "Fallback code copied" });
-                      }}
-                      size="sm"
-                      variant="outline"
-                      className={cn("h-8", chrome.quiet)}
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                ) : null}
+                <Button
+                  onClick={() => {
+                    navigator.clipboard.writeText(sessionData.fallback_code ?? "")
+                    toast({ title: "Copied", description: "Fallback code copied" })
+                  }}
+                  size="sm"
+                  variant="outline"
+                  className={cn("h-8", chrome.quiet)}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </Button>
               </div>
-          </FacultyAttendancePanel>
+            ) : null}
+          </div>
+        </FacultyAttendancePanel>
 
-          <FacultyAttendancePanel title={sessionData?.class_title || "Session"}>
-            <div className="-mx-3 -mb-3 flex min-h-0 flex-1 flex-col border-t border-[var(--border)] sm:-mx-4 sm:-mb-4">
-              <div className="divide-y divide-[var(--border)]">
-                {[
-                  { label: "Section", value: sessionData?.section || "—", icon: Hash },
-                  { label: "Attended", value: String(sessionData?.total_attended || 0), icon: Users },
-                  {
-                    label: "Start",
-                    value: sessionData?.start_time ? formatCentralDateTime(sessionData.start_time) : "—",
-                    icon: Calendar,
-                  },
-                  {
-                    label: "End",
-                    value: sessionData?.end_time ? formatCentralDateTime(sessionData.end_time) : "—",
-                    icon: Clock,
-                  },
-                  ...(sessionData?.location_lat && sessionData?.location_long
-                    ? [{
+        <FacultyAttendancePanel title={sessionData?.class_title || "Session"}>
+          <div className="-mx-3 -mb-3 flex min-h-0 flex-1 flex-col border-t border-[var(--border)] sm:-mx-4 sm:-mb-4">
+            <div className="divide-y divide-[var(--border)]">
+              {[
+                { label: "Section", value: sessionData?.section || "—", icon: Hash },
+                { label: "Attended", value: String(sessionData?.total_attended || 0), icon: Users },
+                {
+                  label: "Start",
+                  value: sessionData?.start_time ? formatCentralDateTime(sessionData.start_time) : "—",
+                  icon: Calendar,
+                },
+                {
+                  label: "End",
+                  value: sessionData?.end_time ? formatCentralDateTime(sessionData.end_time) : "—",
+                  icon: Clock,
+                },
+                ...(sessionData?.location_lat && sessionData?.location_long
+                  ? [
+                      {
                         label: "Location",
                         value: `${sessionData.radius_meters}m radius`,
                         icon: MapPin,
-                      }]
-                    : []),
-                ].map((fact, index) => {
-                  const stripe = portalListStripe(index, chrome.theme.family)
-                  const Icon = fact.icon
-                  return (
-                    <div key={fact.label} className="flex items-center gap-3 px-3 py-2.5 hover:bg-[var(--cc-accent-soft)]/45">
-                      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}>
-                        <Icon className={cn("h-4 w-4", stripe.iconText)} />
-                      </span>
-                      <div className="min-w-0">
-                        <p className={cn("text-[11px] font-medium", PORTAL_TEXT_MUTED)}>{fact.label}</p>
-                        <p className={cn("truncate text-sm font-semibold", PORTAL_TEXT)}>{fact.value}</p>
-                      </div>
+                      },
+                    ]
+                  : []),
+              ].map((fact, index) => {
+                const stripe = portalListStripe(index, chrome.theme.family)
+                const Icon = fact.icon
+                return (
+                  <div
+                    key={fact.label}
+                    className="flex items-center gap-3 px-3 py-2.5 hover:bg-[var(--cc-accent-soft)]/45"
+                  >
+                    <span
+                      className={cn("flex size-8 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}
+                    >
+                      <Icon className={cn("h-4 w-4", stripe.iconText)} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className={cn("text-[11px] font-medium", PORTAL_TEXT_MUTED)}>{fact.label}</p>
+                      <p className={cn("truncate text-sm font-semibold", PORTAL_TEXT)}>{fact.value}</p>
                     </div>
-                  )
-                })}
-              </div>
-              <div className="mt-auto flex flex-wrap gap-2 border-t border-[var(--border)] p-3">
-                <Button
-                  type="button"
-                  className={cn("h-8", chrome.quiet)}
-                  onClick={handleEdit}
-                  disabled={!sessionData || processing}
-                >
-                  <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                  Edit
-                </Button>
-                <Button
-                  type="button"
-                  className={cn("h-8", chrome.quiet)}
-                  onClick={handleDuplicate}
-                  disabled={!sessionData || processing}
-                >
-                  <Copy className="mr-1.5 h-3.5 w-3.5" />
-                  Duplicate
-                </Button>
-                <Button
-                  type="button"
-                  className={cn("h-8", chrome.danger)}
-                  onClick={handleDelete}
-                  disabled={!sessionData || processing}
-                >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  Delete
-                </Button>
-              </div>
+                  </div>
+                )
+              })}
             </div>
-          </FacultyAttendancePanel>
+            <div className="mt-auto flex flex-wrap gap-2 border-t border-[var(--border)] p-3">
+              <Button
+                type="button"
+                className={cn("h-8", chrome.quiet)}
+                onClick={handleEdit}
+                disabled={!sessionData || processing}
+              >
+                <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                Edit
+              </Button>
+              <Button
+                type="button"
+                className={cn("h-8", chrome.quiet)}
+                onClick={handleDuplicate}
+                disabled={!sessionData || processing}
+              >
+                <Copy className="mr-1.5 h-3.5 w-3.5" />
+                Duplicate
+              </Button>
+              <Button
+                type="button"
+                className={cn("h-8", chrome.danger)}
+                onClick={handleDelete}
+                disabled={!sessionData || processing}
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                Delete
+              </Button>
+            </div>
+          </div>
+        </FacultyAttendancePanel>
       </div>
 
       {/* Fullscreen QR Dialog */}
@@ -690,7 +641,7 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
             </p>
             {timeRemaining && (
               <Badge className="mb-4 sm:mb-6 text-sm sm:text-lg px-3 sm:px-4 py-1">
-                Time Remaining: {timeRemaining}
+                {timeRemaining === "Expired" ? "QR code expired" : timeRemaining}
               </Badge>
             )}
 
@@ -704,16 +655,21 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
                       Fallback Attendance Code
                     </p>
                   </div>
-                  <p className={cn("mb-3 break-all font-mono text-3xl font-bold tracking-wider sm:mb-4 sm:break-normal sm:text-4xl", PORTAL_TEXT)}>
+                  <p
+                    className={cn(
+                      "mb-3 break-all font-mono text-3xl font-bold tracking-wider sm:mb-4 sm:break-normal sm:text-4xl",
+                      PORTAL_TEXT,
+                    )}
+                  >
                     {sessionData.fallback_code}
                   </p>
                   <Button
                     onClick={() => {
-                      navigator.clipboard.writeText(sessionData.fallback_code);
+                      navigator.clipboard.writeText(sessionData.fallback_code ?? "")
                       toast({
                         title: "Copied!",
                         description: "Fallback code copied to clipboard",
-                      });
+                      })
                     }}
                     variant="outline"
                     size="sm"
@@ -879,6 +835,5 @@ export function QRGenerator({ instructorId }: QRGeneratorProps) {
         </DialogContent>
       </Dialog>
     </div>
-  );
+  )
 }
-

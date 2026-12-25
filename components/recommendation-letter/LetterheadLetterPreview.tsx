@@ -1,14 +1,11 @@
 "use client"
 
-import type { CSSProperties } from "react"
+import { useRef, useState, useEffect, type CSSProperties } from "react"
 import Image from "next/image"
 import type { RecommendationLetterheadContent } from "@/lib/recommendation-letterhead-types"
 import {
-  PVAMU_LETTERHEAD_ATTRIBUTION,
-  PVAMU_LETTERHEAD_FOOTER_CONTACT_LINES,
-  PVAMU_LETTERHEAD_FOOTER_WEB,
-  PVAMU_LETTERHEAD_SYSTEM_LINE,
-  PVAMU_LETTERHEAD_UNIVERSITY_TITLE,
+  letterTemplate,
+  resolveLetterheadLogoUrl,
 } from "@/lib/recommendation-letterhead-types"
 import {
   letterheadContentMarginPaddingPx,
@@ -45,6 +42,8 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
     .map((p) => p.trim())
     .filter(Boolean)
 
+  const template = letterTemplate(content.template)
+  const logo = resolveLetterheadLogoUrl(content.logoUrl, template)
   const logoPx = letterheadLogoBoxPx(content.logoScale ?? 1)
   const sigS = content.signatureScale ?? 1
   const sigW = Math.min(340, Math.round(220 * sigS))
@@ -67,6 +66,7 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
   const bodyScaleVar = { ["--lh-body-scale" as string]: String(bodyFs) } as CSSProperties
 
   const closing = buildLetterheadClosingLines({
+    template,
     signatoryLine: content.instructorName,
     instructorTitle: content.instructorTitle,
     instructorEmail: content.instructorEmail,
@@ -83,7 +83,7 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
     <div
       data-letterhead-preview
       className={cn(
-        "letterhead-paper-preview",
+        "letterhead-paper-preview @container/paper",
         "rounded-lg border border-neutral-200 bg-[#ffffff] text-[#171717]",
         "shadow-sm print:border-0 print:shadow-none",
         "[font-family:Georgia,'Times_New_Roman',Times,serif]",
@@ -100,9 +100,9 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
           paddingBottom: padYPx,
         }}
       >
-        <header
+        {(logo || template.university || template.subtitle) && <header
           className={cn(
-            "flex flex-col sm:flex-row sm:items-center",
+            "flex flex-col @[640px]/paper:flex-row @[640px]/paper:items-center",
             headerAlign === "center" && "items-center text-center gap-6",
           )}
           style={
@@ -114,61 +114,59 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
                 } as CSSProperties)
           }
         >
-          <div
+          {logo && <div
             className={cn(
-              "shrink-0 relative mx-auto sm:mx-0",
+              "shrink-0 relative mx-auto @[640px]/paper:mx-0",
               headerAlign === "center" && "mx-auto",
             )}
             style={{ width: logoPx, height: logoPx }}
           >
-            {content.logoUrl ? (
-              <Image
-                src={content.logoUrl}
-                alt="University seal"
-                fill
-                className="object-contain object-center"
-                unoptimized
-              />
-            ) : (
-              <div className="absolute inset-0 rounded-full border border-dashed border-slate-300 flex items-center justify-center text-[9px] text-center text-slate-400 px-2 leading-tight [font-family:ui-sans-serif,system-ui,sans-serif]">
-                Logo / seal
-              </div>
-            )}
-          </div>
+            <Image fill unoptimized
+              key={content.logoUrl}
+              src={logo}
+              alt="Institution logo"
+              className="h-full w-full object-contain object-center"
+              onError={(event) => {
+                const img = event.currentTarget
+                img.alt = "Logo unavailable. Check letterhead settings."
+                img.title = img.alt
+              }}
+            />
+          </div>}
           <div
             className={cn(
               "min-w-0 flex-1 flex flex-col [font-family:ui-sans-serif,system-ui,sans-serif]",
               headerAlign === "left" && "items-start text-left",
-              headerAlign === "center" && "items-center text-center max-w-xl mx-auto sm:mx-0 sm:max-w-none",
-              headerAlign === "right" && "items-end text-right sm:items-end",
+              headerAlign === "center" && "items-center text-center max-w-xl mx-auto @[640px]/paper:mx-0 @[640px]/paper:max-w-none",
+              headerAlign === "right" && "items-end text-right @[640px]/paper:items-end",
             )}
             style={headerScaleVar}
           >
             <p
               className={cn(
                 "font-bold uppercase tracking-tight text-black leading-snug [font-family:Georgia,'Times_New_Roman',Times,serif]",
-                "[font-size:calc(0.9375rem*var(--lh-header-scale))] sm:[font-size:calc(1.0625rem*var(--lh-header-scale))]",
+                "[font-size:calc(0.9375rem*var(--lh-header-scale))] @[640px]/paper:[font-size:calc(1.0625rem*var(--lh-header-scale))]",
               )}
             >
-              {PVAMU_LETTERHEAD_UNIVERSITY_TITLE}
+              {template.university}
             </p>
             <p
               className={cn(
                 "mt-1.5 italic text-neutral-900 leading-snug",
-                "[font-size:calc(10px*var(--lh-header-scale))] sm:[font-size:calc(11px*var(--lh-header-scale))]",
+                "[font-size:calc(10px*var(--lh-header-scale))] @[640px]/paper:[font-size:calc(11px*var(--lh-header-scale))]",
               )}
             >
-              {PVAMU_LETTERHEAD_SYSTEM_LINE}
+              {template.subtitle}
             </p>
           </div>
-        </header>
+        </header>}
 
         <div className="mt-4 border-t border-neutral-300" aria-hidden />
 
         <div
           className={cn(
-            "mt-6 sm:mt-8 space-y-4 text-neutral-900",
-            "[font-size:calc(13px*var(--lh-body-scale))] sm:[font-size:calc(15px*var(--lh-body-scale))]",
+            "mt-6 @[640px]/paper:mt-8 space-y-4 text-neutral-900",
+            "[font-size:calc(13px*var(--lh-body-scale))] @[640px]/paper:[font-size:calc(15px*var(--lh-body-scale))]",
             bodyAlignCls,
           )}
           style={bodyScaleVar}
@@ -202,7 +200,7 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
 
         <div
           className={cn(
-            "mt-8 sm:mt-10 space-y-3 [font-size:calc(13px*var(--lh-body-scale))] sm:[font-size:calc(15px*var(--lh-body-scale))]",
+            "mt-8 @[640px]/paper:mt-10 space-y-3 [font-size:calc(13px*var(--lh-body-scale))] @[640px]/paper:[font-size:calc(15px*var(--lh-body-scale))]",
             bodyAlignCls,
           )}
           style={bodyScaleVar}
@@ -217,12 +215,12 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
               )}
               style={{ width: sigW, height: sigH }}
             >
-              <Image
+              <Image fill unoptimized
+                key={content.signatureUrl}
                 src={content.signatureUrl}
+                onError={event => { event.currentTarget.alt = "Signature unavailable. Check letterhead settings." }}
                 alt="Signature"
-                fill
-                className="object-contain object-left"
-                unoptimized
+                className="h-full w-full object-contain object-left"
               />
             </div>
           ) : (
@@ -247,17 +245,16 @@ export function LetterheadLetterPreview({ content, className }: LetterheadLetter
           </div>
         </div>
 
-        <footer className="mt-10 sm:mt-12 pt-3 border-t border-neutral-300 text-[10px] sm:text-[11px] [font-family:ui-sans-serif,system-ui,sans-serif]">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-[10px] sm:text-[11px] text-neutral-800">
-            <p className="sm:self-center">{PVAMU_LETTERHEAD_FOOTER_WEB}</p>
-            <div className="text-left sm:text-right space-y-0.5 leading-snug">
-              {PVAMU_LETTERHEAD_FOOTER_CONTACT_LINES.map((line) => (
-                <p key={line}>{line}</p>
+        {template.kind !== "plain" && <footer className="mt-10 @[640px]/paper:mt-12 pt-3 border-t border-neutral-300 text-[10px] @[640px]/paper:text-[11px] [font-family:ui-sans-serif,system-ui,sans-serif]">
+          <div className="flex flex-col gap-3 @[640px]/paper:flex-row @[640px]/paper:items-center @[640px]/paper:justify-between text-[10px] @[640px]/paper:text-[11px] text-neutral-800">
+            <p className="@[640px]/paper:self-center">{template.website}</p>
+            <div className="text-left @[640px]/paper:text-right space-y-0.5 leading-snug">
+              {[template.department, ...template.footer.split("\n")].filter(Boolean).map((line, index) => (
+                <p key={index}>{line}</p>
               ))}
             </div>
           </div>
-          <p className="text-center text-[9px] text-neutral-400 mt-2.5">{PVAMU_LETTERHEAD_ATTRIBUTION}</p>
-        </footer>
+        </footer>}
       </div>
     </div>
   )
@@ -271,11 +268,7 @@ export const LETTERHEAD_PREVIEW_SAMPLE: RecommendationLetterheadContent = {
   date: new Date().toLocaleDateString("en-US", { timeZone: "America/Chicago" }),
   letterBody:
     "It is my pleasure to recommend Jordan Lee for graduate study in electrical engineering. In my course, Jordan consistently prepared thoroughly, contributed thoughtfully in discussion, and demonstrated strong analytical skills.\n\nJordan completed a substantial project involving embedded system design and documentation, meeting deadlines while maintaining high quality. Based on this experience, I recommend Jordan without reservation.",
-  instructorName: "Daniel Mawunyo Doe, Ph.D.",
-  instructorTitle: "Assistant Professor",
-  instructorEmail: "dmdoe@pvamu.edu",
-  instructorPhone: "936-261-9916",
-  instructorOffice: "Electrical Engineering 326",
+  instructorName: "Instructor name",
   logoUrl: null,
   signatureUrl: null,
   logoScale: 1,
@@ -284,4 +277,23 @@ export const LETTERHEAD_PREVIEW_SAMPLE: RecommendationLetterheadContent = {
   headerTextAlign: "left",
   headerLogoTextGapPx: 20,
   contentMargin: "normal",
+}
+
+export function ScaledLetter({ content, className }: LetterheadLetterPreviewProps) {
+  const frame = useRef<HTMLDivElement>(null)
+  const [scale, setScale] = useState(1)
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width) setScale(Math.min(1, entry.contentRect.width / 736))
+    })
+    observer.observe(frame.current!)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div ref={frame} className="mx-auto max-w-[736px]">
+      <div style={{ width: 736, zoom: scale }}>
+        <LetterheadLetterPreview content={content} className={cn("w-full shadow-md", className)} />
+      </div>
+    </div>
+  )
 }

@@ -1,281 +1,181 @@
 "use client"
-
-import { instructorApiFetch } from "@/lib/instructor-api-headers"
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
-import { useCallback, useEffect, useState } from "react"
-import { motion } from "framer-motion"
-import {
-  BarChart3,
-  CheckCircle2,
-  Clock,
-  Star,
-  ThumbsUp,
-  TrendingUp,
-  Users,
-} from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
+import { evaluationOverview } from "@/lib/data/faculty-evaluations"
+import { LIKERT_5, PLATFORM_HELPFULNESS_LIKERT } from "@/lib/course-evaluation-survey"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { DashboardKpiCard, DashboardPanel } from "@/components/dashboard-v2/DashboardKpiCard"
-import {
-  FacultyIntegratedToolbar,
-} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { useToast } from "@/hooks/use-toast"
-import { LIKERT_5, likertLabel } from "@/lib/course-evaluation-survey"
-import type { CourseEvaluationAnalytics } from "@/lib/course-evaluation-analytics"
-import {
-  CE_PANEL,
-  PORTAL_TEXT,
-  PORTAL_TEXT_MUTED,
-  ceChartFill,
-} from "@/lib/course-evaluations/course-evaluation-surface-classes"
-import { cn } from "@/lib/utils"
-
-function DistributionBars({
-  distribution,
-  labels,
-}: {
-  distribution: Record<string, number>
-  labels?: Record<string, string>
-}) {
-  const entries = Object.entries(distribution).sort((a, b) => Number(a[0]) - Number(b[0]))
-  const max = Math.max(1, ...entries.map(([, c]) => c))
-
-  if (entries.length === 0) {
-    return <p className={cn("py-4 text-center text-sm", PORTAL_TEXT_MUTED)}>No data yet</p>
-  }
-
-  return (
-    <div className="space-y-2">
-      {entries.map(([key, count], index) => (
-        <div key={key} className="flex items-center gap-2 text-sm">
-          <span className={cn("w-28 shrink-0 truncate text-xs", PORTAL_TEXT_MUTED)}>
-            {labels?.[key] ?? key}
-          </span>
-          <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full"
-              style={{
-                width: `${(count / max) * 100}%`,
-                backgroundColor: ceChartFill(index),
-              }}
-            />
-          </div>
-          <span className={cn("w-8 text-right text-xs tabular-nums", PORTAL_TEXT)}>{count}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function CountList({
+import { RefreshCw, ChevronRight, Star, ClipboardList, Clock, ThumbsUp } from "lucide-react"
+const card = "rounded-2xl border border-[var(--border)] p-4 min-w-0"
+const muted = "text-xs text-[var(--cc-text-secondary)]"
+function Bars({
+  title,
   items,
-  emptyLabel,
+  accent = "var(--cc-accent)",
+  base,
 }: {
-  items: Array<{ label?: string; feature?: string; grade?: string; count: number }>
-  emptyLabel: string
+  title: string
+  items: { label: string; count: number }[]
+  accent?: string
+  base?: number
 }) {
-  if (items.length === 0) {
-    return <p className={cn("py-2 text-sm", PORTAL_TEXT_MUTED)}>{emptyLabel}</p>
-  }
-  const max = Math.max(1, ...items.map((i) => i.count))
+  const max = base || Math.max(1, ...items.map((i) => i.count))
   return (
-    <div className="space-y-2">
-      {items.map((item, index) => {
-        const label = item.label ?? item.feature ?? item.grade ?? "—"
-        return (
-          <div key={label} className="flex items-center gap-2 text-sm">
-            <span className={cn("min-w-0 flex-1 truncate text-xs", PORTAL_TEXT)}>{label}</span>
-            <div className="h-2 w-24 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full"
-                style={{
-                  width: `${(item.count / max) * 100}%`,
-                  backgroundColor: ceChartFill(index),
-                }}
-              />
+    <section className={card}>
+      <h3 className="mb-4 text-sm font-semibold">{title}</h3>
+      {!items.some((i) => i.count) ? (
+        <p className={muted}>No responses yet</p>
+      ) : (
+        <div className="space-y-3">
+          {items.map(({ label, count }, i) => (
+            <div key={i} className="grid grid-cols-[minmax(0,2fr)_3fr_auto] items-center gap-3 text-xs">
+              <span className="break-words">{label}</span>
+              <div aria-hidden className="h-2 overflow-hidden rounded-full bg-[var(--sidebar-accent)]/50">
+                <div
+                  className="h-full rounded-full"
+                  style={{ width: (100 * count) / max + "%", background: accent }}
+                />
+              </div>
+              <span className="tabular-nums font-medium">
+                {count}
+                {base ? " · " + Math.round((count * 100) / base) + "%" : ""}
+              </span>
             </div>
-            <span className={cn("w-6 text-right text-xs tabular-nums", PORTAL_TEXT_MUTED)}>
-              {item.count}
-            </span>
-          </div>
-        )
-      })}
-    </div>
+          ))}
+        </div>
+      )}
+    </section>
   )
 }
-
-const likertLabels = Object.fromEntries(
-  LIKERT_5.map((opt) => [String(opt.value), likertLabel(LIKERT_5, opt.value)]),
-)
-
-export function CourseEvaluationOverviewPanel() {
-  const { toast } = useToast()
-  const { courseScopeVersion } = useInstructorDashboardV2()
-  const [loading, setLoading] = useState(true)
-  const [analytics, setAnalytics] = useState<CourseEvaluationAnalytics | null>(null)
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await instructorApiFetch("/api/instructor/course-evaluations?view=analytics&session=all")
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed")
-      setAnalytics(data.analytics ?? null)
-    } catch {
-      toast({ title: "Error", description: "Failed to load analytics", variant: "destructive" })
-    } finally {
-      setLoading(false)
-    }
-  }, [toast])
-
-  useEffect(() => {
-    void load()
-  }, [load, courseScopeVersion])
-
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        <Skeleton className="h-11 w-full rounded-xl" />
-        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 sm:gap-3">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <Skeleton key={i} className="h-[112px] rounded-2xl" />
-          ))}
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-[280px] rounded-2xl" />
-          ))}
-        </div>
+export function CourseEvaluationOverviewPanel({
+  onOpenPending,
+  onOpenEvaluations,
+}: {
+  onOpenPending?: () => void
+  onOpenEvaluations?: () => void
+}) {
+  const q = useQuery(evaluationOverview())
+  const data = q.data?.analytics
+  if (!data)
+    return q.isLoading ? (
+      <Skeleton className="h-64 rounded-2xl" />
+    ) : (
+      <div role="alert">
+        Unable to load responses.{" "}
+        <Button variant="outline" onClick={() => void q.refetch()}>
+          Retry
+        </Button>
       </div>
     )
-  }
-
-  if (!analytics) {
-    return (
-      <div className={cn(CE_PANEL, "py-10 text-center")}>
-        <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>No analytics available.</p>
-      </div>
-    )
-  }
-
-  const { totals, averages, nps } = analytics
-
+  const { totals: t, averages: a, nps: n } = data
+  const score = (v: number | null) => (v == null ? "—" : v.toFixed(1) + " / 5")
+  const dist = (options: readonly { value: number; label: string }[], counts: Record<string, number>) =>
+    options.map((o) => ({ label: o.label, count: counts[o.value] ?? 0 })).reverse()
+  const sum = (counts: Record<string, number>) => Object.values(counts).reduce((a, b) => a + b, 0)
+  const stats = [
+    {
+      label: "Responses",
+      value: t.all,
+      detail: t.approved + " approved · " + t.rejected + " returned",
+      icon: ClipboardList,
+      go: onOpenEvaluations,
+    },
+    {
+      label: "Pending review",
+      value: t.pending,
+      detail: data.approvalRate == null ? "No reviews yet" : data.approvalRate + "% approval rate",
+      icon: Clock,
+      go: onOpenPending,
+    },
+    {
+      label: "Course rating",
+      value: score(a.overallExperience),
+      detail: "Clarity " + score(a.instructorClarity),
+      icon: Star,
+    },
+    { label: "Net promoter score", value: n.score ?? "—", detail: n.responses + " responses", icon: ThumbsUp },
+  ]
   return (
-    <div className="space-y-3">
-      <FacultyIntegratedToolbar
-        moduleId="course-evaluations"
-        meta={
-          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-            Aggregated survey metrics · {totals.all} submission{totals.all === 1 ? "" : "s"} ·{" "}
-            {totals.pending} pending
-          </p>
-        }
-      />
-
-      <motion.div
-        className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4"
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, delay: 0.05 }}
-      >
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="Total submissions"
-          value={totals.all}
-          sub={`${totals.pending} pending review`}
-          icon={Users}
-        />
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="Pending approval"
-          value={totals.pending}
-          sub={totals.pending ? "Awaiting Canvas proof review" : "Queue is clear"}
-          icon={Clock}
-          semantic={totals.pending > 0 ? "warning" : undefined}
-        />
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="Avg course experience"
-          value={averages.overallExperience ?? "—"}
-          sub={averages.overallExperience != null ? "Overall 1–5 Likert" : "No ratings yet"}
-          icon={Star}
-          semantic="info"
-        />
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="NPS score"
-          value={nps.score != null ? nps.score : "—"}
-          sub={
-            nps.responses > 0
-              ? `${nps.promoters} promoters · ${nps.detractors} detractors`
-              : "No NPS responses"
-          }
-          icon={TrendingUp}
-          semantic="success"
-        />
-      </motion.div>
-
-      <motion.div
-        className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4"
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, delay: 0.1 }}
-      >
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="Platform helpfulness"
-          value={averages.platformHelpfulness ?? "—"}
-          sub="CourseCollab improved learning"
-          icon={ThumbsUp}
-        />
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="Instructor clarity"
-          value={averages.instructorClarity ?? "—"}
-          sub="Bonus question avg"
-          icon={BarChart3}
-          semantic="info"
-        />
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="Approval rate"
-          value={analytics.approvalRate != null ? `${analytics.approvalRate}%` : "—"}
-          sub={`${totals.approved} approved · ${totals.rejected} returned`}
-          icon={CheckCircle2}
-          semantic="success"
-        />
-        <DashboardKpiCard
-          facultyModuleId="course-evaluations"
-          label="Pass goal mismatches"
-          value={analytics.passGoalMismatchCount}
-          sub="Pass expectation ≠ current grade"
-          icon={Star}
-          semantic={analytics.passGoalMismatchCount > 0 ? "warning" : undefined}
-        />
-      </motion.div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <DashboardPanel title="Overall course experience">
-          <DistributionBars distribution={analytics.ratingDistribution} labels={likertLabels} />
-        </DashboardPanel>
-        <DashboardPanel title="Platform helpfulness">
-          <DistributionBars distribution={analytics.platformDistribution} labels={likertLabels} />
-        </DashboardPanel>
-        <DashboardPanel title="Top favorite features">
-          <CountList items={analytics.favoriteFeatureCounts} emptyLabel="No feature selections yet" />
-        </DashboardPanel>
-        <DashboardPanel title="Top improvement areas">
-          <CountList items={analytics.improveFeatureCounts} emptyLabel="No improvement picks yet" />
-        </DashboardPanel>
-        <DashboardPanel title="Workload (bonus)">
-          <CountList items={analytics.workloadCounts} emptyLabel="No workload responses" />
-        </DashboardPanel>
-        <DashboardPanel title="AI tutor usage (bonus)">
-          <CountList items={analytics.aiTutorUsageCounts} emptyLabel="No AI tutor responses" />
-        </DashboardPanel>
-        <DashboardPanel title="Pass expectation goals" className="lg:col-span-2">
-          <CountList items={analytics.passGoalCounts} emptyLabel="No pass goals recorded" />
-        </DashboardPanel>
+    <div className="space-y-4">
+      <header className="flex items-center justify-between gap-2">
+        <h2 className="text-base @[360px]:text-lg font-semibold">Evaluation overview</h2>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={q.isFetching}
+          onClick={() => void q.refetch()}
+          className="h-9 shadow-none"
+        >
+          <RefreshCw className={q.isFetching ? "animate-spin" : ""} />
+          Refresh
+        </Button>
+      </header>
+      {q.isError && <p role="alert">Refresh failed. Showing the previous results.</p>}
+      <div className="grid grid-cols-2 gap-3 @[720px]:grid-cols-4">
+        {stats.map(({ label, value, detail, icon: Icon, go }) => {
+          const Tag = go ? "button" : "div"
+          return (
+            <Tag
+              key={label}
+              onClick={go}
+              className={
+                card +
+                " text-left flex flex-col justify-start " +
+                (go ? "hover:bg-[var(--sidebar-accent)]/30" : "")
+              }
+            >
+              <div className="flex w-full items-center gap-1 @[360px]:gap-2 text-xs font-medium">
+                <Icon className="size-4 shrink-0 text-[var(--cc-accent-dark)]" />
+                {label}
+                {go && <ChevronRight className="ml-auto hidden @[360px]:block size-4 shrink-0" />}
+              </div>
+              <div className="my-1 text-xl font-semibold tabular-nums">{value}</div>
+              <div className={muted}>{detail}</div>
+            </Tag>
+          )
+        })}
       </div>
+      {!t.all ? (
+        <p className={card}>Survey results will appear here once students submit their evaluations.</p>
+      ) : (
+        <div className="grid gap-3 @[640px]:grid-cols-2">
+          <Bars
+            title="Course experience"
+            items={dist(LIKERT_5, data.ratingDistribution)}
+            base={sum(data.ratingDistribution)}
+          />
+          <Bars
+            title={"Platform helpfulness · " + score(a.platformHelpfulness)}
+            items={dist(PLATFORM_HELPFULNESS_LIKERT, data.platformDistribution)}
+            base={sum(data.platformDistribution)}
+            accent="#0d9488"
+          />
+          <Bars
+            title="Would recommend"
+            items={[
+              { label: "Promoters", count: n.promoters },
+              { label: "Passives", count: n.passives },
+              { label: "Detractors", count: n.detractors },
+            ]}
+            base={n.responses}
+          />
+          <Bars
+            title={"Grade goals · " + data.passGoalMismatchCount + " differ from current grades"}
+            items={data.passGoalCounts.map((i) => ({ ...i, label: i.grade }))}
+            accent="#0d9488"
+          />
+          <Bars
+            title="Favorite features"
+            items={data.favoriteFeatureCounts.map((i) => ({ ...i, label: i.feature }))}
+          />
+          <Bars
+            title="Suggested improvements"
+            items={data.improveFeatureCounts.map((i) => ({ ...i, label: i.feature }))}
+            accent="#0d9488"
+          />
+          <Bars title="Workload" items={data.workloadCounts} />
+          <Bars title="AI tutor use" items={data.aiTutorUsageCounts} accent="#0d9488" />
+        </div>
+      )}
     </div>
   )
 }

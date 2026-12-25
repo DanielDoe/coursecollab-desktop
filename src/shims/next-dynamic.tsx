@@ -6,32 +6,33 @@ type DynamicOptions = {
   ssr?: boolean
 }
 
-type Loader<T extends ComponentType<unknown>> = () => Promise<{ default: T } | T>
+type Loader<T extends object> = () => Promise<{ default: ComponentType<T> } | ComponentType<T>>
 
 function defaultLoadingFallback() {
   return <ModulePageSkeleton className="min-h-[280px]" />
 }
 
-export default function dynamic<T extends ComponentType<unknown>>(
+export default function dynamic<T extends object>(
   loader: Loader<T>,
   options?: DynamicOptions,
 ) {
   const LazyComponent = lazy(async () => {
     const mod = await loader()
     if (typeof mod === 'function') {
-      return { default: mod as T }
+      return { default: mod as ComponentType<T> }
     }
     if ('default' in mod) {
-      return mod as { default: T }
+      return mod as { default: ComponentType<T> }
     }
-    return { default: mod as unknown as T }
+    return { default: mod as unknown as ComponentType<T> }
   })
 
-  return function DynamicComponent(props: React.ComponentProps<T>) {
+  const Component = LazyComponent as ComponentType<T>
+  return function DynamicComponent(props: T) {
     const fallback = options?.loading ? options.loading() : defaultLoadingFallback()
     return (
       <Suspense fallback={fallback}>
-        <LazyComponent {...props} />
+        <Component {...props} />
       </Suspense>
     )
   }

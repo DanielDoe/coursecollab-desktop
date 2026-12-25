@@ -1,10 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { useQuery } from "@tanstack/react-query"
 import { Award } from "lucide-react"
 import { CampCertificateTemplateEditor } from "@/components/summer-camp/CampCertificateTemplateEditor"
-import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { FacultySummerCampShell } from "@/components/instructor/FacultySummerCampShell"
+import { tracksQuery } from "@/lib/data/faculty-camp"
+
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -12,25 +13,16 @@ import { cn } from "@/lib/utils"
 
 export default function InstructorCampCertificatesPage() {
   const { iconBadge, card } = facultyEmbedChrome("summer-camp")
-  const [trainings, setTrainings] = useState<
-    Array<{ id: number; title: string; camp_title: string }>
-  >([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    instructorApiFetch("/api/instructor/summer-camp/trainings", { headers: buildInstructorApiHeaders() })
-      .then((r) => (r.ok ? r.json() : { trainings: [] }))
-      .then((data) => setTrainings(data.trainings ?? []))
-      .catch(() => setTrainings([]))
-      .finally(() => setLoading(false))
-  }, [])
-
+  const requested = Number(useSearchParams()?.get("trainingId"))
+  const tracks = useQuery(tracksQuery())
+  const trainings = tracks.data?.trainings ?? [],
+    loading = tracks.isLoading
+  if (tracks.isError) return <button onClick={() => void tracks.refetch()}>Unable to load tracks. Retry</button>
   return (
-    <FacultySummerCampShell>
     <div className="space-y-4">
       <div className="flex items-start gap-3">
         <span className={iconBadge("md")}>
-          <Award className="h-5 w-5 !text-white" />
+          <Award className="h-5 w-5" />
         </span>
         <div className="min-w-0">
           <h1 className={cn("text-lg font-semibold sm:text-xl", PORTAL_TEXT)}>Certificate templates</h1>
@@ -55,9 +47,12 @@ export default function InstructorCampCertificatesPage() {
           </p>
         </div>
       ) : (
-        <CampCertificateTemplateEditor trainings={trainings} />
+        <CampCertificateTemplateEditor
+          key={requested}
+          initialTrainingId={trainings.find((t) => Number(t.id) === requested)?.id}
+          trainings={trainings}
+        />
       )}
     </div>
-    </FacultySummerCampShell>
   )
 }

@@ -83,7 +83,7 @@ export function ProjectsPageSkeleton({ showHeader = true }: { showHeader?: boole
           <Shimmer className="h-9 w-24 shrink-0 rounded-xl" />
         </div>
       ) : null}
-      <div className="grid gap-3 xl:grid-cols-[minmax(280px,0.85fr)_minmax(0,1.15fr)] xl:items-start">
+      <div className="grid gap-3 xl:h-[min(70vh,42rem)] xl:grid-cols-[minmax(280px,0.85fr)_minmax(0,1.15fr)] xl:items-stretch">
         <ProjectsListPanelSkeleton />
         <ProjectsManagerPanelSkeleton />
       </div>

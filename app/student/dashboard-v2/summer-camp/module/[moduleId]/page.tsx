@@ -3,15 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
-import {
-  ArrowLeft,
-  CheckCircle2,
-  ChevronRight,
-  Circle,
-  Loader2,
-  Maximize2,
-  Minimize2,
-} from "lucide-react"
+import { ArrowLeft, CheckCircle2, ChevronRight, Circle, Loader2, Maximize2, Minimize2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -32,10 +24,7 @@ import {
 import { campRoute } from "@/lib/summer-camp/camper-nav"
 import { camperCta } from "@/lib/summer-camp/camper-ui-theme"
 import { campModuleBreadcrumbLabel } from "@/lib/summer-camp/breadcrumb-labels"
-import {
-  canMarkModuleCompleteFromKnowledgeChecks,
-  getKnowledgeCheckCompletionGaps,
-} from "@/lib/summer-camp/module-completion"
+import { getKnowledgeCheckCompletionGaps } from "@/lib/summer-camp/module-completion"
 import { useDashboardV2 } from "@/components/student/dashboard-v2/DashboardV2Context"
 import { dashboardV2LessonContentClass } from "@/lib/dashboard-v2-layout"
 import { cn } from "@/lib/utils"
@@ -65,16 +54,24 @@ export default function SummerCampModulePage() {
     }
     blocks: CampModuleBlock[]
     progress: ProgressRow[]
-    submissions: Array<{ id: number; block_id: number; status: string; feedback?: string | null; file_name?: string | null }>
+    submissions: Array<{
+      id: number
+      block_id: number
+      status: string
+      feedback?: string | null
+      file_name?: string | null
+    }>
     nextLesson?: { id: number; title: string } | null
   } | null>(null)
-  const [discussions, setDiscussions] = useState<Array<{
-    id: number
-    title: string | null
-    body: string
-    status: string
-    replies?: Array<{ body: string; author_name?: string; author_type?: string }>
-  }>>([])
+  const [discussions, setDiscussions] = useState<
+    Array<{
+      id: number
+      title: string | null
+      body: string
+      status: string
+      replies?: Array<{ body: string; author_name?: string; author_type?: string }>
+    }>
+  >([])
   const [helpBlockId, setHelpBlockId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [accessError, setAccessError] = useState<string | null>(null)
@@ -98,10 +95,7 @@ export default function SummerCampModulePage() {
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({})
   const [allSectionsExpanded, setAllSectionsExpanded] = useState(false)
 
-  const layoutItems = useMemo(
-    () => (moduleData ? layoutModuleBlocks(moduleData.blocks) : []),
-    [moduleData],
-  )
+  const layoutItems = useMemo(() => (moduleData ? layoutModuleBlocks(moduleData.blocks) : []), [moduleData])
 
   const sectionGroups = useMemo(
     () =>
@@ -123,15 +117,16 @@ export default function SummerCampModulePage() {
     return map
   }, [layoutItems])
 
+  const loadedModuleId = moduleData?.module.id
   useEffect(() => {
-    if (!moduleData) return
+    if (loadedModuleId == null) return
     const initial: Record<string, boolean> = {}
     sectionGroups.forEach((group) => {
       initial[group.id] = true
     })
     setOpenSections(initial)
     setAllSectionsExpanded(true)
-  }, [moduleId, moduleData?.module.id, sectionGroups])
+  }, [moduleId, loadedModuleId, sectionGroups])
 
   const expandAllSectionsAndScroll = useCallback(() => {
     setOpenSections(Object.fromEntries(sectionGroups.map((group) => [group.id, true])))
@@ -158,10 +153,7 @@ export default function SummerCampModulePage() {
         setCurriculumLock(err.curriculum ?? null)
       } else {
         setAccessError(
-          String(
-            err.error ??
-              (modRes.status === 404 ? "Module not found." : "Unable to load this module."),
-          ),
+          String(err.error ?? (modRes.status === 404 ? "Module not found." : "Unable to load this module.")),
         )
         setCurriculumLock(null)
       }
@@ -173,19 +165,22 @@ export default function SummerCampModulePage() {
     }
   }, [session?.databaseId, moduleId])
 
-  const loadDiscussions = useCallback(async (blockId?: number | null) => {
-    if (!session?.databaseId) return
-    const q = new URLSearchParams({
-      moduleId,
-      studentDatabaseId: session.databaseId,
-    })
-    if (blockId != null) q.set("blockId", String(blockId))
-    const res = await fetch(`/api/summer-camp/discussions?${q}`)
-    if (res.ok) {
-      const data = await res.json()
-      setDiscussions(data.discussions ?? [])
-    }
-  }, [session?.databaseId, moduleId])
+  const loadDiscussions = useCallback(
+    async (blockId?: number | null) => {
+      if (!session?.databaseId) return
+      const q = new URLSearchParams({
+        moduleId,
+        studentDatabaseId: session.databaseId,
+      })
+      if (blockId != null) q.set("blockId", String(blockId))
+      const res = await fetch(`/api/summer-camp/discussions?${q}`)
+      if (res.ok) {
+        const data = await res.json()
+        setDiscussions(data.discussions ?? [])
+      }
+    },
+    [session?.databaseId, moduleId],
+  )
 
   useEffect(() => {
     void load().finally(() => setLoading(false))
@@ -219,10 +214,14 @@ export default function SummerCampModulePage() {
     }
   }
 
-  const completedBlocks = new Set(
-    moduleData?.progress
-      .filter((p) => p.progress_type === "step_complete" && p.block_id)
-      .map((p) => p.block_id!) ?? [],
+  const completedBlocks = useMemo(
+    () =>
+      new Set(
+        moduleData?.progress
+          .filter((p) => p.progress_type === "step_complete" && p.block_id)
+          .map((p) => p.block_id!) ?? [],
+      ),
+    [moduleData?.progress],
   )
 
   const progressByBlock = useMemo(() => {
@@ -236,13 +235,10 @@ export default function SummerCampModulePage() {
     return map
   }, [moduleData?.progress])
 
-  const moduleEngagement = moduleData?.progress.find(
-    (p) => p.progress_type === "engagement" && p.block_id == null,
-  )?.metadata as { lessonReaction?: string } | undefined
+  const moduleEngagement = moduleData?.progress.find((p) => p.progress_type === "engagement" && p.block_id == null)
+    ?.metadata as { lessonReaction?: string } | undefined
 
-  const submissionByBlock = new Map(
-    moduleData?.submissions.map((s) => [s.block_id, s]) ?? [],
-  )
+  const submissionByBlock = new Map(moduleData?.submissions.map((s) => [s.block_id, s]) ?? [])
 
   const submissionBlockIds = useMemo(
     () => new Set(moduleData?.submissions.map((s) => s.block_id) ?? []),
@@ -260,22 +256,9 @@ export default function SummerCampModulePage() {
     )
   }, [moduleData, progressByBlock, completedBlocks, submissionBlockIds, camperProfile])
 
-  const canMarkComplete = useMemo(() => {
-    if (!moduleData) return false
-    return canMarkModuleCompleteFromKnowledgeChecks(
-      moduleData.blocks,
-      progressByBlock,
-      completedBlocks,
-      submissionBlockIds,
-      camperProfile,
-    )
-  }, [moduleData, progressByBlock, completedBlocks, submissionBlockIds, camperProfile])
-
-  const saveProgress = async (
-    blockId: number,
-    progressType: string,
-    metadata: Record<string, unknown>,
-  ) => {
+  const canMarkComplete = !!moduleData && knowledgeCheckGaps.length === 0
+  const [checkTarget, setCheckTarget] = useState<{ blockId: number }>()
+  const saveProgress = async (blockId: number, progressType: string, metadata: Record<string, unknown>) => {
     if (!session?.databaseId) return
     const res = await fetch("/api/summer-camp/progress", {
       method: "POST",
@@ -288,18 +271,34 @@ export default function SummerCampModulePage() {
         metadata,
       }),
     })
-    if (res.ok) {
-      const { notifyCampXpUpdated } = await import("@/lib/summer-camp/camp-events")
-      notifyCampXpUpdated()
+    if (!res.ok) {
+      const body = await res.json().catch(() => null)
+      const message = body?.error || "Progress could not be saved. Please retry."
+      if (progressType === "quiz_response") throw Error(message)
+      setCompleteError(message)
+      return
     }
-    await load()
+    const { progress } = await res.json()
+    if (progress)
+      setModuleData((previous) =>
+        previous
+          ? {
+              ...previous,
+              progress: [
+                ...previous.progress.filter((p) => p.block_id !== blockId || p.progress_type !== progressType),
+                progress,
+              ],
+            }
+          : previous,
+      )
+    else await load()
+    setCompleteError(null)
+    const { notifyCampXpUpdated } = await import("@/lib/summer-camp/camp-events")
+    notifyCampXpUpdated()
   }
-
   const markStep = async (blockId: number) => {
     await saveProgress(blockId, "step_complete", {})
-    await load()
   }
-
   const submitCheckpoint = async (blockId: number, file: File) => {
     if (!session?.databaseId) return
     const fd = new FormData()
@@ -347,9 +346,7 @@ export default function SummerCampModulePage() {
     await load()
   }
 
-  const saveProfile = async (
-    patch: Record<string, unknown>,
-  ): Promise<{ ok: boolean; error?: string }> => {
+  const saveProfile = async (patch: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> => {
     if (!session?.databaseId) {
       return { ok: false, error: "Please sign in again to save your work." }
     }
@@ -416,9 +413,7 @@ export default function SummerCampModulePage() {
         notifyCampXpUpdated()
       } else {
         const data = await res.json().catch(() => ({}))
-        setCompleteError(
-          String(data.error ?? "Complete all required activities before marking this module done."),
-        )
+        setCompleteError(String(data.error ?? "Complete all required activities before marking this module done."))
       }
       await load()
     } finally {
@@ -437,9 +432,7 @@ export default function SummerCampModulePage() {
   if (!moduleData) {
     return (
       <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-6 text-center space-y-4 max-w-lg mx-auto">
-        <p className="font-semibold text-amber-900 dark:text-amber-100">
-          {accessError ?? "Module not found."}
-        </p>
+        <p className="font-semibold text-amber-900 dark:text-amber-100">{accessError ?? "Module not found."}</p>
         {curriculumLock && (
           <p className="text-sm text-slate-600 dark:text-slate-400">
             Progress: {curriculumLock.completed_modules}/{curriculumLock.total_modules} core modules
@@ -456,8 +449,7 @@ export default function SummerCampModulePage() {
   const nextLesson = moduleRewards?.nextLesson ?? moduleData.nextLesson ?? null
   const showModuleActions = !isModuleComplete || nextLesson != null
   const projectKind = moduleData.module.project_metadata?.kind ?? ""
-  const usePresentationLayout =
-    moduleData.module.training_slug === "ai-bootcamp" && projectKind === "curriculum"
+  const usePresentationLayout = moduleData.module.training_slug === "ai-bootcamp" && projectKind === "curriculum"
 
   const toggleAllSections = () => {
     const next = !allSectionsExpanded
@@ -506,45 +498,46 @@ export default function SummerCampModulePage() {
           "max-w-none min-h-screen overflow-y-auto bg-slate-50 px-4 py-4 sm:px-6 sm:py-6 dark:bg-[#0B1120]",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          href={campRoute(`/training/${moduleData.module.training_id}`)}
-          className="inline-flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 hover:text-violet-600"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to {moduleData.module.training_title}
-        </Link>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void toggleFullscreen()}
-          className="gap-1.5"
-        >
-          {campModuleFullscreen ? (
-            <>
-              <Minimize2 className="h-4 w-4" />
-              Exit fullscreen
-            </>
-          ) : (
-            <>
-              <Maximize2 className="h-4 w-4" />
-              Fullscreen
-            </>
+      <header className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link
+            href={campRoute(`/training/${moduleData.module.training_id}`)}
+            className="inline-flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 hover:text-violet-600"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to {moduleData.module.training_title}
+          </Link>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void toggleFullscreen()}
+            className="gap-1.5"
+          >
+            {campModuleFullscreen ? (
+              <>
+                <Minimize2 className="h-4 w-4" />
+                Exit fullscreen
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-4 w-4" />
+                Fullscreen
+              </>
+            )}
+          </Button>
+        </div>
+
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold">{moduleData.module.title}</h1>
+          {isModuleComplete && (
+            <p className="text-sm text-emerald-600 flex items-center gap-1 mt-2">
+              <CheckCircle2 className="h-4 w-4" />
+              Module complete
+            </p>
           )}
-        </Button>
-      </div>
-
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold">{moduleData.module.title}</h1>
-        {isModuleComplete && (
-          <p className="text-sm text-emerald-600 flex items-center gap-1 mt-2">
-            <CheckCircle2 className="h-4 w-4" />
-            Module complete
-          </p>
-        )}
-      </div>
-
+        </div>
+      </header>
       <CampModuleEngagement
         moduleTitle={moduleData.module.title}
         isModuleComplete={isModuleComplete}
@@ -567,6 +560,7 @@ export default function SummerCampModulePage() {
       <div id="camp-module-sections" className="space-y-4">
         {usePresentationLayout ? (
           <CampPresentationModuleLayout
+            checkTarget={checkTarget}
             layoutItems={layoutItems}
             renderSectionBlock={(block, omitLeadingSectionHeading) =>
               renderModuleBlock(block, omitLeadingSectionHeading)
@@ -584,7 +578,7 @@ export default function SummerCampModulePage() {
             {layoutItems.map((item) => {
               if (item.type === "knowledge_check") {
                 return (
-                  <div key={`kc-${item.block.id}`} className="py-1">
+                  <div key={`kc-${item.block.id}`} id={"check-" + item.block.id} className="scroll-mt-20 py-1">
                     {renderModuleBlock(item.block)}
                   </div>
                 )
@@ -617,10 +611,7 @@ export default function SummerCampModulePage() {
       </div>
 
       {showSupportForm && (
-        <div
-          id="camp-support-form"
-          className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 space-y-3"
-        >
+        <div id="camp-support-form" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
           <h3 className="font-semibold text-slate-900 dark:text-white">Support Request</h3>
           <Textarea
             value={supportDraft.issue}
@@ -632,9 +623,7 @@ export default function SummerCampModulePage() {
             <input
               type="checkbox"
               checked={supportDraft.mentor === "yes"}
-              onChange={(e) =>
-                setSupportDraft((d) => ({ ...d, mentor: e.target.checked ? "yes" : "no" }))
-              }
+              onChange={(e) => setSupportDraft((d) => ({ ...d, mentor: e.target.checked ? "yes" : "no" }))}
             />
             Would you like a mentor to contact you?
           </label>
@@ -662,7 +651,7 @@ export default function SummerCampModulePage() {
           {!isModuleComplete && knowledgeCheckGaps.length > 0 && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 sm:p-5 space-y-3">
               <p className="font-medium text-sm text-slate-700 dark:text-slate-300">
-                Complete these knowledge checks before marking the module done:
+                Finish these checks to complete the module
               </p>
               <ul className="space-y-2">
                 {knowledgeCheckGaps.map((gap) => (
@@ -671,7 +660,18 @@ export default function SummerCampModulePage() {
                     className="flex items-start gap-2 text-sm text-slate-600 dark:text-slate-400"
                   >
                     <Circle className="h-4 w-4 shrink-0 text-amber-500 mt-0.5" />
-                    <span>{gap.label}</span>
+                    <button
+                      type="button"
+                      className="text-left font-medium underline underline-offset-4"
+                      onClick={() => {
+                        setCheckTarget({ blockId: gap.blockId })
+                        document
+                          .getElementById(usePresentationLayout ? "camp-module-sections" : "check-" + gap.blockId)
+                          ?.scrollIntoView({ block: "start" })
+                      }}
+                    >
+                      {gap.label}
+                    </button>
                   </li>
                 ))}
               </ul>

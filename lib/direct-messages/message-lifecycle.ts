@@ -1,6 +1,8 @@
-/** iMessage-style windows for undo send and edit. */
-export const DM_UNSEND_WINDOW_MS = 2 * 60 * 1000
-export const DM_EDIT_WINDOW_MS = 15 * 60 * 1000
+/** Edit and undo stay available for 8 minutes after a message is sent. */
+export const DM_REVISE_WINDOW_MINUTES = 8
+export const DM_REVISE_WINDOW_MS = DM_REVISE_WINDOW_MINUTES * 60 * 1000
+export const DM_UNSEND_WINDOW_MS = DM_REVISE_WINDOW_MS
+export const DM_EDIT_WINDOW_MS = DM_REVISE_WINDOW_MS
 
 export type MessageDeleteMode = "unsend" | "hide"
 

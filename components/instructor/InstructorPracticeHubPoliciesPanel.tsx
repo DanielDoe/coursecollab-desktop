@@ -1,4 +1,6 @@
 "use client"
+import { PolicyWorkspace } from "./PolicyWorkspace"
+import { Children } from "react"
 
 import type { ReactNode } from "react"
 import { Eye, EyeOff, Loader2, Save } from "lucide-react"
@@ -18,14 +20,14 @@ import { CC_FIELD } from "@/lib/appearance/ui-primitives"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
-const FIELD = cn("h-10 rounded-lg border shadow-none", CC_FIELD.base, CC_FIELD.focus)
 const FIELD_SM = cn("h-10 w-full rounded-lg border shadow-none sm:w-24", CC_FIELD.base, CC_FIELD.focus)
 
 type Props = {
+  related?: React.ReactNode
   bare?: boolean
   showSaveButton?: boolean
   onPolicyApplied?: (policy: PracticeHubPolicy) => void
-  policyState?: ReturnType<(typeof useInstructorPracticeHubPolicy)>
+  policyState?: ReturnType<typeof useInstructorPracticeHubPolicy>
   headerSlot?: ReactNode
   footerSlot?: ReactNode
 }
@@ -117,6 +119,7 @@ function ToggleRow({
 }
 
 export function InstructorPracticeHubPoliciesPanel({
+  related,
   bare = false,
   showSaveButton = true,
   onPolicyApplied,
@@ -124,7 +127,7 @@ export function InstructorPracticeHubPoliciesPanel({
   headerSlot,
   footerSlot,
 }: Props) {
-  const internal = useInstructorPracticeHubPolicy()
+  const internal = useInstructorPracticeHubPolicy(!policyState)
   const { policy, setPolicy, loading, saving, save } = policyState ?? internal
   const chrome = facultyEmbedChrome(bare ? "practice-rules" : "practice")
   const spinner = facultyModuleSpinnerClass(bare ? "practice-rules" : "practice")
@@ -155,7 +158,9 @@ export function InstructorPracticeHubPoliciesPanel({
       >
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-[var(--border)] p-3 space-y-3">
-            <p className={cn("text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>Scholar (free)</p>
+            <p className={cn("text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+              Scholar (free)
+            </p>
             <NumField
               id="ph-scholar-daily"
               label="Daily question cap"
@@ -196,7 +201,9 @@ export function InstructorPracticeHubPoliciesPanel({
             />
           </div>
           <div className="rounded-xl border border-[var(--border)] p-3 space-y-3">
-            <p className={cn("text-xs font-semibold uppercase tracking-wide text-purple-600 dark:text-purple-400")}>
+            <p
+              className={cn("text-xs font-semibold uppercase tracking-wide text-purple-600 dark:text-purple-400")}
+            >
               Trailblazer
             </p>
             <NumField
@@ -219,7 +226,10 @@ export function InstructorPracticeHubPoliciesPanel({
         </div>
       </PolicyBlock>
 
-      <PolicyBlock title="Session defaults" description="Baseline question counts for all tiers (tier caps still apply).">
+      <PolicyBlock
+        title="Session defaults"
+        description="Baseline question counts for all tiers (tier caps still apply)."
+      >
         <div className="grid gap-4 sm:grid-cols-3">
           <NumField
             id="ph-default-q"
@@ -248,7 +258,10 @@ export function InstructorPracticeHubPoliciesPanel({
         </div>
       </PolicyBlock>
 
-      <PolicyBlock title="XP & scoring" description="Points per correct answer, speed bonuses, and leaderboard XP multiplier.">
+      <PolicyBlock
+        title="XP & scoring"
+        description="Points per correct answer, speed bonuses, and leaderboard XP multiplier."
+      >
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <NumField
             id="ph-pts-easy"
@@ -327,13 +340,13 @@ export function InstructorPracticeHubPoliciesPanel({
       >
         <div className="space-y-3">
           <InstructorPolicyDividedList>
-          <ToggleRow
-            label="Sync to engagement points"
-            description="Award Trade Center activity credit when students complete practice."
-            checked={policy.sync_engagement_points}
-            onCheckedChange={(checked) => setPolicy((p) => ({ ...p, sync_engagement_points: checked }))}
-            switchClass={switchClass}
-          />
+            <ToggleRow
+              label="Sync to engagement points"
+              description="Award Trade Center activity credit when students complete practice."
+              checked={policy.sync_engagement_points}
+              onCheckedChange={(checked) => setPolicy((p) => ({ ...p, sync_engagement_points: checked }))}
+              switchClass={switchClass}
+            />
           </InstructorPolicyDividedList>
           <div className="grid gap-4 sm:grid-cols-2">
             <NumField
@@ -360,20 +373,20 @@ export function InstructorPracticeHubPoliciesPanel({
       <PolicyBlock title="Learning experience">
         <div className="space-y-3">
           <InstructorPolicyDividedList>
-          <ToggleRow
-            label="Allow hints"
-            description="Students can reveal hints during practice (when available on the question)."
-            checked={policy.allow_hints}
-            onCheckedChange={(checked) => setPolicy((p) => ({ ...p, allow_hints: checked }))}
-            switchClass={switchClass}
-          />
-          <ToggleRow
-            label="Show explanations after wrong answers"
-            description="Display review feedback immediately after incorrect submissions."
-            checked={policy.show_explanations_after_wrong}
-            onCheckedChange={(checked) => setPolicy((p) => ({ ...p, show_explanations_after_wrong: checked }))}
-            switchClass={switchClass}
-          />
+            <ToggleRow
+              label="Allow hints"
+              description="Students can reveal hints during practice (when available on the question)."
+              checked={policy.allow_hints}
+              onCheckedChange={(checked) => setPolicy((p) => ({ ...p, allow_hints: checked }))}
+              switchClass={switchClass}
+            />
+            <ToggleRow
+              label="Show explanations after wrong answers"
+              description="When off, incorrect submissions hide the review banner (correct answers still show review + bank explanation). Uses question_bank.explanation."
+              checked={policy.show_explanations_after_wrong}
+              onCheckedChange={(checked) => setPolicy((p) => ({ ...p, show_explanations_after_wrong: checked }))}
+              switchClass={switchClass}
+            />
           </InstructorPolicyDividedList>
           <NumField
             id="ph-max-attempts"
@@ -388,7 +401,10 @@ export function InstructorPracticeHubPoliciesPanel({
         </div>
       </PolicyBlock>
 
-      <PolicyBlock title="Leaderboard & privacy" description="Visibility, FERPA-style blur, and Scholar tier access.">
+      <PolicyBlock
+        title="Leaderboard & privacy"
+        description="Visibility, FERPA-style blur, and Scholar tier access."
+      >
         <InstructorPolicyDividedList>
           <ToggleRow
             label="Blur peer names & scores"
@@ -422,9 +438,7 @@ export function InstructorPracticeHubPoliciesPanel({
             label="Show response time on leaderboard"
             description="Display average time-per-question when data is available."
             checked={policy.show_response_time_on_leaderboard}
-            onCheckedChange={(checked) =>
-              setPolicy((p) => ({ ...p, show_response_time_on_leaderboard: checked }))
-            }
+            onCheckedChange={(checked) => setPolicy((p) => ({ ...p, show_response_time_on_leaderboard: checked }))}
             switchClass={switchClass}
           />
         </InstructorPolicyDividedList>
@@ -448,6 +462,16 @@ export function InstructorPracticeHubPoliciesPanel({
     </>
   )
 
+  if (related) {
+    const panels = Children.toArray(content.props.children)
+    const footer = panels.pop()
+    return (
+      <PolicyWorkspace moduleId="practice-rules" footer={footer}>
+        {panels}
+        {related}
+      </PolicyWorkspace>
+    )
+  }
   if (bare) return content
 
   return (

@@ -22,6 +22,11 @@ export type MessageRecipient = {
 export type ThreadSummary = {
   id: number
   subject: string | null
+  /** Name members gave this chat. Groups use this ahead of the member list. */
+  title?: string | null
+  isGroup?: boolean
+  /** Everyone in the chat except the viewer. */
+  participants?: MessageRecipient[]
   updatedAt: string
   unreadCount: number
   otherParticipant: MessageRecipient
@@ -59,6 +64,7 @@ export type ThreadMessage = {
   editHistory?: MessageEditVersion[]
   canUnsend?: boolean
   canEdit?: boolean
+  fromCourseBot?: boolean
 }
 
 export type MessageAttachment = {
@@ -78,7 +84,19 @@ export type MessageReactionGroup = {
 export type ThreadDetail = {
   id: number
   subject: string | null
+  title?: string | null
+  isGroup?: boolean
+  participants?: MessageRecipient[]
   otherParticipant: MessageRecipient
   otherLastReadAt: string | null
   messages: ThreadMessage[]
+  /** Student's course offering, so a notification can open the matching section. */
+  offering?: {
+    courseId: number
+    sessionId: number | null
+    academicTermId: number | null
+    sessionCode: string | null
+  } | null
+  /** Cora is waiting out a short pause before she replies in this thread. */
+  coraTyping?: boolean
 }

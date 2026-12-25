@@ -1,5 +1,6 @@
 "use client"
 
+import { dashboardV2ModuleShellClass } from "@/lib/dashboard-v2-layout"
 import { usePathname } from "next/navigation"
 import { ClipboardList, Library, Trash2, MessageSquare } from "lucide-react"
 import { facultyDashboardCanonicalPath } from "@/lib/faculty-dashboard-path"
@@ -27,10 +28,19 @@ export default function QuizzesLayout({ children }: { children: React.ReactNode 
   const pathname = facultyDashboardCanonicalPath(usePathname())
   const isManagePage = pathname === QUIZZES_BASE || pathname === `${QUIZZES_BASE}/`
   const isQuestionBankPage =
-    pathname === `${QUIZZES_BASE}/question-bank` ||
-    pathname.startsWith(`${QUIZZES_BASE}/question-bank/`)
+    pathname === `${QUIZZES_BASE}/question-bank` || pathname.startsWith(`${QUIZZES_BASE}/question-bank/`)
 
-  if (isManagePage || isQuestionBankPage) {
+  if (
+    isManagePage ||
+    pathname.replace(/\/$/, "") === QUIZZES_BASE + "/question-bank" ||
+    (/\/(edit|preview)$/.test(pathname) && !isQuestionBankPage)
+  )
+    return (
+      <div data-scroll-mode="panel" className={dashboardV2ModuleShellClass("panel")}>
+        {children}
+      </div>
+    )
+  if (isQuestionBankPage) {
     return <div className="w-full min-w-0">{children}</div>
   }
 

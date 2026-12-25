@@ -361,32 +361,30 @@ export function CodebenchAskCoraPanel({
               </div>
             ) : null}
             {messages.map((message, index) => (
-              <div key={`${message.timestamp.getTime()}-${index}`} data-cora-message-index={index}>
-                <CoraWorkspaceChatMessage
-                  role={message.role}
-                  content={message.content}
-                  theme={theme}
+            <div key={`${message.timestamp.getTime()}-${index}`} data-cora-message-index={index}>
+              <CoraWorkspaceChatMessage
+                role={message.role}
+                content={message.content}
+                theme={theme}
+              />
+              {message.ui ? (
+                <CoraUiPayloadCard
+                  ui={message.ui}
+                  portal="student"
+                  onApplyCode={onApplyCode}
+                  applyDiff={(diff) => applyUnifiedDiff(code, diff)}
                 />
-                {message.ui ? (
-                  <CoraUiPayloadCard
-                    ui={message.ui}
-                    portal="student"
-                    onApplyCode={onApplyCode}
-                    applyDiff={
-                      onApplyCode ? (diff) => applyUnifiedDiff(code, diff) : undefined
-                    }
-                  />
-                ) : null}
-                {message.role === "assistant" && index === messages.length - 1 ? (
-                  <CoraFollowUps
-                    className="pl-10 pr-2"
-                    prompts={followUpsForCoraUi(message.ui, "student", "codebench")}
-                    disabled={isLoading}
-                    onSelect={(prompt) => void sendMessage(prompt)}
-                  />
-                ) : null}
-              </div>
-            ))}
+              ) : null}
+              {message.role === "assistant" && index === messages.length - 1 ? (
+                <CoraFollowUps
+                  className="pl-10 pr-2"
+                  prompts={followUpsForCoraUi(message.ui, "student", "codebench")}
+                  disabled={isLoading}
+                  onSelect={(prompt) => void sendMessage(prompt)}
+                />
+              ) : null}
+            </div>
+          ))}
           </>
         )}
 

@@ -2,6 +2,7 @@ import { compressUploadImageFile } from "@/lib/media/compress-image-client"
 import { isHeicMimeOrName } from "@/lib/heic-image"
 import { messageApiFetch } from "@/lib/direct-messages/client"
 import {
+  MESSAGE_ATTACHMENT_ALLOWED,
   inferMessageAttachmentMime,
   isPersistedMessageAttachmentUrl,
   type MessageAttachmentDraft,
@@ -27,10 +28,12 @@ export async function prepareMessageAttachmentFile(file: File): Promise<File> {
   return compressUploadImageFile(work)
 }
 
-type UploadJson = MessageAttachmentDraft & { error?: string }
+type UploadJson = Partial<MessageAttachmentDraft> & { error?: string }
 
 export async function uploadMessageAttachment(file: File): Promise<MessageAttachmentDraft> {
   const prepared = await prepareMessageAttachmentFile(file)
+  if (!prepared.size || prepared.size > 10 * 1024 * 1024) throw new Error("Choose a nonempty file up to 10 MB.")
+  if (!MESSAGE_ATTACHMENT_ALLOWED.has(inferMessageAttachmentMime(prepared.name, prepared.type))) throw new Error("Unsupported file. Choose an image, PDF, document, text, CSV or ZIP.")
   const form = new FormData()
   form.append("file", prepared, prepared.name || file.name)
 
@@ -39,7 +42,12 @@ export async function uploadMessageAttachment(file: File): Promise<MessageAttach
     const res = await messageApiFetch("/api/messages/attachments", {
       method: "POST",
       body: form,
-    })
+    }).catch(() => null)
+    if (!res) {
+      if (attempt) throw new Error("Connection interrupted. Attach the file again.")
+      await new Promise(resolve => setTimeout(resolve, 600))
+      continue
+    }
     let data: UploadJson
     try {
       data = (await res.json()) as UploadJson
@@ -47,7 +55,7 @@ export async function uploadMessageAttachment(file: File): Promise<MessageAttach
       data = { error: "Upload failed" }
     }
 
-    if (res.ok && isPersistedMessageAttachmentUrl(data.fileUrl) && data.fileName?.trim()) {
+    if (res.ok && data.fileUrl && isPersistedMessageAttachmentUrl(data.fileUrl) && data.fileName?.trim()) {
       return {
         fileName: data.fileName,
         fileUrl: data.fileUrl,
@@ -71,7 +79,7 @@ export function composerCanSend(html: string, attachments: MessageAttachmentDraf
   if (attachments.some((a) => a.uploadState === "uploading")) return false
   const readyAttachments = attachments.filter((a) => isPersistedMessageAttachmentUrl(a.fileUrl))
   if (!hasText && readyAttachments.length === 0) return false
-  return attachments.every((a) => !a.fileUrl || isPersistedMessageAttachmentUrl(a.fileUrl))
+  return attachments.every((a) => isPersistedMessageAttachmentUrl(a.fileUrl))
 }
 
 export function attachmentsReadyForSend(attachments: MessageAttachmentDraft[]): MessageAttachmentDraft[] {

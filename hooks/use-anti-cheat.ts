@@ -101,7 +101,7 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
     geminiStrikesCountRef.current = state.geminiStrikes
   }, [state.geminiStrikes])
 
-  const violationTimeoutRef = useRef<NodeJS.Timeout>()
+  const violationTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined)
   const lastGeminiIncrementRef = useRef<number>(0)
   const incrementDebounceDelay = 3000 // 3 seconds debounce
   const geminiStrikesCountRef = useRef<number>(0) // Track actual Gemini strikes count to prevent race conditions
@@ -255,7 +255,7 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
         violationTimeoutRef.current = setTimeout(() => {
           setState((prev) => {
             // Only auto-hide if it's still the same warning type (not changed to gemini_window)
-            if (prev.warningType === type && type !== "gemini_window") {
+            if (prev.warningType === type) {
               return {
                 ...prev,
                 showWarning: false,
@@ -287,9 +287,18 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
   useEffect(() => {
     if (!config.blockCopyPaste) return
 
+    // Some editors fire a clipboard event after a prevented shortcut. Block both,
+    // but record only one event per physical gesture. Separate shortcuts always count.
+    let shortcut: {key: string; at: number} | undefined
+    const pairedEvent = (key: string) => {
+      const paired = shortcut?.key === key && performance.now() - shortcut.at < 150
+      shortcut = undefined
+      return paired
+    }
     const handleCopy = (e: ClipboardEvent) => {
       if (antiCheatPaused()) return
       e.preventDefault()
+      if (pairedEvent("c")) return
       setState((prev) => ({
         ...prev,
         copyPasteAttempts: prev.copyPasteAttempts + 1,
@@ -304,6 +313,7 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
     const handlePaste = (e: ClipboardEvent) => {
       if (antiCheatPaused()) return
       e.preventDefault()
+      if (pairedEvent("v")) return
       setState((prev) => ({
         ...prev,
         copyPasteAttempts: prev.copyPasteAttempts + 1,
@@ -318,6 +328,7 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
     const handleCut = (e: ClipboardEvent) => {
       if (antiCheatPaused()) return
       e.preventDefault()
+      if (pairedEvent("x")) return
       setState((prev) => ({
         ...prev,
         copyPasteAttempts: prev.copyPasteAttempts + 1,
@@ -338,6 +349,8 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
         (e.key === "c" || e.key === "v" || e.key === "x" || e.key === "C" || e.key === "V" || e.key === "X")
       ) {
         e.preventDefault()
+        if (e.repeat) return
+        shortcut = {key:e.key.toLowerCase(), at: performance.now()}
         setState((prev) => ({
           ...prev,
           copyPasteAttempts: prev.copyPasteAttempts + 1,
@@ -411,9 +424,12 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
         const isEditableTarget =
           target instanceof HTMLInputElement ||
           target instanceof HTMLTextAreaElement ||
-          target?.isContentEditable === true
+          target?.isContentEditable === true ||
+          // Monaco handles select-all internally, then moves focus before bubbling.
+          (e.defaultPrevented && target?.closest(".monaco-editor") != null)
         if (!isEditableTarget) {
           e.preventDefault()
+          if (e.repeat) return
           logViolation("copy_paste", `Blocked shortcut: ${e.metaKey ? "Cmd" : "Ctrl"}+${key.toUpperCase()}`)
           showWarningModal(
             "copy_paste",
@@ -428,6 +444,7 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
       // Print or save the page (share quiz as PDF loop)
       if (hasModifier && (key === "p" || key === "s")) {
         e.preventDefault()
+        if (e.repeat) return
         logViolation("print_attempt", `Blocked shortcut: ${e.metaKey ? "Cmd" : "Ctrl"}+${key.toUpperCase()}`)
         showWarningModal(
           "copy_paste",
@@ -444,6 +461,7 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
         (hasModifier && !e.shiftKey && key === "u")
       if (isDevToolsShortcut) {
         e.preventDefault()
+        if (e.repeat) return
         logViolation("devtools_attempt", "Blocked developer tools shortcut")
         showWarningModal(
           "copy_paste",
@@ -551,7 +569,7 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
       }
 
       const currentCount = tabSwitchCountRef.current
-      if (currentCount >= config.maxTabSwitches) {
+      if (currentCount > 0 && currentCount >= config.maxTabSwitches) {
         setTimeout(() => {
           tabSwitchProcessingRef.current = false
         }, 100)
@@ -563,16 +581,9 @@ export function useAntiCheat({ config, onViolation, onMaxViolations, attemptId, 
 
       setState((prev) => {
         const actualCount = Math.max(prev.tabSwitchCount, tabSwitchCountRef.current)
-        if (actualCount >= config.maxTabSwitches) {
-          return {
-            ...prev,
-            isWindowFocused: false,
-          }
-        }
-        const finalCount = Math.max(actualCount, tabSwitchCountRef.current)
         return {
           ...prev,
-          tabSwitchCount: finalCount,
+          tabSwitchCount: actualCount,
           isWindowFocused: false,
         }
       })

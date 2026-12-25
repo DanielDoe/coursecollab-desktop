@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, MessageSquare, Calendar, CheckCircle2 } from "lucide-react";
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers";
+import { instructorApiFetch } from "@/lib/instructor-api-headers";
 
 interface InstructorGradesFlaggedProps {
   instructorId: number;
@@ -34,7 +34,7 @@ export function InstructorGradesFlagged({ instructorId, session = "ALL", dataRef
   useEffect(() => {
     setLoading(true);
     const params = new URLSearchParams({ instructorId: String(instructorId), session });
-    studentApiFetch(`/api/grades/flagged?${params}`, { headers: buildInstructorApiHeaders() })
+    instructorApiFetch(`/api/grades/flagged?${params}`)
       .then((r) => r.json())
       .then((data) => setFlaggedStudents(data.flaggedStudents || []))
       .catch(console.error)

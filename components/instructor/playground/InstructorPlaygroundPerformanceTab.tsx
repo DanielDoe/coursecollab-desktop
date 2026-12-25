@@ -1,23 +1,10 @@
 "use client"
+import { useState } from "react"
+import { LecturePagination } from "../lectures/lecture-pagination"
 
-import {
-  BarChart3,
-  Clock,
-  FileText,
-  Loader,
-  RefreshCw,
-  TrendingUp,
-  Trophy,
-  Users,
-} from "lucide-react"
+import { BarChart3, Clock, FileText, Loader, RefreshCw, TrendingUp, Trophy, Users } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
@@ -89,7 +76,7 @@ function StatusPill({ active }: { active: boolean }) {
     )
   }
   return (
-    <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+    <span className="inline-flex items-center rounded-full bg-slate-500/10 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground dark:text-slate-300">
       Closed
     </span>
   )
@@ -98,7 +85,7 @@ function StatusPill({ active }: { active: boolean }) {
 function EmptyState({ title, description }: { title: string; description: string }) {
   return (
     <div className={cn(PORTAL_CARD, "p-8 text-center sm:p-10")}>
-      <BarChart3 className="mx-auto mb-3 h-12 w-12 text-muted-foreground/50" />
+      <BarChart3 className="mx-auto mb-3 h-12 w-12 text-muted-foreground dark:text-slate-300/50" />
       <p className={cn("font-semibold", PORTAL_TEXT)}>{title}</p>
       <p className={cn("mx-auto mt-1 max-w-md text-sm", PORTAL_TEXT_MUTED)}>{description}</p>
     </div>
@@ -134,6 +121,10 @@ export function InstructorPlaygroundPerformanceTab({
   onRefresh: () => void
   getSessionDisplayLabel: (session: PlaygroundPerformanceSession) => string
 }) {
+  const [qp, setQp] = useState(1),
+    [sp, setSp] = useState(1)
+  const qPage = Math.min(qp, Math.ceil(questionStats.length / 10) || 1),
+    sPage = Math.min(sp, Math.ceil(performanceData.length / 10) || 1)
   const sortedSessions = [...sessions].sort((a, b) => b.id - a.id)
   const sessionRow = sessions.find((s) => s.id.toString() === selectedSessionId)
 
@@ -154,13 +145,20 @@ export function InstructorPlaygroundPerformanceTab({
         moduleId="playground"
         filters={
           <Select value={selectedSessionId} onValueChange={onSelectSession}>
-            <SelectTrigger className="h-9 w-full min-w-[220px] rounded-lg border-0 bg-muted/50 shadow-none sm:min-w-[280px]">
+            <SelectTrigger
+              aria-label="Performance session"
+              className="h-10 w-full min-w-0 rounded-xl shadow-none [&>span]:truncate"
+            >
               <SelectValue placeholder="Select a session" />
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All sessions — last 30 days</SelectItem>
+            <SelectContent position="popper" className="max-h-72 w-[var(--radix-select-trigger-width)]">
+              <SelectItem value="all">All sessions</SelectItem>
               {sortedSessions.map((session) => (
-                <SelectItem key={session.id} value={session.id.toString()}>
+                <SelectItem
+                  className="whitespace-normal [overflow-wrap:anywhere]"
+                  key={session.id}
+                  value={session.id.toString()}
+                >
                   <span className="font-mono">{session.session_code}</span>
                   <span className="mx-1.5 text-[var(--cc-text-muted)]">·</span>
                   <span>{getSessionDisplayLabel(session)}</span>
@@ -179,7 +177,13 @@ export function InstructorPlaygroundPerformanceTab({
           </p>
         }
         trailing={
-          <Button variant="outline" size="sm" onClick={onRefresh} disabled={loading} className="h-9 gap-1.5 rounded-lg">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onRefresh}
+            disabled={loading}
+            className="h-9 gap-1.5 rounded-lg"
+          >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
             Refresh
           </Button>
@@ -194,10 +198,28 @@ export function InstructorPlaygroundPerformanceTab({
       ) : selectedSessionId === "all" ? (
         overallStats ? (
           <div className="space-y-4">
+            <section aria-label="Last 30 days">
+              <h3 className={cn("mb-2 text-sm font-semibold", PORTAL_TEXT)}>Last 30 days</h3>
+              <div className="grid grid-cols-2 gap-2 @[610px]/game:grid-cols-4">
+                {Object.entries({
+                  Sessions: overallStats.totalSessions,
+                  Students: overallStats.uniqueStudents,
+                  Attempts: overallStats.totalParticipants,
+                  "Avg. accuracy": overallStats.totalParticipants
+                    ? Math.round(overallStats.avgAccuracy) + "%"
+                    : "—",
+                }).map(([name, value]) => (
+                  <div key={name} className="rounded-xl border border-[var(--border)] p-3">
+                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>{name}</p>
+                    <strong className="text-xl tabular-nums">{value}</strong>
+                  </div>
+                ))}
+              </div>
+            </section>
             {recentSessions.length > 0 ? (
               <div className="space-y-3">
                 <h3 className={cn("px-1 text-sm font-semibold", PORTAL_TEXT)}>Recent sessions</h3>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 @[540px]/game:grid-cols-2">
                   {recentSessions.map((session) => (
                     <button
                       key={session.id}
@@ -206,11 +228,18 @@ export function InstructorPlaygroundPerformanceTab({
                       className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 text-left transition-colors hover:bg-[var(--cc-accent-soft)]/45"
                     >
                       <div className="flex items-start gap-3">
-                        <div className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-xl", fp.softBg)}>
+                        <div
+                          className={cn(
+                            "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl",
+                            fp.softBg,
+                          )}
+                        >
                           <BarChart3 className={cn("h-4 w-4", fp.iconText)} />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className={cn("font-mono text-sm font-semibold", PORTAL_TEXT)}>{session.sessionCode}</p>
+                          <p className={cn("font-mono text-sm font-semibold", PORTAL_TEXT)}>
+                            {session.sessionCode}
+                          </p>
                           <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>
                             {new Date(session.createdAt).toLocaleString(undefined, {
                               month: "short",
@@ -222,7 +251,8 @@ export function InstructorPlaygroundPerformanceTab({
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <StatusPill active={session.isActive} />
                             <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-                              {session.participantCount} players · avg {session.avgScore ? session.avgScore.toFixed(1) : "—"}
+                              {session.participantCount} players · avg{" "}
+                              {session.participantCount ? session.avgScore.toFixed(1) : "—"}
                             </span>
                           </div>
                         </div>
@@ -241,7 +271,7 @@ export function InstructorPlaygroundPerformanceTab({
         )
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 @[610px]/game:grid-cols-4">
             {sessionStatItems.map((item) => (
               <PlaygroundStatCard key={item.label} {...item} />
             ))}
@@ -254,7 +284,7 @@ export function InstructorPlaygroundPerformanceTab({
                 <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Question breakdown</h3>
               </div>
               <div className="grid grid-cols-1 gap-2">
-                {questionStats.map((stat) => (
+                {questionStats.slice((qPage - 1) * 10, qPage * 10).map((stat) => (
                   <article
                     key={stat.questionOrder}
                     className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3"
@@ -274,7 +304,7 @@ export function InstructorPlaygroundPerformanceTab({
                           {stripHtmlToPlain(stat.questionText) || stat.questionText}
                         </p>
                         <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                          <span className="rounded-full bg-slate-500/10 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground dark:text-slate-300">
                             {stat.questionType === "mcq" ? "MCQ" : "True/False"}
                           </span>
                           <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>
@@ -282,7 +312,7 @@ export function InstructorPlaygroundPerformanceTab({
                           </span>
                         </div>
                         <div className="mt-2 flex items-center gap-2">
-                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-500/15">
                             <div
                               className={cn(
                                 "h-full rounded-full",
@@ -304,6 +334,13 @@ export function InstructorPlaygroundPerformanceTab({
                   </article>
                 ))}
               </div>
+              <LecturePagination
+                page={qPage}
+                size={10}
+                label="Question"
+                count={questionStats.length}
+                change={setQp}
+              />
             </div>
           ) : null}
 
@@ -313,18 +350,22 @@ export function InstructorPlaygroundPerformanceTab({
                 <Users className={cn("h-4 w-4", fp.iconText)} />
                 <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Student results</h3>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {performanceData.map((perf, index) => (
+              <div className="grid grid-cols-1 gap-2 @[540px]/game:grid-cols-2">
+                {performanceData.slice((sPage - 1) * 10, sPage * 10).map((perf, index) => (
                   <article
                     key={perf.resultId}
                     className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3"
                   >
                     <div className="flex items-start gap-3">
-                      <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", fp.softBg)}>
-                        {index === 0 ? (
+                      <div
+                        className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", fp.softBg)}
+                      >
+                        {sPage === 1 && index === 0 ? (
                           <Trophy className={cn("h-4 w-4", fp.iconText)} />
                         ) : (
-                          <span className={cn("text-sm font-semibold", fp.iconText)}>{index + 1}</span>
+                          <span className={cn("text-sm font-semibold", fp.iconText)}>
+                            {(sPage - 1) * 10 + index + 1}
+                          </span>
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -332,7 +373,8 @@ export function InstructorPlaygroundPerformanceTab({
                           {perf.displayName || perf.studentName}
                         </p>
                         <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>
-                          {perf.correctAnswers}/{perf.questionsAnswered} correct · {Number(perf.accuracyPercentage).toFixed(0)}%
+                          {perf.correctAnswers}/{perf.questionsAnswered} correct ·{" "}
+                          {Number(perf.accuracyPercentage).toFixed(0)}%
                         </p>
                         <p className={cn("mt-1 text-lg font-semibold tabular-nums", PORTAL_TEXT)}>{perf.score}</p>
                       </div>
@@ -340,6 +382,13 @@ export function InstructorPlaygroundPerformanceTab({
                   </article>
                 ))}
               </div>
+              <LecturePagination
+                page={sPage}
+                size={10}
+                label="Student"
+                count={performanceData.length}
+                change={setSp}
+              />
             </div>
           ) : null}
 

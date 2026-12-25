@@ -92,6 +92,12 @@ export function getPointsPerEc(multiplier?: number | null): number {
   return Math.max(1, Math.round(1 / m))
 }
 
+/** The semester trade limit and overall gradebook ceiling apply independently. */
+export function tradeCreditRoom(total: number, traded: number, limit: number) {
+  if (![total, traded, limit].every(value => Number.isFinite(value) && value >= 0)) return 0
+  return Math.max(0, Math.floor(Math.min(limit - traded, 100 - total)))
+}
+
 export function calculateEcFromPoints(
   totalPoints: number,
   options?: { multiplier?: number | null; maxEc?: number; currentEc?: number },

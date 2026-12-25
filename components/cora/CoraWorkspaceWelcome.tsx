@@ -1,99 +1,142 @@
 "use client"
-
-import { motion } from "framer-motion"
-import { cn } from "@/lib/utils"
-import { CoraBrandInline } from "@/components/cora/CoraLogo"
-import { CORA_LEARNING_GOALS, type CoraLearningGoal } from "@/lib/cora/learning-goals"
-
-type Props = {
-  studentFirstName?: string
-  activeGoal?: CoraLearningGoal
-  onSelectGoal: (goal: CoraLearningGoal, starterPrompt: string) => void
-  className?: string
-}
+import { ArrowUpRight, BookOpen, Braces, Lightbulb, Route, Target, Zap } from "lucide-react"
+import type { CoraLearningGoal } from "@/lib/cora/learning-goals"
 
 export function CoraWorkspaceWelcome({
   studentFirstName,
-  activeGoal,
+  focus,
   onSelectGoal,
-  className,
-}: Props) {
-  const first = studentFirstName?.split(" ")[0]
-
+  onImport,
+  onCode,
+}: {
+  studentFirstName?: string
+  focus?: string
+  onSelectGoal: (goal: CoraLearningGoal, prompt: string) => void
+  onImport: () => void
+  onCode: () => void
+}) {
+  const topic = focus || "the topic I’m studying"
+  const tasks = [
+    {
+      title: "Teach me",
+      detail: "A quick lesson with an example",
+      icon: Lightbulb,
+      tint: "bg-amber-400/15 text-amber-700 dark:text-amber-300",
+      act: () =>
+        onSelectGoal(
+          "understand",
+          focus
+            ? "Teach me " + topic + " with a simple analogy, a worked example and one checkpoint."
+            : "Teach me with an analogy and a worked example. My topic is ",
+        ),
+    },
+    {
+      title: "Course question",
+      detail: "Import a problem for guided hints",
+      icon: BookOpen,
+      tint: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300",
+      act: onImport,
+    },
+    {
+      title: "Review code",
+      detail: "Trace variables and spot mistakes",
+      icon: Braces,
+      tint: "bg-teal-500/10 text-teal-700 dark:text-teal-300",
+      act: onCode,
+    },
+    {
+      title: "Plan a session",
+      detail: "Turn a goal into a study plan",
+      icon: Route,
+      tint: "bg-rose-500/10 text-rose-700 dark:text-rose-300",
+      act: () =>
+        onSelectGoal(
+          "prepare",
+          "Help me study " +
+            topic +
+            " in 20 minutes. Give me a timed plan with an exercise and a self-check.",
+        ),
+    },
+  ]
   return (
-    <div className={cn("relative px-4 py-8 sm:px-6 sm:py-10", className)}>
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: "easeOut" }}
-        className="relative z-10 mx-auto w-full max-w-2xl text-center"
-      >
-        <h2 className="text-xl font-medium tracking-tight text-neutral-900 dark:text-neutral-100 sm:text-2xl">
-          {first ? (
-            <>
-              Hey {first} — I&apos;m <CoraBrandInline />
-            </>
-          ) : (
-            <>
-              Hey — I&apos;m <CoraBrandInline />
-            </>
-          )}
-        </h2>
-        <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-neutral-500 dark:text-neutral-400 sm:text-[15px]">
-          How can I help you today? Pick a learning goal — I&apos;ll figure out the subject and course from your context.
+    <section className="mx-auto flex min-h-full max-w-3xl flex-col justify-center gap-4 px-3 py-4 sm:gap-5 sm:px-6">
+      <div className="relative isolate overflow-hidden rounded-2xl bg-[#151735] p-5 text-white sm:p-7">
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 310 230"
+          className="pointer-events-none absolute -right-9 top-1/2 -z-10 h-[120%] -translate-y-1/2 opacity-25 sm:opacity-100"
+        >
+          <defs>
+            <radialGradient id="cora-core" cx=".35" cy=".3" r=".75">
+              <stop stopColor="#e2fffe" />
+              <stop offset=".3" stopColor="#64e6d0" />
+              <stop offset=".68" stopColor="#7475ff" />
+              <stop offset="1" stopColor="#35296d" />
+            </radialGradient>
+          </defs>
+          <g transform="translate(155 115)">
+            {Array.from({ length: 19 }, (_, n) => (
+              <ellipse
+                key={n}
+                rx="128"
+                ry="55"
+                transform={"rotate(" + n * 10 + ")"}
+                fill="none"
+                stroke={n % 3 ? "#9493ff" : "#6af1df"}
+                strokeOpacity=".36"
+              />
+            ))}
+            <circle r="40" fill="url(#cora-core)" />
+            <circle cx="-92" cy="-38" r="5" fill="#83f7df" />
+            <circle cx="78" cy="48" r="4" fill="#ffc995" />
+          </g>
+        </svg>
+        <p className="flex items-center gap-2 text-xs font-semibold tracking-widest text-teal-200">
+          <Zap size={15} /> STUDY SESSION
         </p>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.12, duration: 0.35 }}
-        className="relative z-10 mx-auto mt-8 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2"
-      >
-        {CORA_LEARNING_GOALS.map((goal, i) => {
-          const Icon = goal.icon
-          const isActive = activeGoal === goal.id
-          return (
-            <motion.button
-              key={goal.id}
-              type="button"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.15 + i * 0.05 }}
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.99 }}
-              onClick={() => onSelectGoal(goal.id, goal.starterPrompt)}
-              className={cn(
-                "group flex items-start gap-3 rounded-[20px] border p-3.5 text-left transition-all",
-                "shadow-[0_1px_8px_rgba(0,0,0,0.04)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.06)]",
-                isActive
-                  ? "border-violet-300/80 bg-violet-50/80 dark:border-violet-500/30 dark:bg-violet-500/10"
-                  : "border-neutral-200/80 bg-white dark:border-white/10 dark:bg-[#1c1c22]",
-                goal.featured && "sm:col-span-2",
-              )}
-            >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-50 text-lg dark:bg-white/[0.06]">
-                {goal.emoji}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-2">
-                  <span className="block text-sm font-medium text-neutral-800 dark:text-neutral-100">
-                    {goal.label}
-                  </span>
-                  {goal.featured && (
-                    <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
-                      Featured
-                    </span>
-                  )}
-                </span>
-                <span className="mt-0.5 block text-xs text-neutral-500">{goal.tagline}</span>
-                <span className="mt-1 block text-xs text-neutral-400">{goal.description}</span>
-              </span>
-              <Icon className="mt-1 h-4 w-4 shrink-0 text-neutral-300 opacity-0 transition-opacity group-hover:opacity-100" />
-            </motion.button>
-          )
-        })}
-      </motion.div>
-    </div>
+        <h1 className="my-3 max-w-[75%] text-2xl font-semibold tracking-tight sm:text-3xl">
+          {studentFirstName ? studentFirstName + ", let’s practice." : "Let’s practice."}
+        </h1>
+        <p className="mb-4 max-w-[75%] text-sm leading-5 text-indigo-100">
+          {focus ? "Suggested review · " + focus : "Try one question at a time with feedback."}
+        </p>
+        <button
+          type="button"
+          onClick={() =>
+            onSelectGoal(
+              "prepare",
+              "Ask me one original question about " +
+                topic +
+                ". Wait for my answer before giving feedback. If you need a topic, ask me first.",
+            )
+          }
+          className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-teal-200 px-4 text-sm font-semibold text-slate-950 hover:bg-teal-100"
+        >
+          <Target size={17} /> Quiz me <ArrowUpRight size={16} />
+        </button>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:gap-3">
+        {tasks.map(({ title, detail, icon: Icon, tint, act }) => (
+          <button
+            type="button"
+            key={title}
+            onClick={act}
+            className="group flex min-w-0 flex-col items-start gap-2 rounded-2xl border bg-card p-3 text-left text-card-foreground transition hover:border-indigo-400 hover:shadow-sm sm:flex-row sm:items-center sm:gap-3 sm:p-4"
+          >
+            <span className={"grid size-10 shrink-0 place-items-center rounded-xl " + tint}>
+              <Icon size={21} />
+            </span>
+            <span>
+              <strong className="block text-sm font-semibold">{title}</strong>
+              <span className="hidden text-xs text-muted-foreground sm:block">{detail}</span>
+            </span>
+            <ArrowUpRight
+              size={16}
+              className="ml-auto hidden shrink-0 text-muted-foreground group-hover:text-indigo-500 md:block"
+            />
+          </button>
+        ))}
+      </div>
+    </section>
   )
 }

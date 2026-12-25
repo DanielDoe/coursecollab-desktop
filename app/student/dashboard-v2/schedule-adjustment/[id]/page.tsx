@@ -1,10 +1,11 @@
+import { use } from "react"
 import { StudentScheduleAdjustmentPanel } from "@/components/schedule-adjustment/StudentScheduleAdjustmentPanel"
 
-export default async function StudentScheduleAdjustmentDetailPage({
+export default function StudentScheduleAdjustmentDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>
 }) {
-  const { id } = await params
+  const { id } = use(params)
   return <StudentScheduleAdjustmentPanel requestId={Number(id)} />
 }

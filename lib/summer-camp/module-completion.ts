@@ -1,3 +1,4 @@
+import { checkQuestions, missingAnswers } from "./quiz-xp-scoring"
 import type { CampModuleBlock } from "@/lib/summer-camp/types"
 
 export type BlockProgressMap = Record<string, Record<string, unknown>>
@@ -9,7 +10,9 @@ export type CompletionGap = {
 }
 
 export function isKnowledgeCheckBlock(block: CampModuleBlock): boolean {
-  return block.block_type === "quiz"
+  return (
+    block.block_type === "quiz" || (block.block_type === "interactive" && block.content.variant === "git_quiz")
+  )
 }
 
 /** Unanswered knowledge check (quiz) blocks only — required before module completion. */
@@ -21,13 +24,7 @@ export function getKnowledgeCheckCompletionGaps(
   camperProfile?: Record<string, unknown>,
 ): CompletionGap[] {
   const quizBlocks = blocks.filter(isKnowledgeCheckBlock)
-  return getModuleCompletionGaps(
-    quizBlocks,
-    progressByBlock,
-    completedSteps,
-    submissionByBlock,
-    camperProfile,
-  )
+  return getModuleCompletionGaps(quizBlocks, progressByBlock, completedSteps, submissionByBlock, camperProfile)
 }
 
 export function canMarkModuleCompleteFromKnowledgeChecks(
@@ -37,13 +34,10 @@ export function canMarkModuleCompleteFromKnowledgeChecks(
   submissionByBlock: Set<number>,
   camperProfile?: Record<string, unknown>,
 ): boolean {
-  return getKnowledgeCheckCompletionGaps(
-    blocks,
-    progressByBlock,
-    completedSteps,
-    submissionByBlock,
-    camperProfile,
-  ).length === 0
+  return (
+    getKnowledgeCheckCompletionGaps(blocks, progressByBlock, completedSteps, submissionByBlock, camperProfile)
+      .length === 0
+  )
 }
 
 /** Blocks campers must finish before marking the module complete. */
@@ -64,7 +58,7 @@ export function blockRequiresCamperAction(block: CampModuleBlock): boolean {
       return options.length > 0
     }
     case "interactive":
-      return String(block.content.variant ?? "") === "start_journey"
+      return isKnowledgeCheckBlock(block) || String(block.content.variant ?? "") === "start_journey"
     default:
       return false
   }
@@ -79,25 +73,21 @@ export function isBlockRequirementMet(
 ): boolean {
   const progress = blockProgress ?? {}
 
+  if (isKnowledgeCheckBlock(block)) {
+    const questions = checkQuestions(block.block_type, block.content)
+    return (
+      !questions.length ||
+      (progress.quiz_response?.submitted === true &&
+        missingAnswers(questions, progress.quiz_response.answers).length === 0)
+    )
+  }
   switch (block.block_type) {
     case "step":
       return completedSteps.has(block.id)
     case "checkpoint":
       return hasSubmission
-    case "quiz": {
-      const quiz = progress.quiz_response as
-        | { submitted?: boolean; answers?: Record<string, unknown> }
-        | undefined
-      if (!quiz?.submitted) return false
-      const questions = (block.content.questions as Array<{ id: string }>) ?? []
-      if (questions.length === 0) return true
-      const answers = quiz.answers ?? {}
-      return questions.every((q) => answers[q.id] != null)
-    }
     case "reflection": {
-      const ref = progress.reflection as
-        | { text?: string; selection?: string; optionIndex?: number }
-        | undefined
+      const ref = progress.reflection as { text?: string; selection?: string; optionIndex?: number } | undefined
       return Boolean(ref?.text?.trim() || ref?.selection?.trim() || ref?.optionIndex != null)
     }
     case "activity": {
@@ -111,8 +101,7 @@ export function isBlockRequirementMet(
       return Boolean(eng?.journeyRevealed)
     }
     case "profile_form": {
-      const fields =
-        (block.content.fields as Array<{ key: string; label?: string }>) ?? []
+      const fields = (block.content.fields as Array<{ key: string; label?: string }>) ?? []
       if (fields.length === 0) return true
       return fields.every((f) => {
         const v = camperProfile?.[f.key]
@@ -220,7 +209,9 @@ export function getModuleCompletionGaps(
     )
     if (!met) {
       gaps.push({
-        label: gapLabelForBlock(block),
+        label: isKnowledgeCheckBlock(block)
+          ? checkGapLabel(block, progressByBlock.get(block.id))
+          : gapLabelForBlock(block),
         blockId: block.id,
         blockType: block.block_type,
       })
@@ -238,12 +229,15 @@ export function canMarkModuleComplete(
   camperProfile?: Record<string, unknown>,
 ): boolean {
   return (
-    getModuleCompletionGaps(
-      blocks,
-      progressByBlock,
-      completedSteps,
-      submissionByBlock,
-      camperProfile,
-    ).length === 0
+    getModuleCompletionGaps(blocks, progressByBlock, completedSteps, submissionByBlock, camperProfile).length === 0
+  )
+}
+
+function checkGapLabel(block: CampModuleBlock, progress?: BlockProgressMap) {
+  const questions = checkQuestions(block.block_type, block.content)
+  const missing = missingAnswers(questions, progress?.quiz_response?.answers)
+  const name = block.content.variant === "git_quiz" ? "Git knowledge check" : gapLabelForBlock(block)
+  return (
+    name + " · " + (missing.length ? missing.length + " of " + questions.length + " unanswered" : "Submit answers")
   )
 }

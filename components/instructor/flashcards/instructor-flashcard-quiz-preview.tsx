@@ -14,12 +14,7 @@ type Props = {
   className?: string
 }
 
-export function InstructorFlashcardQuizPreview({
-  cards,
-  activeCardId,
-  onActiveCardIdChange,
-  className,
-}: Props) {
+export function InstructorFlashcardQuizPreview({ cards, activeCardId, onActiveCardIdChange, className }: Props) {
   const [internalIndex, setInternalIndex] = useState(0)
 
   const activeIndex = useMemo(() => {
@@ -76,23 +71,24 @@ export function InstructorFlashcardQuizPreview({
         </div>
       ) : (
         <div className="space-y-3">
-          <FlashcardMcqPrompt
-            mcq={mcq}
-            badge={`Preview · ${activeIndex + 1}/${cards.length}`}
-            variant="quiz"
-          />
+          <FlashcardMcqPrompt mcq={mcq} badge={`Preview · ${activeIndex + 1}/${cards.length}`} variant="quiz" />
           <FlashcardMcqChoices mcq={mcq} previewCorrect />
         </div>
       )}
 
       {cards.length > 1 ? (
         <>
-          <div className="flex flex-wrap items-center justify-center gap-1.5 px-1">
+          <div
+            aria-label="Preview card"
+            role="group"
+            className="flex max-h-24 flex-wrap items-center justify-center gap-1.5 overflow-y-auto overscroll-contain px-1"
+          >
             {cards.map((c, i) => {
               const active = i === activeIndex
               return (
                 <button
                   key={c.id}
+                  aria-pressed={active}
                   type="button"
                   title={c.frontText.trim() || `Card ${i + 1}`}
                   onClick={() => setIndex(i)}
@@ -113,6 +109,7 @@ export function InstructorFlashcardQuizPreview({
             total={cards.length}
             onPrevious={() => setIndex(activeIndex - 1)}
             onNext={() => setIndex(activeIndex + 1)}
+            className="!gap-1 !px-1 [&>p]:!min-w-0 [&>button]:!px-1.5"
             itemLabel="card"
             size="sm"
           />

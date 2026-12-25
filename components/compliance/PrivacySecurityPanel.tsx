@@ -41,9 +41,9 @@ export function PrivacySecurityPanel({ accountKind, authHeaders, onDeleted }: Pr
         </ul>
       </section>
 
-      <section className="space-y-3">
+      <section className="space-y-3 rounded-2xl bg-[var(--muted)] p-4">
         <h3 className="text-sm font-semibold text-[var(--cc-text)]">AI &amp; Data</h3>
-        <p className="text-sm text-[var(--cc-text-muted)]">
+        <p className="text-sm leading-relaxed text-[var(--cc-text-muted)]">
           Cora is designed to minimize personal data sent to external AI providers. Authorized task context and your
           prompts may go to OpenAI or Anthropic; names, emails, and student IDs are not added for personalization alone.
           Conversations are stored on CourseCollab servers. Local teaching memory stays on your device. Instructor
@@ -51,10 +51,10 @@ export function PrivacySecurityPanel({ accountKind, authHeaders, onDeleted }: Pr
         </p>
       </section>
 
-      <section className="space-y-3">
+      <section className="space-y-3 rounded-2xl border border-red-500/25 bg-red-500/5 p-4">
         <h3 className="text-sm font-semibold text-[var(--cc-text)]">Delete account</h3>
-        <p className="text-sm text-[var(--cc-text-muted)]">{ACCOUNT_DELETION_POLICY.summary}</p>
-        <Button type="button" variant="destructive" className="gap-2" onClick={() => setOpen(true)}>
+        <p className="text-sm leading-relaxed text-[var(--cc-text-muted)]">{ACCOUNT_DELETION_POLICY.summary}</p>
+        <Button type="button" variant="destructive" className="min-h-11 gap-2 rounded-xl" onClick={() => setOpen(true)}>
           <Trash2 className="size-4" />
           Delete Account
         </Button>

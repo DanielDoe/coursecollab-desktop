@@ -62,7 +62,6 @@ export function clearRememberedStudentAuth(): void {
   if (typeof window === "undefined") return
   localStorage.removeItem(REMEMBERED_STUDENT_LOGIN_KEY)
   localStorage.removeItem(REMEMBERED_UNIVERSITY_KEY)
-  localStorage.removeItem(REMEMBERED_FACULTY_UNIVERSITY_KEY)
   sessionStorage.removeItem(SELECTED_UNIVERSITY_SESSION_KEY)
   sessionStorage.removeItem(SELECTED_UNIVERSITY_DATA_KEY)
 }
@@ -143,7 +142,6 @@ export function clearRememberedFacultyAuth(): void {
   localStorage.removeItem(REMEMBERED_FACULTY_LOGIN_KEY)
   localStorage.removeItem(REMEMBERED_FACULTY_COURSE_KEY)
   localStorage.removeItem(REMEMBERED_FACULTY_UNIVERSITY_KEY)
-  localStorage.removeItem(REMEMBERED_UNIVERSITY_KEY)
   sessionStorage.removeItem(SELECTED_UNIVERSITY_SESSION_KEY)
   sessionStorage.removeItem(SELECTED_UNIVERSITY_DATA_KEY)
 }

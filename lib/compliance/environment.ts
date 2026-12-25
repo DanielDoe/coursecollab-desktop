@@ -29,7 +29,7 @@ export type ProductionConfigIssue = {
 }
 
 export function resolveRuntimeEnvironment(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): RuntimeEnvironment {
   if (env.VERCEL_ENV === "production" || env.CC_RUNTIME_ENV === "production") {
     return "production"
@@ -41,7 +41,7 @@ export function resolveRuntimeEnvironment(
   return "development"
 }
 
-export function isProductionRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
+export function isProductionRuntime(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   return resolveRuntimeEnvironment(env) === "production"
 }
 
@@ -78,7 +78,7 @@ export function sanitizePublicOrigin(raw: string | null | undefined): string {
 }
 
 export function resolveConfiguredPublicOrigin(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | null {
   const candidates = [
     env.NEXT_PUBLIC_APP_URL,
@@ -97,7 +97,7 @@ export function defaultProductionOrigin(): string {
 }
 
 export function collectProductionConfigIssues(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
   opts?: { requirePayments?: boolean; requireAi?: boolean },
 ): ProductionConfigIssue[] {
   const issues: ProductionConfigIssue[] = []
@@ -193,7 +193,7 @@ export function collectProductionConfigIssues(
 }
 
 export function assertProductionConfig(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
   opts?: { requirePayments?: boolean; requireAi?: boolean },
 ): void {
   if (!isProductionRuntime(env)) return
@@ -205,7 +205,7 @@ export function assertProductionConfig(
 }
 
 export function requireProductionPublicOrigin(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   const origin = resolveConfiguredPublicOrigin(env) ?? defaultProductionOrigin()
   if (isProductionRuntime(env) && (isProhibitedPublicOrigin(origin) || !isHttpsPublicOrigin(origin))) {

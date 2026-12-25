@@ -2,7 +2,7 @@
 
 import type { SurveySummaryData } from "@/components/instructor/course-evaluation-survey-summary"
 
-export type CourseEvaluationNavSection = "overview" | "evaluations" | "pending-approval"
+export type CourseEvaluationNavSection = "overview" | "evaluations" | "pending-approval" | "canvas"
 
 export type EvaluationRow = SurveySummaryData & {
   id: number

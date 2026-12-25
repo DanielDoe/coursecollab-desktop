@@ -197,6 +197,11 @@ export function formatCapabilitiesHelpText(): string {
   return formatCapabilitiesHelp()
 }
 
+const centralTimestamp = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago", month:"short",day:"numeric",year:"numeric",
+  hour:"numeric",minute:"2-digit",timeZoneName:"short",
+})
+
 export function formatChatAsNoteMarkdown(
   messages: CoraWorkspaceActionMessage[],
   title = "Cora workspace chat",
@@ -204,16 +209,14 @@ export function formatChatAsNoteMarkdown(
   const lines: string[] = [
     `# ${title}`,
     "",
-    `_Exported from Cora workspace on ${new Date().toLocaleString()}_`,
+    `_Exported from Cora workspace on ${centralTimestamp.format(new Date())}_`,
     "",
   ]
 
   for (const msg of messages) {
     if (msg.id === "welcome" || msg.id === "typing") continue
-    const when =
-      msg.timestamp instanceof Date
-        ? msg.timestamp.toLocaleString()
-        : new Date(msg.timestamp).toLocaleString()
+    const instant = new Date(msg.timestamp)
+    const when = Number.isFinite(+instant) ? centralTimestamp.format(instant) : "Time unavailable"
     const speaker = msg.role === "student" ? "You" : "Cora"
     lines.push(`## ${speaker} · ${when}`, "", msg.content.trim(), "")
   }

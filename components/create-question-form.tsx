@@ -1,6 +1,8 @@
 "use client"
 
-
+import { AssessmentPillTabs } from "@/components/assessment-pill-tabs"
+import { getQuestionBankTypeMeta } from "@/lib/question-bank-type-config"
+import { useBankInvalidation } from "@/hooks/data/use-faculty-question-bank-query"
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import type React from "react"
 import { useCallback, useEffect, useState } from "react"
@@ -9,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/use-toast"
 import { Loader2 } from "lucide-react"
 import Link from "next/link"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { getInstructorScopeHeaders } from "@/lib/instructor-client-scope-headers"
 import { QuestionTypeSelector } from "@/components/question-bank/question-type-selector"
 import {
@@ -41,10 +43,7 @@ import {
   CIRCUIT_SUBMISSION_DEFAULT_INSTRUCTIONS,
   CIRCUIT_SUBMISSION_DEFAULT_RUBRIC,
 } from "@/lib/circuit-submission"
-import {
-  questionBankSectionClass,
-  questionBankSectionHeaderClass,
-} from "@/lib/question-bank-ui"
+import { questionBankSectionClass, questionBankSectionHeaderClass } from "@/lib/question-bank-ui"
 
 function defaultBankListPath(userType: "admin" | "instructor") {
   return userType === "admin" ? "/admin/question-bank" : "/instructor/question-bank"
@@ -95,6 +94,7 @@ export function CreateQuestionForm({
   const router = useRouter()
   const searchParams = useSearchParams()
   const { toast } = useToast()
+  const invalidateBank = useBankInvalidation()
   const listPath = bankListPath ?? defaultBankListPath(userType)
   const [saving, setSaving] = useState(false)
   const [selectedType, setSelectedType] = useState<string | null>(null)
@@ -236,7 +236,11 @@ export function CreateQuestionForm({
     } else if (meta?.requiresOptions) {
       const filledOptions = options.filter((opt) => opt.option_text.trim())
       if (filledOptions.length < 2) {
-        toast({ title: "Validation error", description: "At least 2 options are required.", variant: "destructive" })
+        toast({
+          title: "Validation error",
+          description: "At least 2 options are required.",
+          variant: "destructive",
+        })
         return
       }
       const correctOptions = filledOptions.filter((opt) => opt.is_correct)
@@ -248,10 +252,7 @@ export function CreateQuestionForm({
         })
         return
       }
-      if (
-        (selectedType === "mcq" || selectedType === "true_false") &&
-        correctOptions.length > 1
-      ) {
+      if ((selectedType === "mcq" || selectedType === "true_false") && correctOptions.length > 1) {
         toast({
           title: "Validation error",
           description: "Only one correct answer allowed for this question type.",
@@ -275,9 +276,7 @@ export function CreateQuestionForm({
           options: [],
           correct_answer: null,
           question_media: questionMedia,
-          subquestions: normalizeMultiPartSubquestionsForPolicy(
-            editableSubquestionsToPayload(editableParts),
-          ),
+          subquestions: normalizeMultiPartSubquestionsForPolicy(editableSubquestionsToPayload(editableParts)),
           solution_upload_config: buildStandardSolutionUploadConfig({
             uploadPointsMultiplier: uploadMultiplier,
             partCount: editableParts.length,
@@ -296,7 +295,6 @@ export function CreateQuestionForm({
           question_media: questionMedia,
           solution_upload_config: buildCircuitSubmissionConfig({
             title: questionData.hint.trim() || undefined,
-            submission_instructions: CIRCUIT_SUBMISSION_DEFAULT_INSTRUCTIONS,
             ...(typeof solutionUploadConfig === "object" && solutionUploadConfig
               ? {
                   submission_instructions:
@@ -306,7 +304,10 @@ export function CreateQuestionForm({
                     (solutionUploadConfig as { rubric?: typeof CIRCUIT_SUBMISSION_DEFAULT_RUBRIC }).rubric ||
                     CIRCUIT_SUBMISSION_DEFAULT_RUBRIC,
                 }
-              : { rubric: CIRCUIT_SUBMISSION_DEFAULT_RUBRIC }),
+              : {
+                  submission_instructions: CIRCUIT_SUBMISSION_DEFAULT_INSTRUCTIONS,
+                  rubric: CIRCUIT_SUBMISSION_DEFAULT_RUBRIC,
+                }),
             require_solution_upload: true,
           }),
           solution_upload_required: true,
@@ -356,6 +357,7 @@ export function CreateQuestionForm({
       }
 
       toast({ title: "Question created", description: "The question has been added to the bank." })
+      if (userType === "instructor") invalidateBank()
       router.push(listPath)
     } catch (error) {
       console.error("[CreateQuestionForm]", error)
@@ -397,9 +399,7 @@ export function CreateQuestionForm({
               onSaved={(type) => {
                 setCustomTypes((prev) => {
                   const exists = prev.some((t) => t.typeId === type.typeId)
-                  return exists
-                    ? prev.map((t) => (t.typeId === type.typeId ? type : t))
-                    : [...prev, type]
+                  return exists ? prev.map((t) => (t.typeId === type.typeId ? type : t)) : [...prev, type]
                 })
                 handleTypeSelect(type.typeId)
               }}
@@ -416,18 +416,20 @@ export function CreateQuestionForm({
       </section>
 
       {selectedType && typeStepMode === "select" ? (
-        <Tabs value={entryMode} onValueChange={(v) => setEntryMode(v as "manual" | "ai" | "pdf")} className="space-y-4">
-          <TabsList className="w-full sm:w-auto h-9 flex-wrap">
-            <TabsTrigger value="manual" className="text-xs sm:text-sm">
-              Build manually
-            </TabsTrigger>
-            <TabsTrigger value="ai" className="text-xs sm:text-sm">
-              Describe to AI
-            </TabsTrigger>
-            <TabsTrigger value="pdf" className="text-xs sm:text-sm">
-              From PDF slides
-            </TabsTrigger>
-          </TabsList>
+        <Tabs
+          value={entryMode}
+          onValueChange={(v) => setEntryMode(v as "manual" | "ai" | "pdf")}
+          className="space-y-4"
+        >
+          <AssessmentPillTabs
+            label="Question source"
+            active={entryMode}
+            options={[
+              { value: "manual", label: "Build manually" },
+              { value: "ai", label: "Describe to AI" },
+              ...(getQuestionBankTypeMeta(selectedType) ? [{ value: "pdf", label: "From PDF slides" }] : []),
+            ]}
+          />
 
           <TabsContent value="manual" className="mt-0 space-y-4">
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -483,17 +485,25 @@ export function CreateQuestionForm({
               questionType={selectedType}
               customTypes={customTypes}
               userType={userType}
-              onSuccess={() => router.push(listPath)}
+              onSuccess={() => {
+                if (userType === "instructor") invalidateBank()
+                router.push(listPath)
+              }}
             />
           </TabsContent>
 
-          <TabsContent value="pdf" className="mt-0 space-y-4">
-            <QuestionBankAiFromPdfPanel
-              questionType={selectedType}
-              userType={userType}
-              onSuccess={() => router.push(listPath)}
-            />
-          </TabsContent>
+          {getQuestionBankTypeMeta(selectedType) && (
+            <TabsContent value="pdf" className="mt-0 space-y-4">
+              <QuestionBankAiFromPdfPanel
+                questionType={getQuestionBankTypeMeta(selectedType)!.id}
+                userType={userType}
+                onSuccess={() => {
+                  if (userType === "instructor") invalidateBank()
+                  router.push(listPath)
+                }}
+              />
+            </TabsContent>
+          )}
         </Tabs>
       ) : (
         <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">

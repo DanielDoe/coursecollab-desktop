@@ -1,5 +1,6 @@
 "use client"
 
+import { questionSummary } from "@/lib/assessments/authoring"
 import { useEffect, useState, useMemo } from "react"
 import { useRouter, usePathname } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -8,28 +9,39 @@ import { useToast } from "@/components/ui/use-toast"
 import { ArrowLeft, Eye } from "lucide-react"
 import Link from "next/link"
 import { QuestionTextRenderer } from "@/components/question-text-renderer"
+import { CodeWritePrompt } from "@/components/code-write-prompt"
 import { QuestionStemWithMedia } from "@/components/question-media-display"
-import { QuestionRenderer } from "@/components/question-renderer"
-import { QuizResults } from "@/components/quiz-results"
+import dynamic from "next/dynamic"
+
 import {
   groupQuestionsBySections,
   getSectionForQuestionIndex,
   shouldUseAssessmentQuestionSections,
   type QuestionSection,
 } from "@/lib/assessment-sections"
-import { buildInstructorApiHeaders } from "@/lib/instructor-api-headers"
+import { useRef } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { facultyReadQuery } from "@/lib/data/faculty-read"
+import { scheduleLabel } from "@/lib/assessments/authoring"
+import { ensureUtcDate } from "@/lib/timezone"
+import {
+  isUntimedAssessmentType,
+  getExamSharedTimerSeconds,
+  defaultExamWideTimerSeconds,
+  formatTimerMmSs,
+} from "@/lib/assessment-timer"
 import {
   assessmentPreviewLabel,
   QuizPreviewActionBar,
   QuizPreviewFeedbackPanel,
-  QuizPreviewInstructions,
   QuizPreviewLoading,
   QuizPreviewNavigator,
   QuizPreviewToolbar,
 } from "@/components/assessments/quiz-preview-chrome"
 import { PORTAL_CARD, PORTAL_TEXT_MUTED } from "@/lib/assessments/assessment-management-surface-classes"
 import { cn } from "@/lib/utils"
-import { scoreSelectAllQuestion } from "@/lib/select-all-scoring"
+import { buildLocalVerifyQuestionData } from "@/lib/assessment-verify-payload"
+import { canVerifyLocally, verifyAnswerLocally } from "@/lib/local-answer-verification"
 
 function isFacultyQuizPreviewPath(pathname: string): boolean {
   return pathname.includes("/instructor") || pathname.includes("/faculty")
@@ -52,9 +64,12 @@ interface Question {
   max_points?: number
   points?: number
   sample_answers?: Array<{ approach: string; description: string; code: string }>
+  explanation?: string | null
 }
 
 interface Quiz {
+  available_from?: string | null
+  available_until?: string | null
   id: number
   title: string
   description: string
@@ -62,55 +77,20 @@ interface Quiz {
   section_config?: Array<{ title: string; question_types: string[]; weight_percent: number }> | null
 }
 
-function computeIsCorrect(
-  q: Question,
-  selected: string | null,
-  multi: string[],
-  isMulti: boolean,
-  isText: boolean
-): boolean {
-  let correctText = q.correct_answer
-  if (isMulti) {
-    try {
-      let correctAnswers: string[] = []
-      try {
-        const parsed = JSON.parse(q.correct_answer)
-        correctAnswers = Array.isArray(parsed) ? parsed : [parsed]
-      } catch {
-        correctAnswers = [q.correct_answer]
-      }
-      const allLetters = correctAnswers.every((a: string) => typeof a === "string" && /[A-E]/i.test(a.trim()))
-      if (allLetters) {
-        correctAnswers = correctAnswers.map((l: string) => (q as any)[`option_${l.trim().toLowerCase()}`]).filter(Boolean)
-      }
-      const opts = [q.option_a, q.option_b, q.option_c, q.option_d, q.option_e].filter(Boolean)
-      const correctInOpts = correctAnswers.filter((a: string) => opts.includes(a))
-      const selectedTexts = multi.map((l) => (q as any)[`option_${l.toLowerCase()}`])
-      return correctInOpts.length === selectedTexts.length && correctInOpts.every((a: string) => selectedTexts.includes(a))
-    } catch {
-      return false
-    }
-  }
-  if (isText) {
-    return (selected || "").trim().toLowerCase() === (correctText || "").trim().toLowerCase()
-  }
-  try {
-    const parsed = JSON.parse(correctText)
-    if (Array.isArray(parsed) && parsed[0]) {
-      const first = parsed[0]
-      if (typeof first === "string" && /[A-E]/i.test(first)) {
-        correctText = (q as any)[`option_${first.toLowerCase()}`] ?? correctText
-      } else {
-        correctText = first
-      }
-    }
-  } catch {
-    if (correctText?.length === 1 && /[A-E]/i.test(correctText)) {
-      correctText = (q as any)[`option_${correctText.toLowerCase()}`] ?? correctText
-    }
-  }
-  return (selected || "").trim() === (correctText || "").trim()
+function gradeLikeStudentExam(q: Question, selected: string | null, multi: string[], maxPts: number) {
+  const questionType = q.question_type?.toLowerCase() || "mcq"
+  const isMulti = questionType === "select_all" || questionType === "multi_output"
+  const result = verifyAnswerLocally(
+    questionType,
+    isMulti ? multi : (selected ?? ""),
+    buildLocalVerifyQuestionData(q),
+  )
+  const earned = Number(((result.score / 100) * maxPts).toFixed(2))
+  return { isCorrect: result.isCorrect, earned, feedback: result.feedback }
 }
+
+const loadPreviewRenderer = () => import("@/components/question-renderer").then((m) => m.QuestionRenderer)
+const QuestionRenderer = dynamic(loadPreviewRenderer, { loading: () => <p role="status">Loading question…</p> })
 
 export function QuizPreview({
   quizId,
@@ -156,50 +136,117 @@ int main() {
   const [uploadedPlot, setUploadedPlot] = useState<string | null>(null)
   const [plotByQuestion, setPlotByQuestion] = useState<Record<number, string>>({})
   const [codeByQuestion, setCodeByQuestion] = useState<Record<number, string>>({})
+  const client = useQueryClient()
+  const selections = useRef(
+    new Map<number, { single: typeof selectedAnswer; multi: string[]; result: typeof feedback; shown: boolean }>(),
+  )
+  const [filter, setFilter] = useState("")
   const [showInstructions, setShowInstructions] = useState(true)
-  const [previewResults, setPreviewResults] = useState<any>(null)
+  const [starting, setStarting] = useState(false)
+  async function startPreview() {
+    setStarting(true)
+    try {
+      await loadPreviewRenderer()
+      setShowInstructions(false)
+    } catch {
+      toast({
+        title: "Unable to load preview",
+        description: "Check your connection and try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setStarting(false)
+    }
+  }
+  const [previewResults, setPreviewResults] = useState(false)
+  const untimed = isUntimedAssessmentType(assessmentType)
+  const deadline = useRef(0)
   // Track answered results for mock results view: questionId -> { pointsEarned, isCorrect, selected_answer }
-  const [previewAnswers, setPreviewAnswers] = useState<Record<number, { pointsEarned: number; isCorrect: boolean; selected_answer?: string }>>({})
+  const [previewAnswers, setPreviewAnswers] = useState<
+    Record<number, { pointsEarned: number; isCorrect: boolean; selected_answer?: string }>
+  >({})
 
   useEffect(() => {
-    console.log("[v0] QuizPreview mounted, quizId:", quizId)
-    
     // Check for both admin and instructor authentication
     const adminId = sessionStorage.getItem("adminId")
     const instructorSession = localStorage.getItem("instructorSession")
-    
-    console.log("[v0] Admin ID from session:", adminId)
-    console.log("[v0] Instructor session from storage:", instructorSession)
-    
+
     if (!adminId && !instructorSession) {
-      console.log("[v0] No authentication found, redirecting to login")
       // Determine redirect based on current path
       const isInstructorPath = isFacultyQuizPreviewPath(pathname)
       router.push(isInstructorPath ? "/faculty/login" : "/admin/login")
       return
     }
 
-    fetchQuiz()
-  }, [quizId, router, pathname])
+    let cancelled = false
+    const fetchQuiz = async () => {
+      try {
+        const isInstructorPath = isFacultyQuizPreviewPath(pathname)
+        const apiUrl = isInstructorPath ? `/api/instructor/quizzes/${quizId}` : `/api/admin/quizzes/${quizId}`
+        const data = isInstructorPath
+          ? await client.fetchQuery(
+              facultyReadQuery<Awaited<ReturnType<Response["json"]>>>(
+                "faculty-assessments",
+                apiUrl.slice(5),
+                20000,
+              ),
+            )
+          : await fetch(apiUrl).then((r) => {
+              if (!r.ok) throw new Error("Preview unavailable")
+              return r.json()
+            })
+        if (cancelled) return
+        const quizData = data.quiz || data
+        const questionsData = data.questions || quizData?.questions || []
+        setQuiz(quizData)
+        setQuestions(Array.isArray(questionsData) ? questionsData : [])
+
+        setTimeLeft(
+          getExamSharedTimerSeconds(quizData.section_config) ?? defaultExamWideTimerSeconds(assessmentType),
+        )
+      } catch (error) {
+        if (cancelled) return
+        console.error("[v0] Failed to fetch quiz:", error)
+        toast({
+          title: "Failed to load quiz",
+          description: "An error occurred while loading the quiz preview.",
+          variant: "destructive",
+        })
+        const isInstructorPath = isFacultyQuizPreviewPath(pathname)
+        const backPath = embedInDashboard
+          ? "/faculty/dashboard/assessments/quizzes"
+          : isInstructorPath
+            ? "/faculty/dashboard/assessments/quizzes"
+            : "/admin/quizzes"
+        router.push(backPath)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    void fetchQuiz()
+    return () => {
+      cancelled = true
+    }
+  }, [quizId, router, pathname, client, embedInDashboard, toast, assessmentType])
 
   // Set code template based on question type
   useEffect(() => {
     if (questions.length > 0 && questions[currentQuestionIndex]) {
       const currentQuestion = questions[currentQuestionIndex]
       const questionType = currentQuestion.question_type?.toLowerCase()
-      
+
       // Restore plot for code_write_plot questions
       const savedPlot = plotByQuestion[currentQuestion.id]
       if (questionType === "code_write_plot") {
         setUploadedPlot(savedPlot || null)
-        
+
         // Set MATLAB template if no saved code
-        const savedCode = code || ""
-        if (!savedCode || savedCode.includes("#include")) {
-          const matlabTemplate = `% MATLAB Script\n% Start your code here\n\ndisp('Hello, MATLAB!');\n`
-          setCode(matlabTemplate)
-          console.log("[Preview] Set MATLAB template for question", currentQuestion.id)
-        }
+        setCode((current) =>
+          current && !current.includes("#include")
+            ? current
+            : "% MATLAB Script\n% Start your code here\n\ndisp('Hello, MATLAB!');\n",
+        )
       } else {
         setUploadedPlot(null)
       }
@@ -207,87 +254,38 @@ int main() {
   }, [currentQuestionIndex, questions, plotByQuestion])
 
   useEffect(() => {
-    if (isTimerActive && timeLeft > 0) {
-      const timer = setTimeout(() => setTimeLeft(timeLeft - 1), 1000)
-      return () => clearTimeout(timer)
-    } else if (timeLeft === 0 && isTimerActive) {
-      handleTimeUp()
+    if (!isTimerActive) return
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000))
+      setTimeLeft(left)
+      if (left === 0) {
+        setIsTimerActive(false)
+        toast({ title: "Time is up", description: "You can continue reviewing in preview mode." })
+      }
     }
-  }, [timeLeft, isTimerActive])
-
-  const fetchQuiz = async () => {
-    console.log("[v0] Fetching quiz data for ID:", quizId)
-    try {
-      const isInstructorPath = isFacultyQuizPreviewPath(pathname)
-      const apiUrl = isInstructorPath ? `/api/instructor/quizzes/${quizId}` : `/api/admin/quizzes/${quizId}`
-      const response = await fetch(
-        apiUrl,
-        isInstructorPath ? { headers: buildInstructorApiHeaders() } : undefined,
-      )
-      console.log("[v0] Quiz API response status:", response.status)
-      const data = await response.json()
-      console.log("[v0] Quiz data received:", data)
-
-      const quizData = data.quiz || data
-      const questionsData = data.questions || quizData?.questions || []
-      setQuiz(quizData)
-      setQuestions(Array.isArray(questionsData) ? questionsData : [])
-
-      const firstQuestionTime = questionsData[0]?.time_limit || quizData?.time_per_question
-      setTimeLeft(firstQuestionTime || 60)
-    } catch (error) {
-      console.error("[v0] Failed to fetch quiz:", error)
-      toast({
-        title: "Failed to load quiz",
-        description: "An error occurred while loading the quiz preview.",
-        variant: "destructive",
-      })
-      const isInstructorPath = isFacultyQuizPreviewPath(pathname)
-      const backPath = embedInDashboard
-        ? "/faculty/dashboard/assessments/quizzes"
-        : isInstructorPath
-          ? "/faculty/dashboard/assessments/quizzes"
-          : "/admin/quizzes"
-      router.push(backPath)
-    } finally {
-      setLoading(false)
-    }
-  }
-
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [isTimerActive, toast])
   const startTimer = () => {
+    const seconds =
+      timeLeft || getExamSharedTimerSeconds(quiz?.section_config) || defaultExamWideTimerSeconds(assessmentType)
+    deadline.current = Date.now() + seconds * 1000
+    setTimeLeft(seconds)
     setIsTimerActive(true)
-  }
-
-  const handleTimeUp = () => {
-    setIsTimerActive(false)
-    setShowFeedback(true)
-    toast({
-      title: "Time's up!",
-      description: "The time limit for this question has been reached.",
-      variant: "destructive",
-    })
   }
 
   const handleAnswerSelect = (answer: string) => {
     if (!showFeedback) {
       setSelectedAnswer(answer || "")
-      markQuestionAsAnswered(currentQuestionIndex)
-      console.log("[v0] Answer selected:", answer)
     }
   }
 
   const toggleMultiAnswer = (option: string) => {
     if (showFeedback) return
 
-    setSelectedMultiAnswers((prev) => {
-      const newAnswers = prev.includes(option) ? prev.filter((a) => a !== option) : [...prev, option]
-
-      if (newAnswers.length > 0) {
-        markQuestionAsAnswered(currentQuestionIndex)
-      }
-
-      return newAnswers
-    })
+    setSelectedMultiAnswers((prev) =>
+      prev.includes(option) ? prev.filter((a) => a !== option) : [...prev, option],
+    )
   }
 
   const handleCodeChange = (value: string) => {
@@ -306,7 +304,6 @@ int main() {
         ...prev,
         [currentQuestion.id]: base64,
       }))
-      console.log("[Preview] Plot uploaded for question:", currentQuestion.id)
     }
   }
 
@@ -319,36 +316,20 @@ int main() {
         delete updated[currentQuestion.id]
         return updated
       })
-      console.log("[Preview] Plot removed for question:", currentQuestion.id)
     }
   }
 
   // AI evaluation function
   const callAIEvaluation = async (question: Question, studentCode: string, plotImage?: string) => {
-    console.log("[Preview] callAIEvaluation STARTED")
-    console.log("[Preview] Setting isSubmittingAnswer to TRUE")
     setIsSubmittingAnswer(true)
-    console.log("[Preview] isSubmittingAnswer should now be TRUE")
-    
-    try {
-      console.log("[Preview] Calling AI evaluation with:", {
-        questionId: question.id,
-        questionType: question.question_type,
-        codeLength: studentCode.length,
-        hasPlot: !!plotImage,
-        plotImageSize: plotImage ? plotImage.length : 0,
-        plotImagePreview: plotImage ? plotImage.substring(0, 50) + "..." : null
-      })
 
+    try {
       const requestBody = {
         questionId: question.id,
         answer: studentCode,
         questionType: question.question_type,
         plotImage: plotImage, // Include plot for code_write_plot questions
       }
-      
-      console.log("[Preview] Request body keys:", Object.keys(requestBody))
-      console.log("[Preview] plotImage in request:", !!requestBody.plotImage)
 
       const response = await fetch("/api/quiz/evaluate", {
         method: "POST",
@@ -361,16 +342,10 @@ int main() {
       }
 
       const result = await response.json()
-      console.log("[Preview] AI evaluation result:", result)
-      console.log("[Preview] isCorrect:", result.isCorrect)
-      console.log("[Preview] pointsEarned:", result.pointsEarned)
-      console.log("[Preview] maxPoints:", result.maxPoints)
-      console.log("[Preview] score (percentage):", result.score)
-      console.log("[Preview] Full feedback:", result.feedback)
-      console.log("[Preview] Question points:", question.points)
 
       const earned = result.pointsEarned ?? 0
       const total = result.maxPoints ?? question.points ?? 10
+      markQuestionAsAnswered(currentQuestionIndex)
       setFeedback({
         isCorrect: result.isCorrect || false,
         explanation: result.feedback || "No feedback available",
@@ -399,7 +374,7 @@ int main() {
         description: "Failed to evaluate your code. Please try again.",
         variant: "destructive",
       })
-      
+
       // Show error feedback
       setFeedback({
         isCorrect: false,
@@ -409,40 +384,26 @@ int main() {
       })
       setShowFeedback(true)
     } finally {
-      console.log("[Preview] Setting isSubmittingAnswer to FALSE (finally block)")
       setIsSubmittingAnswer(false)
-      console.log("[Preview] isSubmittingAnswer should now be FALSE")
     }
   }
 
   const handleSubmitAnswer = () => {
-    console.log("[Preview] handleSubmitAnswer CALLED")
-    console.log("[Preview] isSubmittingAnswer state:", isSubmittingAnswer)
-    
     const currentQuestion = questions[currentQuestionIndex]
     const questionType = currentQuestion.question_type?.toLowerCase() || "mcq"
     const isMultiSelect = questionType === "multi_output" || questionType === "select_all"
     const isTextInput = ["fill_blank", "code_output", "trace_output", "trace_logic", "scenario_match"].includes(
       questionType,
     )
-    const isSingleSelect = questionType === "mcq" || questionType === "true_false"
+
     const isCodeQuestion = [
       "code_write",
-      "code_write_plot", 
+      "code_write_plot",
       "code_explain",
       "code_problem",
       "debug_code",
-      "code_debug"
+      "code_debug",
     ].includes(questionType)
-
-    console.log("[Preview] Submitting answer:")
-    console.log("[Preview]   Question type:", questionType)
-    console.log("[Preview]   Is code question:", isCodeQuestion)
-    console.log("[Preview]   Selected answer:", selectedAnswer)
-    console.log("[Preview]   Selected multi answers:", selectedMultiAnswers)
-    console.log("[Preview]   Code length:", code?.length || 0)
-    console.log("[Preview]   Code preview:", code?.substring(0, 50))
-    console.log("[Preview]   Has plot:", !!uploadedPlot)
 
     // For AI-graded questions (code_write, code_write_plot, etc), call AI evaluation
     if (isCodeQuestion) {
@@ -458,10 +419,10 @@ int main() {
 
       // For code_write_plot, validate plot is uploaded
       if (questionType === "code_write_plot" && !uploadedPlot) {
-        console.log("[Preview] ❌ VALIDATION FAILED: No plot uploaded for code_write_plot question")
         toast({
           title: "⚠️ Plot Required",
-          description: "For code_write_plot questions, you must upload a plot image before submitting. Please use the 'Upload Plot' section above.",
+          description:
+            "For code_write_plot questions, you must upload a plot image before submitting. Please use the 'Upload Plot' section above.",
           variant: "destructive",
         })
         alert("Please upload a plot image before submitting this code_write_plot question!")
@@ -469,19 +430,16 @@ int main() {
       }
 
       // Call AI evaluation API
-      console.log("[Preview] About to call AI evaluation")
+
       toast({
         title: "Evaluating with AI...",
         description: "Sending your code to AI for grading. This may take a moment.",
       })
 
-      setIsTimerActive(false)
-      markQuestionAsAnswered(currentQuestionIndex)
-
       // Call AI evaluation
-      console.log("[Preview] Calling callAIEvaluation now...")
-      callAIEvaluation(currentQuestion, code, uploadedPlot)
-      console.log("[Preview] callAIEvaluation triggered")
+
+      callAIEvaluation(currentQuestion, code, uploadedPlot ?? undefined)
+
       return
     }
 
@@ -512,80 +470,25 @@ int main() {
       return
     }
 
-    setIsTimerActive(false)
     setShowFeedback(true)
     markQuestionAsAnswered(currentQuestionIndex)
     const maxPts = Number(currentQuestion.max_points ?? currentQuestion.points ?? 1) || 1
-
-    if (isMultiSelect) {
-      let correctAnswers: string[] = []
-      try {
-        const parsed = JSON.parse(currentQuestion.correct_answer)
-        correctAnswers = Array.isArray(parsed) ? parsed.map(String) : [String(parsed)]
-      } catch {
-        correctAnswers = [String(currentQuestion.correct_answer ?? "")]
-      }
-      const allLetters = correctAnswers.every(
-        (a) => typeof a === "string" && a.trim().length === 1 && /^[A-E]$/i.test(a.trim()),
-      )
-      const correctTexts = (
-        allLetters
-          ? correctAnswers.map((letter) => {
-              const key = `option_${letter.trim().toLowerCase()}` as keyof Question
-              return currentQuestion[key] as string
-            })
-          : correctAnswers
-      ).filter(Boolean)
-      const selectedTexts = selectedMultiAnswers
-        .map((letter) => {
-          const key = `option_${letter.toLowerCase()}` as keyof Question
-          return currentQuestion[key] as string
-        })
-        .filter(Boolean)
-
-      const scored = scoreSelectAllQuestion(selectedTexts, correctTexts, maxPts)
-      const explanation = scored.isFullyCorrect
-        ? "Correct! You selected all the right answers and no incorrect ones."
-        : scored.points > 0
-          ? `Partial credit: ${scored.correctSelected} of ${scored.correctCount} correct selected` +
-            (scored.incorrectSelected > 0 ? `, ${scored.incorrectSelected} incorrect` : "") +
-            `. Score = max(0, (C−I)/T) × points.`
-          : scored.incorrectSelected > 0 && scored.correctSelected === 0
-            ? "Incorrect — only wrong options were selected."
-            : "Incorrect — check the highlighted answers."
-
-      setFeedback({
-        isCorrect: scored.isFullyCorrect,
-        explanation,
-        earnedPoints: scored.points,
-        totalPoints: maxPts,
-      })
-      setPreviewAnswers((prev) => ({
-        ...prev,
-        [currentQuestion.id]: {
-          pointsEarned: scored.points,
-          isCorrect: scored.isFullyCorrect,
-          selected_answer: JSON.stringify(selectedMultiAnswers),
-        },
-      }))
-      return
-    }
-
-    const computedCorrect = computeIsCorrect(
-      currentQuestion,
-      selectedAnswer,
-      selectedMultiAnswers,
-      isMultiSelect,
-      isTextInput,
-    )
-    const earned = computedCorrect ? maxPts : 0
-    setFeedback(null)
+    const graded = canVerifyLocally(questionType)
+      ? gradeLikeStudentExam(currentQuestion, selectedAnswer, selectedMultiAnswers, maxPts)
+      : { isCorrect: false, earned: 0, feedback: "This question type is not graded in preview." }
+    const instructorExplanation = currentQuestion.explanation?.trim()
+    setFeedback({
+      isCorrect: graded.isCorrect,
+      explanation: instructorExplanation || graded.feedback,
+      earnedPoints: graded.earned,
+      totalPoints: maxPts,
+    })
     setPreviewAnswers((prev) => ({
       ...prev,
       [currentQuestion.id]: {
-        pointsEarned: earned,
-        isCorrect: computedCorrect,
-        selected_answer: selectedAnswer ?? "",
+        pointsEarned: graded.earned,
+        isCorrect: graded.isCorrect,
+        selected_answer: isMultiSelect ? JSON.stringify(selectedMultiAnswers) : (selectedAnswer ?? ""),
       },
     }))
   }
@@ -593,8 +496,18 @@ int main() {
   const handleRetry = () => {
     setShowFeedback(false)
     setSelectedAnswer("")
-    const currentQuestionTime = questions[currentQuestionIndex].time_limit || quiz!.time_per_question
-    setTimeLeft(currentQuestionTime)
+    setSelectedMultiAnswers([])
+    setFeedback(null)
+    setPreviewAnswers((prev) => {
+      const copy = { ...prev }
+      delete copy[questions[currentQuestionIndex].id]
+      return copy
+    })
+    setAnsweredQuestions((prev) => {
+      const copy = new Set(prev)
+      copy.delete(currentQuestionIndex)
+      return copy
+    })
   }
 
   const handleNextQuestion = () => {
@@ -619,18 +532,28 @@ int main() {
       const q = questions[currentQuestionIndex]
       setCodeByQuestion((prev) => ({ ...prev, [q.id]: code }))
     }
+    if (isSubmittingAnswer || !questions[index] || index === currentQuestionIndex) return
+    selections.current.set(currentQuestionIndex, {
+      single: selectedAnswer,
+      multi: selectedMultiAnswers,
+      result: feedback,
+      shown: showFeedback,
+    })
+    const saved = selections.current.get(index)
     setCurrentQuestionIndex(index)
-    setSelectedAnswer(null)
-    setSelectedMultiAnswers([])
-    setShowFeedback(false)
+    setSelectedAnswer(saved?.single ?? null)
+    setSelectedMultiAnswers(saved?.multi ?? [])
+    setShowFeedback(saved?.shown ?? false)
     setShowNavigator(false)
-    setFeedback(null)
+    setFeedback(saved?.result ?? null)
     const q = questions[index]
     const savedCode = q ? codeByQuestion[q.id] : null
-    setCode(savedCode || (q?.question_type?.toLowerCase() === "code_write_plot" ? `% MATLAB Script\n% Start your code here\n\ndisp('Hello, MATLAB!');\n` : `#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello, World!" << endl;\n    return 0;\n}`))
-    const questionTime = questions[index].time_limit || quiz!.time_per_question
-    setTimeLeft(questionTime)
-    setIsTimerActive(false)
+    setCode(
+      savedCode ||
+        (q?.question_type?.toLowerCase() === "code_write_plot"
+          ? `% MATLAB Script\n% Start your code here\n\ndisp('Hello, MATLAB!');\n`
+          : `#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello, World!" << endl;\n    return 0;\n}`),
+    )
   }
 
   const markQuestionAsAnswered = (index: number) => {
@@ -650,30 +573,8 @@ int main() {
   }
 
   const handleCompletePreview = () => {
-    const totalPoints = questions.reduce((s, q) => s + (q.max_points ?? q.points ?? 1), 0)
-    const score = questions.reduce((s, q) => s + (previewAnswers[q.id]?.pointsEarned ?? 0), 0)
-    const percentage = totalPoints > 0 ? Math.round((score / totalPoints) * 1000) / 10 : 0
-    const questionsWithAnswers = questions.map((q) => ({
-      ...q,
-      points_earned: previewAnswers[q.id]?.pointsEarned ?? 0,
-      is_correct: previewAnswers[q.id]?.isCorrect ?? false,
-      selected_answer: previewAnswers[q.id]?.selected_answer ?? null,
-      max_points: q.max_points ?? q.points ?? 1,
-    }))
-    setPreviewResults({
-      student_name: "Preview (Instructor)",
-      student_id: "—",
-      section: "—",
-      quiz_id: quiz!.id,
-      quiz_title: quiz!.title,
-      assessment_type: assessmentType,
-      score,
-      total_questions: questions.length,
-      total_points: totalPoints,
-      percentage,
-      questions: questionsWithAnswers,
-      correct_answers: questionsWithAnswers.filter((q) => q.is_correct).length,
-    })
+    setIsTimerActive(false)
+    setPreviewResults(true)
   }
 
   const sections = useMemo((): QuestionSection[] => {
@@ -685,21 +586,18 @@ int main() {
   const currentSection = getSectionForQuestionIndex(currentQuestionIndex, sections)
   const isFirstInSection = currentSection !== null && currentQuestionIndex === currentSection.startIndex
 
-  console.log("[v0] QuizPreview render - loading:", loading, "quiz:", quiz, "questions:", questions.length)
-
   if (loading) {
     return <QuizPreviewLoading embedded={embedInDashboard} />
   }
 
   if (!quiz || questions.length === 0) {
-    console.log("[v0] No quiz or questions found")
     const isInstructorPath = isFacultyQuizPreviewPath(pathname)
     const backPath = embedInDashboard
       ? "/faculty/dashboard/assessments/quizzes"
       : isInstructorPath
         ? "/faculty/dashboard/assessments/quizzes"
         : "/admin/quizzes"
-    
+
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="text-center py-12">
@@ -729,63 +627,222 @@ int main() {
   const backUrl = getBackUrl()
 
   if (previewResults) {
+    const checked = Object.values(previewAnswers)
+    const earned = checked.reduce((sum, a) => sum + Number(a.pointsEarned), 0)
+    const total = questions.reduce((sum, q) => sum + Number(q.max_points ?? q.points ?? 1), 0)
     return (
       <div
         className={
           embedInDashboard
-            ? "flex h-[calc(100dvh-4rem)] min-h-0 flex-col overflow-y-auto bg-[var(--background)]"
+            ? "flex flex-1 min-h-0 flex-col overflow-y-auto bg-[var(--background)]"
             : "min-h-screen bg-gradient-to-br from-slate-50 via-white to-violet-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900"
         }
       >
-        <div className={cn("border-b px-3 py-2.5 sm:px-5 sm:py-3", embedInDashboard ? "border-[var(--border)] bg-[var(--card)]" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900")}>
+        <div
+          className={cn(
+            "border-b px-3 py-2.5 sm:px-5 sm:py-3",
+            embedInDashboard
+              ? "border-[var(--border)] bg-[var(--card)]"
+              : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900",
+          )}
+        >
           <div className="mx-auto flex max-w-5xl items-center gap-3">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setPreviewResults(null)}
-              className={cn("shrink-0 px-2", embedInDashboard ? "text-[var(--cc-text)] hover:text-[var(--cc-accent)]" : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white")}
+              onClick={() => setPreviewResults(false)}
+              className={cn(
+                "shrink-0 px-2",
+                embedInDashboard
+                  ? "text-[var(--cc-text)] hover:text-[var(--cc-accent)]"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white",
+              )}
             >
               <ArrowLeft className="mr-1.5 size-4" />
               Back to questions
             </Button>
-            <div className={cn("hidden h-6 w-px shrink-0 sm:block", embedInDashboard ? "bg-[var(--border)]" : "bg-slate-200 dark:bg-slate-700")} />
-            <Badge variant="outline" className={embedInDashboard ? "gap-1 border-[var(--cc-accent)]/25 text-[var(--cc-accent)]" : "gap-1 border-[#582c83]/25 text-[#582c83]"}>
+            <div
+              className={cn(
+                "hidden h-6 w-px shrink-0 sm:block",
+                embedInDashboard ? "bg-[var(--border)]" : "bg-slate-200 dark:bg-slate-700",
+              )}
+            />
+            <Badge
+              variant="outline"
+              className={
+                embedInDashboard
+                  ? "gap-1 border-[var(--cc-accent)]/25 text-[var(--cc-accent)]"
+                  : "gap-1 border-[#582c83]/25 text-[#582c83]"
+              }
+            >
               <Eye className="size-3" />
               Preview results
             </Badge>
           </div>
         </div>
         <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-5 sm:px-5">
-          <QuizResults
-            attemptId="preview"
-            assessmentType={assessmentType}
-            resultsOverride={previewResults}
-            isAdminView={true}
-            userType="instructor"
-          />
+          <h1 className="text-xl font-semibold">{quiz.title}</h1>
+          <p className="my-3 text-sm text-muted-foreground">
+            {checked.length} of {questions.length} checked · {checked.filter((a) => a.isCorrect).length} correct ·{" "}
+            {Number(earned.toFixed(2))} / {total} raw points
+          </p>
+          <p className="mb-4 text-xs text-muted-foreground">
+            Preview only. Section weighting is excluded and grades are unchanged.
+          </p>
+          <div className="overflow-hidden rounded-2xl border border-border">
+            {questions.map((q, i) => {
+              const a = previewAnswers[q.id]
+              return (
+                <button
+                  type="button"
+                  key={q.id}
+                  onClick={() => {
+                    navigateToQuestion(i)
+                    setPreviewResults(false)
+                  }}
+                  className="flex w-full flex-wrap items-center gap-3 border-b border-border p-3 text-left text-sm last:border-0 hover:bg-muted"
+                >
+                  <span className="font-semibold tabular-nums">{i + 1}</span>
+                  <span className="min-w-0 flex-1 basis-40 truncate">{questionSummary(q.question_text)}</span>
+                  <span
+                    className={cn(
+                      "text-xs font-medium",
+                      !a
+                        ? "text-muted-foreground"
+                        : a.isCorrect
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : "text-amber-700 dark:text-amber-300",
+                    )}
+                  >
+                    {!a
+                      ? "Unchecked"
+                      : (a.isCorrect ? "Correct" : "Review") +
+                        " · " +
+                        a.pointsEarned +
+                        " / " +
+                        (q.max_points ?? q.points ?? 1)}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
         </div>
       </div>
     )
   }
 
   if (showInstructions) {
+    const timer = untimed ? "Untimed" : formatTimerMmSs(timeLeft) + " shared"
+    const visible = questions
+      .map((question, index) => ({ question, index }))
+      .filter(({ question, index }) =>
+        [String(index + 1), question.question_type?.replaceAll("_", " "), question.question_text]
+          .join(" ")
+          .toLowerCase()
+          .includes(filter.trim().toLowerCase()),
+      )
+    const date = (value?: string | null) => (value ? ensureUtcDate(value).toISOString() : null)
     return (
-      <QuizPreviewInstructions
-        title={quiz.title}
-        description={quiz.description}
-        questionCount={questions.length}
-        assessmentLabel={assessmentPreviewLabel(assessmentType)}
-        timePerQuestion={quiz.time_per_question}
-        backUrl={backUrl}
-        onStart={() => setShowInstructions(false)}
-        embedded={embedInDashboard}
-      />
+      <div className="min-h-0 flex-1 overflow-y-auto bg-background text-foreground">
+        <div className="mx-auto max-w-5xl space-y-5 p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Link
+              href={backUrl}
+              className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft size={16} /> Back to list
+            </Link>
+            <Badge variant="secondary">
+              <Eye size={14} className="mr-2" />
+              Instructor preview
+            </Badge>
+          </div>
+          <section className="space-y-4 rounded-2xl border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 basis-56">
+                <p className="text-xs font-medium uppercase tracking-wider text-primary">
+                  {assessmentPreviewLabel(assessmentType)}
+                </p>
+                <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight">{quiz.title}</h1>
+              </div>
+              <Button
+                className="rounded-full"
+                onPointerEnter={() => void loadPreviewRenderer().catch(() => {})}
+                onFocus={() => void loadPreviewRenderer().catch(() => {})}
+                disabled={starting}
+                onClick={startPreview}
+              >
+                {starting ? "Loading preview…" : "Start preview"}
+              </Button>
+            </div>
+            {quiz.description && (
+              <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{quiz.description}</p>
+            )}
+            <div className="flex flex-wrap gap-x-5 gap-y-2 border-y border-border py-3 text-sm font-medium">
+              <span>{questions.length} questions</span>
+              <span>{questions.reduce((a, q) => a + Number(q.max_points ?? q.points ?? 1), 0)} points</span>
+              {sections.length > 0 && <span>{sections.length} sections</span>}
+              <span className="capitalize">{timer}</span>
+            </div>
+            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-xs text-muted-foreground">Opens</dt>
+                <dd>{scheduleLabel(date(quiz.available_from), "open")}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Closes</dt>
+                <dd>{scheduleLabel(date(quiz.available_until), "close")}</dd>
+              </div>
+            </dl>
+            <p className="text-xs text-muted-foreground">
+              Try questions in any order. Preview scores use raw points and stay out of the gradebook.
+            </p>
+          </section>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Question outline</h2>
+            <input
+              type="search"
+              placeholder="Find a question or type"
+              aria-label="Search preview questions"
+              className="h-9 w-full rounded-xl border border-border bg-background px-3 text-sm sm:w-64"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-border bg-card">
+            {visible.map(({ question: q, index }) => (
+              <button
+                key={q.id}
+                className="flex w-full items-center gap-3 border-b border-border p-3 text-left text-sm last:border-0 hover:bg-muted focus-visible:bg-muted"
+                onClick={() => {
+                  navigateToQuestion(index)
+                  setShowInstructions(false)
+                }}
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 font-semibold text-primary">
+                  {index + 1}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="text-xs capitalize text-muted-foreground">
+                    {q.question_type?.replaceAll("_", " ")}
+                  </span>
+                  <span className="line-clamp-2 break-words">{questionSummary(q.question_text)}</span>
+                </span>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {q.max_points ?? q.points ?? 1} pts
+                </span>
+              </button>
+            ))}
+            {!visible.length && <p className="p-4 text-sm text-muted-foreground">No matching questions.</p>}
+          </div>
+        </div>
+      </div>
     )
   }
 
   const currentQuestion = questions[currentQuestionIndex]
-  let selectedAnswerText = ""
+
   let correctAnswerText = currentQuestion.correct_answer
 
   const questionType = currentQuestion.question_type?.toLowerCase() || "mcq"
@@ -794,19 +851,6 @@ int main() {
     questionType,
   )
   const isSingleSelect = questionType === "mcq" || questionType === "true_false"
-
-  if (isTextInput) {
-    selectedAnswerText = selectedAnswer || ""
-    console.log("[v0] Text input - Selected answer:", selectedAnswerText)
-  } else if (isSingleSelect && selectedAnswer) {
-    const optionKey = `option_${selectedAnswer.toLowerCase()}` as keyof Question
-    selectedAnswerText = currentQuestion[optionKey] as string
-    console.log("[v0] Single select - Selected answer letter:", selectedAnswer)
-    console.log("[v0] Single select - Selected answer text:", selectedAnswerText)
-  }
-
-  console.log("[v0] Correct answer (raw):", correctAnswerText)
-  console.log("[v0] Correct answer type:", typeof correctAnswerText)
 
   if (isSingleSelect && correctAnswerText) {
     try {
@@ -824,137 +868,35 @@ int main() {
           // It's already the answer text
           correctAnswerText = firstElement
         }
-        console.log("[v0] Parsed correct answer from JSON array:", correctAnswerText)
       } else if (typeof parsed === "string") {
         // If it's a string after parsing, use it directly
         correctAnswerText = parsed
-        console.log("[v0] Parsed correct answer from JSON string:", correctAnswerText)
       }
-    } catch (e) {
+    } catch {
       // Not JSON, treat as plain string
       // Check if it's a single letter (A, B, C, D, E)
       if (correctAnswerText.length === 1 && /[A-E]/i.test(correctAnswerText)) {
         const optionKey = `option_${correctAnswerText.toLowerCase()}` as keyof Question
         correctAnswerText = currentQuestion[optionKey] as string
-        console.log("[v0] Converted correct answer letter to text:", correctAnswerText)
       }
-      console.log("[v0] Correct answer is plain string:", correctAnswerText)
     }
   } else if (isTextInput) {
     try {
       const parsed = JSON.parse(correctAnswerText)
       if (Array.isArray(parsed)) {
         correctAnswerText = parsed[0] || ""
-        console.log("[v0] Parsed correct answer from array:", correctAnswerText)
       }
-    } catch (e) {
-      console.log("[v0] Correct answer is plain string:", correctAnswerText)
-    }
+    } catch {}
   }
 
-  let isCorrect = false
-  let correctAnswersInOptions: string[] = []
-
-  if (isMultiSelect) {
-    try {
-      // Handle different correct_answer formats
-      let correctAnswers: string[] = []
-      
-      // Try to parse as JSON first
-      try {
-        const parsed = JSON.parse(currentQuestion.correct_answer)
-        if (Array.isArray(parsed)) {
-          correctAnswers = parsed
-        } else if (typeof parsed === "string") {
-          correctAnswers = [parsed]
-        }
-      } catch {
-        // If JSON parsing fails, treat as a simple string
-        correctAnswers = [currentQuestion.correct_answer]
-      }
-
-      console.log("[Preview] Select All - Raw correct answers:", correctAnswers)
-
-      // Check if correct answers are letters (A, B, C, D, E) and convert to option text
-      const allLetters = correctAnswers.every((ans: string) => 
-        typeof ans === 'string' && ans.trim().length === 1 && /[A-E]/i.test(ans.trim())
-      )
-
-      if (allLetters) {
-        console.log("[Preview] Select All - Correct answers are LETTERS, converting to option text")
-        correctAnswers = correctAnswers.map((letter: string) => {
-          const optionKey = `option_${letter.trim().toLowerCase()}` as keyof Question
-          return currentQuestion[optionKey] as string
-        }).filter(Boolean)
-      } else {
-        console.log("[Preview] Select All - Correct answers are VALUES (already option text)")
-      }
-
-      const availableOptions = [
-        currentQuestion.option_a,
-        currentQuestion.option_b,
-        currentQuestion.option_c,
-        currentQuestion.option_d,
-        currentQuestion.option_e,
-      ].filter(Boolean)
-
-      console.log("[Preview] Select All - Processed correct answers:", correctAnswers)
-      console.log("[Preview] Select All - Available options:", availableOptions)
-
-      correctAnswersInOptions = correctAnswers.filter((ans: string) => availableOptions.includes(ans))
-
-      const selectedTexts = selectedMultiAnswers.map((letter) => {
-        const optionKey = `option_${letter.toLowerCase()}` as keyof Question
-        return currentQuestion[optionKey] as string
-      })
-
-      console.log("[Preview] Select All - Correct answers in options:", correctAnswersInOptions)
-      console.log("[Preview] Select All - Selected texts:", selectedTexts)
-
-      isCorrect =
-        correctAnswersInOptions.length === selectedTexts.length &&
-        correctAnswersInOptions.every((ans: string) => selectedTexts.includes(ans))
-      
-      console.log("[Preview] Select All - Is correct:", isCorrect)
-    } catch (e) {
-      console.error("[v0] Failed to parse multi-select correct_answer:", e)
-      isCorrect = false
-    }
-  } else if (isTextInput) {
-    console.log("[v0] Comparing text input answers:")
-    console.log("[v0]   Selected:", selectedAnswerText)
-    console.log("[v0]   Correct:", correctAnswerText)
-
-    const normalizedSelected = selectedAnswerText.trim().toLowerCase()
-    const normalizedCorrect = correctAnswerText.trim().toLowerCase()
-
-    console.log("[v0]   Normalized selected:", normalizedSelected)
-    console.log("[v0]   Normalized correct:", normalizedCorrect)
-
-    isCorrect = normalizedSelected === normalizedCorrect
-    console.log("[v0] Final isCorrect:", isCorrect)
-  } else {
-    console.log("[v0] Comparing answers:")
-    console.log("[v0]   Selected:", selectedAnswerText, "(type:", typeof selectedAnswerText, ")")
-    console.log("[v0]   Correct:", correctAnswerText, "(type:", typeof correctAnswerText, ")")
-    console.log("[v0]   Trimmed selected:", selectedAnswerText?.trim())
-    console.log("[v0]   Trimmed correct:", correctAnswerText?.trim())
-    console.log("[v0]   Are they equal?:", selectedAnswerText === correctAnswerText)
-    console.log("[v0]   Are they equal (trimmed)?:", selectedAnswerText?.trim() === correctAnswerText?.trim())
-
-    isCorrect = selectedAnswerText?.trim() === correctAnswerText?.trim()
-    console.log("[v0] Final isCorrect:", isCorrect)
-  }
-
-  const questionTime = currentQuestion.time_limit || quiz.time_per_question
-
+  const isCorrect = feedback?.isCorrect ?? false
   const assessmentLabel = assessmentPreviewLabel(assessmentType)
 
   return (
     <div
       className={
         embedInDashboard
-          ? "flex h-[calc(100dvh-4rem)] min-h-0 flex-col overflow-hidden bg-[var(--background)]"
+          ? "flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--background)]"
           : "mx-auto max-w-6xl space-y-6 px-4 py-6"
       }
     >
@@ -963,7 +905,7 @@ int main() {
         assessmentLabel={assessmentLabel}
         currentIndex={currentQuestionIndex}
         questionCount={questions.length}
-        timeLeft={timeLeft}
+        timeLeft={untimed ? null : timeLeft}
         isTimerActive={isTimerActive}
         isFlagged={flaggedQuestions.has(currentQuestionIndex)}
         showNavigator={showNavigator}
@@ -975,7 +917,14 @@ int main() {
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside className={cn("hidden w-72 shrink-0 overflow-y-auto border-r p-4 lg:block", embedInDashboard ? "border-[var(--border)] bg-[var(--card)]" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900")}>
+        <aside
+          className={cn(
+            "hidden w-52 shrink-0 overflow-y-auto border-r p-4 lg:block",
+            embedInDashboard
+              ? "border-[var(--border)] bg-[var(--card)]"
+              : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900",
+          )}
+        >
           <QuizPreviewNavigator
             questionCount={questions.length}
             currentIndex={currentQuestionIndex}
@@ -989,7 +938,14 @@ int main() {
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {showNavigator ? (
-            <div className={cn("border-b p-4 lg:hidden", embedInDashboard ? "border-[var(--border)] bg-[var(--card)]" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900")}>
+            <div
+              className={cn(
+                "max-h-[40dvh] overflow-y-auto border-b p-4 lg:hidden",
+                embedInDashboard
+                  ? "border-[var(--border)] bg-[var(--card)]"
+                  : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900",
+              )}
+            >
               <QuizPreviewNavigator
                 questionCount={questions.length}
                 currentIndex={currentQuestionIndex}
@@ -1006,14 +962,31 @@ int main() {
             </div>
           ) : null}
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+          <div key={currentQuestionIndex} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
             <div className="mx-auto max-w-3xl space-y-5">
               {isFirstInSection && currentSection ? (
-                <div className={cn("rounded-xl border px-4 py-3", embedInDashboard ? "border-[var(--cc-accent)]/25 bg-[var(--cc-accent)]/10" : "border-violet-200/80 bg-violet-50/80 dark:border-violet-900 dark:bg-violet-950/30")}>
-                  <p className={cn("text-sm font-semibold", embedInDashboard ? "text-[var(--cc-accent)]" : "text-[#582c83] dark:text-violet-200")}>
+                <div
+                  className={cn(
+                    "rounded-xl border px-4 py-3",
+                    embedInDashboard
+                      ? "border-[var(--cc-accent)]/25 bg-[var(--cc-accent)]/10"
+                      : "border-violet-200/80 bg-violet-50/80 dark:border-violet-900 dark:bg-violet-950/30",
+                  )}
+                >
+                  <p
+                    className={cn(
+                      "text-sm font-semibold",
+                      embedInDashboard ? "text-[var(--cc-accent)]" : "text-[#582c83] dark:text-violet-200",
+                    )}
+                  >
                     {currentSection.title}
                     {currentSection.weightPercent > 0 ? (
-                      <span className={cn("ml-1 font-normal", embedInDashboard ? PORTAL_TEXT_MUTED : "text-violet-700/80 dark:text-violet-300/80")}>
+                      <span
+                        className={cn(
+                          "ml-1 font-normal",
+                          embedInDashboard ? PORTAL_TEXT_MUTED : "text-violet-700/80 dark:text-violet-300/80",
+                        )}
+                      >
                         ({currentSection.weightPercent}% of grade)
                       </span>
                     ) : null}
@@ -1021,31 +994,30 @@ int main() {
                 </div>
               ) : null}
 
-              <div className={cn("rounded-2xl p-5 sm:p-6", embedInDashboard ? PORTAL_CARD : "border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900")}>
+              <div
+                className={cn(
+                  "rounded-2xl p-5 sm:p-6",
+                  embedInDashboard
+                    ? PORTAL_CARD
+                    : "border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900",
+                )}
+              >
                 {questionType !== "circuit_submission" ? (
                   <div className="mb-5 flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <QuestionStemWithMedia question={currentQuestion}>
-                        <QuestionTextRenderer
-                          text={currentQuestion.question_text}
-                          className="text-lg font-medium leading-relaxed sm:text-xl"
-                        />
+                        {["code_write", "code_problem", "code_debug"].includes(questionType) ? (
+                          <CodeWritePrompt text={currentQuestion.question_text} />
+                        ) : (
+                          <QuestionTextRenderer
+                            text={currentQuestion.question_text}
+                            className="text-lg font-medium leading-relaxed sm:text-xl"
+                          />
+                        )}
                       </QuestionStemWithMedia>
                     </div>
-                    {currentQuestion.time_limit ? (
-                      <Badge variant="secondary" className="shrink-0">
-                        {currentQuestion.time_limit}s
-                      </Badge>
-                    ) : null}
-                  </div>
-                ) : currentQuestion.time_limit ? (
-                  <div className="mb-5 flex justify-end">
-                    <Badge variant="secondary" className="shrink-0">
-                      {currentQuestion.time_limit}s
-                    </Badge>
                   </div>
                 ) : null}
-
                 <QuestionRenderer
                   question={currentQuestion}
                   selectedAnswer={selectedAnswer || ""}
@@ -1076,6 +1048,7 @@ int main() {
                       isCorrect={isCorrect}
                       isMultiSelect={isMultiSelect}
                       correctAnswerText={correctAnswerText}
+                      instructorExplanation={currentQuestion.explanation}
                     />
                   </div>
                 ) : null}
@@ -1091,7 +1064,7 @@ int main() {
                     isCorrect={isCorrect}
                     onPrevious={handlePreviousQuestion}
                     onNext={handleNextQuestion}
-                    onStartTimer={startTimer}
+                    onStartTimer={untimed ? undefined : startTimer}
                     onSubmit={handleSubmitAnswer}
                     onRetry={handleRetry}
                     onNextAfterFeedback={handleNextQuestion}
@@ -1102,8 +1075,8 @@ int main() {
 
               <p className="flex items-start gap-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 <Eye className="mt-0.5 size-4 shrink-0 text-[#582c83]" />
-                Preview mode — navigate freely, flag questions, and test the full student flow. No
-                responses are saved.
+                Preview mode — navigate freely, flag questions, and test the full student flow. No responses are
+                saved.
               </p>
             </div>
           </div>

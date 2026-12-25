@@ -11,10 +11,16 @@ export default function ScheduleAdjustmentPage() {
       title="Schedule Adjustment"
       description="Coordinate class schedule changes with availability polling, department confirmation, and student consent."
       icon={CalendarClock}
-      moduleId="course-settings"
+      moduleId="schedule-adjustment"
       showHeader={false}
     >
-      <Suspense fallback={<p className="flex min-h-[40vh] w-full items-center justify-center text-sm text-[var(--muted-foreground)]">Loading schedule adjustments…</p>}>
+      <Suspense
+        fallback={
+          <p className="flex min-h-[40vh] w-full items-center justify-center text-sm text-[var(--muted-foreground)]">
+            Loading schedule adjustments…
+          </p>
+        }
+      >
         <InstructorScheduleAdjustmentPanel />
       </Suspense>
     </InstructorAdministrationModulePage>

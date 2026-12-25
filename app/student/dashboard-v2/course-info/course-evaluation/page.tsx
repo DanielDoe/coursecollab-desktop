@@ -1,5 +1,6 @@
 "use client"
 
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
@@ -27,17 +28,13 @@ export default function CourseEvaluationPage() {
   }, [router])
 
   if (loading || !studentId) {
-    return (
-      <div className="flex items-center justify-center min-h-[300px]">
-        <div className="animate-spin rounded-full h-10 w-10 border-2 border-slate-200 dark:border-slate-700 border-t-sky-600 dark:border-t-sky-400" />
-      </div>
-    )
+    return <ModuleListSkeleton rows={5} />
   }
 
   return (
     <PageEnter className="pb-8">
       <SystemErrorBoundary moduleName="Course Evaluation" fallbackTitle="Course evaluation">
-        <CourseEvaluationPanel studentId={studentId} session={session} />
+        <CourseEvaluationPanel key={JSON.stringify([studentId, session])} studentId={studentId} session={session} />
       </SystemErrorBoundary>
     </PageEnter>
   )

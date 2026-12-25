@@ -182,7 +182,7 @@ export default function MembershipPlansPage() {
                         <span className="text-sm">Playground leaderboard</span>
                       </div>
                       <div className="flex items-start gap-2">
-                        {plan.features.aiTutor !== 0 && plan.features.aiTutor !== "No access" ? (
+                        {plan.features.aiTutor !== 0 ? (
                           <Check className="h-4 w-4 text-emerald-500 mt-0.5 shrink-0" />
                         ) : (
                           <X className="h-4 w-4 text-slate-500 mt-0.5 shrink-0" />

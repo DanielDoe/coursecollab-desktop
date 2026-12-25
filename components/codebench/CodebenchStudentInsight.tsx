@@ -61,7 +61,7 @@ export function CodebenchStudentInsight({ rows, errorCount, cleanCount, compact 
       </div>
 
       {rows.length === 0 ? (
-        <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>No runs yet. Press Run in the editor.</p>
+        <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>Run C++ in the desktop app to see results here.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[280px] border-collapse text-left text-sm">

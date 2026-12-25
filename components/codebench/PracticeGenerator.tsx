@@ -512,16 +512,16 @@ ${code}
   }
 
   return (
-    <div className="h-full flex flex-col bg-slate-900/50 p-4 sm:p-6">
+    <div className="h-full flex flex-col bg-[var(--card)] p-4 sm:p-6">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-semibold text-slate-200 mb-1">Practice Problem Generator</h3>
-          <p className="text-sm text-slate-400">Generate coding challenges based on your code</p>
+          <h3 className="text-lg font-semibold text-[var(--cc-text)] mb-1">Practice Problem Generator</h3>
+          <p className="text-sm text-[var(--cc-text-muted)]">Generate coding challenges based on your code</p>
         </div>
         <Button
           onClick={generatePractice}
           disabled={isGenerating}
-          className="bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600"
+          className="bg-[var(--cc-accent)] text-white hover:bg-[var(--cc-accent-hover)]"
         >
           {isGenerating ? (
             <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -537,19 +537,19 @@ ${code}
         {problem ? (
           <div className="space-y-6">
             <div>
-              <h3 className="text-yellow-400 font-semibold mb-2 flex items-center gap-2">
+              <h3 className="text-[var(--cc-warning)] font-semibold mb-2 flex items-center gap-2">
                 <BookOpen className="h-4 w-4" />
                 Problem Statement
               </h3>
-              <div className="prose prose-invert max-w-none text-slate-200 bg-slate-800/50 p-4 rounded-lg">
+              <div className="prose dark:prose-invert max-w-none text-[var(--cc-text)] bg-[var(--muted)] p-4 rounded-lg">
                 <ReactMarkdown>{problem.problem}</ReactMarkdown>
               </div>
             </div>
 
             {problem.constraints && (
               <div>
-                <h3 className="text-blue-400 font-semibold mb-2">Constraints</h3>
-                <div className="prose prose-invert max-w-none text-slate-200 bg-slate-800/50 p-4 rounded-lg">
+                <h3 className="text-[var(--cc-accent-dark)] font-semibold mb-2">Constraints</h3>
+                <div className="prose dark:prose-invert max-w-none text-[var(--cc-text)] bg-[var(--muted)] p-4 rounded-lg">
                   <ReactMarkdown>{problem.constraints}</ReactMarkdown>
                 </div>
               </div>
@@ -558,25 +558,25 @@ ${code}
             {problem.sampleInput && (
               <div>
                 <h3 className="text-emerald-400 font-semibold mb-2">Sample Input</h3>
-                <pre className="bg-slate-800 p-4 rounded-lg border border-slate-700">
-                  <code className="text-slate-200">{problem.sampleInput}</code>
+                <pre className="bg-[var(--muted)] p-4 rounded-lg border border-[var(--border)]">
+                  <code className="text-[var(--cc-text)]">{problem.sampleInput}</code>
                 </pre>
               </div>
             )}
 
             {problem.sampleOutput && (
               <div>
-                <h3 className="text-purple-400 font-semibold mb-2">Sample Output</h3>
-                <pre className="bg-slate-800 p-4 rounded-lg border border-slate-700">
-                  <code className="text-slate-200">{problem.sampleOutput}</code>
+                <h3 className="text-[var(--cc-accent-dark)] font-semibold mb-2">Sample Output</h3>
+                <pre className="bg-[var(--muted)] p-4 rounded-lg border border-[var(--border)]">
+                  <code className="text-[var(--cc-text)]">{problem.sampleOutput}</code>
                 </pre>
               </div>
             )}
 
             {problem.hints.length > 0 && (
               <div>
-                <h3 className="text-cyan-400 font-semibold mb-2">Hints</h3>
-                <ul className="list-disc list-inside space-y-1 text-slate-300 bg-slate-800/50 p-4 rounded-lg">
+                <h3 className="text-[var(--cc-accent-dark)] font-semibold mb-2">Hints</h3>
+                <ul className="list-disc list-inside space-y-1 text-[var(--cc-text-secondary)] bg-[var(--muted)] p-4 rounded-lg">
                   {problem.hints.map((hint, i) => (
                     <li key={i}>{hint}</li>
                   ))}
@@ -586,8 +586,8 @@ ${code}
 
             {problem.steps.length > 0 && (
               <div>
-                <h3 className="text-indigo-400 font-semibold mb-2">Solution Steps</h3>
-                <ol className="list-decimal list-inside space-y-2 text-slate-300 bg-slate-800/50 p-4 rounded-lg">
+                <h3 className="text-[var(--cc-accent-dark)] font-semibold mb-2">Solution Steps</h3>
+                <ol className="list-decimal list-inside space-y-2 text-[var(--cc-text-secondary)] bg-[var(--muted)] p-4 rounded-lg">
                   {problem.steps.map((step, i) => (
                     <li key={i}>{step}</li>
                   ))}
@@ -596,7 +596,7 @@ ${code}
             )}
 
             {/* Submit Solution Button */}
-            <div className="pt-4 border-t border-slate-700/50">
+            <div className="pt-4 border-t border-[var(--border)]">
               {chatMessages.length > 0 ? (
                 <div className="flex flex-col gap-2">
                   <Button
@@ -625,7 +625,7 @@ ${code}
                   <Button
                     onClick={handleStartOver}
                     variant="outline"
-                    className="w-full border-slate-600 text-slate-300 hover:bg-slate-700/50 hover:text-slate-100"
+                    className="w-full border-[var(--border)] text-[var(--cc-text-secondary)] hover:bg-[var(--muted)]"
                     size="lg"
                   >
                     <RotateCcw className="h-4 w-4 mr-2" />
@@ -652,13 +652,13 @@ ${code}
                   )}
                 </Button>
               )}
-              <p className="text-xs text-slate-400 mt-2 text-center">
+              <p className="text-xs text-[var(--cc-text-muted)] mt-2 text-center">
                 Earn 2.5-5.0 practice points after evaluation
               </p>
             </div>
           </div>
         ) : (
-          <div className="text-center text-slate-400 mt-8">
+          <div className="text-center text-[var(--cc-text-muted)] mt-8">
             <BookOpen className="h-12 w-12 mx-auto mb-4 text-slate-500" />
             <p>Click "Generate Problem" to create a tailored coding challenge</p>
             <p className="text-xs mt-2 text-slate-500">Practice problems are cached - generate once and work on it!</p>
@@ -668,22 +668,22 @@ ${code}
 
       {/* Custom Alert Dialog for Code Validation */}
       <AlertDialog open={showCodeAlert} onOpenChange={setShowCodeAlert}>
-        <AlertDialogContent className="bg-slate-800 dark:bg-slate-900 border-slate-700 dark:border-slate-600 text-slate-100 dark:text-slate-200 w-[calc(100%-2rem)] sm:w-full max-w-md sm:max-w-lg rounded-xl sm:rounded-2xl">
+        <AlertDialogContent className="bg-[var(--card)] border-[var(--border)] text-[var(--cc-text)] w-[calc(100%-2rem)] sm:w-full max-w-md sm:max-w-lg rounded-xl sm:rounded-2xl">
           <AlertDialogHeader className="px-4 sm:px-6 pt-4 sm:pt-6">
             <div className="flex items-center gap-2 sm:gap-3">
               <div className="p-1.5 sm:p-2 bg-amber-500/20 dark:bg-amber-500/30 rounded-full shrink-0">
-                <AlertCircle className="h-5 w-5 sm:h-6 sm:w-6 text-amber-400 dark:text-amber-300" />
+                <AlertCircle className="h-5 w-5 sm:h-6 sm:w-6 text-[var(--cc-warning)]" />
               </div>
-              <AlertDialogTitle className="text-lg sm:text-xl font-semibold text-slate-100 dark:text-slate-200">
+              <AlertDialogTitle className="text-lg sm:text-xl font-semibold text-[var(--cc-text)]">
                 <span className="sm:hidden">Solution Required</span>
                 <span className="hidden sm:inline">Solution Required</span>
               </AlertDialogTitle>
             </div>
-            <AlertDialogDescription className="text-xs sm:text-sm text-slate-300 dark:text-slate-400 pt-2 break-words">
+            <AlertDialogDescription className="text-xs sm:text-sm text-[var(--cc-text-secondary)] pt-2 break-words">
               <span className="sm:hidden">Enter your solution code before submitting.</span>
               <span className="hidden sm:inline">Please enter your solution code in the code editor before submitting for evaluation.</span>
               <br className="hidden sm:inline" /><br className="hidden sm:inline" />
-              <span className="text-amber-400 dark:text-amber-300 font-medium block sm:inline mt-1 sm:mt-0">
+              <span className="text-[var(--cc-warning)] font-medium block sm:inline mt-1 sm:mt-0">
                 <span className="sm:hidden">Code hasn't changed from original.</span>
                 <span className="hidden sm:inline">The code editor content has not changed from the original code.</span>
               </span>

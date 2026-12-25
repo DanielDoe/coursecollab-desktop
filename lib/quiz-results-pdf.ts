@@ -144,7 +144,7 @@ export async function generateQuizResultsPdfArrayBuffer(
 
     // Helper function to add new page if needed
     const checkPageBreak = (requiredSpace: number) => {
-      if (yPos + requiredSpace > pageHeight - margin) {
+      if (yPos + requiredSpace > pageHeight - margin - 6) {
         pdf.addPage()
         yPos = margin
         return true
@@ -157,7 +157,7 @@ export async function generateQuizResultsPdfArrayBuffer(
       if (text == null || typeof text !== "string") return ""
       let s = text
         // Strip HTML tags
-        .replace(/<[^>]*>/g, "")
+        .replace(/<\/?(?:p|br|div|span|strong|em|pre|code|ul|ol|li|h[1-6])(?:\s[^>]*)?\/?>/gi, " ")
         // Decode HTML entities
         .replace(/&lt;/g, "<")
         .replace(/&gt;/g, ">")
@@ -193,11 +193,11 @@ export async function generateQuizResultsPdfArrayBuffer(
     }
 
     const drawQuestionSeparator = (y: number) => {
-      checkPageBreak(8)
+      if (checkPageBreak(46)) return yPos
       pdf.setDrawColor(226, 232, 240)
       pdf.setLineWidth(0.3)
       pdf.line(margin, y, pageWidth - margin, y)
-      return y + 6
+      return y + 4
     }
 
     // Helper function to format code with preserved line breaks and indentation
@@ -216,16 +216,9 @@ export async function generateQuizResultsPdfArrayBuffer(
         if (lineWidth <= maxWidth) {
           formattedLines.push(line)
         } else {
-          // Wrap long lines while preserving indentation
-          const indentMatch = line.match(/^(\s*)/)
-          const indent = indentMatch ? indentMatch[1] : ''
-          const content = line.trim()
-          
-          // Split the content part
-          const wrapped = pdf.splitTextToSize(content, maxWidth - pdf.getTextWidth(indent))
-          wrapped.forEach((wrappedLine: string, index: number) => {
-            formattedLines.push(index === 0 ? line : indent + wrappedLine)
-          })
+          // Courier is monospaced. Slice once per column, preserving every character.
+          const columns = Math.max(1, Math.floor(maxWidth / pdf.getTextWidth("M")))
+          for (let i = 0; i < line.length; i += columns) formattedLines.push(line.slice(i, i + columns))
         }
       })
       
@@ -234,42 +227,47 @@ export async function generateQuizResultsPdfArrayBuffer(
     }
 
     // === HEADER SECTION ===
-    // Modern Gradient Header Design
-    const headerColor = assessmentType === "mid_semester" ? [220, 38, 38] // Red for mid-semester
-      : assessmentType === "final" ? [71, 85, 105] // Slate for final
-      : assessmentType === "homework" ? [245, 158, 11] // Amber for homework
-      : [76, 29, 149] // Purple for quiz
-    
-    pdf.setFillColor(...headerColor)
-    pdf.rect(0, 0, pageWidth, 40, "F")
+    const renderCode = (code: string) => {
+      const lines = formatCodeForPDF(code, contentWidth - 24, 9)
+      pdf.setFont("courier", "normal")
+      pdf.setFontSize(9)
+      for (let i = 0; i < lines.length;) {
+        checkPageBreak(10)
+        const count = Math.min(lines.length - i, Math.max(1, Math.floor((pageHeight - margin - 10 - yPos) / 4.5)))
+        pdf.setFillColor(26, 33, 54)
+        pdf.roundedRect(margin + 6, yPos, contentWidth - 12, count * 4.5 + 4, 1.5, 1.5, "F")
+        pdf.setTextColor(239, 244, 255)
+        for (let j = 0; j < count; j++) pdf.text(lines[i+j], margin + 10, yPos + 5 + j * 4.5)
+        yPos += count * 4.5 + 6
+        i += count
+      }
+      pdf.setFont("helvetica", "normal")
+      pdf.setTextColor(30, 41, 59)
+    }
 
-    pdf.setTextColor(255, 255, 255)
-    pdf.setFontSize(28)
-    pdf.setFont("helvetica", "bold")
-    pdf.text(sanitizeForPDF(reportTitle), pageWidth / 2, 18, { align: "center" })
-
-    pdf.setFontSize(16)
-    pdf.setFont("helvetica", "normal")
-    pdf.text(sanitizeForPDF(results.quiz_title), pageWidth / 2, 30, { align: "center" })
-
-    yPos = 50
-
-    // === STUDENT INFORMATION SECTION ===
-    pdf.setFillColor(248, 250, 252) // Slate-50 background
-    pdf.rect(margin, yPos, contentWidth, 30, "F")
-
-    pdf.setTextColor(30, 41, 59) // Slate-800
-    pdf.setFontSize(14)
-    pdf.setFont("helvetica", "bold")
-    pdf.text("Student Information", margin + 8, yPos + 10)
-
-    pdf.setFont("helvetica", "normal")
+    pdf.setFont("helvetica","bold")
+    pdf.setFontSize(17)
+    const titleLines = pdf.splitTextToSize(sanitizeForPDF(results.quiz_title), contentWidth)
+    const headerHeight = 23 + titleLines.length * 7
+    pdf.setFillColor(30, 32, 68)
+    pdf.rect(0, 0, pageWidth, headerHeight, "F")
+    pdf.setTextColor(195, 202, 255)
+    pdf.setFontSize(10)
+    pdf.text("CourseCollab   /   " + reportTitle, margin, 12)
+    pdf.setTextColor(255,255,255)
+    pdf.setFontSize(17)
+    pdf.text(titleLines, margin, 22)
+    yPos = headerHeight + 10
+    pdf.setTextColor(30,41,59)
     pdf.setFontSize(11)
-    pdf.text(`Name: ${sanitizeForPDF(results.student_name)}`, margin + 8, yPos + 18)
-    pdf.text(`Student ID: ${sanitizeForPDF(results.student_id)}`, margin + 8, yPos + 24)
-    pdf.text(`Section: ${sanitizeForPDF(results.section)}`, margin + 80, yPos + 24)
-
-    yPos += 40
+    for (const label of [results.student_name, `Student ID: ${results.student_id}    /    Section: ${results.section}`]) {
+      const lines = pdf.splitTextToSize(sanitizeForPDF(label),contentWidth)
+      pdf.text(lines,margin,yPos)
+      yPos += lines.length * 5.5
+      pdf.setFont("helvetica","normal")
+    }
+    yPos += 3
+    checkPageBreak(46)
 
     // === SCORE SUMMARY SECTION ===
     const totalPoints = results.total_points || results.total_questions || 0
@@ -280,77 +278,49 @@ export async function generateQuizResultsPdfArrayBuffer(
     const pdfApiPnd = (results as any)?.should_show_pnd as boolean | undefined
     const pdfHasAnyFlag =
       pdfApiPnd === false
-        ? !!(results.auto_submitted || results.violation_reason)
+        ? false
         : pdfApiPnd === true ||
           pdfAllPending ||
           anyQuestionHasDataButZeroPoints(results.questions || []) ||
           (pdfApiPnd !== false && pdfHasViolation) ||
           results.auto_submitted ||
           results.violation_reason
-    const scoreColor = pdfHasAnyFlag ? [245, 158, 11] : (results.percentage >= 70 ? [34, 197, 94] : [250, 204, 21]) // Amber for PND, else Emerald or Gold
-
-    pdf.setFillColor(248, 250, 252)
-    pdf.rect(margin, yPos, contentWidth, 40, "F")
-
-    // Score circle (simulated)
-    pdf.setFillColor(...scoreColor)
-    pdf.circle(margin + 30, yPos + 20, 15, "F")
-
-    pdf.setTextColor(255, 255, 255)
-    pdf.setFontSize(20)
-    pdf.setFont("helvetica", "bold")
-    const pdfCirclePct = pdfHasAnyFlag ? "PND%" : `${(Math.floor((results.percentage || 0) * 100) / 100).toFixed(2)}%`
-    pdf.text(pdfCirclePct, margin + 30, yPos + 24, { align: "center" })
-
-    pdf.setTextColor(30, 41, 59)
+    pdf.setFillColor(244,245,252)
+    pdf.roundedRect(margin, yPos, contentWidth, 39, 3, 3, "F")
+    pdf.setDrawColor(83, 70, 203)
+    pdf.setLineWidth(1.6)
+    pdf.circle(margin + 22, yPos + 19.5, 14)
+    pdf.setLineWidth(.25)
+    pdf.setTextColor(43, 40, 106)
     pdf.setFontSize(14)
-    pdf.setFont("helvetica", "bold")
-    pdf.text("Score Summary", margin + 60, yPos + 12)
-
-    pdf.setFont("helvetica", "normal")
+    pdf.setFont("helvetica","bold")
+    pdf.text(pdfHasAnyFlag ? "Pending" : `${Math.round(results.percentage || 0)}%`,margin+22,yPos+21,{align:"center"})
+    pdf.text("Attempt score", margin + 46, yPos + 13)
     pdf.setFontSize(11)
-    const pdfScore = pdfHasAnyFlag ? "PND%" : (results.score?.toFixed(2) || "0")
-    const pdfPct = pdfHasAnyFlag ? "PND%" : `${(Math.floor((results.percentage || 0) * 100) / 100).toFixed(2)}%`
-    const pdfStatus = pdfHasAnyFlag ? "AWAITING MANUAL REVIEW" : (results.percentage >= 70 ? "PASSED" : "NEEDS IMPROVEMENT")
-    pdf.text(`Score: ${pdfScore} / ${totalPoints}${pdfPendingCount > 0 ? ` (${pdfPendingCount} pending review)` : ""}`, margin + 60, yPos + 22)
-    pdf.text(`Percentage: ${pdfPct}`, margin + 60, yPos + 28)
-    pdf.text(`Status: ${pdfStatus}`, margin + 60, yPos + 34)
-
-    yPos += 45
-
+    pdf.setFont("helvetica","normal")
+    pdf.text(pdfHasAnyFlag ? "Awaiting review" : `${Number(results.score || 0).toFixed(2)} / ${totalPoints} points`, margin + 46, yPos + 21)
+    pdf.text(`${results.questions.length} question${results.questions.length === 1 ? "" : "s"}${pdfPendingCount ? "   /   " + pdfPendingCount + " pending review" : ""}`, margin+46,yPos+29)
+    yPos += 46
     if (results.section_breakdown && results.section_breakdown.length > 0) {
-      checkPageBreak(35)
-      pdf.setFillColor(248, 250, 252) // Slate-50
-      pdf.rect(margin, yPos, contentWidth, 8 + results.section_breakdown.length * 8, "F")
-      pdf.setDrawColor(226, 232, 240) // Slate-200
-      pdf.rect(margin, yPos, contentWidth, 8 + results.section_breakdown.length * 8, "D")
-
-      pdf.setFont("helvetica", "bold")
-      pdf.setFontSize(12)
-      pdf.setTextColor(30, 41, 59)
-      pdf.text("Section Breakdown", margin + 8, yPos + 6)
-      yPos += 10
-
-      pdf.setFont("helvetica", "normal")
+      checkPageBreak(24)
+      pdf.setFont("helvetica","bold")
+      pdf.text("Section breakdown", margin, yPos + 4)
+      yPos += 8
+      pdf.setFont("helvetica","normal")
       pdf.setFontSize(10)
-      results.section_breakdown.forEach((s) => {
-        const contribution = s.weightPercent > 0 && s.max > 0
-          ? ((s.earned / s.max) * s.weightPercent).toFixed(1)
-          : "0"
-        pdf.setTextColor(71, 85, 105) // Slate-600
-        pdf.text(`${s.title} (${s.weightPercent}%)`, margin + 8, yPos + 6)
-        pdf.setTextColor(30, 41, 59) // Slate-800
-        pdf.text(`${s.earned.toFixed(1)} / ${s.max} pts - ${s.sectionPercentage}%`, margin + 80, yPos + 6)
-        pdf.setTextColor(100, 116, 139) // Slate-500
-        pdf.setFontSize(9)
-        pdf.text(`+${contribution} to total`, margin + 140, yPos + 6)
-        pdf.setFontSize(10)
-        yPos += 8
-      })
-      yPos += 10
+      for (const section of results.section_breakdown) {
+        const lines = pdf.splitTextToSize(sanitizeForPDF(`${section.title} (${section.weightPercent}%)`),contentWidth - 78)
+        const height = 5 * lines.length + 5
+        checkPageBreak(height)
+        pdf.setFillColor(246,248,252)
+        pdf.rect(margin,yPos,contentWidth,height-1,"F")
+        pdf.text(lines,margin+3,yPos+5.5)
+        pdf.text(`${Number(section.earned).toFixed(1)} / ${section.max} pts    ${Number(section.sectionPercentage).toFixed(1)}%`,pageWidth-margin-4,yPos+5.5,{align:"right"})
+        yPos += height
+      }
+      yPos += 6
     }
 
-    // === SUBMISSION STATUS SECTION ===
     // Show violation status if auto-submitted, otherwise show normal submission
     const isAutoSubmitted = results.auto_submitted || results.violation_reason
     if (isAutoSubmitted) {
@@ -430,9 +400,9 @@ export async function generateQuizResultsPdfArrayBuffer(
       
       pdf.setFontSize(9)
       pdf.setTextColor(153, 27, 27) // Red-800
-      pdf.text("All answers have been saved and recorded.", margin + 8, currentY)
+      pdf.text("This submission is recorded in your attempt history.", margin + 8, currentY)
       
-      yPos += boxHeight + 5
+      yPos += boxHeight + 11
     } else {
       // Normal submission indicator
       checkPageBreak(15)
@@ -459,16 +429,16 @@ export async function generateQuizResultsPdfArrayBuffer(
     }
 
     // === QUESTION REVIEW SECTION ===
+    const reviewSpace = (q?: QuestionResult) => {
+      const options = q ? [q.option_a,q.option_b,q.option_c,q.option_d,q.option_e].filter(Boolean) : []
+      return options.length ? 69 + options.length * 12 : 48
+    }
+    checkPageBreak(20 + reviewSpace(results.questions[0]))
     pdf.setFontSize(16)
     pdf.setFont("helvetica", "bold")
     pdf.setTextColor(30, 41, 59)
-    pdf.text("Question Review", margin, yPos)
-    yPos += 10
-
-    // Draw separator line
-    pdf.setDrawColor(226, 232, 240) // Slate-200
-    pdf.line(margin, yPos, pageWidth - margin, yPos)
-    yPos += 10
+    pdf.text("Question review", margin, yPos)
+    yPos += 6
 
     const sections = results.section_config && results.questions?.length
       ? groupQuestionsBySections(
@@ -494,7 +464,7 @@ export async function generateQuizResultsPdfArrayBuffer(
       if (index > 0) {
         yPos = drawQuestionSeparator(yPos)
       }
-      checkPageBreak(40)
+      checkPageBreak(reviewSpace(question))
 
       const isCircuitSubmission = question.question_type?.toLowerCase() === "circuit_submission"
 
@@ -504,37 +474,44 @@ export async function generateQuizResultsPdfArrayBuffer(
         const prevSection = index > 0 ? getSectionForQuestionIndex(index - 1, sections) : null
         const isNewSection = section && (section.sectionIndex !== (prevSection?.sectionIndex ?? -1))
         if (isNewSection && section) {
-          checkPageBreak(18)
-          pdf.setFillColor(99, 102, 241) // Indigo-500
-          pdf.rect(margin, yPos, contentWidth, 10, "F")
+          pdf.setFont("helvetica","bold")
+          pdf.setFontSize(11)
+          const heading = pdf.splitTextToSize(`${sanitizeForPDF(section.title)} (${section.weightPercent}%)`,contentWidth-12)
+          const height = 5 + heading.length * 5
+          checkPageBreak(height + 36)
+          pdf.setFillColor(69, 62, 166) // Indigo-500
+          pdf.rect(margin, yPos, contentWidth, height, "F")
           pdf.setTextColor(255, 255, 255)
           pdf.setFontSize(11)
           pdf.setFont("helvetica", "bold")
-          pdf.text(`${sanitizeForPDF(section.title)} (${section.weightPercent}%)`, margin + 6, yPos + 6)
-          pdf.setTextColor(0, 0, 0)
-          yPos += 14
+          pdf.text(heading, margin + 6, yPos + 6)
+          pdf.setTextColor(0,0,0)
+          yPos += height + 4
         }
       }
 
       // Question header - handle partial scores for AI-graded questions
       // Use effective points: override_points when instructor manually adjusted, else points_earned
-      let statusColor, statusText
+      let statusColor: [number, number, number], statusText: string
       const pendingReview = isPendingManualReview(question)
       const pointsEarned = (question.override_points != null ? question.override_points : (question.points_earned !== undefined && question.points_earned !== null ? question.points_earned : (question.is_correct ? 1 : 0)))
       const maxPoints = question.max_points || 1
       const scorePercentage = (pointsEarned / maxPoints) * 100
       
-      if (pendingReview) {
-        statusColor = [245, 158, 11] // Amber - pending
+      if (!hasStudentAnswerContent(question) && !question.is_correct && !pendingReview && Number(pointsEarned) === 0) {
+        statusColor = [71,85,105]
+        statusText = "UNANSWERED"
+      } else if (pendingReview) {
+        statusColor = [161, 81, 9] // Amber - pending
         statusText = "PENDING REVIEW"
       } else if (question.is_correct || scorePercentage >= 90) {
-        statusColor = [34, 197, 94] // Emerald
+        statusColor = [4, 112, 84] // Emerald
         statusText = "CORRECT"
       } else if (scorePercentage > 0 && scorePercentage < 90) {
-        statusColor = [245, 158, 11] // Amber
+        statusColor = [161, 81, 9] // Amber
         statusText = "PARTIAL"
       } else {
-        statusColor = [239, 68, 68] // Red
+        statusColor = [181, 36, 55] // Red
         statusText = "INCORRECT"
       }
 
@@ -548,7 +525,7 @@ export async function generateQuizResultsPdfArrayBuffer(
 
       // Points badge (purple/indigo gradient effect)
       const maxPointsForDisplay = question.max_points || question.points || 1
-      const pointsText = pendingReview ? `PND%/${maxPointsForDisplay} pending` : `${Math.round(pointsEarned * 10) / 10}/${maxPointsForDisplay} pts`
+      const pointsText = pendingReview ? "Awaiting review" : `${Math.round(pointsEarned * 10) / 10}/${maxPointsForDisplay} pts`
       
       pdf.setFillColor(237, 233, 254) // Purple-100
       pdf.rect(pageWidth - margin - 70, yPos + 2, 32, 6, "F")
@@ -565,7 +542,7 @@ export async function generateQuizResultsPdfArrayBuffer(
       pdf.setFont("helvetica", "bold")
       pdf.text(statusText, pageWidth - margin - 19, yPos + 6, { align: "center" })
 
-      yPos += 10
+      yPos += 15
 
       if (isCircuitSubmission) {
         const config = parseCircuitSubmissionConfig(question.solution_upload_config)
@@ -596,22 +573,9 @@ export async function generateQuizResultsPdfArrayBuffer(
       // Handle code blocks in question text
       if (question.question_text.includes("```")) {
         const parts = question.question_text.split("```")
-        parts.forEach((part, i) => {
+        parts.forEach((part: string, i: number) => {
           if (i % 2 === 1) {
-            // Code block
-            checkPageBreak(15)
-            pdf.setFillColor(30, 41, 59) // Dark background for code
-            const codeLines = sanitizeForPDF(part).split("\n").slice(1) // Skip language identifier
-            const codeHeight = codeLines.length * 4 + 4
-            pdf.rect(margin + 5, yPos, contentWidth - 10, codeHeight, "F")
-
-            pdf.setTextColor(226, 232, 240) // Light text for code
-            pdf.setFontSize(8)
-            pdf.setFont("courier", "normal")
-            codeLines.forEach((line, lineIndex) => {
-              pdf.text(line, margin + 7, yPos + 4 + lineIndex * 4)
-            })
-            yPos += codeHeight + 3
+            renderCode(part.replace(/^(?:[\w+#.-]+)?\r?\n/, ""))
             pdf.setFont("helvetica", "normal")
             pdf.setTextColor(0, 0, 0)
             pdf.setFontSize(10)
@@ -729,28 +693,11 @@ export async function generateQuizResultsPdfArrayBuffer(
         pdf.setFont("helvetica", "normal")
         if (studentCode && studentCode.trim()) {
           // Format code with preserved line breaks and indentation
-          const answerLines = formatCodeForPDF(studentCode, contentWidth - 25, 8)
-          const codeHeight = Math.max(answerLines.length * 4 + 4, 12) // Minimum height
-          
-          // Draw code background box
-          pdf.setFillColor(30, 41, 59) // Dark background for code
-          pdf.rect(margin + 8, yPos + 6, contentWidth - 25, codeHeight, "F")
-          
-          pdf.setTextColor(226, 232, 240) // Light text for code
-          pdf.setFont("courier", "normal") // Monospace font
-          pdf.setFontSize(8)
-          answerLines.forEach((line: string, lineIndex: number) => {
-            pdf.text(line, margin + 10, yPos + 10 + lineIndex * 4)
-          })
-          
-          // Reset font and color
-          pdf.setFont("helvetica", "normal")
-          pdf.setTextColor(30, 41, 59) // Reset to dark text
-          
+          yPos += 6
+          renderCode(studentCode)
           // Add plot image for code_write_plot questions
           if (plotImage && question.question_type?.toLowerCase() === "code_write_plot") {
-            yPos += codeHeight + 8
-            checkPageBreak(60)
+            checkPageBreak(64)
             pdf.setFontSize(8)
             pdf.setFont("helvetica", "bold")
             pdf.text("Uploaded Plot:", margin + 8, yPos)
@@ -763,7 +710,9 @@ export async function generateQuizResultsPdfArrayBuffer(
                 : plotImage
               
               // Add image to PDF (jsPDF supports base64 images)
-              pdf.addImage(imageData, 'PNG', margin + 8, yPos, contentWidth - 16, 50)
+              const info = pdf.getImageProperties(imageData)
+              const scale = Math.min((contentWidth-16)/info.width, 50/info.height)
+              pdf.addImage(imageData, info.fileType, (pageWidth-info.width*scale)/2, yPos, info.width*scale, info.height*scale)
               yPos += 55
             } catch (imgError) {
               pdf.setFontSize(7)
@@ -771,45 +720,13 @@ export async function generateQuizResultsPdfArrayBuffer(
               pdf.text("(Plot image could not be embedded)", margin + 8, yPos)
               yPos += 6
             }
-          } else {
-            yPos += codeHeight + 8
           }
         } else {
           pdf.text("No answer provided", margin + 8, yPos + 8)
           yPos += 10
         }
         
-        // Status badge - use encouraging status for AI-graded questions
-        pdf.setFontSize(7)
-        pdf.setFont("helvetica", "bold")
-        if (question.ai_feedback?.status) {
-          // Use encouraging status with appropriate colors
-          const status = question.ai_feedback.status
-          if (status === "Expert") {
-            pdf.setTextColor(234, 179, 8) // Yellow-500
-            pdf.text(`[1st] ${status}`, pageWidth - margin - 35, yPos + 8)
-          } else if (status === "Very Good") {
-            pdf.setTextColor(59, 130, 246) // Blue-500
-            pdf.text(`[Target] ${status}`, pageWidth - margin - 45, yPos + 8)
-          } else if (status === "Keep Practicing") {
-            pdf.setTextColor(34, 197, 94) // Green-500
-            pdf.text(`[Strong] ${status}`, pageWidth - margin - 50, yPos + 8)
-          } else if (status === "Getting Started") {
-            pdf.setTextColor(168, 85, 247) // Purple-500
-            pdf.text(`[Growth] ${status}`, pageWidth - margin - 55, yPos + 8)
-          } else {
-            pdf.setTextColor(249, 115, 22) // Orange-500
-            pdf.text(`[Rocket] ${status}`, pageWidth - margin - 55, yPos + 8)
-          }
-        } else if (question.is_correct) {
-          pdf.setTextColor(34, 197, 94)
-          pdf.text("CORRECT", pageWidth - margin - 35, yPos + 8)
-        } else {
-          pdf.setTextColor(239, 68, 68)
-          pdf.text("INCORRECT", pageWidth - margin - 40, yPos + 8)
-        }
-        
-        yPos += 15
+        yPos += 4
 
         // Correct Answer - only show for non-AI-graded code questions
         // AI-graded code questions don't have a single "correct answer"
@@ -864,24 +781,8 @@ export async function generateQuizResultsPdfArrayBuffer(
             
             if (isCodeAnswer) {
               // Format code with preserved line breaks
-              const correctLines = formatCodeForPDF(correctAnswerStr, contentWidth - 25, 8)
-              const codeHeight = Math.max(correctLines.length * 4 + 4, 12) // Minimum height
-              
-              // Draw code background box
-              pdf.setFillColor(30, 41, 59) // Dark background for code
-              pdf.rect(margin + 8, yPos + 6, contentWidth - 25, codeHeight, "F")
-              
-              pdf.setTextColor(226, 232, 240) // Light text for code
-              pdf.setFont("courier", "normal") // Monospace font
-              pdf.setFontSize(8)
-              correctLines.forEach((line: string, lineIndex: number) => {
-                pdf.text(line, margin + 10, yPos + 10 + lineIndex * 4)
-              })
-              
-              // Reset font and color
-              pdf.setFont("helvetica", "normal")
-              pdf.setTextColor(30, 41, 59) // Reset to dark text
-              yPos += codeHeight + 8
+              yPos += 6
+              renderCode(correctAnswerStr)
             } else {
               // Regular text formatting
               const correctLines = wrapText(correctAnswerStr, contentWidth - 25, 8)
@@ -1018,39 +919,46 @@ export async function generateQuizResultsPdfArrayBuffer(
           pdf.setFillColor(248, 250, 252) // Slate-50
         }
 
-        const optionHeight = 10
-        pdf.rect(margin + 5, yPos, contentWidth - 10, optionHeight, "F")
+        const optionLines = wrapText(String(optionValue), contentWidth - 48, 10)
+        for (let start = 0; start < optionLines.length;) {
+          checkPageBreak(14)
+          const count = Math.max(1, Math.floor((pageHeight - margin - yPos - 15) / 5))
+          const optionText = optionLines.slice(start, start + count)
+          start += optionText.length
+          const optionHeight = 3 + optionText.length * 5
+          checkPageBreak(optionHeight + 2)
+          pdf.rect(margin + 5, yPos, contentWidth - 10, optionHeight, "F")
 
-        // Option text
-        pdf.setTextColor(30, 41, 59) // Slate-800
-        pdf.setFontSize(10)
-        pdf.setFont("helvetica", "normal")
-        pdf.text(`${letter}.`, margin + 8, yPos + 6)
+          // Option text
+          pdf.setTextColor(30, 41, 59) // Slate-800
+          pdf.setFontSize(10)
+          pdf.setFont("helvetica", "normal")
+          pdf.text(`${letter}.`, margin + 8, yPos + 6)
 
-        const optionText = wrapText(optionValue as string, contentWidth - 30, 10)
-        pdf.text(optionText[0], margin + 15, yPos + 6)
+          pdf.text(optionText, margin + 15, yPos + 6)
 
-        // Status label - simplified to avoid overlap
-        if (isCorrect && isSelected) {
-          pdf.setFontSize(7)
-          pdf.setTextColor(34, 197, 94)
-          pdf.text("CORRECT", pageWidth - margin - 25, yPos + 6)
-        } else if (isCorrect) {
-          pdf.setFontSize(7)
-          pdf.setTextColor(100, 116, 139) // Gray for correct but not selected
-          pdf.text("ANSWER", pageWidth - margin - 20, yPos + 6)
-        } else if (isSelected) {
-          pdf.setFontSize(7)
-          pdf.setTextColor(239, 68, 68)
-          pdf.text("WRONG", pageWidth - margin - 25, yPos + 6)
+          // Status label - simplified to avoid overlap
+          if (isCorrect && isSelected) {
+            pdf.setFontSize(7)
+            pdf.setTextColor(34, 197, 94)
+            pdf.text("CORRECT", pageWidth - margin - 25, yPos + 6)
+          } else if (isCorrect) {
+            pdf.setFontSize(7)
+            pdf.setTextColor(100, 116, 139) // Gray for correct but not selected
+            pdf.text("ANSWER", pageWidth - margin - 20, yPos + 6)
+          } else if (isSelected) {
+            pdf.setFontSize(7)
+            pdf.setTextColor(239, 68, 68)
+            pdf.text("WRONG", pageWidth - margin - 25, yPos + 6)
+          }
+
+          yPos += optionHeight + 1
         }
-
-        yPos += optionHeight + 2
       })
       
       // Add "Your Answer" summary section for MCQ/True-False (clean, non-redundant format)
       if (question.question_type?.toLowerCase() === "mcq" || question.question_type?.toLowerCase() === "true_false") {
-        checkPageBreak(12)
+        checkPageBreak(34)
         yPos += 5
         
         // Background box
@@ -1109,26 +1017,16 @@ export async function generateQuizResultsPdfArrayBuffer(
           }
           
           pdf.setTextColor(30, 41, 59) // Slate-800
-          const answerText = selectedLetter ? `${selectedLetter}. ${selectedOptionText}` : selectedOptionText
+          const answerText = selectedLetter && selectedOptionText.length > 65 ? "Option " + selectedLetter : selectedLetter ? `${selectedLetter}. ${selectedOptionText}` : selectedOptionText
           // Wrap long answer text
-          const answerLines = wrapText(answerText, contentWidth - 50, 9)
-          answerLines.forEach((line: string, lineIndex: number) => {
-            pdf.text(line, margin + 32, yPos + 6 + (lineIndex * 4))
-          })
+          const answerLines = wrapText(answerText, contentWidth - 82, 9)
+          for (const [index,line] of answerLines.entries()) {
+            if (index > 0) { yPos += 4; checkPageBreak(10) }
+            pdf.text(line,margin+40,yPos+6)
+          }
         } else {
           pdf.setTextColor(100, 116, 139) // Slate-500
-          pdf.text("No answer selected", margin + 32, yPos + 6)
-        }
-        
-        // Status badge - positioned to avoid overlap
-        pdf.setFontSize(8)
-        pdf.setFont("helvetica", "bold")
-        if (question.is_correct) {
-          pdf.setTextColor(34, 197, 94) // Green-600
-          pdf.text("CORRECT", pageWidth - margin - 30, yPos + 6)
-        } else {
-          pdf.setTextColor(239, 68, 68) // Red-500
-          pdf.text("INCORRECT", pageWidth - margin - 35, yPos + 6)
+          pdf.text("No answer selected", margin + 40, yPos + 6)
         }
         
         yPos += 12
@@ -1136,7 +1034,7 @@ export async function generateQuizResultsPdfArrayBuffer(
       
       // Correct Answer section for MCQ/True-False (separate from "Your Answer" section)
       if (question.question_type?.toLowerCase() === "mcq" || question.question_type?.toLowerCase() === "true_false") {
-        checkPageBreak(12)
+        checkPageBreak(16)
         yPos += 3
         
         pdf.setFillColor(219, 234, 254) // Blue-100
@@ -1192,15 +1090,16 @@ export async function generateQuizResultsPdfArrayBuffer(
             }
           }
           
-          const answerText = correctLetter ? `${correctLetter}. ${correctOptionText}` : correctOptionText
+          const answerText = correctLetter && correctOptionText.length > 65 ? "Option " + correctLetter : correctLetter ? `${correctLetter}. ${correctOptionText}` : correctOptionText
           // Wrap long answer text
-          const answerLines = wrapText(answerText, contentWidth - 50, 9)
-          answerLines.forEach((line: string, lineIndex: number) => {
-            pdf.text(line, margin + 32, yPos + 6 + (lineIndex * 4))
-          })
+          const answerLines = wrapText(answerText, contentWidth - 82, 9)
+          for (const [index,line] of answerLines.entries()) {
+            if (index > 0) { yPos += 4; checkPageBreak(10) }
+            pdf.text(line,margin+40,yPos+6)
+          }
         } else {
           pdf.setTextColor(100, 116, 139) // Slate-500
-          pdf.text("No correct answer specified", margin + 32, yPos + 6)
+          pdf.text("No correct answer specified", margin + 40, yPos + 6)
         }
         
         yPos += 12
@@ -1210,7 +1109,7 @@ export async function generateQuizResultsPdfArrayBuffer(
       // "Not Answered" message removed from PDF - all question types already show their answers in the options/answer sections above
 
       // AI Feedback section (if available)
-      if (question.ai_feedback && question.ai_feedback.feedback) {
+      if ((!["mcq","select_all","true_false","multi_output"].includes(question.question_type) || question.requires_review) && question.ai_feedback && question.ai_feedback.feedback) {
         checkPageBreak(30)
         yPos += 4
 
@@ -1412,7 +1311,7 @@ export async function generateQuizResultsPdfArrayBuffer(
         yPos += 4
       }
 
-      yPos += 12 // Space between questions
+      yPos += 6 // Space between questions
     }
 
     // === FOOTER ===
@@ -1422,7 +1321,7 @@ export async function generateQuizResultsPdfArrayBuffer(
       pdf.setFontSize(9)
       pdf.setTextColor(100, 116, 139) // Slate-500
       pdf.text(
-        `Generated on ${formatToCDT(new Date())} CDT | Page ${i} of ${totalPages}`,
+        `Generated on ${formatToCDT(new Date())} | Page ${i} of ${totalPages}`,
         pageWidth / 2,
         pageHeight - 12,
         { align: "center" },

@@ -3,7 +3,7 @@
 import type { ReactNode } from "react"
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { desktopAuth } from "@/components/auth/desktop-auth-primitives"
+import { desktopAuth } from "@/components/auth/desktop-auth-styles"
 
 export type AuthStatusTone = "error" | "warning" | "info" | "success"
 

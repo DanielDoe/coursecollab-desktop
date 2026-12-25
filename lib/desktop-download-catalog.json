@@ -1,0 +1,67 @@
+{
+  "blobBase": "https://bzxrpdwd2b7njknk.public.blob.vercel-storage.com",
+  "manifestPath": "public/downloads/desktop/manifest-v0.1.30.json",
+  "fallbackVersion": "0.1.44",
+  "entries": [
+    {
+      "id": "mac-arm64",
+      "os": "mac",
+      "arch": "arm64",
+      "label": "macOS",
+      "subtitle": "Apple Silicon (M1/M2/M3/M4)",
+      "artifactName": "mac-arm64.dmg",
+      "format": "DMG",
+      "sizeLabel": "339 MB"
+    },
+    {
+      "id": "mac-x64",
+      "os": "mac",
+      "arch": "x64",
+      "label": "macOS",
+      "subtitle": "Intel Mac",
+      "artifactName": "mac-x64.dmg",
+      "format": "DMG",
+      "sizeLabel": "346 MB"
+    },
+    {
+      "id": "win-x64",
+      "os": "windows",
+      "arch": "x64",
+      "label": "Windows",
+      "subtitle": "64-bit — most PCs, including Intel Surface",
+      "artifactName": "win-x64.exe",
+      "format": "Installer",
+      "sizeLabel": "267 MB"
+    },
+    {
+      "id": "win-arm64",
+      "os": "windows",
+      "arch": "arm64",
+      "label": "Windows",
+      "subtitle": "ARM64 — Snapdragon only (Surface Pro X, Pro 11, Laptop 7)",
+      "artifactName": "win-arm64.exe",
+      "format": "Installer",
+      "sizeLabel": "271 MB"
+    },
+    {
+      "id": "linux-x64",
+      "os": "linux",
+      "arch": "x64",
+      "label": "Linux",
+      "subtitle": "x86_64 — AppImage",
+      "artifactName": "linux-x86_64.AppImage",
+      "format": "AppImage",
+      "sizeLabel": "341 MB"
+    },
+    {
+      "id": "linux-arm64",
+      "os": "linux",
+      "arch": "arm64",
+      "label": "Linux",
+      "subtitle": "ARM64 — AppImage",
+      "artifactName": "linux-arm64.AppImage",
+      "format": "AppImage",
+      "sizeLabel": "342 MB"
+    }
+  ]
+}

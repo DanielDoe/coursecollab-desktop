@@ -6,6 +6,24 @@ import { CORA_CREDITS_PER_USD, CORA_MIN_PREMIUM_CREDITS } from "@/lib/cora/credi
  * Do not reprice past usage with current rows.
  */
 export const MODEL_PRICE_TABLE: ModelPriceRow[] = [
+  {
+    provider: "OPENAI",
+    model: "gpt-6.2-sol",
+    inputCostPerMillion: 2,
+    cachedInputCostPerMillion: 0.2,
+    outputCostPerMillion: 10,
+    effectiveFrom: "2026-12-01",
+    effectiveUntil: null,
+  },
+  {
+    provider: "OPENAI",
+    model: "gpt-6-luna",
+    inputCostPerMillion: 0.1,
+    cachedInputCostPerMillion: 0.01,
+    outputCostPerMillion: 0.5,
+    effectiveFrom: "2026-12-01",
+    effectiveUntil: null,
+  },
   // GPT-5.4 family (2026)
   {
     provider: "OPENAI",

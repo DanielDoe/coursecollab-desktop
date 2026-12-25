@@ -1,11 +1,12 @@
 "use client"
+import { useInstructorDashboardV2 } from "./dashboard-v2/InstructorDashboardV2Context"
 
 import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { InstructorPolicyShell } from "@/components/instructor/InstructorPolicyShell"
-import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
+import { dashboardV2ModuleShellClass, dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
 
 type InstructorAdministrationModulePageProps = {
   title: string
@@ -28,6 +29,21 @@ export function InstructorAdministrationModulePage({
   showHeader = true,
   bare,
 }: InstructorAdministrationModulePageProps) {
+  const { courseScopeVersion } = useInstructorDashboardV2()
+  if (!showHeader && moduleId !== "my-courses") {
+    return (
+      <PageEnter data-scroll-mode="panel" className={dashboardV2ModuleShellClass("panel")}>
+        <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            key={courseScopeVersion}
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3 sm:p-4 text-[var(--foreground)]"
+          >
+            {children}
+          </div>
+        </EmbedModuleCard>
+      </PageEnter>
+    )
+  }
   const isBare = bare ?? !showHeader
 
   return (
@@ -40,7 +56,7 @@ export function InstructorAdministrationModulePage({
             icon={icon}
             moduleId={moduleId}
             showHeader={showHeader}
-            className={isBare ? "p-0" : undefined}
+            className={isBare ? "p-0 sm:p-0 md:p-0 lg:p-0" : undefined}
           >
             {children}
           </InstructorPolicyShell>

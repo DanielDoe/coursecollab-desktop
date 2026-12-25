@@ -1,19 +1,20 @@
 "use client"
 
-import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { CoraStudyHeader } from "./CoraStudyHeader"
+
+import {
+  useEffect,
+  useDeferredValue,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "framer-motion"
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  Code2,
-  Play,
-  Sparkles,
-  Upload,
-  AlertTriangle,
-} from "lucide-react"
+import { ArrowLeft, ArrowRight, Check, Code2, Play, Sparkles, Upload, AlertTriangle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
@@ -46,12 +47,8 @@ type Props = {
   studentContext?: CoraStudentContextPayload | null
 }
 
-export function CoraCodePanel({
-  effectiveTier,
-  studentDatabaseId,
-  studentContext = null,
-}: Props) {
-  const { cta, soft, mid, accent } = useCoraContentPalette()
+export function CoraCodePanel({ effectiveTier, studentDatabaseId, studentContext = null }: Props) {
+  const { cta } = useCoraContentPalette()
   const cora = useCoraOptional()
   const router = useRouter()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -69,9 +66,18 @@ export function CoraCodePanel({
 
   const hasCodebench = studentTierHasCodeBenchAccess(effectiveTier)
   const cont = useMemo(() => deriveCodeContinue(studentContext), [studentContext])
+  const [fileError, setFileError] = useState("")
+  const deferredCode = useDeferredValue(code)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    setPlaying(false)
+    setExecStep(0)
+    setIssueReveal({})
+    return () => window.clearInterval(timer.current)
+  }, [code, language])
   const analysis = useMemo(
-    () => analyzeCode(code, filename, language),
-    [code, filename, language],
+    () => analyzeCode(deferredCode, filename, language),
+    [deferredCode, filename, language],
   )
   const hasCode = Boolean(code.trim())
 
@@ -111,23 +117,29 @@ export function CoraCodePanel({
   }
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
-    const list = Array.from(files).filter(acceptedCodeUpload).slice(0, 3)
-    if (!list.length) return
-    const first = list[0]!
-    setFilename(first.name)
-    if (first.name.toLowerCase().endsWith(".zip")) {
-      setCode((prev) =>
-        prev.trim()
-          ? prev
-          : `// Uploaded archive: ${first.name}\n// Open in CodeBench to unpack the project, or paste the main file here.\n`,
-      )
+    const file = files[0]
+    if (
+      files.length !== 1 ||
+      !file ||
+      !acceptedCodeUpload(file) ||
+      file.name.endsWith(".zip") ||
+      file.size > 512000
+    ) {
+      setFileError("Choose one source file under 500 KB. Extract archives first.")
       return
     }
     try {
-      const text = await first.text()
-      setCode(text.slice(0, 80_000))
+      const text = await file.text()
+      if (!text.trim() || text.length > 80000) {
+        setFileError("Choose a nonempty source file up to 80,000 characters.")
+        return
+      }
+      setFileError("")
+      setFilename(file.name)
+      setLanguage("auto")
+      setCode(text)
     } catch {
-      setCode(`// Could not read ${first.name}. Paste the source manually.`)
+      setFileError("Could not read this file. Paste the source instead.")
     }
   }, [])
 
@@ -148,10 +160,10 @@ export function CoraCodePanel({
     setAnalysisTab("execution")
     let step = 0
     setExecStep(0)
-    const id = window.setInterval(() => {
+    timer.current = window.setInterval(() => {
       step += 1
       if (step >= analysis.executionSteps.length) {
-        window.clearInterval(id)
+        window.clearInterval(timer.current)
         setPlaying(false)
         setExecStep(analysis.executionSteps.length - 1)
         return
@@ -161,29 +173,21 @@ export function CoraCodePanel({
   }
 
   return (
-    <div className="space-y-6">
-      <header className="relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 sm:p-8">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-80"
-          style={{
-            backgroundImage: `radial-gradient(ellipse at 0% 0%, ${soft}40, transparent 55%), radial-gradient(ellipse at 100% 0%, ${mid}28, transparent 50%), radial-gradient(ellipse at 50% 100%, ${accent}16, transparent 45%)`,
-          }}
-        />
-        <div className="relative flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--cc-text-muted)]">
-              Cora Code Studio
-            </p>
-            <h2 className="mt-1 text-2xl font-bold tracking-tight text-[var(--cc-text)] sm:text-3xl">
-              {cont.hasSession ? cont.title : "Start Coding"}
-            </h2>
-            <p className="mt-1 max-w-xl text-sm text-[var(--cc-text-secondary)]">{cont.subtitle}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+    <div className="space-y-4">
+      <CoraStudyHeader
+        section="code"
+        title={cont.hasSession ? cont.title : "Explore your code"}
+        description={
+          cont.hasSession
+            ? cont.subtitle
+            : "Paste or upload code to follow its logic, then run it in CodeBench."
+        }
+        actions={
+          <>
             <Button
               type="button"
               variant="outline"
-              className="rounded-2xl gap-2"
+              className="rounded-xl gap-2"
               onClick={() => fileRef.current?.click()}
             >
               <Upload className="h-4 w-4" />
@@ -199,17 +203,17 @@ export function CoraCodePanel({
             >
               Open CodeBench
             </Button>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       {/* Workspace */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5">
+      <section className="rounded-2xl border bg-card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-[var(--cc-text)]">Coding workspace</h3>
             <p className="text-xs text-[var(--cc-text-muted)]">
-              Paste · upload .cpp / .h / .m / .py / .zip · drag & drop
+              Paste · upload .cpp / .h / .m / .py · drag & drop
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -248,13 +252,14 @@ export function CoraCodePanel({
           )}
         >
           <Textarea
+            aria-label="Source code"
             value={code}
             onChange={(e) => {
               setCode(e.target.value)
               setExecStep(0)
             }}
             placeholder="// Paste or write your code…"
-            className="min-h-[220px] resize-y rounded-2xl border-[var(--border)] bg-[var(--cc-surface)] font-mono text-sm shadow-none"
+            className="min-h-[240px] resize-y rounded-2xl border-slate-700 !bg-[#161a2c] p-5 font-mono text-sm leading-6 !text-slate-100 placeholder:text-slate-400 shadow-inner"
             spellCheck={false}
           />
         </div>
@@ -284,23 +289,25 @@ export function CoraCodePanel({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="pointer-events-none absolute right-0 h-3.5 w-3.5 opacity-60" />
               </span>
               {analysis ? (
                 <span className="text-[var(--cc-text-muted)]">· {analysis.languageLabel}</span>
               ) : null}
             </label>
           </div>
-          {filename ? (
-            <p className="text-xs text-[var(--cc-text-muted)]">{filename}</p>
-          ) : null}
+          {filename ? <p className="text-xs text-[var(--cc-text-muted)]">{filename}</p> : null}
         </div>
 
+        {fileError && (
+          <p role="alert" className="mt-2 text-sm text-rose-600">
+            {fileError}
+          </p>
+        )}
         <input
           ref={fileRef}
           type="file"
           className="hidden"
-          accept=".cpp,.cc,.cxx,.c,.h,.hpp,.m,.py,.java,.js,.ts,.tsx,.jsx,.zip,.txt"
+          accept=".cpp,.cc,.cxx,.c,.h,.hpp,.m,.py,.java,.js,.ts,.tsx,.jsx,.txt"
           onChange={(e) => {
             if (e.target.files) void addFiles(e.target.files)
             e.target.value = ""
@@ -341,6 +348,10 @@ export function CoraCodePanel({
             exit={{ opacity: 0, y: -8 }}
             className="space-y-5"
           >
+            <p className="text-xs text-muted-foreground">
+              Static estimates only. The walkthrough follows source order for up to 200 lines. Run your
+              program in CodeBench for actual values and output.
+            </p>
             <AnalysisHeader analysis={analysis} ctaFill={cta.fill} ctaIcon={cta.icon} />
 
             <div className="flex flex-wrap gap-1.5">
@@ -369,7 +380,7 @@ export function CoraCodePanel({
               ))}
             </div>
 
-            <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+            <section className="rounded-2xl border bg-card p-5">
               {analysisTab === "overview" ? (
                 <OverviewTab
                   analysis={analysis}
@@ -447,7 +458,7 @@ function AnalysisHeader({
   ctaIcon: string
 }) {
   return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <section className="rounded-2xl border bg-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
@@ -457,11 +468,11 @@ function AnalysisHeader({
           <ul className="mt-3 flex flex-wrap gap-3 text-sm">
             <li className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
               <Check className="h-4 w-4" />
-              {analysis.compiles ? "Compiles" : "Needs compile review"}
+              {analysis.compiles ? "Static review" : "Needs compile review"}
             </li>
             <li className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
               <Check className="h-4 w-4" />
-              {analysis.runtimeOk ? "No runtime issues detected" : "Runtime risk detected"}
+              {analysis.runtimeOk ? "Run in CodeBench to verify" : "Runtime risk detected"}
             </li>
             {analysis.improvementCount > 0 ? (
               <li className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
@@ -564,7 +575,7 @@ function ExecutionTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold text-[var(--cc-text)]">
-          Execution visualizer · Step {step + 1} of {total}
+          Source walkthrough · Step {step + 1} of {total}
         </p>
         <div className="flex items-center gap-1.5">
           <Button
@@ -596,14 +607,14 @@ function ExecutionTab({
             onClick={onPlay}
           >
             <Play className="h-3.5 w-3.5" />
-            Play execution
+            Play walkthrough
           </Button>
         </div>
       </div>
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--muted)]/20 p-4">
         <p className="font-mono text-sm text-[var(--cc-text)]">{current.label}</p>
-        <p className="mt-1 text-xs text-[var(--cc-text-muted)]">{current.detail}</p>
+        <p className="mt-2 overflow-x-auto whitespace-pre font-mono text-sm">{current.detail}</p>
         <p className="mt-3 text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>
           Current step
         </p>
@@ -612,15 +623,13 @@ function ExecutionTab({
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-2xl border border-[var(--border)] p-3">
           <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--cc-text-muted)]">
-            Variables
+            Initializers
           </p>
           <ul className="mt-2 space-y-1.5 font-mono text-xs">
             {analysis.variables.map((v) => (
               <li key={v.name} className="flex justify-between gap-2">
                 <span className="text-[var(--cc-text)]">{v.name}</span>
-                <span className="text-[var(--cc-text-muted)]">
-                  {step === 0 ? "—" : v.value}
-                </span>
+                <span className="text-[var(--cc-text-muted)]">{v.value}</span>
               </li>
             ))}
           </ul>
@@ -629,13 +638,11 @@ function ExecutionTab({
           <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--cc-text-muted)]">
             Output
           </p>
-          <p className="mt-2 font-mono text-xs text-[var(--cc-text-secondary)]">
-            {step >= total - 1 ? "Ready" : analysis.outputPreview}
-          </p>
+          <p className="mt-2 font-mono text-xs text-[var(--cc-text-secondary)]">{analysis.outputPreview}</p>
         </div>
         <div className="rounded-2xl border border-[var(--border)] p-3">
           <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--cc-text-muted)]">
-            Call stack
+            Functions
           </p>
           <ul className="mt-2 space-y-1 font-mono text-xs text-[var(--cc-text)]">
             {analysis.callStack.map((frame) => (
@@ -714,7 +721,13 @@ function IssueCard({
       ) : null}
       <p className="mt-3 text-sm text-[var(--cc-text-secondary)]">{issue.question}</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" className="rounded-full" onClick={() => onReveal("hint")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="rounded-full"
+          onClick={() => onReveal("hint")}
+        >
           Give me a hint
         </Button>
         <Button
@@ -726,7 +739,13 @@ function IssueCard({
         >
           Explain issue
         </Button>
-        <Button type="button" size="sm" variant="outline" className="rounded-full" onClick={() => onReveal("fix")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="rounded-full"
+          onClick={() => onReveal("fix")}
+        >
           Show fix idea
         </Button>
       </div>
@@ -738,7 +757,11 @@ function IssueCard({
             animate={{ opacity: 1, y: 0 }}
             className="mt-3 rounded-xl bg-[var(--muted)]/35 p-3 text-xs leading-relaxed text-[var(--cc-text-secondary)]"
           >
-            {mode === "hint" ? issue.hint : mode === "explain" ? issue.explain : `${issue.explain} Try correcting it yourself before asking Cora for a full patch.`}
+            {mode === "hint"
+              ? issue.hint
+              : mode === "explain"
+                ? issue.explain
+                : `${issue.explain} Try correcting it yourself before asking Cora for a full patch.`}
           </motion.p>
         ) : null}
       </AnimatePresence>
@@ -746,15 +769,9 @@ function IssueCard({
   )
 }
 
-function QualityTab({
-  analysis,
-  onImprove,
-}: {
-  analysis: CoraCodeAnalysis
-  onImprove: () => void
-}) {
+function QualityTab({ analysis, onImprove }: { analysis: CoraCodeAnalysis; onImprove: () => void }) {
   const rows = [
-    ["Correctness", analysis.quality.correctness],
+    ["Static checks", analysis.quality.correctness],
     ["Readability", analysis.quality.readability],
     ["Efficiency", analysis.quality.efficiency],
     ["Maintainability", analysis.quality.maintainability],
@@ -840,7 +857,7 @@ function ChallengeBlock({
   ctaIcon: string
 }) {
   return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <section className="rounded-2xl border bg-card p-5">
       <h3 className="text-sm font-semibold text-[var(--cc-text)]">Challenge yourself</h3>
       <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
         Generated from your program — not a generic list.

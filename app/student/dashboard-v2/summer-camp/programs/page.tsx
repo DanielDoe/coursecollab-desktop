@@ -1,6 +1,6 @@
-import { redirect } from "next/navigation"
+import { Navigate } from "react-router-dom"
 import { campRoute } from "@/lib/summer-camp/camper-nav"
 
 export default function ProgramsLegacyRedirect() {
-  redirect(campRoute("/browse"))
+  return <Navigate replace to={campRoute("/browse")} />
 }

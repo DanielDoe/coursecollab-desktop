@@ -1,4 +1,6 @@
 "use client"
+import { PolicyRetry } from "@/components/instructor/PolicyWorkspace"
+import { PolicyWorkspace } from "./PolicyWorkspace"
 
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useState, type ReactNode } from "react"
@@ -9,7 +11,6 @@ import { Label } from "@/components/ui/label"
 import {
   InstructorAdminQuickLink,
   InstructorPolicyDividedList,
-  InstructorPolicySurfaceCard,
   InstructorPolicyToggleRow,
 } from "@/components/instructor/InstructorPolicySurfaceCard"
 import { InstructorPolicyLoadingState } from "@/components/instructor/InstructorPolicyLoadingState"
@@ -107,14 +108,25 @@ const BLOCK_PRESETS = [
 ] as const
 
 export function InstructorClassroomPointsRulesHub({ embedded = false }: { embedded?: boolean }) {
+  const state = useInstructorCoursePolicies()
+  return <ClassroomPolicyEditor embedded={embedded} state={state} />
+}
+export function ClassroomPolicyEditor({
+  embedded,
+  state,
+}: {
+  embedded: boolean
+  state: ReturnType<typeof useInstructorCoursePolicies>
+}) {
   const { toast } = useToast()
-  const { policies, setPolicies, loading, saving, save } = useInstructorCoursePolicies()
+  const { policies, setPolicies, failed, reload, loading, saving, save } = state
   const [backfilling, setBackfilling] = useState(false)
   const moduleId = embedded ? "classroom-points" : "classroom-points-rules"
   const chrome = facultyEmbedChrome(moduleId)
   const spinner = facultyModuleSpinnerClass(moduleId)
   const switchClass = chrome.switchChecked
 
+  if (!loading && failed) return <PolicyRetry retry={reload} />
   if (loading) {
     return <InstructorPolicyLoadingState moduleId={moduleId} />
   }
@@ -135,8 +147,7 @@ export function InstructorClassroomPointsRulesHub({ embedded = false }: { embedd
   const runAiFeedbackBackfill = async () => {
     setBackfilling(true)
     try {
-      const instructorId =
-        typeof window !== "undefined" ? sessionStorage.getItem("instructorId") : null
+      const instructorId = typeof window !== "undefined" ? sessionStorage.getItem("instructorId") : null
       const res = await instructorApiFetch("/api/instructor/classroom-points/bulk-ai-evaluate", {
         method: "POST",
         headers: {
@@ -168,188 +179,177 @@ export function InstructorClassroomPointsRulesHub({ embedded = false }: { embedd
   }
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
-      <InstructorPolicySurfaceCard
-        className="w-full"
-        title={embedded ? "Configuration" : "Classroom points rules"}
-        description={
-          embedded
-            ? "Grade mapping, student panels, automation, and integrity settings for this course."
-            : `${pointsForFullGrade} pts for full grade (${gradeSlice}/10 slice) · ${p.max_daily_submission_points} daily cap · ${submissionBlocksLabel}`
-        }
-      >
-        <PolicyBlock
-          title="Grade mapping"
-          description="How raw classroom points translate to the gradebook slice."
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <NumField
-              id="full-grade-pts"
-              label="Raw points for full classroom grade"
-              hint={`At ${p.points_for_full_grade} raw points, students earn the full 10-point classroom slice.`}
-              value={p.points_for_full_grade}
-              onChange={(n) => patch({ points_for_full_grade: n })}
-              min={1}
-              max={10000}
-            />
-            <NumField
-              id="daily-cap"
-              label="Max daily submission points"
-              hint="Caps how many points a student can earn from submissions per day."
-              value={p.max_daily_submission_points}
-              onChange={(n) => patch({ max_daily_submission_points: n })}
-              min={0}
-              max={1000}
-            />
-          </div>
-        </PolicyBlock>
-
-        <PolicyBlock
-          title="Student submission blocks"
-          description="Choose which assignment types appear on the student classroom points page."
-        >
-          <div className="flex flex-wrap gap-1.5">
-            {BLOCK_PRESETS.map(({ id, label, icon: Icon, patch: presetPatch, active }) => {
-              const isActive = active(p)
-              return (
-                <Button
-                  key={id}
-                  type="button"
-                  variant="ghost"
-                  className={cn(
-                    "h-auto gap-1.5 rounded-lg px-3 py-2",
-                    isActive ? chrome.solid : chrome.quiet,
-                  )}
-                  onClick={() => patch(presetPatch)}
-                >
-                  {Icon ? <Icon className="h-3.5 w-3.5" /> : null}
-                  {label}
-                </Button>
-              )
-            })}
-          </div>
-
-          <InstructorPolicyDividedList>
-            <InstructorPolicyToggleRow
-              label="Show Code Assignments block"
-              hint="Programming submissions with the in-page editor (typical for ELEG-style courses)."
-              checked={p.show_code_assignments}
-              onCheckedChange={(v) => patch({ show_code_assignments: v })}
-              switchClass={switchClass}
-            />
-            <InstructorPolicyToggleRow
-              label="Show Solution Assignments block"
-              hint="PDF, photo, or ink workspace submissions for worked solutions (typical for ECE2202-style courses)."
-              checked={p.show_solution_assignments}
-              onCheckedChange={(v) => patch({ show_solution_assignments: v })}
-              switchClass={switchClass}
-            />
-          </InstructorPolicyDividedList>
-        </PolicyBlock>
-
-        <PolicyBlock
-          title="Automation & integrity"
-          description="AI approval, student access, and duplicate detection defaults."
-        >
-          <InstructorPolicyDividedList>
-            <InstructorPolicyToggleRow
-              label="Blur peer names on student leaderboard (FERPA)"
-              hint="When on, students only see their own name and points. Turn off only with institutional FERPA release."
-              checked={p.blur_leaderboard_peer_names}
-              onCheckedChange={(v) => patch({ blur_leaderboard_peer_names: v })}
-              switchClass={switchClass}
-            />
-            <InstructorPolicyToggleRow
-              label="Allow student assignments (code & solutions)"
-              hint="Students can submit participation work for points."
-              checked={p.allow_student_submissions}
-              onCheckedChange={(v) => patch({ allow_student_submissions: v })}
-              switchClass={switchClass}
-            />
-            <InstructorPolicyToggleRow
-              label="Auto-approve classroom submissions (AI)"
-              hint="AI evaluates submissions, shows feedback, and awards points immediately when the score qualifies."
-              checked={p.auto_approve_submissions}
-              onCheckedChange={(v) => patch({ auto_approve_submissions: v })}
-              switchClass={switchClass}
-            />
-            <InstructorPolicyToggleRow
-              label="Auto-approve Practice Hub uploads (AI)"
-              hint="AI grades circuit and multi-part practice uploads and credits qualifying attempts immediately."
-              checked={p.auto_approve_practice_submissions}
-              onCheckedChange={(v) => patch({ auto_approve_practice_submissions: v })}
-              switchClass={switchClass}
-            />
-            <InstructorPolicyToggleRow
-              label="Duplicate detection"
-              hint="Flag similar submissions across students."
-              checked={p.duplicate_detection_enabled}
-              onCheckedChange={(v) => patch({ duplicate_detection_enabled: v })}
-              switchClass={switchClass}
-            />
-          </InstructorPolicyDividedList>
-        </PolicyBlock>
-
-        <PolicyBlock
-          title="AI feedback backfill"
-          description="Evaluate up to 25 existing submissions that do not yet have AI feedback. Approved points are preserved; run again to process the next batch."
-        >
+    <PolicyWorkspace
+      moduleId="classroom-points-rules"
+      summary={
+        embedded
+          ? "Grade mapping, student panels, automation, and integrity settings for this course."
+          : `${pointsForFullGrade} pts for full grade (${gradeSlice}/10 slice) · ${p.max_daily_submission_points} daily cap · ${submissionBlocksLabel}`
+      }
+      embedded={embedded}
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
+          <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+            {p.auto_approve_submissions ? "Classroom AI on" : "Classroom AI off"} ·{" "}
+            {p.auto_approve_practice_submissions ? "Practice AI on" : "Practice AI off"} · {submissionBlocksLabel}
+          </p>
           <Button
             type="button"
-            variant="outline"
-            disabled={backfilling}
-            onClick={() => void runAiFeedbackBackfill()}
-            className={cn("h-9 gap-2 rounded-lg", embedded ? chrome.quiet : PORTAL_OUTLINE_BTN)}
+            size="sm"
+            disabled={saving}
+            className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
+            onClick={handleSave}
           >
-            {backfilling ? (
-              <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} />
-            ) : (
-              <Wand2 className="h-4 w-4" />
-            )}
-            {backfilling ? "Running AI feedback…" : "Run AI feedback on existing submissions"}
+            {saving ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Save className="h-4 w-4" />}
+            Save {embedded ? "configuration" : "classroom points rules"}
           </Button>
-        </PolicyBlock>
+        </div>
+      }
+    >
+      <PolicyBlock title="Grade mapping" description="How raw classroom points translate to the gradebook slice.">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NumField
+            id="full-grade-pts"
+            label="Raw points for full classroom grade"
+            hint={`At ${p.points_for_full_grade} raw points, students earn the full 10-point classroom slice.`}
+            value={p.points_for_full_grade}
+            onChange={(n) => patch({ points_for_full_grade: n })}
+            min={1}
+            max={10000}
+          />
+          <NumField
+            id="daily-cap"
+            label="Max daily submission points"
+            hint="Caps how many points a student can earn from submissions per day."
+            value={p.max_daily_submission_points}
+            onChange={(n) => patch({ max_daily_submission_points: n })}
+            min={0}
+            max={1000}
+          />
+        </div>
+      </PolicyBlock>
 
-        <PolicyBlock title="Related">
-          <InstructorPolicyDividedList>
-            {!embedded ? (
-              <InstructorAdminQuickLink
-                href={`${FACULTY_DASHBOARD_BASE}/assessments/classroom-points`}
-                label="Open Classroom Points"
-                description="Award points, review submissions, and export portfolios"
-                variant="row"
-              />
-            ) : null}
-            <InstructorAdminQuickLink
-              href={`${FACULTY_DASHBOARD_BASE}/administration/grading-policies`}
-              label="Grade weights"
-              description="Adjust the classroom category weight in the final grade"
-              variant="row"
-            />
-          </InstructorPolicyDividedList>
-        </PolicyBlock>
-      </InstructorPolicySurfaceCard>
+      <PolicyBlock
+        title="Student submission blocks"
+        description="Choose which assignment types appear on the student classroom points page."
+      >
+        <div className="flex flex-wrap gap-1.5">
+          {BLOCK_PRESETS.map(({ id, label, icon: Icon, patch: presetPatch, active }) => {
+            const isActive = active(p)
+            return (
+              <Button
+                key={id}
+                type="button"
+                variant="ghost"
+                className={cn("h-auto gap-1.5 rounded-lg px-3 py-2", isActive ? chrome.solid : chrome.quiet)}
+                onClick={() => patch(presetPatch)}
+              >
+                {Icon ? <Icon className="h-3.5 w-3.5" /> : null}
+                {label}
+              </Button>
+            )
+          })}
+        </div>
 
-      <div className="flex w-full flex-wrap items-center justify-between gap-3">
-        <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-          {p.auto_approve_submissions ? "Classroom AI on" : "Classroom AI off"} ·{" "}
-          {p.auto_approve_practice_submissions ? "Practice AI on" : "Practice AI off"} · {submissionBlocksLabel}
-        </p>
+        <InstructorPolicyDividedList>
+          <InstructorPolicyToggleRow
+            label="Show Code Assignments block"
+            hint="Programming submissions with the in-page editor (typical for ELEG-style courses)."
+            checked={p.show_code_assignments}
+            onCheckedChange={(v) => patch({ show_code_assignments: v })}
+            switchClass={switchClass}
+          />
+          <InstructorPolicyToggleRow
+            label="Show Solution Assignments block"
+            hint="PDF, photo, or ink workspace submissions for worked solutions (typical for ECE2202-style courses)."
+            checked={p.show_solution_assignments}
+            onCheckedChange={(v) => patch({ show_solution_assignments: v })}
+            switchClass={switchClass}
+          />
+        </InstructorPolicyDividedList>
+      </PolicyBlock>
+
+      <PolicyBlock
+        title="Automation & integrity"
+        description="AI approval, student access, and duplicate detection defaults."
+      >
+        <InstructorPolicyDividedList>
+          <InstructorPolicyToggleRow
+            label="Blur peer names on student leaderboard (FERPA)"
+            hint="Off by default (real names shown). Turn on to hide classmate names on the student ranks view."
+            checked={p.blur_leaderboard_peer_names}
+            onCheckedChange={(v) => patch({ blur_leaderboard_peer_names: v })}
+            switchClass={switchClass}
+          />
+          <InstructorPolicyToggleRow
+            label="Allow student assignments (code & solutions)"
+            hint="Students can submit participation work for points."
+            checked={p.allow_student_submissions}
+            onCheckedChange={(v) => patch({ allow_student_submissions: v })}
+            switchClass={switchClass}
+          />
+          <InstructorPolicyToggleRow
+            label="Auto-approve classroom submissions (AI)"
+            hint="AI evaluates submissions, shows feedback, and awards points immediately when the score qualifies."
+            checked={p.auto_approve_submissions}
+            onCheckedChange={(v) => patch({ auto_approve_submissions: v })}
+            switchClass={switchClass}
+          />
+          <InstructorPolicyToggleRow
+            label="Auto-approve Practice Hub uploads (AI)"
+            hint="AI grades circuit and multi-part practice uploads and credits qualifying attempts immediately."
+            checked={p.auto_approve_practice_submissions}
+            onCheckedChange={(v) => patch({ auto_approve_practice_submissions: v })}
+            switchClass={switchClass}
+          />
+          <InstructorPolicyToggleRow
+            label="Duplicate detection"
+            hint="Flag similar submissions across students."
+            checked={p.duplicate_detection_enabled}
+            onCheckedChange={(v) => patch({ duplicate_detection_enabled: v })}
+            switchClass={switchClass}
+          />
+        </InstructorPolicyDividedList>
+      </PolicyBlock>
+
+      <PolicyBlock
+        title="AI feedback backfill"
+        description="Evaluate up to 25 existing submissions that do not yet have AI feedback. Approved points are preserved; run again to process the next batch."
+      >
         <Button
           type="button"
-          size="sm"
-          disabled={saving}
-          className={cn("h-9 gap-2 rounded-lg", chrome.cta)}
-          onClick={handleSave}
+          variant="outline"
+          disabled={backfilling}
+          onClick={() => void runAiFeedbackBackfill()}
+          className={cn("h-9 gap-2 rounded-lg", embedded ? chrome.quiet : PORTAL_OUTLINE_BTN)}
         >
-          {saving ? (
+          {backfilling ? (
             <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} />
           ) : (
-            <Save className="h-4 w-4" />
+            <Wand2 className="h-4 w-4" />
           )}
-          Save {embedded ? "configuration" : "classroom points rules"}
+          {backfilling ? "Running AI feedback…" : "Run AI feedback on existing submissions"}
         </Button>
-      </div>
-    </div>
+      </PolicyBlock>
+
+      <PolicyBlock title="Related">
+        <InstructorPolicyDividedList>
+          {!embedded ? (
+            <InstructorAdminQuickLink
+              href={`${FACULTY_DASHBOARD_BASE}/assessments/classroom-points`}
+              label="Open Classroom Points"
+              description="Award points, review submissions, and export portfolios"
+              variant="row"
+            />
+          ) : null}
+          <InstructorAdminQuickLink
+            href={`${FACULTY_DASHBOARD_BASE}/administration/grading-policies`}
+            label="Grade weights"
+            description="Adjust the classroom category weight in the final grade"
+            variant="row"
+          />
+        </InstructorPolicyDividedList>
+      </PolicyBlock>
+    </PolicyWorkspace>
   )
 }

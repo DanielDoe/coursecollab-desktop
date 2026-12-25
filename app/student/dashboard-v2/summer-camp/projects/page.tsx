@@ -123,7 +123,7 @@ function ProjectCard({
           </Badge>
         )}
         {p.estimated_hours && (
-          <span className="text-[10px] text-muted-foreground inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/5">
+          <span className="text-[10px] text-[var(--cc-text-secondary)] inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--muted)]">
             <Clock className="h-3 w-3" /> {p.estimated_hours} hrs
           </span>
         )}

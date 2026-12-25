@@ -1,12 +1,13 @@
 "use client"
 
+import { PortalSignIn } from "@/components/auth/PortalSignIn"
 import { useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { AuthGlassCard, AuthShell } from "@/components/auth/AuthShell"
+import { PageLoading } from "@/components/ui/page-loading"
 import { StudentAuthForm } from "@/components/auth/StudentAuthForm"
 import { useAuth } from "@/lib/auth-context"
 import { getStudentData, isStudentAuthenticated, studentApiFetch } from "@/lib/auth"
-import { readRememberedUniversity, hasRememberedStudentUniversity } from "@/lib/remembered-auth"
+import { readRememberedUniversity } from "@/lib/remembered-auth"
 import { readSessionSelectedUniversity } from "@/lib/universities-shared"
 import { tryRestoreStudentSessionFromRefresh, hasStudentExplicitSignOut } from "@/lib/student-session-restore-client"
 import { clearLeftoverClientSessions } from "@/lib/session-restore-guard"
@@ -18,17 +19,21 @@ export default function AuthStudentLoginPage() {
   const { university, selectedUniversityId, setSelectedUniversity } = useAuth()
   const expired = searchParams.get("reason") === "session_expired"
   const signedOut = searchParams.get("signed_out") === "1"
+  const [mounted, setMounted] = useState(false)
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
+    setMounted(true)
     if (searchParams.get("change") === "1" || signedOut || expired || hasStudentExplicitSignOut()) {
-      clearLeftoverClientSessions()
+      clearLeftoverClientSessions("student")
       setReady(true)
       return
     }
 
+    let cancelled = false
     void (async () => {
       const restored = await tryRestoreStudentSessionFromRefresh()
+      if (cancelled) return
       if (restored && isStudentAuthenticated()) {
         let count = studentEnrollmentCount(getStudentData()?.enrollments)
         if (count < 2) {
@@ -42,12 +47,14 @@ export default function AuthStudentLoginPage() {
             /* keep session count */
           }
         }
+        if (cancelled) return
         router.replace(count > 1 ? "/auth/student/select-course" : "/student/dashboard-v2")
         return
       }
-      clearLeftoverClientSessions()
+      clearLeftoverClientSessions("student")
       setReady(true)
     })()
+    return () => { cancelled = true }
   }, [expired, router, searchParams, signedOut])
 
   useEffect(() => {
@@ -66,15 +73,11 @@ export default function AuthStudentLoginPage() {
     router.replace("/auth/university")
   }, [ready, selectedUniversityId, router, setSelectedUniversity])
 
-  if (!ready || !university) return null
-
-  const backHref = hasRememberedStudentUniversity() ? "/auth/university?change=1" : "/auth/university"
+  if (!mounted || !university) return <PageLoading label="Opening student sign in…" />
 
   return (
-    <AuthShell backHref={backHref} university={university}>
-      <AuthGlassCard>
-        <StudentAuthForm university={university} expired={expired} />
-      </AuthGlassCard>
-    </AuthShell>
+    <PortalSignIn university={university} changeHref="/auth/university?change=1">
+      <StudentAuthForm university={university} expired={expired} checkingSession={!ready} showSchool={false} />
+    </PortalSignIn>
   )
 }

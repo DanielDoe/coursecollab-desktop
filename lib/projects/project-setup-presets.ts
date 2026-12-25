@@ -3,11 +3,20 @@ import { applyGradingMethodFlags } from "@/lib/projects/project-grading-methods"
 import type { CourseProjectAssignmentRecord } from "@/lib/projects/project-grading-types"
 import { slugifySectionKey } from "@/lib/projects/project-template-utils"
 import { DEFAULT_SECTION_CONFIG } from "@/lib/projects/project-template-types"
+import {
+  ELEG1301_SOFTWARE_APP_DESCRIPTION,
+  ELEG1301_SOFTWARE_APP_INSTRUCTIONS,
+  ELEG1301_SOFTWARE_APP_MAX_POINTS,
+  ELEG1301_SOFTWARE_APP_TITLE,
+  eleg1301SoftwareAppRubric,
+  eleg1301SoftwareAppSections,
+} from "@/lib/projects/eleg1301-software-app-template"
 
 export type ProjectSetupPresetId =
   | "custom"
   | "legacy_voting_instructor_50"
   | "structured_engineering_report"
+  | "eleg1301_software_app"
   | "instructor_only_group"
   | "voting_only"
   | "instructor_plus_ai"
@@ -21,6 +30,7 @@ export type ProjectSetupPreset = {
   grading: string
   /** After create, load engineering section template from public sample */
   applyEngineeringSectionTemplate?: boolean
+  applySoftwareAppSectionTemplate?: boolean
 }
 
 export const PROJECT_SETUP_PRESETS: ProjectSetupPreset[] = [
@@ -46,6 +56,15 @@ export const PROJECT_SETUP_PRESETS: ProjectSetupPreset[] = [
     report: "Structured report",
     grading: "Instructor 100% (change voting/AI on Grading tab)",
     applyEngineeringSectionTemplate: true,
+  },
+  {
+    id: "eleg1301_software_app",
+    title: "ELEG 1301/1304 application project",
+    subtitle:
+      "Fifteen graded report sections. Groups of not more than three (solo allowed). Instructor + AI grading.",
+    report: "Structured report",
+    grading: "AI grades 100%. Instructor reviews and finalizes.",
+    applySoftwareAppSectionTemplate: true,
   },
   {
     id: "instructor_only_group",
@@ -100,6 +119,38 @@ export function buildAssignmentFromPreset(
         },
         { studentVoting: false, instructorGrading: true, aiGrading: false, instructorAiAssist: true },
       )
+      break
+    case "eleg1301_software_app":
+      base = applyGradingMethodFlags(
+        {
+          ...createEmptyProjectAssignment(0, null),
+          title: trimmed || ELEG1301_SOFTWARE_APP_TITLE,
+          description: ELEG1301_SOFTWARE_APP_DESCRIPTION,
+          instructions: ELEG1301_SOFTWARE_APP_INSTRUCTIONS,
+          max_points: ELEG1301_SOFTWARE_APP_MAX_POINTS,
+          project_mode: "group",
+          min_group_size: 1,
+          max_group_size: 3,
+          submission: {
+            ...createEmptyProjectAssignment(0, null).submission,
+            proposal_mode: "named_template",
+          },
+          rubric: eleg1301SoftwareAppRubric(),
+          presentation: {
+            required: true,
+            window_start: null,
+            window_end: null,
+            duration_minutes: 10,
+            location: null,
+            slides_required: true,
+            demonstration_required: true,
+            points_weight_percent: 0,
+            rubric_section_id: "eleg1301-s15",
+          },
+        },
+        { studentVoting: false, instructorGrading: true, aiGrading: false, instructorAiAssist: true },
+      )
+      base.ai_grading_settings = { ...base.ai_grading_settings, auto_run_on_submit: true }
       break
     case "instructor_only_group":
       base = applyGradingMethodFlags(
@@ -191,6 +242,26 @@ export async function applyEngineeringReportTemplate(
     body: JSON.stringify({
       submission_mode: "STRUCTURED_REPORT",
       sections,
+      submission_workflow: {
+        confirmation_mode: "ALL_MEMBERS",
+        require_references: true,
+        require_presentation_upload: true,
+      },
+    }),
+  })
+}
+
+export async function applyEleg1301SoftwareAppTemplate(
+  assignmentId: number,
+  apiFetch: (url: string, init?: RequestInit) => Promise<Response>,
+  headers: Record<string, string>,
+) {
+  await apiFetch(`/api/instructor/project-assignments/${assignmentId}/template-sections`, {
+    method: "PUT",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      submission_mode: "STRUCTURED_REPORT",
+      sections: eleg1301SoftwareAppSections(),
       submission_workflow: {
         confirmation_mode: "ALL_MEMBERS",
         require_references: true,

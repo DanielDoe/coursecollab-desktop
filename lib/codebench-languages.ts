@@ -1,6 +1,6 @@
 import { stripCodebenchProbeComments } from "@/lib/codebench-strip-probe-comments"
 
-export type CodebenchLanguageId = "cpp" | "c" | "python"
+export type CodebenchLanguageId = "cpp" | "c" | "python" | "matlab"
 
 export type CodebenchLanguage = {
   id: CodebenchLanguageId
@@ -58,6 +58,18 @@ def main():
 if __name__ == "__main__":
     main()`,
   },
+  {
+    id: "matlab",
+    label: "MATLAB",
+    monacoLanguage: "matlab",
+    fileName: "main.m",
+    apiLanguage: "matlab",
+    defaultCode: `% MATLAB script
+% Write your solution here
+
+disp('Hello, MATLAB!')
+`,
+  },
 ]
 
 export const DEFAULT_CODEBENCH_LANGUAGE_ID: CodebenchLanguageId = "cpp"
@@ -72,12 +84,13 @@ export function isCodebenchLanguageId(id: string | null | undefined): id is Code
   return Boolean(id && SELECTABLE.has(id))
 }
 
-/** Maps leftover stored ids (JavaScript, Auto-detect, …) onto the three supported languages. */
+/** Maps leftover stored ids (JavaScript, Auto-detect, …) onto the supported languages. */
 export function normalizeCodebenchLanguageId(id: string | null | undefined): CodebenchLanguageId {
   if (isCodebenchLanguageId(id)) return id
   const raw = String(id ?? "").trim().toLowerCase()
   if (raw === "c++" || raw === "cplusplus") return "cpp"
   if (raw === "py" || raw === "python3") return "python"
+  if (raw === "octave" || raw === "matlab") return "matlab"
   return DEFAULT_CODEBENCH_LANGUAGE_ID
 }
 
@@ -88,6 +101,13 @@ function normalizeForCompare(source: string): string {
 export function isCodebenchBoilerplate(code: string, languageId: CodebenchLanguageId): boolean {
   const lang = getCodebenchLanguage(languageId)
   return normalizeForCompare(code) === normalizeForCompare(lang.defaultCode)
+}
+
+/** True for an empty buffer or any language's starter, including a C++ starter left in a MATLAB file. */
+export function isAnyCodebenchBoilerplate(code: string): boolean {
+  const normalized = normalizeForCompare(code)
+  if (!normalized) return true
+  return CODEBENCH_LANGUAGES.some((lang) => normalizeForCompare(lang.defaultCode) === normalized)
 }
 
 /**
@@ -129,6 +149,7 @@ export function codebenchLiveCodeToPersist(
   if (!incoming.trim()) return previous.trim() ? previous : incoming
   const lang = normalizeCodebenchLanguageId(languageId)
   if (previous.trim() && isCodebenchBoilerplate(incoming, lang) && !isCodebenchBoilerplate(previous, lang)) {
+    if (isAnyCodebenchBoilerplate(previous)) return incoming
     return previous
   }
   if (previous.trim() && isAbruptLiveCodeReset(previous, incoming, lang)) return previous
@@ -151,6 +172,8 @@ export function detectCodebenchLanguageFromCode(code: string): CodebenchLanguage
   add("c", 8, /\bprintf\s*\(|\bscanf\s*\(/.test(sample))
   add("python", 12, /^(\s*(def |class |import |from ))/m.test(sample) || /if __name__\s*==\s*['"]__main__['"]/.test(sample))
   add("python", 6, /:\s*$/m.test(sample) && !/[;{}]/.test(sample.slice(0, 120)))
+  add("matlab", 14, /^\s*%/.test(sample) && /\b(disp|plot|fprintf|function)\b/.test(sample))
+  add("matlab", 10, /\bfunction\s+\[?.+\]?\s*=/.test(sample) && /\bend\b/.test(sample))
 
   if (!rules.length) return "cpp"
   rules.sort((a, b) => b.score - a.score)
@@ -219,6 +242,7 @@ const EXTENSION_TO_LANGUAGE: Record<string, CodebenchLanguageId> = {
   c: "c",
   h: "c",
   py: "python",
+  m: "matlab",
 }
 
 export function extensionForLanguage(languageId: string): string {

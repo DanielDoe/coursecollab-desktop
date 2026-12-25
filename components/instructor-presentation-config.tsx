@@ -1,72 +1,75 @@
-"use client";
+"use client"
 
-import { useState, useEffect, useMemo } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { useToast } from "@/hooks/use-toast";
-import { Calendar, Save, RefreshCw, Plus } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Checkbox } from "@/components/ui/checkbox";
-import { getProjectModuleSessionCodes, PROJECT_MODULE_SESSIONS } from "@/lib/project-module-sessions";
-import type { DayScheduleEntry } from "@/lib/presentation-window-time";
-import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome";
-import { portalListStripe } from "@/lib/portal-module-themes";
-import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes";
+import { useQuery } from "@tanstack/react-query"
+import { projectQuery } from "@/lib/data/faculty-projects"
+import { useState, useMemo } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { useToast } from "@/hooks/use-toast"
+import { Calendar, Save, RefreshCw, Plus } from "lucide-react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Checkbox } from "@/components/ui/checkbox"
+
+import type { DayScheduleEntry } from "@/lib/presentation-window-time"
+import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
+import { portalListStripe } from "@/lib/portal-module-themes"
+import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import {
   FacultyIntegratedToolbar,
   facultyToolbarFilterButtonClass,
-} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar";
-import { cn } from "@/lib/utils";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes";
+} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
+import { cn } from "@/lib/utils"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { facultyModuleSpinnerClass } from "@/lib/faculty-module-themes"
+import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 
 function formatDayScheduleWindows(
   entry: DayScheduleEntry | undefined,
   fallbackStart: string,
   fallbackEnd: string,
-  formatTime: (t: string) => string
+  formatTime: (t: string) => string,
 ): string {
   if (!entry) {
-    return `${formatTime(fallbackStart)}–${formatTime(fallbackEnd)}`;
+    return `${formatTime(fallbackStart)}–${formatTime(fallbackEnd)}`
   }
-  const windows = Array.isArray(entry) ? entry : [entry];
-  return windows.map((w) => `${formatTime(w.start_time)}–${formatTime(w.end_time)}`).join(", ");
+  const windows = Array.isArray(entry) ? entry : [entry]
+  return windows.map((w) => `${formatTime(w.start_time)}–${formatTime(w.end_time)}`).join(", ")
 }
 
 interface PresentationConfig {
-  id: number;
-  session: string;
-  presentation_start_date: string;
-  presentation_end_date: string;
-  lecture_days: string[];
-  start_time: string;
-  end_time: string;
-  slot_duration: number;
-  location: string;
-  is_active: boolean;
-  schedule_by_day?: Record<string, DayScheduleEntry> | null;
+  id: number
+  session: string
+  presentation_start_date: string
+  presentation_end_date: string
+  lecture_days: string[]
+  start_time: string
+  end_time: string
+  slot_duration: number
+  location: string
+  is_active: boolean
+  schedule_by_day?: Record<string, DayScheduleEntry> | null
 }
 
 export function InstructorPresentationConfig() {
-  const chrome = facultyEmbedChrome("projects");
-  const fp = chrome.p;
-  const cardBase = chrome.card;
-  const { toast } = useToast();
-  const [configs, setConfigs] = useState<PresentationConfig[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [editingSession, setEditingSession] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sessionFilter, setSessionFilter] = useState("all");
-  const [dayFilter, setDayFilter] = useState("all");
-  const [viewMode, setViewMode] = useState<"grid" | "list">("list");
+  const chrome = facultyEmbedChrome("projects")
+  const fp = chrome.p
+  const cardBase = chrome.card
+  const { toast } = useToast()
+
+  const section = buildInstructorApiHeaders()["x-session-code"]
+  const configQuery = useQuery(projectQuery<{ configs: PresentationConfig[] }>("projects/presentation-config"))
+  const configs = useMemo(
+    () => (configQuery.data?.configs ?? []).filter((c) => !section || section === c.session),
+    [configQuery.data, section],
+  )
+  const loading = configQuery.isLoading
+  const [saving, setSaving] = useState(false)
+  const [editingSession, setEditingSession] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [sessionFilter, setSessionFilter] = useState("all")
+  const [dayFilter, setDayFilter] = useState("all")
+  const [viewMode, setViewMode] = useState<"grid" | "list">("list")
 
   // Form state for editing
   const [formData, setFormData] = useState({
@@ -78,44 +81,14 @@ export function InstructorPresentationConfig() {
     endTime: "",
     slotDuration: 20,
     location: "New Electrical Engineering Bldg 119",
-  });
+  })
 
-  const allSessions = getProjectModuleSessionCodes();
-  const allDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  const allSessions = section ? [section] : configs.map((c) => c.session)
+  const allDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 
-  useEffect(() => {
-    fetchConfigs();
-  }, []);
-
-  const fetchConfigs = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch("/api/projects/presentation-config");
-      const data = await response.json();
-      
-      if (response.ok) {
-        setConfigs(data.configs || []);
-      } else {
-        toast({
-          title: "Error",
-          description: "Failed to fetch configurations",
-          variant: "destructive",
-        });
-      }
-    } catch (error) {
-      console.error("Error fetching configs:", error);
-      toast({
-        title: "Error",
-        description: "Failed to fetch configurations",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const fetchConfigs = () => configQuery.refetch()
   const handleEdit = (config: PresentationConfig) => {
-    setEditingSession(config.session);
+    setEditingSession(config.session)
     setFormData({
       session: config.session,
       presentationStartDate: config.presentation_start_date,
@@ -125,23 +98,21 @@ export function InstructorPresentationConfig() {
       endTime: config.end_time.substring(0, 5), // HH:MM
       slotDuration: config.slot_duration,
       location: config.location,
-    });
-  };
+    })
+  }
 
   const handleNewConfig = () => {
-    const unusedSessions = allSessions.filter(
-      (s) => !configs.some((c) => c.session === s)
-    );
-    
+    const unusedSessions = allSessions.filter((s) => !configs.some((c) => c.session === s))
+
     if (unusedSessions.length === 0) {
       toast({
         title: "All Sessions Configured",
         description: "All available sessions already have configurations",
-      });
-      return;
+      })
+      return
     }
 
-    setEditingSession("new");
+    setEditingSession("new")
     setFormData({
       session: unusedSessions[0],
       presentationStartDate: "2026-04-20",
@@ -151,8 +122,8 @@ export function InstructorPresentationConfig() {
       endTime: "13:00",
       slotDuration: 20,
       location: "New Electrical Engineering Bldg 119",
-    });
-  };
+    })
+  }
 
   const handleDayToggle = (day: string) => {
     setFormData((prev) => ({
@@ -160,55 +131,21 @@ export function InstructorPresentationConfig() {
       lectureDays: prev.lectureDays.includes(day)
         ? prev.lectureDays.filter((d) => d !== day)
         : [...prev.lectureDays, day],
-    }));
-  };
+    }))
+  }
 
   const calculateSlotsCount = () => {
-    if (!formData.startTime || !formData.endTime) return 0;
-    
-    const [startH, startM] = formData.startTime.split(':').map(Number);
-    const [endH, endM] = formData.endTime.split(':').map(Number);
-    
-    const startMinutes = startH * 60 + startM;
-    const endMinutes = endH * 60 + endM;
-    const totalMinutes = endMinutes - startMinutes;
-    
-    return Math.floor(totalMinutes / formData.slotDuration);
-  };
+    if (!formData.startTime || !formData.endTime) return 0
 
-  const handleFixDates = async () => {
-    try {
-      setSaving(true);
-      const response = await fetch("/api/admin/fix-presentation-config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
+    const [startH, startM] = formData.startTime.split(":").map(Number)
+    const [endH, endM] = formData.endTime.split(":").map(Number)
 
-      if (response.ok) {
-        const data = await response.json();
-        toast({
-          title: "✅ Dates Fixed",
-          description: `Updated ${data.updated.length} session configurations with correct dates (Nov 17-25, 2025)`,
-        });
-        fetchConfigs();
-      } else {
-        const error = await response.json();
-        toast({
-          title: "Fix Failed",
-          description: error.error || "Failed to fix dates",
-          variant: "destructive",
-        });
-      }
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: "An error occurred while fixing dates",
-        variant: "destructive",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
+    const startMinutes = startH * 60 + startM
+    const endMinutes = endH * 60 + endM
+    const totalMinutes = endMinutes - startMinutes
+
+    return Math.floor(totalMinutes / formData.slotDuration)
+  }
 
   const handleSave = async () => {
     if (!formData.session || formData.lectureDays.length === 0 || !formData.startTime || !formData.endTime) {
@@ -216,17 +153,17 @@ export function InstructorPresentationConfig() {
         title: "Missing Information",
         description: "Please fill in all required fields",
         variant: "destructive",
-      });
-      return;
+      })
+      return
     }
 
     try {
-      setSaving(true);
+      setSaving(true)
 
-      const instructorSession = localStorage.getItem("instructorSession");
-      const instructorId = instructorSession ? JSON.parse(instructorSession).databaseId : null;
+      const instructorSession = localStorage.getItem("instructorSession")
+      const instructorId = instructorSession ? JSON.parse(instructorSession).databaseId : null
 
-      const response = await fetch("/api/projects/presentation-config", {
+      const response = await instructorApiFetch("/api/projects/presentation-config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -240,62 +177,61 @@ export function InstructorPresentationConfig() {
           location: formData.location,
           createdBy: instructorId,
         }),
-      });
+      })
 
       if (response.ok) {
         toast({
           title: "✅ Configuration Saved",
           description: `Presentation schedule updated for ${formData.session}`,
-        });
-        setEditingSession(null);
-        fetchConfigs();
+        })
+        setEditingSession(null)
+        fetchConfigs()
       } else {
-        const error = await response.json();
+        const error = await response.json()
         toast({
           title: "Save Failed",
           description: error.error || "Failed to save configuration",
           variant: "destructive",
-        });
+        })
       }
-    } catch (error) {
+    } catch {
       toast({
         title: "Error",
         description: "An error occurred while saving",
         variant: "destructive",
-      });
+      })
     } finally {
-      setSaving(false);
+      setSaving(false)
     }
-  };
+  }
 
   const formatTime = (time: string) => {
-    const [hours, minutes] = time.split(":");
-    const hour = parseInt(hours);
-    const ampm = hour >= 12 ? "PM" : "AM";
-    const displayHour = hour > 12 ? hour - 12 : hour === 0 ? 12 : hour;
-    return `${displayHour}:${minutes} ${ampm}`;
-  };
+    const [hours, minutes] = time.split(":")
+    const hour = parseInt(hours)
+    const ampm = hour >= 12 ? "PM" : "AM"
+    const displayHour = hour > 12 ? hour - 12 : hour === 0 ? 12 : hour
+    return `${displayHour}:${minutes} ${ampm}`
+  }
 
   const filteredConfigs = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = searchQuery.trim().toLowerCase()
     return configs.filter((config) => {
-      if (sessionFilter !== "all" && config.session !== sessionFilter) return false;
-      if (dayFilter !== "all" && !config.lecture_days.includes(dayFilter)) return false;
-      if (!query) return true;
-      const label =
-        PROJECT_MODULE_SESSIONS.find((x) => x.code === config.session)?.label ?? config.session;
+      if (sessionFilter !== "all" && config.session !== sessionFilter) return false
+      if (dayFilter !== "all" && !config.lecture_days.includes(dayFilter)) return false
+      if (!query) return true
+      const label = config.session
       const haystack = [label, config.session, config.location, config.lecture_days.join(" ")]
         .join(" ")
-        .toLowerCase();
-      return haystack.includes(query);
-    });
-  }, [configs, searchQuery, sessionFilter, dayFilter]);
+        .toLowerCase()
+      return haystack.includes(query)
+    })
+  }, [configs, searchQuery, sessionFilter, dayFilter])
 
   const formatDateRange = (start: string, end: string) => {
-    const startDate = new Date(start);
-    const endDate = new Date(end);
-    return `${startDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })} - ${endDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
-  };
+    const startDate = new Date(start)
+    const endDate = new Date(end)
+    return `${startDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })} - ${endDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+  }
 
   return (
     <div className="space-y-4">
@@ -318,19 +254,16 @@ export function InstructorPresentationConfig() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All sessions</SelectItem>
-                {PROJECT_MODULE_SESSIONS.map(({ code, label }) => (
+                {allSessions.map((code) => (
                   <SelectItem key={code} value={code}>
-                    {label}
+                    {code}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Select value={dayFilter} onValueChange={setDayFilter}>
               <SelectTrigger
-                className={cn(
-                  facultyToolbarFilterButtonClass(dayFilter !== "all"),
-                  "h-9 w-[140px] shadow-none",
-                )}
+                className={cn(facultyToolbarFilterButtonClass(dayFilter !== "all"), "h-9 w-[140px] shadow-none")}
               >
                 <SelectValue placeholder="Day" />
               </SelectTrigger>
@@ -355,16 +288,21 @@ export function InstructorPresentationConfig() {
         trailing={
           <>
             <Button
-              onClick={handleFixDates}
+              onClick={() => void fetchConfigs()}
               variant="ghost"
               size="sm"
               className={cn("h-9 rounded-lg", chrome.outline)}
               disabled={saving}
             >
               <RefreshCw className={cn("h-4 w-4 mr-1.5", saving && "animate-spin")} />
-              Fix dates
+              Refresh
             </Button>
-            <Button onClick={handleNewConfig} size="sm" className={cn("h-9 rounded-lg", chrome.cta)}>
+            <Button
+              disabled={!section || loading || configQuery.isError || configs.length > 0}
+              onClick={handleNewConfig}
+              size="sm"
+              className={cn("h-9 rounded-lg", chrome.cta)}
+            >
               <Plus className="h-4 w-4 mr-1.5" />
               Add session
             </Button>
@@ -372,106 +310,127 @@ export function InstructorPresentationConfig() {
         }
       />
 
-      {loading ? (
+      {configQuery.isError ? (
+        <p role="alert">Could not load presentation windows. Use Refresh to retry.</p>
+      ) : !section ? (
+        <p>Select a course section to configure presentation windows.</p>
+      ) : loading ? (
         <div className={cn(cardBase, "flex items-center justify-center py-16")}>
-          <div className={cn("h-8 w-8 animate-spin rounded-full border-2 border-t-transparent", facultyModuleSpinnerClass("projects"))} />
+          <div
+            className={cn(
+              "h-8 w-8 animate-spin rounded-full border-2 border-t-transparent",
+              facultyModuleSpinnerClass("projects"),
+            )}
+          />
         </div>
       ) : (
-      <div className={viewMode === "grid" ? "grid grid-cols-1 gap-3 md:grid-cols-2" : "space-y-3"}>
-        {filteredConfigs.map((config) => (
-          <div key={config.session} className={cn(cardBase, "p-4 sm:p-5")}>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0">
-                <h4 className={cn("font-semibold flex items-center gap-2", PORTAL_TEXT)}>
-                  <Calendar className={cn("h-4 w-4", fp.iconText)} />
-                  {PROJECT_MODULE_SESSIONS.find((x) => x.code === config.session)?.label ??
-                    `Session ${config.session}`}
-                </h4>
-                <p className={cn("text-xs mt-1", PORTAL_TEXT_MUTED)}>
-                  {config.lecture_days.join(", ")} ·{" "}
-                  {config.schedule_by_day &&
-                  typeof config.schedule_by_day === "object" &&
-                  Object.keys(config.schedule_by_day).length > 0 ? (
-                    <span className="block mt-0.5">
-                      Per-day:{" "}
-                      {config.lecture_days
-                        .map((d) => {
-                          const entry = config.schedule_by_day?.[d];
-                          return `${d} ${formatDayScheduleWindows(
-                            entry,
-                            config.start_time,
-                            config.end_time,
-                            formatTime,
-                          )}`;
-                        })
-                        .join(" · ")}
-                    </span>
-                  ) : (
-                    <>
-                      {formatTime(config.start_time)} – {formatTime(config.end_time)}
-                    </>
-                  )}
-                </p>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => handleEdit(config)} className={cn("h-9 rounded-lg shrink-0", chrome.outline)}>
-                Edit
-              </Button>
-            </div>
-            <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-              {([
-                {
-                  label: "Dates",
-                  value: formatDateRange(config.presentation_start_date, config.presentation_end_date),
-                },
-                { label: "Location", value: config.location, clamp: true },
-                { label: "Slot duration", value: `${config.slot_duration} min` },
-                {
-                  label: "Slots / day",
-                  value:
-                    config.schedule_by_day &&
+        <div className={viewMode === "grid" ? "grid grid-cols-1 gap-3 md:grid-cols-2" : "space-y-3"}>
+          {filteredConfigs.map((config) => (
+            <div key={config.session} className={cn(cardBase, "p-4 sm:p-5")}>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <h4 className={cn("font-semibold flex items-center gap-2", PORTAL_TEXT)}>
+                    <Calendar className={cn("h-4 w-4", fp.iconText)} />
+                    {`Session ${config.session}`}
+                  </h4>
+                  <p className={cn("text-xs mt-1", PORTAL_TEXT_MUTED)}>
+                    {config.lecture_days.join(", ")} ·{" "}
+                    {config.schedule_by_day &&
                     typeof config.schedule_by_day === "object" &&
-                    Object.keys(config.schedule_by_day).length > 0
-                      ? "Varies by day"
-                      : `${Math.floor(
-                          (parseInt(config.end_time.split(":")[0]) * 60 +
-                            parseInt(config.end_time.split(":")[1]) -
-                            parseInt(config.start_time.split(":")[0]) * 60 -
-                            parseInt(config.start_time.split(":")[1])) /
-                            config.slot_duration,
-                        )} slots`,
-                },
-              ] as const).map((tile, index) => {
-                const stripe = portalListStripe(index, chrome.theme.family)
-                return (
-                  <div key={tile.label} className={cn("rounded-lg border p-3", stripe.row, stripe.border)}>
-                    <p className={cn("text-[11px] font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
-                      {tile.label}
-                    </p>
-                    <p className={cn("mt-0.5 font-medium", PORTAL_TEXT, "clamp" in tile && tile.clamp && "line-clamp-2")}>
-                      {tile.value}
-                    </p>
-                  </div>
-                )
-              })}
+                    Object.keys(config.schedule_by_day).length > 0 ? (
+                      <span className="block mt-0.5">
+                        Per-day:{" "}
+                        {config.lecture_days
+                          .map((d) => {
+                            const entry = config.schedule_by_day?.[d]
+                            return `${d} ${formatDayScheduleWindows(
+                              entry,
+                              config.start_time,
+                              config.end_time,
+                              formatTime,
+                            )}`
+                          })
+                          .join(" · ")}
+                      </span>
+                    ) : (
+                      <>
+                        {formatTime(config.start_time)} – {formatTime(config.end_time)}
+                      </>
+                    )}
+                  </p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleEdit(config)}
+                  className={cn("h-9 rounded-lg shrink-0", chrome.outline)}
+                >
+                  Edit
+                </Button>
+              </div>
+              <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                {(
+                  [
+                    {
+                      label: "Dates",
+                      value: formatDateRange(config.presentation_start_date, config.presentation_end_date),
+                    },
+                    { label: "Location", value: config.location, clamp: true },
+                    { label: "Slot duration", value: `${config.slot_duration} min` },
+                    {
+                      label: "Slots / day",
+                      value:
+                        config.schedule_by_day &&
+                        typeof config.schedule_by_day === "object" &&
+                        Object.keys(config.schedule_by_day).length > 0
+                          ? "Varies by day"
+                          : `${Math.floor(
+                              (parseInt(config.end_time.split(":")[0]) * 60 +
+                                parseInt(config.end_time.split(":")[1]) -
+                                parseInt(config.start_time.split(":")[0]) * 60 -
+                                parseInt(config.start_time.split(":")[1])) /
+                                config.slot_duration,
+                            )} slots`,
+                    },
+                  ] as const
+                ).map((tile, index) => {
+                  const stripe = portalListStripe(index, chrome.theme.family)
+                  return (
+                    <div key={tile.label} className={cn("rounded-lg border p-3", stripe.row, stripe.border)}>
+                      <p className={cn("text-[11px] font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
+                        {tile.label}
+                      </p>
+                      <p
+                        className={cn(
+                          "mt-0.5 font-medium",
+                          PORTAL_TEXT,
+                          "clamp" in tile && tile.clamp && "line-clamp-2",
+                        )}
+                      >
+                        {tile.value}
+                      </p>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
-          </div>
-        ))}
-        {filteredConfigs.length === 0 && !editingSession ? (
-          <div className={cn(cardBase, "p-10 text-center", viewMode === "grid" && "md:col-span-2")}>
-            <div className={cn("mx-auto mb-3", chrome.iconBadge())}>
-              <Calendar className="h-5 w-5 !text-white" />
+          ))}
+          {filteredConfigs.length === 0 && !editingSession ? (
+            <div className={cn(cardBase, "p-10 text-center", viewMode === "grid" && "md:col-span-2")}>
+              <div className={cn("mx-auto mb-3", chrome.iconBadge())}>
+                <Calendar className="h-5 w-5 !text-white" />
+              </div>
+              <p className={cn("font-medium", PORTAL_TEXT)}>
+                {configs.length === 0 ? "No presentation schedules yet" : "No matching sessions"}
+              </p>
+              <p className={cn("text-sm mt-1", PORTAL_TEXT_MUTED)}>
+                {configs.length === 0
+                  ? "Add a session to set dates, times, and location."
+                  : "Try a different search or clear the session and day filters."}
+              </p>
             </div>
-            <p className={cn("font-medium", PORTAL_TEXT)}>
-              {configs.length === 0 ? "No presentation schedules yet" : "No matching sessions"}
-            </p>
-            <p className={cn("text-sm mt-1", PORTAL_TEXT_MUTED)}>
-              {configs.length === 0
-                ? "Add a session to set dates, times, and location."
-                : "Try a different search or clear the session and day filters."}
-            </p>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
       )}
 
       {editingSession && (
@@ -498,7 +457,7 @@ export function InstructorPresentationConfig() {
                       .filter((s) => !configs.some((c) => c.session === s))
                       .map((session) => (
                         <SelectItem key={session} value={session}>
-                          {PROJECT_MODULE_SESSIONS.find((x) => x.code === session)?.label ?? session}
+                          {session}
                         </SelectItem>
                       ))}
                   </SelectContent>
@@ -511,9 +470,7 @@ export function InstructorPresentationConfig() {
                 <Input
                   type="date"
                   value={formData.presentationStartDate}
-                  onChange={(e) =>
-                    setFormData({ ...formData, presentationStartDate: e.target.value })
-                  }
+                  onChange={(e) => setFormData({ ...formData, presentationStartDate: e.target.value })}
                 />
               </div>
               <div className="space-y-2">
@@ -521,9 +478,7 @@ export function InstructorPresentationConfig() {
                 <Input
                   type="date"
                   value={formData.presentationEndDate}
-                  onChange={(e) =>
-                    setFormData({ ...formData, presentationEndDate: e.target.value })
-                  }
+                  onChange={(e) => setFormData({ ...formData, presentationEndDate: e.target.value })}
                 />
               </div>
             </div>
@@ -580,9 +535,7 @@ export function InstructorPresentationConfig() {
                   max="60"
                   step="5"
                   value={formData.slotDuration}
-                  onChange={(e) =>
-                    setFormData({ ...formData, slotDuration: parseInt(e.target.value) })
-                  }
+                  onChange={(e) => setFormData({ ...formData, slotDuration: parseInt(e.target.value) })}
                 />
               </div>
               <div className="space-y-2">
@@ -600,11 +553,26 @@ export function InstructorPresentationConfig() {
               <AlertDescription>
                 <p className={cn("font-semibold mb-2", PORTAL_TEXT)}>Preview</p>
                 <div className={cn("text-sm space-y-1", PORTAL_TEXT_MUTED)}>
-                  <p>Session: <strong className={PORTAL_TEXT}>{formData.session}</strong></p>
-                  <p>Days: <strong className={PORTAL_TEXT}>{formData.lectureDays.join(", ") || "None selected"}</strong></p>
-                  <p>Time: <strong className={PORTAL_TEXT}>{formData.startTime} – {formData.endTime}</strong></p>
-                  <p>Slots per day: <strong className={PORTAL_TEXT}>{calculateSlotsCount()}</strong> ({formData.slotDuration} min each)</p>
-                  <p>Location: <strong className={PORTAL_TEXT}>{formData.location}</strong></p>
+                  <p>
+                    Session: <strong className={PORTAL_TEXT}>{formData.session}</strong>
+                  </p>
+                  <p>
+                    Days:{" "}
+                    <strong className={PORTAL_TEXT}>{formData.lectureDays.join(", ") || "None selected"}</strong>
+                  </p>
+                  <p>
+                    Time:{" "}
+                    <strong className={PORTAL_TEXT}>
+                      {formData.startTime} – {formData.endTime}
+                    </strong>
+                  </p>
+                  <p>
+                    Slots per day: <strong className={PORTAL_TEXT}>{calculateSlotsCount()}</strong> (
+                    {formData.slotDuration} min each)
+                  </p>
+                  <p>
+                    Location: <strong className={PORTAL_TEXT}>{formData.location}</strong>
+                  </p>
                 </div>
               </AlertDescription>
             </Alert>
@@ -614,7 +582,11 @@ export function InstructorPresentationConfig() {
                 <Save className="h-4 w-4 mr-2" />
                 {saving ? "Saving…" : "Save configuration"}
               </Button>
-              <Button variant="ghost" onClick={() => setEditingSession(null)} className={cn("rounded-lg", chrome.outline)}>
+              <Button
+                variant="ghost"
+                onClick={() => setEditingSession(null)}
+                className={cn("rounded-lg", chrome.outline)}
+              >
                 Cancel
               </Button>
             </div>
@@ -622,6 +594,5 @@ export function InstructorPresentationConfig() {
         </div>
       )}
     </div>
-  );
+  )
 }
-

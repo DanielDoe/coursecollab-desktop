@@ -16,8 +16,8 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { studentModuleIconBadgeClass } from "@/lib/student-module-themes"
-import { resolveStudentDatabaseId, studentApiFetch } from "@/lib/auth"
-import { cachedFetchJson } from "@/lib/student-client-cache"
+import { resolveStudentDatabaseId } from "@/lib/auth"
+import { loadStudentTier } from "@/lib/student-tier-client"
 import { CardWrapper } from "./CardWrapper"
 import type { MembershipTier } from "@/lib/membership-constants"
 import { canAccessAiTutor } from "@/lib/ai-tutor-access"
@@ -54,20 +54,11 @@ export function QuickModulesGrid() {
   useEffect(() => {
     const studentId = resolveStudentDatabaseId()
     if (!studentId) return
-    void cachedFetchJson(
-      `membership:${studentId}`,
-      async () => {
-        const res = await studentApiFetch(`/api/student/membership?studentId=${studentId}`)
-        if (!res.ok) throw new Error("membership")
-        return res.json()
-      },
-      300_000,
-    )
-      .then((data) => {
-        const tier = data?.membership?.tier as MembershipTier | undefined
-        if (tier) setMembershipTier(tier)
-      })
-      .catch(() => {})
+    let active = true
+    void loadStudentTier(studentId)
+      .then((tier) => { if (active) setMembershipTier(tier) })
+      .catch(() => { /* Keep the previous badge until refresh. */ })
+    return () => { active = false }
   }, [])
 
   return (
@@ -86,20 +77,11 @@ export function QuickModulesGrid() {
             module.id === "ai-tutor"
               ? membershipTier != null && !canAccessAiTutor(membershipTier)
               : module.minTier != null && !hasMinTier(membershipTier, module.minTier)
-          const Wrapper = locked ? "div" : Link
-          const wrapperProps = locked
-            ? {}
-            : { href: module.href }
-
-          return (
-            <CardWrapper key={module.id} delay={0.05 * i}>
-              <Wrapper
-                {...wrapperProps}
-                className={cn(
-                  "block p-4 transition-transform duration-300 hover:-translate-y-0.5",
-                  locked && "cursor-not-allowed opacity-75"
-                )}
-              >
+          const className = cn(
+            "block p-4 transition-transform duration-300 hover:-translate-y-0.5",
+            locked && "cursor-not-allowed opacity-75"
+          )
+          const content = (
                 <div className="flex items-center gap-3">
                   <div className={studentModuleIconBadgeClass(module.id)}>
                     {module.id === "ai-tutor" ? (
@@ -118,7 +100,11 @@ export function QuickModulesGrid() {
                     </p>
                   </div>
                 </div>
-              </Wrapper>
+              )
+          return (
+            <CardWrapper key={module.id} delay={0.05 * i}>
+              {locked ? <div className={className}>{content}</div> :
+                <Link className={className} href={module.href}>{content}</Link>}
             </CardWrapper>
           )
         })}

@@ -37,6 +37,27 @@ export const antiCheatConfig: AntiCheatConfig = {
 /**
  * Check if a question type is exempt from anti-cheat
  */
+export function isStrictModeExemptQuestion(question: {
+  question_type?: string | null
+  anti_cheat_exempt?: boolean | null
+  ai_code_language?: string | null
+} | null | undefined): boolean {
+  if (!question) return false
+  const type = (question.question_type || "").toLowerCase().replace(/[\s-]+/g, "_")
+  if (type === "code_write_plot") return true
+  if (question.anti_cheat_exempt === true) return true
+  const lang = (question.ai_code_language || "").toLowerCase()
+  return lang === "matlab" && (type === "code_write" || type === "code_problem")
+}
+
+export function questionRelaxesBrowserLockdown(question: {
+  question_type?: string | null
+  anti_cheat_exempt?: boolean | null
+  ai_code_language?: string | null
+} | null | undefined): boolean {
+  return isStrictModeExemptQuestion(question)
+}
+
 export function isQuestionTypeExempt(questionType: string): boolean {
   return antiCheatConfig.exemptQuestionTypes.includes(questionType)
 }

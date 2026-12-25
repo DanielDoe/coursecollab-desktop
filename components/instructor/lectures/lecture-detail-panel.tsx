@@ -3,7 +3,7 @@
 import type { LucideIcon } from "lucide-react"
 import {
   ArrowLeft,
-  BookOpen,
+  ChevronRight,
   Calendar,
   Edit,
   Eye,
@@ -17,7 +17,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { portalListStripe } from "@/lib/portal-module-themes"
+
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { formatLectureIndexLabel } from "@/lib/lecture-index-label"
 import { cn } from "@/lib/utils"
@@ -26,6 +26,9 @@ export type LectureDetailData = {
   id: number
   week: number
   title: string
+  views?: number
+  comments?: number
+  session_access?: string[] | null
   session: string | null
   description: string
   is_published: boolean
@@ -49,6 +52,7 @@ type LectureDetailPanelProps = {
 }
 
 type ActionTile = {
+  hint: string
   label: string
   icon: LucideIcon
   onClick: () => void
@@ -82,7 +86,7 @@ function StatusPill({ published }: { published: boolean }) {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-        Live
+        Published
       </span>
     )
   }
@@ -91,36 +95,6 @@ function StatusPill({ published }: { published: boolean }) {
       <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" aria-hidden />
       Draft
     </span>
-  )
-}
-
-function ActionGrid({
-  actions,
-  stripeOffset,
-}: {
-  actions: ActionTile[]
-  stripeOffset: number
-}) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      {actions.map((action, index) => {
-        const stripe = portalListStripe(stripeOffset + index)
-        const Icon = action.icon
-        return (
-          <button
-            key={action.label}
-            type="button"
-            onClick={action.onClick}
-            className="group flex min-h-[44px] items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-left transition-colors hover:bg-muted/40"
-          >
-            <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", stripe.iconWell)}>
-              <Icon className={cn("h-4 w-4", stripe.iconText)} />
-            </span>
-            <span className={cn("min-w-0 text-sm font-medium", PORTAL_TEXT)}>{action.label}</span>
-          </button>
-        )
-      })}
-    </div>
   )
 }
 
@@ -139,94 +113,142 @@ export function LectureDetailPanel({
   onDelete,
 }: LectureDetailPanelProps) {
   const { courseLine, lectureLine } = parseLectureTitle(lecture.title)
-  const { scheduledLabel, body } = parseLectureDescription(lecture.description)
+  const { scheduledLabel, body } = parseLectureDescription(lecture.description ?? "")
   const hasDeck = Boolean(lecture.pdf_url || lecture.original_file_url)
 
-  const actions: ActionTile[] = [
-    { label: "Preview", icon: Eye, onClick: onPreview },
-    { label: "Slides", icon: Presentation, onClick: onSlides },
-    { label: "Slide deck", icon: FileText, onClick: onSlideDeck },
-    { label: "Workspace", icon: PenLine, onClick: onWorkspace },
-    { label: "Materials", icon: Upload, onClick: onMaterials },
-    { label: "Sample practice", icon: Sparkles, onClick: onSamplePractice },
-    { label: "Edit details", icon: Edit, onClick: onEdit },
-    { label: "Comments", icon: MessageSquare, onClick: onComments },
+  const groups: { name: string; tools: ActionTile[] }[] = [
+    {
+      name: "Teaching materials",
+      tools: [
+        {
+          label: "Slide deck",
+          hint: hasDeck ? "View or replace the attached file" : "Attach a PDF or PowerPoint",
+          icon: FileText,
+          onClick: onSlideDeck,
+        },
+        { label: "Slides", hint: "Build interactive HTML slides", icon: Presentation, onClick: onSlides },
+        { label: "Materials", hint: "Manage links and view counts", icon: Upload, onClick: onMaterials },
+      ],
+    },
+    {
+      name: "Class activities",
+      tools: [
+        { label: "Workspace", hint: "Set up in-class questions", icon: PenLine, onClick: onWorkspace },
+        {
+          label: "Sample practice",
+          hint: "Add practice to individual slides",
+          icon: Sparkles,
+          onClick: onSamplePractice,
+        },
+        { label: "Comments", hint: "Read student discussions", icon: MessageSquare, onClick: onComments },
+      ],
+    },
   ]
-
   return (
-    <section className={cn(chrome.card, "overflow-hidden")}>
-      <div className={cn("border-b border-[var(--border)] px-4 py-3 sm:px-5", chrome.p.softBg)}>
+    <section className="@container/detail min-w-0 space-y-5 pb-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button className="flex items-center gap-2 py-2 text-sm font-medium hover:underline" onClick={onBack}>
+          <ArrowLeft size={16} />
+          All lectures
+        </button>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={cn("h-8 gap-1.5 rounded-lg px-2", chrome.quiet)}
-            onClick={onBack}
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            All lectures
+          <Button variant="outline" className="rounded-xl shadow-none" size="sm" onClick={onEdit}>
+            <Edit size={15} />
+            Edit details
           </Button>
-          <span className={cn("rounded-md px-2 py-0.5 text-[11px] font-semibold", chrome.p.softBg, chrome.p.iconText)}>
-            {formatLectureIndexLabel(lecture.week, { title: lecture.title })}
-          </span>
-          {lecture.session ? (
-            <span className="rounded-md bg-[var(--card)] px-2 py-0.5 text-[11px] font-medium text-[var(--cc-text-muted)] ring-1 ring-[var(--border)]">
-              {lecture.session}
-            </span>
-          ) : null}
-          <StatusPill published={lecture.is_published} />
-          {hasDeck ? (
-            <span className="rounded-md bg-[var(--card)] px-2 py-0.5 text-[11px] font-medium text-[var(--cc-text-muted)] ring-1 ring-[var(--border)]">
-              Deck attached
-            </span>
-          ) : null}
+          <Button
+            size="sm"
+            className="rounded-xl bg-[var(--cc-accent)] !text-white hover:opacity-90"
+            onClick={onPreview}
+          >
+            <Eye size={16} />
+            Preview
+          </Button>
         </div>
       </div>
-
-      <div className="space-y-5 p-4 sm:p-5">
-        <div className="flex gap-3 sm:gap-4">
-          <div className={cn("hidden h-14 w-14 shrink-0 items-center justify-center rounded-2xl sm:flex", chrome.iconBadge())}>
-            <BookOpen className="h-6 w-6 !text-white" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            {courseLine ? (
-              <p className={cn("text-xs font-medium uppercase tracking-wide", PORTAL_TEXT_MUTED)}>{courseLine}</p>
-            ) : null}
-            <h2 className={cn("text-lg font-semibold leading-snug sm:text-xl", PORTAL_TEXT)}>{lectureLine}</h2>
-          </div>
+      <header className="space-y-3 border-b border-[var(--border)] pb-5">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+          <span className={chrome.p.iconText}>
+            {courseLine || formatLectureIndexLabel(lecture.week, { title: lecture.title })}
+          </span>
+          <StatusPill published={lecture.is_published} />
         </div>
-
-        {scheduledLabel || body ? (
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/35 p-3.5 sm:p-4">
-            {scheduledLabel ? (
-              <p className={cn("flex items-start gap-2 text-sm font-medium", PORTAL_TEXT)}>
-                <Calendar className={cn("mt-0.5 h-4 w-4 shrink-0", chrome.p.iconText)} />
-                <span>{scheduledLabel}</span>
-              </p>
-            ) : null}
-            {body ? (
-              <p className={cn("mt-2 text-sm leading-relaxed", PORTAL_TEXT_MUTED, scheduledLabel && "pl-6")}>
-                {body}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-
-        <ActionGrid actions={actions} stripeOffset={0} />
-
-        <div className="flex justify-end border-t border-[var(--border)] pt-4">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-9 rounded-lg text-red-600 hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-400"
-            onClick={onDelete}
-          >
-            <Trash2 className="mr-2 h-4 w-4" />
-            Delete lecture
-          </Button>
+        <h1 className={cn("break-words text-2xl font-semibold tracking-tight", PORTAL_TEXT)}>{lectureLine}</h1>
+        {scheduledLabel && (
+          <p className="flex items-center gap-2 text-sm">
+            <Calendar size={15} />
+            {scheduledLabel}
+          </p>
+        )}
+        {body && <p className="break-words text-sm leading-relaxed text-slate-600 dark:text-slate-300">{body}</p>}
+        <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 text-xs", PORTAL_TEXT_MUTED)}>
+          {lecture.views != null && (
+            <span className="flex items-center gap-1.5">
+              <Eye size={15} />
+              {lecture.views} views
+            </span>
+          )}
+          {lecture.comments != null && (
+            <span className="flex items-center gap-1.5">
+              <MessageSquare size={15} />
+              {lecture.comments} comments
+            </span>
+          )}
+          {hasDeck && (
+            <span className="flex items-center gap-1.5">
+              <FileText size={15} />
+              Deck attached
+            </span>
+          )}
+          {lecture.session_access?.length ? (
+            <span className="break-words">Sections · {lecture.session_access.join(", ")}</span>
+          ) : (
+            lecture.session
+          )}
         </div>
+      </header>
+      <div className="grid gap-4 @[590px]/detail:grid-cols-2">
+        {groups.map((group) => (
+          <div key={group.name} className="min-w-0">
+            <h2 className="mb-3 text-sm font-semibold">{group.name}</h2>
+            <div className="divide-y divide-[var(--border)] overflow-hidden rounded-2xl border border-[var(--border)]">
+              {group.tools.map(({ label, hint, icon: Icon, onClick }) => (
+                <button
+                  key={label}
+                  aria-label={label}
+                  className="group flex w-full items-center gap-3 p-3.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-offset-[-3px]"
+                  onClick={onClick}
+                >
+                  <span
+                    className={cn(
+                      "flex size-9 shrink-0 items-center justify-center rounded-xl",
+                      chrome.p.softBg,
+                      chrome.p.iconText,
+                    )}
+                  >
+                    <Icon size={17} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{label}</span>
+                    <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-300">{hint}</span>
+                  </span>
+                  <ChevronRight className="shrink-0 text-muted-foreground" size={16} />
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-red-700 hover:bg-red-500/10 dark:text-red-300"
+          onClick={onDelete}
+        >
+          <Trash2 size={15} />
+          Delete lecture
+        </Button>
       </div>
     </section>
   )

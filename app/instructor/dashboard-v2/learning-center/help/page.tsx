@@ -1,17 +1,16 @@
 "use client"
 
-import { motion } from "framer-motion"
-import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { InstructorHelpCenterContent } from "@/app/instructor/help-center/page"
+import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
+import { FacultyHelpCenterHub } from "@/components/instructor/help/FacultyHelpCenterHub"
+import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
 
 export default function LearningCenterHelpPage() {
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }} className="w-full min-w-0">
-      <CardWrapper delay={0} hover={false}>
-        <div className="p-3 sm:p-4 md:p-5 lg:p-6 w-full min-w-0 overflow-x-hidden">
-          <InstructorHelpCenterContent embedInDashboard />
-        </div>
-      </CardWrapper>
-    </motion.div>
+    <PageEnter className={dashboardV2PageRootClass}>
+      <EmbedModuleCard>
+        <FacultyHelpCenterHub />
+      </EmbedModuleCard>
+    </PageEnter>
   )
 }

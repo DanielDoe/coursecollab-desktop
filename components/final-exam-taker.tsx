@@ -27,7 +27,7 @@ import { motion, AnimatePresence } from "framer-motion"
 import { QuizTaker } from "./quiz-taker"
 import { useAntiCheat, type AntiCheatConfig } from "@/hooks/use-anti-cheat"
 import { AntiCheatWarning } from "@/components/anti-cheat-warning"
-import { shouldActivateAntiCheat, getAntiCheatSettings } from "@/lib/antiCheatConfig"
+import { shouldActivateAntiCheat, getAntiCheatSettings, isStrictModeExemptQuestion } from "@/lib/antiCheatConfig"
 import type { SectionConfig } from "@/lib/assessment-sections"
 import { useGeminiDetector } from "@/hooks/use-gemini-detector"
 import { isBrowserAiEnforcementPlatform, applyBrowserAiPlatformPolicy, isPhoneOrTabletDevice } from "@/lib/device-utils"
@@ -93,10 +93,7 @@ export function FinalExamTaker({ examId, assessmentType = "final" }: FinalExamTa
       const shouldActivate = shouldActivateAntiCheat(questionType, antiCheatExempt, antiCheatCtx)
       const settings = getAntiCheatSettings(questionType, antiCheatExempt, antiCheatCtx)
       
-      const isMatlab = questionType === 'code_write_plot' || 
-                      questionType.includes('matlab') ||
-                      (questionType === 'code_problem' && currentQuestion.question_text?.toLowerCase().includes('matlab')) ||
-                      antiCheatExempt
+      const isMatlab = isStrictModeExemptQuestion(currentQuestion)
       
       setIsMatlabMode(isMatlab)
       
@@ -104,6 +101,7 @@ export function FinalExamTaker({ examId, assessmentType = "final" }: FinalExamTa
         // Disable anti-cheat for exempt questions
         setAntiCheatConfig(prev => ({
           ...prev,
+          suspended: true,
           strictModeEnabled: false,
           blockCopyPaste: false,
           trackTabSwitches: false,
@@ -122,13 +120,14 @@ export function FinalExamTaker({ examId, assessmentType = "final" }: FinalExamTa
         if (isMatlab || antiCheatExempt) {
           toast({
             title: "⚙️ Anti-Cheat Exempt",
-            description: "Anti-cheat protections are temporarily disabled. You may use external tools or resources as needed.",
+            description: "You can open MATLAB, then copy your code and paste it into this question.",
           })
         }
       } else {
         // Re-enable anti-cheat for non-exempt questions
         setAntiCheatConfig(prev => applyBrowserAiPlatformPolicy({
           ...prev,
+          suspended: false,
           strictModeEnabled: true,
           blockCopyPaste: settings.disableCopyPaste,
           trackTabSwitches: true,

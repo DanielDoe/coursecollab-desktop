@@ -124,12 +124,12 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
 
   return (
     <div className="w-full max-w-md mx-auto">
-      <div className="text-center mb-8">
-        <div className="inline-flex items-center justify-center size-14 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 mb-4">
-          <Sun className="h-7 w-7" />
-        </div>
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">Summer Camp</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mt-2">
+      <div className="mb-6">
+        {nativeApp && <Sun className="mb-4 size-7 text-amber-600" />}
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          {tab === "login" ? "Camper sign in" : "Create an account"}
+        </h1>
+        <p className="text-sm text-[var(--cc-text-secondary)] mt-2">
           Sign in or create your summer program account
         </p>
       </div>
@@ -146,7 +146,7 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
       )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as "login" | "register")}>
-        <TabsList className="grid w-full grid-cols-2 mb-6">
+        <TabsList className="mb-4 grid w-full grid-cols-2">
           <TabsTrigger value="login">Sign in</TabsTrigger>
           <TabsTrigger value="register">Create account</TabsTrigger>
         </TabsList>
@@ -161,7 +161,7 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                className="mt-1"
+                className="mt-1 h-12 rounded-xl"
               />
             </div>
             <div>
@@ -173,11 +173,11 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  className="pr-11"
+                  className="h-12 rounded-xl pr-11"
                 />
                 <button
                   type="button"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 flex size-9 items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 flex size-9 items-center justify-center rounded-lg text-[var(--cc-text-secondary)] hover:text-[var(--cc-accent)]"
                   onClick={() => setShowPassword(!showPassword)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
                 >
@@ -185,7 +185,7 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
                 </button>
               </div>
             </div>
-            <Button type="submit" className="w-full" disabled={loading} style={{ background: "#582c83" }}>
+            <Button type="submit" className="h-12 w-full rounded-xl text-white" disabled={loading} style={{ background: "#582c83" }}>
               <LogIn className="h-4 w-4 mr-2" />
               {loading ? "Signing in…" : "Sign in"}
             </Button>
@@ -196,7 +196,7 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
                     ? appendNativeAppQuery("/student/login/summer-camp/forgot-password")
                     : "/student/login/summer-camp/forgot-password"
                 }
-                className="text-violet-600 dark:text-violet-400 hover:underline"
+                className="text-[var(--cc-accent)] hover:underline"
               >
                 Forgot password?
               </Link>
@@ -208,15 +208,15 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
           <form onSubmit={handleRegister} className="space-y-4">
             <div>
               <Label htmlFor="fullName">Full name</Label>
-              <Input id="fullName" value={fullName} onChange={(e) => setFullName(e.target.value)} required className="mt-1" />
+              <Input id="fullName" value={fullName} onChange={(e) => setFullName(e.target.value)} required className="mt-1 h-12 rounded-xl" />
             </div>
             <div>
               <Label htmlFor="regEmail">Email</Label>
-              <Input id="regEmail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="mt-1" />
+              <Input id="regEmail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="mt-1 h-12 rounded-xl" />
             </div>
             <div>
               <Label htmlFor="school">School / University</Label>
-              <Input id="school" value={school} onChange={(e) => setSchool(e.target.value)} required className="mt-1" placeholder="e.g. Prairie View A&M University" />
+              <Input id="school" value={school} onChange={(e) => setSchool(e.target.value)} required className="mt-1 h-12 rounded-xl" placeholder="e.g. Prairie View A&M University" />
             </div>
             <div>
               <Label>Enrollment type</Label>
@@ -249,13 +249,13 @@ export function SummerCamperAuthForm({ nativeApp = false }: { nativeApp?: boolea
             </div>
             <div>
               <Label htmlFor="regPassword">Password</Label>
-              <Input id="regPassword" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} className="mt-1" />
+              <Input id="regPassword" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} className="mt-1 h-12 rounded-xl" />
             </div>
             <div>
               <Label htmlFor="confirmPassword">Confirm password</Label>
-              <Input id="confirmPassword" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required className="mt-1" />
+              <Input id="confirmPassword" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required className="mt-1 h-12 rounded-xl" />
             </div>
-            <Button type="submit" className="w-full" disabled={loading} style={{ background: "#582c83" }}>
+            <Button type="submit" className="h-12 w-full rounded-xl text-white" disabled={loading} style={{ background: "#582c83" }}>
               <UserPlus className="h-4 w-4 mr-2" />
               {loading ? "Submitting…" : "Create account"}
             </Button>

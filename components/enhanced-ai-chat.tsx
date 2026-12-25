@@ -1,6 +1,7 @@
 "use client"
 
 
+import { isStudyBoundary } from "@/lib/cora/student-redirect"
 import { studentApiFetch } from "@/lib/auth"
 import { useState, useEffect, useRef, useCallback } from "react"
 import { motion, AnimatePresence } from "framer-motion"
@@ -71,15 +72,12 @@ import { CodePlaygroundInline } from "./code-playground-inline"
 import { BottomToolBar } from "./ai-tutor/BottomToolBar"
 import { ConceptModal } from "./ai-tutor/ConceptModal"
 import { MiniLessonDrawer } from "./ai-tutor/MiniLessonDrawer"
-import { DebugPanel } from "./ai-tutor/DebugPanel"
-import { DebugTraceModal } from "./ai-tutor/DebugTraceModal"
-import { DocGeneratorPanel } from "./ai-tutor/DocGeneratorPanel"
-import { MoreToolsDrawer } from "./ai-tutor/MoreToolsDrawer"
 import { CoraBotMark } from "@/components/cora/CoraBotMark"
 import { CoraThinkingIndicator } from "@/components/cora/CoraThinkingIndicator"
 import { CoraWorkspaceWelcome } from "@/components/cora/CoraWorkspaceWelcome"
 import { CoraQuestionImportDialog } from "@/components/cora/CoraQuestionImportDialog"
 import { CoraImportedQuestionPreview } from "@/components/cora/CoraImportedQuestionPreview"
+import {CoraAnswer,CoraSyncStatus} from "./cora/CoraAnswer"
 import { FeedbackTextRenderer } from "@/components/question-text-renderer"
 import type { CoraImportableItem } from "@/lib/cora/question-import-types"
 import type { CoraProblemContext } from "@/lib/cora/types"
@@ -94,7 +92,7 @@ import { cn } from "@/lib/utils"
 import {
   buildAttachmentContext,
   imageAttachmentsForApi,
-  processChatFiles,
+  processChatFiles, displayFiles, fileReceipts, type FileReceipts,
   type ChatAttachment,
 } from "@/lib/cora/chat-attachments"
 import { buildWorkspaceSessionSnapshot } from "@/lib/cora/session-artifacts"
@@ -153,12 +151,15 @@ import {
   type CoraChatFlow,
 } from "@/lib/cora/study-plan-flows"
 import { buildReadOnlyRefusal, detectForbiddenWriteIntent } from "@/lib/cora/read-only-agent"
+import {CoraFiles} from "./cora/CoraFiles"
 import { CoraChatBubble } from "@/components/cora/CoraChatBubble"
-import { CoraUiPayloadCard } from "@/components/cora/CoraUiPayloadCard"
-import { CoraFollowUps } from "@/components/cora/CoraFollowUps"
-import { CoraThreadOutline } from "@/components/cora/CoraThreadOutline"
 import { CoraActionCard } from "@/components/cora/CoraActionCard"
-import { followUpsForCoraUi, type CoraUiPayload } from "@/lib/cora/models/ui-payloads"
+import { CoraUiPayloadCard } from "@/components/cora/CoraUiPayloadCard"
+import { CoraThreadOutline } from "@/components/cora/CoraThreadOutline"
+import {CoraCodeDialog} from "./cora/CoraCodeDialog"
+import { CoraNextSteps,ReviewStudyAction,type StudyAction } from "@/components/cora/CoraNextSteps"
+
+import type { CoraUiPayload } from "@/lib/cora/models/ui-payloads"
 import type { CoraActionProposal } from "@/lib/cora/confirmations/action-proposals"
 import type { CoraStudentContextPayload } from "@/lib/cora/fetch-student-context"
 import { useRouter } from "next/navigation"
@@ -238,8 +239,10 @@ interface Message {
   messageType?: MessageType
   meta?: MessageMeta
   proposals?: CoraActionProposal[]
+  files?: FileReceipts
   ui?: CoraUiPayload
   /** Scope redirect false-positive feedback (ENFORCE mode only) */
+  restricted?: boolean
   scopeFeedback?: {
     eventId: number | null
     originalMessage: string
@@ -362,6 +365,14 @@ export function EnhancedAIChat({
   const router = useRouter()
   const [messages, setMessages] = useState<Message[]>([])
   const [inputValue, setInputValue] = useState("")
+  const [codeMode,setCodeMode]=useState<"debug"|"trace"|"docs"|null>(null)
+  const [largeTask,setLargeTask]=useState<{id:string,message:string,files:ChatAttachment[],problem:typeof importedProblem,code:string}|null>(null)
+  const [reviewAction,setReviewAction]=useState<StudyAction|null>(null)
+  const [readingFiles,setReadingFiles]=useState(false)
+  const draftPrompt=(prompt:string)=>{
+    setInputValue(prev=>[prev.trim(),prompt].filter(Boolean).join("\n"))
+    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message to Cora"]')?.focus())
+  }
   const [codeInput, setCodeInput] = useState("")
   const [isLoading, setIsLoading] = useState(false)
   const [showCodeInput, setShowCodeInput] = useState(false)
@@ -382,10 +393,6 @@ export function EnhancedAIChat({
   // Tool modals/drawers state
   const [showConceptModal, setShowConceptModal] = useState(false)
   const [showMiniLessonDrawer, setShowMiniLessonDrawer] = useState(false)
-  const [showDebugPanel, setShowDebugPanel] = useState(false)
-  const [showDebugTraceModal, setShowDebugTraceModal] = useState(false)
-  const [showDocGeneratorPanel, setShowDocGeneratorPanel] = useState(false)
-  const [showMoreToolsDrawer, setShowMoreToolsDrawer] = useState(false)
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([])
   const [importedProblem, setImportedProblem] = useState<CoraProblemContext | null>(null)
   const [scopeRetry, setScopeRetry] = useState<{
@@ -439,6 +446,17 @@ export function EnhancedAIChat({
   const speechSynthesisRef = useRef<SpeechSynthesisUtterance | null>(null)
   const activeConversationIdRef = useRef<string | null>(null)
   const savedConversationsRef = useRef<SavedConversation[]>([])
+  const syncedTimes=useRef(new Map<string,number>())
+  const syncChain=useRef(Promise.resolve())
+  const [syncWarning,setSyncWarning]=useState(false)
+  const [historyRequest,retryHistory]=useState(0)
+  const [retrying,setRetrying]=useState(false)
+  useEffect(()=>{
+    if(!syncWarning)return
+    const retry=()=>retryHistory(n=>n+1)
+    window.addEventListener("online",retry)
+    return ()=>window.removeEventListener("online",retry)
+  },[syncWarning])
   const serverSyncTimeoutRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -452,6 +470,7 @@ export function EnhancedAIChat({
     savedConversationsRef.current = savedConversations
   }, [savedConversations])
 
+  const loadedMessages = useRef<Message[] | null>(null)
   const readMergedStoredConversations = useCallback((): SavedConversation[] => {
     if (!studentId) return savedConversationsRef.current
     return mergeCoraConversations(
@@ -465,11 +484,14 @@ export function EnhancedAIChat({
       if (!studentId || !workspaceMode || conversations.length === 0) return
       if (serverSyncTimeoutRef.current) window.clearTimeout(serverSyncTimeoutRef.current)
       serverSyncTimeoutRef.current = window.setTimeout(() => {
-        void syncCoraWorkspaceConversationsToApi(serializeCoraConversations(conversations)).catch(
-          (error) => {
-            console.warn("[Cora] Failed to sync conversations to server:", error)
-          },
-        )
+        syncChain.current=syncChain.current.then(async()=>{
+          if(sessionStorage.getItem("studentDatabaseId")!==studentId)return
+          const changed=conversations.filter(c=>syncedTimes.current.get(c.id)!==+new Date(c.lastUpdated))
+          if(!changed.length)return
+          await syncCoraWorkspaceConversationsToApi(serializeCoraConversations(changed))
+          for(const row of changed)syncedTimes.current.set(row.id,+new Date(row.lastUpdated))
+          setSyncWarning(false)
+        }).catch(()=>setSyncWarning(true))
       }, 800)
     },
     [studentId, workspaceMode],
@@ -518,18 +540,30 @@ export function EnhancedAIChat({
     void (async () => {
       const local = loadCoraConversationsFromStorage(studentId) as SavedConversation[]
       let remote: SavedConversation[] = []
+      let readSucceeded=false
       try {
+        if(historyRequest)setRetrying(true)
+        await syncChain.current
+        if(cancelled)return
         const rows = await fetchCoraWorkspaceConversationsFromApi()
+        if(cancelled)return
+        syncedTimes.current=new Map(rows.map(c=>[c.id,+new Date(c.lastUpdated)]))
         remote = rows.map(reviveStoredCoraConversation) as SavedConversation[]
+        readSucceeded=true
       } catch (error) {
+        if(!cancelled)setSyncWarning(true)
         console.warn("[Cora] Could not load conversations from server:", error)
       }
 
-      const merged = mergeCoraConversations(local, remote) as SavedConversation[]
+      if(cancelled)return
+      setRetrying(false)
+      const merged = mergeCoraConversations(mergeCoraConversations(savedConversationsRef.current,local), remote) as SavedConversation[]
       applyConversations(merged)
-      if (merged.length > 0) {
-        queueServerConversationSync(merged)
-        if (!activeConversationIdRef.current) {
+      if(!merged.length && readSucceeded)setSyncWarning(false)
+      if (merged.length > 0 && !cancelled) {
+        if(merged.some(row=>!remote.some(item=>item.id===row.id && +new Date(item.lastUpdated)>=+new Date(row.lastUpdated)))) queueServerConversationSync(merged)
+        else if(readSucceeded)setSyncWarning(false)
+        if (!activeConversationIdRef.current && !bootstrap?.nonce) {
           const storedId =
             typeof window !== "undefined"
               ? sessionStorage.getItem(`cora-workspace-active:${studentId}`)
@@ -538,12 +572,11 @@ export function EnhancedAIChat({
           const match =
             active.find((conversation) => conversation.id === storedId) ?? active[0]
           if (match?.messages?.length) {
-            setMessages(
-              match.messages.map((msg) => ({
+            loadedMessages.current = match.messages.map((msg) => ({
                 ...msg,
                 timestamp: msg.timestamp instanceof Date ? msg.timestamp : new Date(msg.timestamp),
-              })),
-            )
+              }))
+            setMessages(loadedMessages.current)
             setCurrentConversationId(match.id)
             activeConversationIdRef.current = match.id
           }
@@ -563,26 +596,14 @@ export function EnhancedAIChat({
 
     return () => {
       cancelled = true
-      if (serverSyncTimeoutRef.current) {
-        window.clearTimeout(serverSyncTimeoutRef.current)
-      }
+      // Let a pending, student-scoped save finish after switching panels.
     }
-  }, [studentId, workspaceMode, queueServerConversationSync])
+  }, [studentId, workspaceMode, queueServerConversationSync,historyRequest])
 
   useEffect(() => {
-    // Load student context
-    if (studentId) {
-      loadStudentContext()
-    }
-  }, [studentId])
-
-  useEffect(() => {
-    if (!studentId) return
-    const interval = window.setInterval(() => {
-      void loadStudentContext()
-    }, 5 * 60 * 1000)
-    return () => window.clearInterval(interval)
-  }, [studentId])
+    if(preparedStudentContext) setStudentContext(preparedStudentContext)
+    else if(studentId && !workspaceMode) void loadStudentContext()
+  },[studentId,workspaceMode,preparedStudentContext])
 
   useEffect(() => {
     if (!studentId) return
@@ -670,7 +691,7 @@ How can I help you learn today?`,
   const handleQuickAction = async (action: string) => {
     switch (action) {
       case "paste-code":
-        setShowCodeInput(true)
+        draftPrompt("Review the following code and explain any issues.\n\n")
         return
       case "concept":
         setShowConceptModal(true)
@@ -679,23 +700,20 @@ How can I help you learn today?`,
         setShowMiniLessonDrawer(true)
         return
       case "debug":
-        setShowDebugPanel(true)
+        setCodeMode("debug")
         return
       case "debug-trace":
-        setShowDebugTraceModal(true)
+        setCodeMode("trace")
         return
       case "doc-generator":
-        setShowDocGeneratorPanel(true)
+        setCodeMode("docs")
         return
-      case "alternative-solutions":
-      case "complexity-analysis":
-      case "refactor-mode":
-      case "exam-prep-mode":
-      case "teaching-personality":
-      case "explain-thinking":
-      case "code-translator":
-        setShowMoreToolsDrawer(true)
-        return
+      case "alternative-solutions": return draftPrompt("Compare two ways to solve this and explain the trade-offs.")
+      case "complexity-analysis": return draftPrompt("Analyze time and space complexity. Show how the operation count grows for this code:\n")
+      case "refactor-mode": return draftPrompt("Suggest a more readable version and explain each change to this code:\n")
+      case "exam-prep-mode": return draftPrompt("Give me one original exam-style question at a time. Wait for my answer and explain my mistakes. Topic: ")
+      case "explain-thinking": return draftPrompt("Tell me where my reasoning first goes wrong and give me one hint. My approach: ")
+      case "code-translator": return draftPrompt("Translate this C++ to Python and explain the key differences:\n")
     }
 
     if (!studentId) {
@@ -732,166 +750,32 @@ How can I help you learn today?`,
   }
 
   const handleFilesSelected = async (files: FileList) => {
-    try {
-      const processed = await processChatFiles(Array.from(files))
-      if (processed.length === 0) {
-        toast({
-          title: "Couldn't add files",
-          description: "Use photos or text/code files under 5 MB each.",
-          variant: "destructive",
-        })
-        return
-      }
-      setPendingAttachments((prev) => [...prev, ...processed].slice(0, 5))
-      if (processed.length < files.length) {
-        toast({
-          title: "Some files skipped",
-          description: "Max 5 attachments, 5 MB each. PDFs: photograph pages or paste text.",
-        })
-      }
-    } catch {
-      toast({
-        title: "Upload failed",
-        description: "Could not read one or more files.",
-        variant: "destructive",
-      })
-    }
+    const selected=Array.from(files)
+    const room=5-pendingAttachments.length
+    setReadingFiles(true)
+    try{
+      const processed=await processChatFiles(selected.slice(0,room))
+      setPendingAttachments(prev=>[...prev,...processed].slice(0,5))
+      if(processed.length<selected.length) toast({title:"Some files couldn’t be added",description:"Choose up to five files, 5 MB each. Use a searchable PDF, text, code, PNG, JPG, WebP or GIF.",variant:"destructive"})
+    }catch{
+      toast({title:"Could not read file",description:"Try an unlocked text PDF, image or code file.",variant:"destructive"})
+    }finally{setReadingFiles(false)}
   }
 
-  const handleConceptSelect = (concept: string) => {
-    const context = studentContext || {}
-    const strugglingTopics = context.strugglingTopics || []
-    const contextInfo = strugglingTopics.length > 0 
-      ? `\n\n**Student's Struggling Topics:** ${strugglingTopics.slice(0, 5).join(", ")}`
-      : ""
-    
-    const prompt = `Explain the concept of "${concept}" clearly and comprehensively.${contextInfo}`
-    setInputValue(prompt)
-    inputRef.current?.focus()
+  const handleConceptSelect=(concept:string)=>draftPrompt("Explain "+concept+" with a concrete example and a checkpoint.")
+  const handleMiniLessonGenerate=(options:{difficulty:string;includeExamples:boolean;autoQuiz:boolean;topic?:string})=>{
+    const subject=options.topic||studentContext?.strugglingTopics?.[0]||"the current topic"
+    void handleSendMessage("Teach a "+options.difficulty+" mini-lesson on "+subject+"."+(options.includeExamples?" Include a practical example.":"")+(options.autoQuiz?" End with one question and wait for my response.":""))
   }
-
-  const handleMiniLessonGenerate = async (options: {
-    difficulty: string
-    includeExamples: boolean
-    autoQuiz: boolean
-    topic?: string
-  }) => {
-    const context = studentContext || {}
-    const strugglingTopics = context.strugglingTopics || []
-    const contextInfo = strugglingTopics.length > 0 
-      ? `\n\n**Student's Struggling Topics:** ${strugglingTopics.slice(0, 5).join(", ")}`
-      : ""
-    
-    const topic = options.topic || (strugglingTopics.length > 0 ? strugglingTopics[0] : "programming fundamentals")
-    const prompt = `Create a ${options.difficulty} mini-lesson about "${topic}".${options.includeExamples ? " Include practical code examples." : ""}${options.autoQuiz ? " Generate quiz questions at the end." : ""}${contextInfo}`
-    setInputValue(prompt)
-    inputRef.current?.focus()
-    await sendAIRequest(prompt, 'normal')
-  }
-
-  const handleDebugAnalyze = (code: string) => {
-    const context = studentContext || {}
-    const contextInfo = context.strugglingTopics?.length > 0 
-      ? `\n\n**Student's Common Mistakes:** ${context.strugglingTopics.slice(0, 3).join(", ")}`
-      : ""
-    
-    const prompt = `Help me debug this C++ code. Analyze for errors, suggest fixes, and explain what went wrong:\n\n\`\`\`cpp\n${code}\n\`\`\`${contextInfo}`
-    setInputValue(prompt)
-    setCodeInput(code)
-    setShowCodeInput(true)
-    inputRef.current?.focus()
-    setTimeout(() => {
-      handleSendMessage()
-    }, 100)
-  }
-
-  const handleDebugTrace = (code: string) => {
-    const prompt = `Show me a detailed execution trace for this C++ code, step by step with variable values at each step:\n\n\`\`\`cpp\n${code}\n\`\`\``
-    setInputValue(prompt)
-    setCodeInput(code)
-    setShowCodeInput(true)
-    inputRef.current?.focus()
-    setTimeout(() => {
-      handleSendMessage()
-    }, 100)
-  }
-
-  const handleDocGenerate = (code: string, options: {
-    includeComments: boolean
-    includeReadme: boolean
-    includeUml: boolean
-  }) => {
-    let prompt = `Generate comprehensive documentation for this C++ code`
-    if (options.includeComments) prompt += ` with inline comments`
-    if (options.includeReadme) prompt += `, a README.md file`
-    if (options.includeUml) prompt += `, and a UML diagram`
-    prompt += `:\n\n\`\`\`cpp\n${code}\n\`\`\``
-    
-    setInputValue(prompt)
-    setCodeInput(code)
-    setShowCodeInput(true)
-    inputRef.current?.focus()
-    setTimeout(() => {
-      handleSendMessage()
-    }, 100)
-  }
-
-  const handleMoreToolSelect = (tool: string, options?: any) => {
-    const context = studentContext || {}
-    const contextInfo = context.strugglingTopics?.length > 0 
-      ? `\n\n**Student's Struggling Topics:** ${context.strugglingTopics.slice(0, 5).join(", ")}`
-      : ""
-    
-    let prompt = ""
-    
-    switch (tool) {
-      case "alternative-solutions":
-        prompt = `Show me alternative solutions to this problem. Present different approaches and explain the trade-offs.${contextInfo}`
-        break
-      case "complexity-analysis":
-        prompt = `Analyze the time and space complexity of this code:\n\n\`\`\`cpp\n${options?.code || ""}\n\`\`\`${contextInfo}`
-        if (options?.code) {
-          setCodeInput(options.code)
-          setShowCodeInput(true)
-        }
-        break
-      case "refactor-mode":
-        prompt = `Refactor this code to improve readability, maintainability, and best practices:\n\n\`\`\`cpp\n${codeInput || ""}\n\`\`\`${contextInfo}`
-        break
-      case "exam-prep-mode":
-        prompt = `Generate exam-style practice questions${context.strugglingTopics?.length > 0 ? ` focusing on: ${context.strugglingTopics.slice(0, 3).join(", ")}` : ""}.${contextInfo}`
-        break
-      case "teaching-personality":
-        prompt = `Change teaching style. I want a different explanation approach.${contextInfo}`
-        break
-      case "explain-thinking":
-        prompt = `Review my problem-solving approach and explain my thinking process:\n\n\`\`\`cpp\n${options?.code || ""}\n\`\`\`\n\nWhat did I do well? What could be improved?${contextInfo}`
-        if (options?.code) {
-          setCodeInput(options.code)
-          setShowCodeInput(true)
-        }
-        break
-      case "code-translator":
-        prompt = `Translate this C++ code to ${options?.targetLanguage || "Python"}:\n\n\`\`\`cpp\n${options?.code || ""}\n\`\`\`\n\nExplain the key differences between C++ and ${options?.targetLanguage || "Python"} implementations.${contextInfo}`
-        if (options?.code) {
-          setCodeInput(options.code)
-          setShowCodeInput(true)
-        }
-        break
-      default:
-        prompt = `Help me with ${tool}.${contextInfo}`
-    }
-    
-    setInputValue(prompt)
-    inputRef.current?.focus()
-    setTimeout(() => {
-      handleSendMessage()
-    }, 100)
-  }
-
   useEffect(() => {
-    if (shouldAutoScrollRef.current) {
-      scrollToBottom()
+    if (!messages.length && chatScrollRef.current) chatScrollRef.current.scrollTop=0
+    if (messages.length && shouldAutoScrollRef.current) {
+      const container=chatScrollRef.current
+      const answer=container?.querySelectorAll<HTMLElement>("[data-cora-message-id]")
+      const last=answer?.[answer.length-1]
+      if(container&&last&&messages.at(-1)?.role==="ai"&&last.clientHeight>container.clientHeight){
+        container.scrollTo({top:container.scrollTop+last.getBoundingClientRect().top-container.getBoundingClientRect().top-12,behavior:"instant"})
+      }else scrollToBottom()
     }
   }, [messages])
 
@@ -1054,7 +938,12 @@ How can I help you learn today?`,
     }
   }
 
-  const runWorkspaceAction = async (intent: CoraWorkspaceActionIntent, displayText: string) => {
+  const runWorkspaceAction = async (intent: CoraWorkspaceActionIntent, displayText: string, approved=false) => {
+    if (!approved && (intent.type==="export_note"||intent.type==="create_flashcards"||intent.type==="create_note"||intent.type==="create_practice_quiz")){
+      setReviewAction(intent)
+      setInputValue(displayText)
+      return
+    }
     const exportMessages = messages
       .filter((m) => m.id !== "typing" && m.id !== "welcome")
       .map((m) => ({
@@ -1111,23 +1000,6 @@ How can I help you learn today?`,
       return
     }
 
-    if (
-      intent.type === "export_note" ||
-      intent.type === "create_flashcards" ||
-      intent.type === "create_note" ||
-      intent.type === "create_practice_quiz"
-    ) {
-      const aiMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: "ai",
-        content: buildReadOnlyRefusal("content_write"),
-        timestamp: new Date(),
-        topic: "Cora action",
-      }
-      setMessages((prev) => [...prev, aiMessage])
-      return
-    }
-
     setIsLoading(true)
 
     try {
@@ -1152,7 +1024,7 @@ How can I help you learn today?`,
                     difficulty: intent.difficulty,
                   }
 
-      const res = await fetch("/api/cora/workspace-actions", {
+      const res = await studentApiFetch("/api/cora/workspace-actions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...payload, confirmed: true }),
@@ -1167,7 +1039,7 @@ How can I help you learn today?`,
         sessionStorage.setItem("practiceQuestions", JSON.stringify(data.questions))
       }
 
-      const href = String(data.href ?? "")
+      const href = String(data.href ?? "").replace(/^\/module\/(notes|flashcards)$/, "/student/dashboard-v2/$1")
       const linkLine = href ? `\n\n[Open in CourseCollab](${href})` : ""
 
       const aiMessage: Message = {
@@ -1206,11 +1078,15 @@ How can I help you learn today?`,
     }
   }
 
-  const handleSendMessage = async (overrideContent?: string, contextOverride?: typeof studentContext) => {
-    const raw = overrideContent?.trim() || inputValue.trim()
-    const attachmentsForSend = pendingAttachments
-    const problemForSend = importedProblem
-    if (!raw && !codeInput.trim() && attachmentsForSend.length === 0 && !problemForSend) return
+  const handleSendMessage = async (overrideContent?: string, contextOverride?: typeof studentContext, approvedTask?:NonNullable<typeof largeTask>) => {
+    if(isLoading || readingFiles)return
+    const raw = approvedTask?.message ?? (overrideContent?.trim() || inputValue.trim())
+    const attachmentsForSend = approvedTask?.files ?? pendingAttachments
+    const problemForSend = approvedTask ? approvedTask.problem : importedProblem
+    const codeForSend = approvedTask?.code ?? codeInput
+    setLargeTask(null)
+    setReviewAction(null)
+    if (!raw && !codeForSend.trim() && attachmentsForSend.length === 0 && !problemForSend) return
 
     if (credits && !credits.isUnlimited && credits.credits <= 0) {
       toast({
@@ -1221,32 +1097,8 @@ How can I help you learn today?`,
       return
     }
 
-    let confirmExpensiveTask = false
-    let pendingAttachmentsOverride: typeof attachmentsForSend | null = null
-    let pendingProblemOverride: typeof problemForSend | null = null
-    let baseMessage = raw
-    if (/^(continue|confirm|yes,? continue)$/i.test(raw.trim())) {
-      try {
-        const pending = sessionStorage.getItem("coraPendingExpensiveTask")
-        if (pending) {
-          const parsed = JSON.parse(pending) as {
-            message?: string
-            attachments?: typeof attachmentsForSend
-            problemContext?: typeof problemForSend
-          }
-          if (parsed.message) {
-            baseMessage = parsed.message
-            confirmExpensiveTask = true
-            if (parsed.attachments) pendingAttachmentsOverride = parsed.attachments
-            if (parsed.problemContext) pendingProblemOverride = parsed.problemContext
-            sessionStorage.removeItem("coraPendingExpensiveTask")
-          }
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-
+    const confirmExpensiveTask=Boolean(approvedTask)
+    const baseMessage=raw
     if (isThreadAtExchangeLimit(messages, resolvedMembershipTier)) {
       toast({
         title: "Exchange limit reached",
@@ -1280,7 +1132,8 @@ How can I help you learn today?`,
 
     shouldAutoScrollRef.current = true
 
-    if (workspaceMode && raw && !raw.startsWith("/")) {
+    const hasMaterial=Boolean(problemForSend || attachmentsForSend.length || codeForSend.trim() || confirmExpensiveTask || raw.includes("```"))
+    if (workspaceMode && raw && !hasMaterial && !raw.startsWith("/")) {
       const intent = detectWorkspaceAction(raw)
       if (intent) {
         setInputValue("")
@@ -1292,10 +1145,10 @@ How can I help you learn today?`,
       }
     }
 
-    let messageContent = baseMessage + buildAttachmentContext(pendingAttachmentsOverride ?? attachmentsForSend)
+    let messageContent = baseMessage + buildAttachmentContext(attachmentsForSend)
     
     // Check for commands
-    if (messageContent.startsWith("/")) {
+    if (!hasMaterial && messageContent.startsWith("/")) {
       const [command, ...args] = messageContent.split(" ")
       const argsText = args.join(" ")
       if (workspaceMode) {
@@ -1315,8 +1168,8 @@ How can I help you learn today?`,
       return
     }
     
-    if (codeInput.trim()) {
-      messageContent += `\n\n\`\`\`cpp\n${codeInput.trim()}\n\`\`\``
+    if (codeForSend.trim()) {
+      messageContent += `\n\n\`\`\`cpp\n${codeForSend.trim()}\n\`\`\``
     }
 
     if (!messageContent.trim() && problemForSend) {
@@ -1337,6 +1190,7 @@ How can I help you learn today?`,
         const prior = prev[idx]!
         updatedUser = appendUserMessageVersion(prior, {
           content: messageContent,
+          files:fileReceipts(attachmentsForSend,baseMessage.length),
           importedQuestion: problemForSend ?? prior.importedQuestion,
           importedQuestionLabel:
             importedMeta?.label ??
@@ -1352,7 +1206,7 @@ How can I help you learn today?`,
       setImportedProblem(null)
       setImportedMeta(null)
       window.setTimeout(() => {
-        if (updatedUser) void requestAssistantForTrailingUser(updatedUser)
+        if (updatedUser) void requestAssistantForTrailingUser(updatedUser,attachmentsForSend)
       }, 0)
       return
     }
@@ -1361,6 +1215,7 @@ How can I help you learn today?`,
       id: Date.now().toString(),
       role: "student",
       content: messageContent,
+      files:fileReceipts(attachmentsForSend,baseMessage.length),
       timestamp: new Date(),
       ...(problemForSend
         ? {
@@ -1379,6 +1234,14 @@ How can I help you learn today?`,
     setImportedMeta(null)
     setIsLoading(true)
 
+    const restoreDraft=()=>{
+      setInputValue(raw)
+      setPendingAttachments(attachmentsForSend)
+      setImportedProblem(problemForSend)
+      setImportedMeta(importedMeta)
+      setCodeInput(codeInput)
+      setShowCodeInput(showCodeInput)
+    }
     const activeFlow = chatConfig.flow
 
     // Add typing indicator
@@ -1397,7 +1260,7 @@ How can I help you learn today?`,
         content: msg.content
       }))
 
-      const response = await fetch("/api/ai-tutor", {
+      const response = await studentApiFetch("/api/ai-tutor", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1405,17 +1268,17 @@ How can I help you learn today?`,
         body: JSON.stringify({
           message: messageContent || "Please review my attached files.",
           studentId: studentId || sessionStorage.getItem("studentDatabaseId"),
-          context: { topic: "auto-detect" },
+          context: { topic: "auto-detect", workspace:workspaceMode },
           conversationHistory,
           threadId: activeConversationIdRef.current ?? currentConversationId ?? null,
           chatConfig,
           sessionMemory,
           analysis,
-          studentContext: contextOverride ?? studentContext ?? preparedStudentContext,
+          studentContext: contextOverride ?? preparedStudentContext ?? studentContext,
           learningMemory: externalLearningMemory,
           tutorPreferences: externalTutorPreferences,
-          attachments: imageAttachmentsForApi(pendingAttachmentsOverride ?? attachmentsForSend),
-          problemContext: pendingProblemOverride ?? problemForSend,
+          attachments: imageAttachmentsForApi(attachmentsForSend),
+          problemContext: problemForSend,
           useAgent: true,
           confirmExpensiveTask,
           confirmScopeRelated: Boolean(scopeRetryRef.current?.confirm || scopeRetry?.confirm),
@@ -1442,6 +1305,7 @@ How can I help you learn today?`,
           topic: data.detectedTopic as string | undefined,
           proposals,
           ui: data.ui as CoraUiPayload | undefined,
+          restricted: Boolean(data.restricted || data.scopeRedirect || data.clearanceDenied),
           scopeFeedback:
             data.scopeRedirect && data.offerScopeFeedback
               ? {
@@ -1475,7 +1339,7 @@ How can I help you learn today?`,
         }
         
         // Large task confirmation — show estimate and offer one-click continue
-        if (errorData.needsConfirmation || response.status === 409) {
+        if (errorData.needsConfirmation) {
           const low = errorData.estimateLow
           const high = errorData.estimateHigh
           const bal = errorData.creditsRemaining
@@ -1486,23 +1350,11 @@ How can I help you learn today?`,
           const errorMessage: Message = {
             id: (Date.now() + 1).toString(),
             role: "ai",
-            content: `${confirmMsg}\n\n_Send **continue** to confirm this large task._`,
+            content: confirmMsg,
             timestamp: new Date(),
           }
           setMessages((prev) => [...prev.filter((msg) => msg.id !== "typing"), errorMessage])
-          // Stash last prompt for a confirmed retry
-          try {
-            sessionStorage.setItem(
-              "coraPendingExpensiveTask",
-              JSON.stringify({
-                message: messageContent || "Please review my attached files.",
-                attachments: imageAttachmentsForApi(attachmentsForSend),
-                problemContext: problemForSend,
-              }),
-            )
-          } catch {
-            /* ignore */
-          }
+          setLargeTask({id:errorMessage.id,message:raw,files:attachmentsForSend,problem:problemForSend,code:codeForSend})
           return
         }
 
@@ -1530,15 +1382,17 @@ How can I help you learn today?`,
           }
         }
         
+        restoreDraft()
         const errorMessage: Message = {
           id: (Date.now() + 1).toString(),
           role: "ai",
-          content: String(errorData.response || "Sorry, I encountered an error. Please try again."),
+          content: String(errorData.response || errorData.error || "Sorry, I encountered an error. Please try again."),
           timestamp: new Date()
         }
         setMessages(prev => [...prev.filter(msg => msg.id !== "typing"), errorMessage])
       }
     } catch (error) {
+      restoreDraft()
       console.error("Failed to send message:", error)
       setMessages(prev => prev.filter(msg => msg.id !== "typing"))
       
@@ -1590,7 +1444,7 @@ How can I help you learn today?`,
       const existing = previous.find((conversation) => conversation.id === id)
       const conversation: SavedConversation = {
         id,
-        title: conversationTitle(savable),
+        title: existing?.title || conversationTitle(savable),
         messages: savable,
         createdAt: existing?.createdAt ?? new Date(),
         lastUpdated: new Date(),
@@ -1617,7 +1471,7 @@ How can I help you learn today?`,
   }
 
   useEffect(() => {
-    if (!workspaceMode) return
+    if (!workspaceMode || messages === loadedMessages.current) return
     const savable = messages.filter((msg) => msg.id !== "typing" && msg.id !== "welcome")
     if (savable.length === 0) return
 
@@ -1631,6 +1485,7 @@ How can I help you learn today?`,
   }, [messages, workspaceMode, upsertCurrentConversation, commitSavedConversations, readMergedStoredConversations])
 
   const flushCurrentConversationToStorage = useCallback((): SavedConversation[] => {
+    if(messages === loadedMessages.current)return readMergedStoredConversations()
     const savable = messages.filter((msg) => msg.id !== "typing" && msg.id !== "welcome")
     if (savable.length === 0) return readMergedStoredConversations()
 
@@ -1646,12 +1501,12 @@ How can I help you learn today?`,
       const conversation = list.find((c) => c.id === conversationId)
       if (!conversation) return
 
-      setMessages(
-        conversation.messages.map((msg) => ({
+      loadedMessages.current = conversation.messages.map((msg) => ({
           ...msg,
           timestamp: msg.timestamp instanceof Date ? msg.timestamp : new Date(msg.timestamp),
-        })),
-      )
+        }))
+      setMessages(loadedMessages.current)
+      setReviewAction(null);setLargeTask(null)
       setCurrentConversationId(conversationId)
       activeConversationIdRef.current = conversationId
       activeCapabilityIdRef.current = conversation.capabilityId
@@ -1671,6 +1526,7 @@ How can I help you learn today?`,
   const startNewConversation = useCallback(() => {
     flushCurrentConversationToStorage()
 
+    setReviewAction(null);setLargeTask(null)
     const newId = `cora-${Date.now()}`
     activeConversationIdRef.current = newId
     setCurrentConversationId(newId)
@@ -1708,7 +1564,7 @@ How can I help you learn today?`,
 
       setStudyPlanAutomationStatus("running")
       try {
-        const res = await fetch("/api/cora/workspace-actions", {
+        const res = await studentApiFetch("/api/cora/workspace-actions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1777,23 +1633,25 @@ How can I help you learn today?`,
     }
   }, [onStudyPlanRequested, startNewConversation, loadStudentContext, handleSendMessage])
 
-  const deleteConversation = (conversationId: string) => {
-    const updated = savedConversationsRef.current.filter((c) => c.id !== conversationId)
-    commitSavedConversations(updated)
-    void deleteCoraWorkspaceConversationFromApi(conversationId).catch((error) => {
-      console.warn("[Cora] Failed to delete conversation on server:", error)
-    })
-
-    if (currentConversationId === conversationId || activeConversationIdRef.current === conversationId) {
-      setCurrentConversationId(null)
-      activeConversationIdRef.current = null
-      setMessages([])
+  const deleteConversation = async (conversationId: string) => {
+    if(serverSyncTimeoutRef.current)window.clearTimeout(serverSyncTimeoutRef.current)
+    try{
+      await syncChain.current
+      await deleteCoraWorkspaceConversationFromApi(conversationId)
+      const updated=savedConversationsRef.current.filter(row=>row.id!==conversationId)
+      savedConversationsRef.current=updated
+      setSavedConversations(updated)
+      saveCoraConversationsToStorage(studentId,serializeCoraConversations(updated))
+      if(activeConversationIdRef.current===conversationId){
+        setCurrentConversationId(null)
+        activeConversationIdRef.current=null
+        setMessages([])
+      }
+      queueServerConversationSync(updated)
+      toast({title:"Conversation deleted"})
+    }catch{
+      toast({title:"Could not delete conversation",description:"Check your connection and try again.",variant:"destructive"})
     }
-
-    toast({
-      title: "Conversation Deleted",
-      description: "The conversation has been removed",
-    })
   }
 
   const archiveConversation = (conversationId: string) => {
@@ -1838,7 +1696,13 @@ How can I help you learn today?`,
 
     editingMessageIdRef.current = message.id
     setMessages(messages.slice(0, index + 1).map((entry, i) => (i === index ? updatedUser : entry)))
-    setInputValue(getActiveUserVersion(updatedUser).content)
+    const {prompt,items}=displayFiles(getActiveUserVersion(updatedUser))
+    setInputValue(prompt)
+    setPendingAttachments(items.filter(f=>f.kind==="text" || f.previewUrl?.startsWith("data:image/jpeg;base64,")).map(f=>f.kind==="image"?{...f,dataUrl:f.previewUrl,mimeType:"image/jpeg",truncated:true}:f))
+    if(items.some(f=>f.kind==="image")){
+      toast({title:"Editing with saved previews",description:"Reattach the original photos if you need full resolution or a preview is missing."})
+      return
+    }
     toast({ title: "Editing message", description: "Update your message and send to create a new version." })
   }
 
@@ -1896,7 +1760,8 @@ How can I help you learn today?`,
     await requestAssistantForTrailingUser(userMessage)
   }
 
-  const requestAssistantForTrailingUser = async (userMessage: Message) => {
+  const requestAssistantForTrailingUser = async (userMessage: Message, files?:ChatAttachment[]) => {
+    const uploads=files??displayFiles(userMessage).items.filter(f=>f.kind==="image"&&f.previewUrl?.startsWith("data:image/jpeg;base64,")).map(f=>({...f,dataUrl:f.previewUrl,mimeType:"image/jpeg"}))
     shouldAutoScrollRef.current = true
     setIsLoading(true)
     const typingMessage: Message = {
@@ -1911,17 +1776,18 @@ How can I help you learn today?`,
       const historyBase = messages
         .filter((m) => m.id !== "typing" && m.id !== "welcome")
       const userIdx = historyBase.findIndex((m) => m.id === userMessage.id)
-      const conversationHistory = (userIdx >= 0 ? historyBase.slice(0, userIdx + 1) : [...historyBase, userMessage])
+      const conversationHistory = (userIdx >= 0 ? historyBase.slice(0, userIdx) : historyBase)
         .slice(-10)
         .map((msg) => ({ role: msg.role, content: msg.content }))
 
-      const response = await fetch("/api/ai-tutor", {
+      const response = await studentApiFetch("/api/ai-tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          attachments:imageAttachmentsForApi(uploads),
           message: userMessage.content || "Please review my attached files.",
           studentId: studentId || sessionStorage.getItem("studentDatabaseId"),
-          context: { topic: "auto-detect" },
+          context: { topic: "auto-detect", workspace:workspaceMode },
           conversationHistory,
           threadId: activeConversationIdRef.current ?? currentConversationId ?? null,
           chatConfig,
@@ -1988,6 +1854,7 @@ How can I help you learn today?`,
         if (!priorUser) return
         const nextUser = appendUserMessageVersion(priorUser, {
           content: priorUser.content,
+          files:priorUser.files,
           importedQuestion: priorUser.importedQuestion,
           importedQuestionLabel: priorUser.importedQuestionLabel,
         })
@@ -2017,7 +1884,8 @@ How can I help you learn today?`,
       case "branch-chat": {
         const branchMessages = messages.filter((m) => m.id !== "typing" && m.id !== "welcome")
         flushCurrentConversationToStorage()
-        const newId = `cora-${Date.now()}`
+        setReviewAction(null);setLargeTask(null)
+    const newId = `cora-${Date.now()}`
         activeConversationIdRef.current = newId
         setCurrentConversationId(newId)
         setMessages(branchMessages)
@@ -2037,6 +1905,11 @@ How can I help you learn today?`,
 
   useEffect(() => {
     if (!bootstrap?.nonce || !workspaceMode) return
+    if(bootstrap.draft){
+      setInputValue(bootstrap.draft.text)
+      setPendingAttachments(bootstrap.draft.files)
+      return
+    }
     if (bootstrap.capabilityId) activeCapabilityIdRef.current = bootstrap.capabilityId
     if (bootstrap.resumeConversationId) {
       loadConversation(bootstrap.resumeConversationId)
@@ -2044,9 +1917,8 @@ How can I help you learn today?`,
     }
     if (bootstrap.prompt) {
       startNewConversation()
-      window.setTimeout(() => {
-        void handleSendMessage(bootstrap.prompt)
-      }, 80)
+      const timer=window.setTimeout(() => { void handleSendMessage(bootstrap.prompt) },80)
+      return ()=>window.clearTimeout(timer)
     } else if (bootstrap.capabilityId) {
       startNewConversation()
     }
@@ -2073,6 +1945,9 @@ How can I help you learn today?`,
 
   useEffect(() => {
     if (!workspaceMode || !workspaceSessionRef) return
+    const busy=()=>{if(!isLoading&&!readingFiles)return false
+      toast({title:"Wait for the current request to finish"})
+      return true}
     workspaceSessionRef.current = {
       scrollToMessage: (messageId: string) => {
         shouldAutoScrollRef.current = false
@@ -2096,22 +1971,22 @@ How can I help you learn today?`,
             timestamp: m.timestamp,
           })),
       loadSavedConversation: (conversationId: string) => {
-        loadConversation(conversationId)
+        if(!busy()) loadConversation(conversationId)
       },
       saveCurrentConversation: () => {
         saveConversation()
       },
       startNewConversation: () => {
-        startNewConversation()
+        if(!busy()) startNewConversation()
       },
       archiveConversation: (conversationId: string) => {
-        archiveConversation(conversationId)
+        if(!busy()) archiveConversation(conversationId)
       },
       restoreConversation: (conversationId: string) => {
         restoreConversation(conversationId)
       },
       deleteConversation: (conversationId: string) => {
-        deleteConversation(conversationId)
+        if(!busy()) deleteConversation(conversationId)
       },
       renameConversation: (conversationId: string, title: string) => {
         renameConversation(conversationId, title)
@@ -2120,7 +1995,7 @@ How can I help you learn today?`,
     return () => {
       workspaceSessionRef.current = null
     }
-  }, [workspaceMode, workspaceSessionRef, messages, loadConversation, startNewConversation])
+  }, [workspaceMode, workspaceSessionRef, messages, loadConversation, startNewConversation,isLoading,readingFiles])
 
   const exportToPDF = async () => {
     const { default: jsPDF } = await import("jspdf")
@@ -2132,18 +2007,18 @@ How can I help you learn today?`,
     yPosition += 10
     
     doc.setFontSize(10)
-    doc.text(`Generated: ${new Date().toLocaleDateString()}`, 20, yPosition)
+    doc.text(`Generated: ${new Date().toLocaleDateString("en-US",{timeZone:"America/Chicago"})}`, 20, yPosition)
     yPosition += 15
 
     messages.forEach(msg => {
       if (msg.id === "typing") return
       
       doc.setFontSize(12)
-      doc.setFont(undefined, 'bold')
+      doc.setFont('helvetica', 'bold')
       doc.text(msg.role === 'student' ? 'You:' : 'AI:', 20, yPosition)
       yPosition += 7
       
-      doc.setFont(undefined, 'normal')
+      doc.setFont('helvetica', 'normal')
       doc.setFontSize(10)
       
       const lines = doc.splitTextToSize(msg.content, 170)
@@ -2173,6 +2048,12 @@ How can I help you learn today?`,
       )
     : messages
 
+  const inlineReview=reviewAction && <ReviewStudyAction action={reviewAction} close={()=>setReviewAction(null)} confirm={action=>{
+        setReviewAction(null)
+        if(detectWorkspaceAction(inputValue))setInputValue("")
+        const label=action.type==="export_note"?"Save chat to My Notes":action.type==="create_flashcards"?"Create flashcards on "+action.topic:action.type==="create_note"?"Create study notes on "+action.topic:"Start practice on "+action.topic
+        void runWorkspaceAction(action,label,true)
+      }}/>
   const isWorkspaceEmpty =
     workspaceMode &&
     messages.length <= 1 &&
@@ -2319,32 +2200,26 @@ How can I help you learn today?`,
               />
             </div>
           ) : null}
+          {isUser && !!msg.files?.length && <CoraFiles files={displayFiles(msg).items}/>}
           {isUser &&
-          (!msg.content.trim() || /^Help me work through this question/i.test(msg.content.trim())) ? (
+          (!displayFiles(msg).prompt.trim() || /^Help me work through this question/i.test(msg.content.trim())) ? (
             <div className="group mb-8 flex justify-end">
               <div className="opacity-100">{userFooter}</div>
             </div>
           ) : (
-            <CoraChatBubble
+            <CoraChatBubble className="min-w-0 [overflow-wrap:anywhere] [&_pre]:overflow-x-auto [&>div>div:first-of-type]:!text-foreground [&[aria-label=You]>div>div:first-of-type]:!bg-muted"
               role={isUser ? "student" : "ai"}
               footer={isUser ? userFooter : assistantFooter}
             >
               {isUser
-                ? msg.content
-                : renderMessageContent(msg.content, msg.role)}
+                ? displayFiles(msg).prompt
+                : <CoraAnswer text={msg.content}/> }
             </CoraChatBubble>
           )}
+          {largeTask?.id===msg.id && <section className="mb-4 rounded-2xl border bg-indigo-500/5 p-4"><strong>Use credits for this task?</strong><p className="my-2 text-sm">Continue with the request above or cancel without submitting it again.</p><div className="flex gap-2"><Button variant="outline" onClick={()=>setLargeTask(null)}>Cancel</Button><Button disabled={isLoading||!!inputValue.trim()||!!pendingAttachments.length||!!importedProblem} onClick={()=>void handleSendMessage(undefined,undefined,largeTask)}>Continue</Button></div></section>}
           {!isUser && msg.ui ? <CoraUiPayloadCard ui={msg.ui} portal="student" /> : null}
-          {!isUser &&
-          msg.id ===
-            [...messages].reverse().find((item) => item.role === "ai" && item.id !== "typing" && item.id !== "welcome")
-              ?.id ? (
-            <CoraFollowUps
-              prompts={followUpsForCoraUi(msg.ui, "student")}
-              disabled={isLoading}
-              onSelect={(prompt) => void handleSendMessage(prompt)}
-            />
-          ) : null}
+          {!isUser && !isLoading && !largeTask && !reviewAction && !msg.scopeFeedback && !msg.restricted && !isStudyBoundary(msg.content) && !msg.proposals?.length && msg.id===visibleMessages.at(-1)?.id &&
+            <CoraNextSteps question={[...messages].reverse().find(m=>m.role==="student")?.content??""} answer={msg.content} ui={msg.ui} draft={draftPrompt} review={setReviewAction}/>}
           {!isUser && msg.proposals && msg.proposals.length > 0 ? (
             <div className="mb-6 space-y-2">
               {msg.proposals.map((proposal) => (
@@ -2624,7 +2499,7 @@ How can I help you learn today?`,
                 {/* Message metadata */}
                 <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-200/20">
                   <span className="text-xs opacity-70">
-                    {msg.timestamp.toLocaleTimeString()}
+                    {msg.timestamp.toLocaleTimeString("en-US",{timeZone:"America/Chicago",timeZoneName:"short"})}
                   </span>
                   {msg.topic && msg.topic !== "Welcome" && (
                     <Badge variant="outline" className="text-xs">
@@ -2936,7 +2811,7 @@ How can I help you learn today?`,
         content: msg.content
       }))
 
-      const response = await fetch("/api/ai-tutor", {
+      const response = await studentApiFetch("/api/ai-tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -3154,7 +3029,7 @@ How can I help you learn today?`,
                     <div className="flex-1 mr-2" onClick={() => loadConversation(conv.id)}>
                       <p className="font-medium text-sm truncate">{conv.title}</p>
                       <p className="text-xs text-slate-500">
-                        {conv.messages.length} messages • {conv.lastUpdated.toLocaleDateString()}
+                        {conv.messages.length} messages • {conv.lastUpdated.toLocaleDateString("en-US",{timeZone:"America/Chicago"})}
                       </p>
                     </div>
                     <Button
@@ -3298,6 +3173,7 @@ How can I help you learn today?`,
         )}
       </AnimatePresence>
 
+      {workspaceMode && syncWarning && <CoraSyncStatus busy={retrying} retry={()=>retryHistory(n=>n+1)}/>}
       {/* Workspace empty: welcome + starters up top, input pinned at bottom */}
       {workspaceMode && isWorkspaceEmpty && !hideFooter ? (
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -3307,18 +3183,21 @@ How can I help you learn today?`,
               onScroll={handleChatScroll}
               className="absolute inset-0 overflow-y-auto overscroll-contain"
             >
+              {inlineReview}
               <CoraWorkspaceWelcome
                 studentFirstName={studentFirstName}
-                activeGoal={chatConfig.learningGoal}
+                focus={externalTutorPreferences?.memory["use-course-progress"] && externalTutorPreferences.memory["remember-gaps"] && preparedStudentContext?.strugglingTopics?.[0] || undefined}
+                onImport={()=>{setChatConfig({learningGoal:"solve_together"});setShowQuestionImport(true)}}
+                onCode={()=>setCodeMode("debug")}
                 onSelectGoal={(goal, prompt) => {
                   setChatConfig({ learningGoal: goal })
-                  void handleSendMessage(prompt)
+                  draftPrompt(prompt)
                 }}
               />
             </div>
           </div>
-          <div className="relative z-20 shrink-0 overflow-visible px-4 pb-4 pt-2">
-            <div className="mx-auto max-w-2xl">
+          <div className="relative z-20 shrink-0 overflow-visible px-2 pb-2 pt-1 sm:px-6 sm:pb-4">
+            <div className="mx-auto max-w-3xl">
               {studyPlanAutomationStatus !== "idle" ? (
                 <StudyPlanAutomationBanner
                   status={studyPlanAutomationStatus === "running" ? "running" : studyPlanAutomationStatus}
@@ -3349,8 +3228,8 @@ How can I help you learn today?`,
                 }}
                 learningGoal={chatConfig.learningGoal}
                 onLearningGoalChange={(goal) => setChatConfig({ learningGoal: goal })}
-                isLoading={isLoading}
-                placeholder="How can I help you today?"
+                isLoading={isLoading || readingFiles}
+                placeholder={readingFiles?"Reading files…":"Ask Cora, paste code or attach a problem…"}
                 creditsLabel={
                   credits
                     ? credits.isUnlimited
@@ -3371,11 +3250,12 @@ How can I help you learn today?`,
               onScroll={handleChatScroll}
               className="absolute inset-0 overflow-y-auto overscroll-contain"
             >
-              <div className="mx-auto flex max-w-3xl items-start gap-4 px-4 py-8 sm:px-6">
+              <div className="mx-auto flex max-w-5xl items-start gap-6 px-3 py-4 sm:px-6">
                 <div className="min-w-0 flex-1">
                 <AnimatePresence mode="popLayout">
                   {visibleMessages.map((msg) => renderMessage(msg))}
                 </AnimatePresence>
+                {inlineReview}
                 <div ref={messagesEndRef} className="h-px" aria-hidden />
                 </div>
                 <CoraThreadOutline
@@ -3409,7 +3289,7 @@ How can I help you learn today?`,
                     exit={{ height: 0, opacity: 0 }}
                     className="shrink-0 border-t border-slate-200 p-4 dark:border-slate-700"
                   >
-                    <div className="relative mx-auto max-w-2xl">
+                    <div className="relative mx-auto max-w-3xl">
                       <Textarea
                         value={codeInput}
                         onChange={(e) => setCodeInput(e.target.value)}
@@ -3432,8 +3312,8 @@ How can I help you learn today?`,
                 )}
               </AnimatePresence>
 
-              <div className="relative z-20 shrink-0 overflow-visible px-4 pb-4 pt-2">
-                <div className="mx-auto max-w-2xl">
+              <div className="relative z-20 shrink-0 overflow-visible px-2 pb-2 pt-1 sm:px-6 sm:pb-4">
+                <div className="mx-auto max-w-3xl">
                   {studyPlanAutomationStatus !== "idle" ? (
                     <StudyPlanAutomationBanner
                       status={
@@ -3490,7 +3370,7 @@ How can I help you learn today?`,
                     }}
                     learningGoal={chatConfig.learningGoal}
                     onLearningGoalChange={(goal) => setChatConfig({ learningGoal: goal })}
-                    isLoading={isLoading || isThreadAtExchangeLimit(messages, resolvedMembershipTier)}
+                    isLoading={isLoading || readingFiles || isThreadAtExchangeLimit(messages, resolvedMembershipTier)}
                     placeholder="Ask a follow-up…"
                     creditsLabel={
                       credits
@@ -3509,7 +3389,7 @@ How can I help you learn today?`,
       ) : (
         <>
           <ScrollArea className="relative flex-1 min-h-0">
-            <div className={cn("mx-auto max-w-2xl px-4 py-6 sm:px-6", workspaceMode && "py-8")}>
+            <div className={cn("mx-auto max-w-3xl px-4 py-6 sm:px-6", workspaceMode && "py-8")}>
               <AnimatePresence mode="popLayout">
                 {visibleMessages.map((msg) => renderMessage(msg))}
               </AnimatePresence>
@@ -3527,7 +3407,7 @@ How can I help you learn today?`,
                     exit={{ height: 0, opacity: 0 }}
                     className="border-t border-slate-200 p-4 dark:border-slate-700"
                   >
-                    <div className="relative mx-auto max-w-2xl">
+                    <div className="relative mx-auto max-w-3xl">
                       <Textarea
                         value={codeInput}
                         onChange={(e) => setCodeInput(e.target.value)}
@@ -3551,7 +3431,7 @@ How can I help you learn today?`,
               </AnimatePresence>
 
               <div className={cn("px-4 pb-4 pt-2", workspaceMode && "border-0 bg-transparent")}>
-                <div className="mx-auto max-w-2xl">
+                <div className="mx-auto max-w-3xl">
                   <BottomToolBar
                     variant={workspaceMode ? "workspace" : "default"}
                     inputValue={inputValue}
@@ -3603,30 +3483,7 @@ How can I help you learn today?`,
         onGenerate={handleMiniLessonGenerate}
       />
 
-      <DebugPanel
-        isOpen={showDebugPanel}
-        onClose={() => setShowDebugPanel(false)}
-        onAnalyze={handleDebugAnalyze}
-      />
-
-      <DebugTraceModal
-        isOpen={showDebugTraceModal}
-        onClose={() => setShowDebugTraceModal(false)}
-        onTrace={handleDebugTrace}
-      />
-
-      <DocGeneratorPanel
-        isOpen={showDocGeneratorPanel}
-        onClose={() => setShowDocGeneratorPanel(false)}
-        onGenerate={handleDocGenerate}
-      />
-
-      <MoreToolsDrawer
-        isOpen={showMoreToolsDrawer}
-        onClose={() => setShowMoreToolsDrawer(false)}
-        onSelectTool={handleMoreToolSelect}
-      />
-
+      {codeMode && <CoraCodeDialog mode={codeMode} close={()=>setCodeMode(null)} send={prompt=>void handleSendMessage([inputValue,prompt].filter(Boolean).join("\n"))}/>}
       <CoraQuestionImportDialog
         open={showQuestionImport}
         onClose={() => {

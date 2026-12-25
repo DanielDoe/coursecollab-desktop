@@ -3,10 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
 import { createEmptyWorkspace } from "@/lib/circuit-workspace"
-import { refetchOnFocusFor, staleMsFor } from "@/lib/data/cache-times"
+import { untilRefreshQuery } from "@/lib/data/cache-times"
 import { readJson } from "@/lib/data/fetch-json"
 import { beginOptimistic, rollbackOptimistic } from "@/lib/data/mutation"
-import { createTempId, isTempId, removeById, replaceById } from "@/lib/data/optimistic"
+import { createTempId, isTempId, replaceById } from "@/lib/data/optimistic"
 import { queryKeys } from "@/lib/data/query-keys"
 import { fetchStudentCourseNotes, fetchStudentNotes } from "@/lib/data/resources/student-reads"
 import { useClientScope } from "@/lib/data/scope"
@@ -21,17 +21,21 @@ export function useStudentNotesQuery() {
 
   const mine = useQuery({
     queryKey: notesKey,
-    queryFn: fetchStudentNotes,
-    staleTime: staleMsFor("normal"),
-    refetchOnWindowFocus: refetchOnFocusFor("normal"),
+    queryFn: () => fetchStudentNotes(queryClient.getQueryState(notesKey)?.data !== undefined),
+    ...untilRefreshQuery,
+    staleTime: 120_000,
+    gcTime: 15 * 60_000,
+    retry: 1,
     enabled: Boolean(scope.userId && (scope.role === "student" || scope.role === "guest")),
   })
 
   const course = useQuery({
     queryKey: courseKey,
-    queryFn: fetchStudentCourseNotes,
-    staleTime: staleMsFor("normal"),
-    refetchOnWindowFocus: refetchOnFocusFor("normal"),
+    queryFn: () => fetchStudentCourseNotes(queryClient.getQueryState(courseKey)?.data !== undefined),
+    ...untilRefreshQuery,
+    staleTime: 120_000,
+    gcTime: 15 * 60_000,
+    retry: 1,
     enabled: Boolean(scope.userId && (scope.role === "student" || scope.role === "guest")),
   })
 
@@ -95,6 +99,10 @@ export function useStudentNotesQuery() {
       void course.refetch()
     },
     createNote,
+    updateNote: (saved: StudentDigitalNote) => {
+      queryClient.setQueryData<StudentDigitalNote[]>(notesKey, current =>
+        current?.map(note => note.id === saved.id ? { ...note, ...saved } : note))
+    },
     setMyNotes,
   }
 }

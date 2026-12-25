@@ -1,8 +1,10 @@
 "use client"
 
 
+import { DirectoryPager, useDirectoryPage } from "@/components/student/dashboard-v2/DirectoryPager"
+import {ideaKey} from "@/lib/team-idea"
 import { studentApiFetch } from "@/lib/auth"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -37,10 +39,7 @@ import {
   Clock,
   CheckCircle2,
   XCircle,
-  Zap,
-  Star,
   Shield,
-  Globe,
   Sparkles,
   Search,
   AlertCircle,
@@ -52,7 +51,7 @@ import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { GroupsManagerPanelSkeleton } from "@/components/student/dashboard-v2/GroupsPageSkeleton"
-import { portalListStripe, portalOutlineButtonClass, portalSolidButton } from "@/lib/portal-module-themes"
+import { portalOutlineButtonClass, portalSolidButton } from "@/lib/portal-module-themes"
 
 const groupsTheme = getStudentModuleTheme("groups")
 import { buildStudentScopedSearchParams } from "@/lib/student-session-ids"
@@ -66,6 +65,7 @@ interface Group {
   leader_student_id: string
   member_count: number
   status: "pending" | "approved" | "rejected" | "pending_update"
+  deleted_at?: string | null
   members: Array<{
     id: number
     student_id: string
@@ -84,6 +84,21 @@ interface Student {
   student_id: string
   full_name: string
   section: string
+  is_current_student?: boolean
+}
+
+function sameStudentId(a: unknown, b: unknown) {
+  const left = Number(a)
+  const right = Number(b)
+  return Number.isFinite(left) && Number.isFinite(right) && left === right
+}
+
+function findRosterSelf(students: Student[], studentDatabaseId: number) {
+  return (
+    students.find((s) => s.is_current_student) ??
+    students.find((s) => sameStudentId(s.id, studentDatabaseId)) ??
+    null
+  )
 }
 
 interface GroupsManagerProps {
@@ -116,6 +131,7 @@ export function GroupsManager({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false)
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null)
+  const [idea,setIdea]=useState({title:"",summary:""})
   const [newGroupName, setNewGroupName] = useState("")
   const [editGroupName, setEditGroupName] = useState("")
   const [selectedStudentId, setSelectedStudentId] = useState("")
@@ -123,30 +139,23 @@ export function GroupsManager({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<string>("all")
-  const [expandedGroupId, setExpandedGroupId] = useState<number | null>(null)
+  const [maxTeamSize, setMaxTeamSize] = useState(5)
+
 
   useEffect(() => {
-    if (sharedSectionData) {
-      if (sharedSectionData.loading) {
-        setLoading(true)
-        return
-      }
-      setGroups(sharedSectionData.groups)
-      setStudents(sharedSectionData.students)
-      const me = sharedSectionData.students.find((s) => s.id === studentDatabaseId)
-      setCurrentStudent(me ?? null)
-      setLoading(false)
-      return
+    let cancelled = false
+    void studentApiFetch("/api/student/course-policies")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return
+        const n = Number((data as { project_policy?: { max_team_size?: number } } | null)?.project_policy?.max_team_size)
+        if (Number.isFinite(n) && n > 0) setMaxTeamSize(n)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
     }
-    fetchGroups()
-    fetchStudents()
-  }, [
-    studentSection,
-    studentDatabaseId,
-    sharedSectionData?.loading,
-    sharedSectionData?.groups,
-    sharedSectionData?.students,
-  ])
+  }, [])
 
   const refreshSectionData = async () => {
     if (sharedSectionData && onSectionDataChange) {
@@ -157,7 +166,7 @@ export function GroupsManager({
     await fetchStudents()
   }
 
-  const fetchGroups = async () => {
+  const fetchGroups = useCallback(async () => {
     try {
       const params = buildStudentScopedSearchParams({ session: studentSection })
       const res = await studentApiFetch(`/api/groups?${params}`)
@@ -168,9 +177,9 @@ export function GroupsManager({
     } finally {
       setLoading(false)
     }
-  }
+  }, [studentSection, toast])
 
-  const fetchStudents = async () => {
+  const fetchStudents = useCallback(async () => {
     try {
       const params = buildStudentScopedSearchParams({ section: studentSection })
       const res = await studentApiFetch(`/api/student/roster?${params}`)
@@ -186,10 +195,10 @@ export function GroupsManager({
       }
       
       const data = await res.json()
-      const roster = data.students?.map((s: any) => ({ ...s, section: studentSection })) || []
+      const roster = data.students?.map((s: Student) => ({ ...s, section: studentSection })) || []
       setStudents(roster)
       
-      const me = roster.find((s: Student) => s.id === studentDatabaseId)
+      const me = findRosterSelf(roster, studentDatabaseId)
       if (me) {
         setCurrentStudent(me)
       } else {
@@ -202,14 +211,31 @@ export function GroupsManager({
           })
         }
       }
-    } catch (error) {
+    } catch {
       toast({ 
         title: "Error", 
         description: "Failed to load students.", 
         variant: "destructive" 
       })
     }
-  }
+  }, [studentSection, studentDatabaseId, toast])
+
+  useEffect(() => {
+    if (sharedSectionData) {
+      if (sharedSectionData.loading) {
+        setLoading(true)
+        return
+      }
+      setGroups(sharedSectionData.groups)
+      setStudents(sharedSectionData.students)
+      const me = findRosterSelf(sharedSectionData.students, studentDatabaseId)
+      setCurrentStudent(me ?? null)
+      setLoading(false)
+      return
+    }
+    fetchGroups()
+    fetchStudents()
+  }, [sharedSectionData, fetchGroups, fetchStudents, studentDatabaseId])
 
   const handleCreateGroup = async () => {
     if (!newGroupName.trim()) {
@@ -232,8 +258,8 @@ export function GroupsManager({
         body: JSON.stringify({
           name: newGroupName,
           session: studentSection,
-          createdBy: studentDatabaseId,
-          initialMembers: selectedInitialMembers,
+          createdBy: currentStudent.id,
+          initialMembers: selectedInitialMembers.filter((id) => !sameStudentId(id, currentStudent.id)),
         }),
       })
       
@@ -244,16 +270,24 @@ export function GroupsManager({
         throw new Error(errorMessage)
       }
       
-      toast({ title: "Success", description: "Group proposed successfully" })
+      if(idea.title.trim()){
+        try{
+          localStorage.setItem(ideaKey(studentDatabaseId,Number(data.groupId)),JSON.stringify(idea))
+          toast({title:"Group created",description:"Your draft is in Projects on this device. Review it there before submitting."})
+          setIdea({title:"",summary:""})
+        } catch {
+          toast({title:"Group created",description:"Draft storage is unavailable. Copy your idea into Projects.",variant:"destructive"})
+        }
+      }else toast({ title: "Success", description: "Group proposed successfully" })
       setNewGroupName("")
       setSelectedInitialMembers([])
       setCreateDialogOpen(false)
       await refreshSectionData()
-    } catch (e: any) {
+    } catch (e) {
       console.error("Group creation error:", e)
       toast({ 
         title: "Error", 
-        description: e.message || "Failed to create group. Please try again.", 
+        description: e instanceof Error ? e.message : "Failed to create group. Please try again.",
         variant: "destructive" 
       })
     } finally {
@@ -283,7 +317,7 @@ export function GroupsManager({
       setEditDialogOpen(false)
       setSelectedGroup(null)
       await refreshSectionData()
-    } catch (e: any) {
+    } catch (e) {
       console.error("Edit group error:", e)
       const errorMessage = e instanceof Error ? e.message : typeof e === 'string' ? e : "Failed to update group. Please try again."
       toast({ title: "Error", description: errorMessage, variant: "destructive" })
@@ -305,7 +339,7 @@ export function GroupsManager({
       setDeleteDialogOpen(false)
       setSelectedGroup(null)
       await refreshSectionData()
-    } catch (e: any) {
+    } catch (e) {
       console.error("Delete group error:", e)
       const errorMessage = e instanceof Error ? e.message : typeof e === 'string' ? e : "Failed to delete group. Please try again."
       toast({ title: "Error", description: errorMessage, variant: "destructive" })
@@ -335,7 +369,7 @@ export function GroupsManager({
       setLeaveDialogOpen(false)
       setSelectedGroup(null)
       await refreshSectionData()
-    } catch (e: any) {
+    } catch (e) {
       console.error("Leave group error:", e)
       const errorMessage = e instanceof Error ? e.message : typeof e === 'string' ? e : "Failed to leave group. Please try again."
       toast({ title: "Error", description: errorMessage, variant: "destructive" })
@@ -351,15 +385,20 @@ export function GroupsManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ groupId: selectedGroup.id, studentId: Number.parseInt(selectedStudentId) }),
       })
+      const data = await res.json().catch(() => ({ error: "Failed to add member" }))
       if (!res.ok) {
-        const errorData = await res.json().catch(() => ({ error: "Failed to add member" }))
-        throw new Error(errorData.error || "Failed to add member")
+        throw new Error((data as { error?: string }).error || "Failed to add member")
       }
-      toast({ title: "Success", description: "Member added successfully" })
+      toast({
+        title: (data as { pending?: boolean }).pending ? "Submitted" : "Success",
+        description: (data as { pending?: boolean }).pending
+          ? "Member addition is waiting for instructor approval."
+          : "Member added successfully",
+      })
       setAddMemberDialogOpen(false)
       setSelectedStudentId("")
       await refreshSectionData()
-    } catch (e: any) {
+    } catch (e) {
       console.error("Add member error:", e)
       const errorMessage = e instanceof Error ? e.message : typeof e === 'string' ? e : "Failed to add member. Please try again."
       toast({ title: "Error", description: errorMessage, variant: "destructive" })
@@ -368,8 +407,14 @@ export function GroupsManager({
     }
   }
 
-  const isGroupLeader = (g: Group) => Number(g.created_by) === Number(studentDatabaseId)
-  const isGroupMember = (g: Group) => g.members?.some((m) => Number(m.id) === Number(studentDatabaseId))
+  const selfStudentIds = [studentDatabaseId, currentStudent?.id].filter((id) => sameStudentId(id, id))
+  const matchesSelf = (id: unknown) => selfStudentIds.some((selfId) => sameStudentId(id, selfId))
+  const isGroupLeader = (g: Group) => matchesSelf(g.created_by)
+  const isGroupMember = (g: Group) => g.members?.some((m) => matchesSelf(m.id))
+  const leaderCanManageGroup = (g: Group) =>
+    isGroupLeader(g) && g.status !== "rejected" && !g.deleted_at
+  const groupMemberCount = (g: Group) => g.members?.length ?? Number(g.member_count) ?? 0
+  const groupAtCapacity = (g: Group) => groupMemberCount(g) >= maxTeamSize
 
   const studentIdsInAGroup = new Set(
     groups.flatMap((g) =>
@@ -380,8 +425,7 @@ export function GroupsManager({
     (g) =>
       !g.deleted_at &&
       g.status !== "rejected" &&
-      (Number(g.created_by) === Number(studentDatabaseId) ||
-        (g.members ?? []).some((m) => Number(m.id) === Number(studentDatabaseId))),
+      (matchesSelf(g.created_by) || (g.members ?? []).some((m) => matchesSelf(m.id))),
   )
 
   const getAvailableStudents = () => {
@@ -391,18 +435,30 @@ export function GroupsManager({
   }
 
   const getAvailableStudentsForCreation = () =>
-    students.filter((s) => Number(s.id) !== Number(studentDatabaseId) && !studentIdsInAGroup.has(Number(s.id)))
+    students.filter(
+      (s) => !s.is_current_student && !matchesSelf(s.id) && !studentIdsInAGroup.has(Number(s.id)),
+    )
 
   const toggleInitialMember = (studentId: number) => {
-    setSelectedInitialMembers((prev) =>
-      prev.includes(studentId) ? prev.filter((id) => id !== studentId) : [...prev, studentId],
-    )
+    setSelectedInitialMembers((prev) => {
+      if (prev.includes(studentId)) return prev.filter((id) => id !== studentId)
+      const extraSlots = Math.max(0, maxTeamSize - 1)
+      if (prev.length >= extraSlots) {
+        toast({
+          title: "Group is full",
+          description: `This course allows up to ${maxTeamSize} members, including you.`,
+          variant: "destructive",
+        })
+        return prev
+      }
+      return [...prev, studentId]
+    })
   }
 
   const getFilteredGroups = () => {
     return groups.filter(group => {
       const matchesSearch = group.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                           group.leader_name.toLowerCase().includes(searchQuery.toLowerCase())
+                           (group.leader_name??"").toLowerCase().includes(searchQuery.toLowerCase())
       const matchesStatus = statusFilter === "all" || group.status === statusFilter
       return matchesSearch && matchesStatus
     })
@@ -446,6 +502,8 @@ export function GroupsManager({
     }
   }
 
+  const filteredTeams = getFilteredGroups().sort((a,b) => Number(b.id === myActiveGroup?.id) - Number(a.id === myActiveGroup?.id))
+  const teams = useDirectoryPage(filteredTeams, 4, JSON.stringify([studentDatabaseId, studentSection, searchQuery, statusFilter]))
   if (loading) {
     if (embedInDashboard) {
       return <GroupsManagerPanelSkeleton />
@@ -469,13 +527,13 @@ export function GroupsManager({
     : "bg-blue-600 hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-800 text-white rounded-lg sm:rounded-xl shadow-[0_8px_32px_rgba(59,130,246,0.3)] dark:shadow-[0_8px_32px_rgba(59,130,246,0.5)] hover:shadow-[0_12px_40px_rgba(59,130,246,0.4)] dark:hover:shadow-[0_12px_40px_rgba(59,130,246,0.6)] transition-all duration-300 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 font-semibold gap-1.5 sm:gap-2 text-xs sm:text-sm md:text-base w-full sm:w-auto shrink-0"
 
   return (
-    <div className={cn("flex flex-col", embedInDashboard ? "min-h-0" : "h-[600px] sm:h-[650px] md:h-[700px]")}>
+    <div className={cn("flex flex-col", embedInDashboard ? "min-h-0 min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4" : "h-[600px] sm:h-[650px] md:h-[700px]")}>
       <div className={cn(
         embedInDashboard
           ? "flex min-h-0 flex-col gap-3"
           : "rounded-2xl border border-slate-200/60 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] shadow-sm p-4 sm:p-5 md:p-6",
       )}>
-      <div className={cn("flex items-end justify-between gap-3", embedInDashboard ? "mb-3" : "mb-6")}>
+      <div className={cn("flex items-end justify-between gap-3", embedInDashboard ? "flex-wrap" : "mb-6")}>
         {!embedInDashboard ? (
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <div className={cn(headerIconClass)}>
@@ -491,14 +549,20 @@ export function GroupsManager({
         </div>
         ) : (
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-[var(--cc-text)]">My groups</p>
-            <p className="text-xs text-[var(--cc-text-muted)]">{getFilteredGroups().length} shown</p>
+            <p className="text-sm font-semibold text-[var(--cc-text)]">Section groups</p>
+            <p className="text-xs text-[var(--cc-text-muted)]">{teams.count} {teams.count === 1 ? "team" : "teams"} in this view</p>
           </div>
         )}
         {myActiveGroup ? (
-          <p className={cn("text-xs sm:text-sm", embedInDashboard ? "text-[var(--cc-text-muted)]" : "text-slate-500")}>
-            Already in {myActiveGroup.name}
-          </p>
+          embedInDashboard ? (
+            !teams.rows.some(team => team.id === myActiveGroup.id) && (
+              <Button variant="outline" className="h-11 rounded-xl" onClick={() => {
+                setSearchQuery("")
+                setStatusFilter("all")
+                teams.change(1)
+              }}>Show my team</Button>
+            )
+          ) : <p className="text-sm text-slate-500">Your team · {myActiveGroup.name}</p>
         ) : (
         <Button 
           onClick={() => setCreateDialogOpen(true)} 
@@ -512,15 +576,15 @@ export function GroupsManager({
       </div>
 
       {/* Search and Filter */}
-      <div className="mb-4 sm:mb-6 flex flex-col sm:flex-row gap-2 sm:gap-3">
+      <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-400 dark:text-slate-500" />
           <Input
-            placeholder="Search groups..."
+            placeholder="Find a team or leader" aria-label="Search groups or leaders"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className={cn(
-              "pl-8 sm:pl-10 h-9 sm:h-10 text-sm sm:text-base rounded-lg sm:rounded-xl placeholder:text-xs sm:placeholder:text-sm",
+              "pl-8 sm:pl-10 h-11 text-sm sm:text-base rounded-lg sm:rounded-xl placeholder:text-xs sm:placeholder:text-sm",
               embedInDashboard
                 ? "border-[var(--border)] bg-[var(--muted)]/40 text-[var(--cc-text)]"
                 : "bg-white/50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700",
@@ -529,8 +593,8 @@ export function GroupsManager({
           />
         </div>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className={cn(
-            "w-full sm:w-[160px] md:w-[180px] h-9 sm:h-10 text-xs sm:text-sm rounded-lg sm:rounded-xl",
+          <SelectTrigger aria-label="Group status" className={cn(
+            "w-full sm:w-[160px] md:w-[180px] !h-11 text-xs sm:text-sm rounded-lg sm:rounded-xl",
             embedInDashboard
               ? "border-[var(--border)] bg-[var(--muted)]/40 text-[var(--cc-text)]"
               : "bg-white/50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700",
@@ -538,7 +602,7 @@ export function GroupsManager({
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent className="dark:bg-slate-800 dark:border-slate-700">
-            <SelectItem value="all" className="dark:text-slate-200">All Status</SelectItem>
+            <SelectItem value="all" className="dark:text-slate-200">All statuses</SelectItem>
             <SelectItem value="pending" className="dark:text-slate-200">Pending</SelectItem>
             <SelectItem value="approved" className="dark:text-slate-200">Approved</SelectItem>
             <SelectItem value="rejected" className="dark:text-slate-200">Rejected</SelectItem>
@@ -548,80 +612,66 @@ export function GroupsManager({
       </div>
 
       {embedInDashboard ? (
-        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
-          {getFilteredGroups().length === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <span className={cn("mx-auto mb-3 flex size-10 items-center justify-center rounded-xl", groupsTheme.page.iconBg, groupsTheme.page.iconText)}>
-                <Users className="h-4 w-4" />
-              </span>
-              <p className="text-sm font-medium text-[var(--cc-text)]">No groups yet</p>
-              <p className="mt-1 text-xs text-[var(--cc-text-muted)]">Propose a group to get started.</p>
+        <div className="min-w-0 space-y-3">
+          <DirectoryPager label="section groups" data={teams} />
+          {!teams.count ? (
+            <div className="rounded-xl bg-[var(--muted)] p-5 text-center text-sm">
+              {searchQuery || statusFilter !== "all" ? "No matching groups. Try another name or status." : "No groups yet."}
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border)]">
-              {getFilteredGroups().map((g, index) => {
-                const stripe = portalListStripe(index, "amber")
+            <div className="grid gap-3">
+              {teams.rows.map((g) => {
                 const members = g.members ?? []
-                const canManage = isGroupLeader(g) && (g.status === "approved" || g.status === "pending_update")
+                const canManage = leaderCanManageGroup(g)
                 return (
-                  <div key={g.id} className="px-3 py-3 hover:bg-muted/40">
-                    <div className="flex items-center gap-3">
-                      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", stripe.iconBg, stripe.iconText)}>
+                  <div key={g.id} className={cn("min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4",g.id===myActiveGroup?.id&&"border-indigo-300 bg-indigo-500/5 dark:border-indigo-500/50")}>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", g.id === myActiveGroup?.id ? "bg-indigo-600 text-white" : "bg-[var(--muted)] text-[var(--cc-text-secondary)]")}>
                         <Users className="h-4 w-4" />
                       </span>
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-[130px] flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <p className="truncate text-sm font-semibold text-[var(--cc-text)]">{g.name}</p>
+                          <p className="[overflow-wrap:anywhere] text-sm font-semibold text-[var(--cc-text)]">{g.name}</p>
                           {getStatusBadge(g.status)}
-                          {isGroupLeader(g) ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              <Crown className="h-3 w-3" />
-                              Leader
-                            </span>
-                          ) : null}
                         </div>
                         <p className="mt-0.5 text-xs text-[var(--cc-text-muted)]">
-                          {g.member_count} member{g.member_count !== 1 ? "s" : ""}
+                          {g.id===myActiveGroup?.id && <strong className="text-[var(--cc-accent)]">Your team · </strong>}
+                          {groupMemberCount(g)} member{groupMemberCount(g) !== 1 ? "s" : ""}
                         </p>
                       </div>
                       {isGroupLeader(g) ? (
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div className="ml-auto flex shrink-0 items-center gap-1">
                           {canManage ? (
                             <>
-                              <Button type="button" size="sm" className={cn("h-8 rounded-lg px-2.5 text-xs", portalSolidButton("amber"))} onClick={() => { setSelectedGroup(g); setAddMemberDialogOpen(true) }}>
+                              {!groupAtCapacity(g) && <Button type="button" size="sm" className={cn("h-10 rounded-lg px-2.5 text-xs", "bg-indigo-600 text-white hover:bg-indigo-700")} onClick={() => { setSelectedGroup(g); setAddMemberDialogOpen(true) }}>
                                 <UserPlus className="mr-1 h-3.5 w-3.5" />
                                 Add member
-                              </Button>
-                              <Button type="button" size="icon" variant="outline" className={cn("size-8", portalOutlineButtonClass(groupsTheme))} title="Edit group" onClick={() => { setSelectedGroup(g); setEditGroupName(g.name); setEditDialogOpen(true) }}>
+                              </Button>}
+                              <Button type="button" size="icon" variant="outline" className={cn("size-10", portalOutlineButtonClass(groupsTheme))} title="Edit group" onClick={() => { setSelectedGroup(g); setEditGroupName(g.name); setEditDialogOpen(true) }}>
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
                             </>
                           ) : null}
-                          <Button type="button" size="icon" variant="ghost" className="size-8 text-[var(--cc-sem-danger)] hover:bg-[var(--cc-sem-danger)]/10" title="Delete group" onClick={() => { setSelectedGroup(g); setDeleteDialogOpen(true) }}>
+                          <Button type="button" size="icon" variant="ghost" className="size-10 text-[var(--cc-sem-danger)] hover:bg-[var(--cc-sem-danger)]/10" title="Delete group" onClick={() => { setSelectedGroup(g); setDeleteDialogOpen(true) }}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       ) : isGroupMember(g) && g.status === "approved" ? (
-                        <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 rounded-lg px-2.5 text-xs" onClick={() => handleRemoveMember(g.id)}>
+                        <Button type="button" size="sm" variant="outline" className="h-10 shrink-0 rounded-lg px-2.5 text-xs" onClick={() => handleRemoveMember(g.id)}>
                           Leave
                         </Button>
                       ) : null}
                     </div>
                     {members.length ? (
-                      <ul className="mt-3 ml-[3.25rem] divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
-                        {members.map((member) => {
-                          const leader = member.id === g.created_by
+                      <ul aria-label={g.name + " members"} className="mt-3 flex flex-wrap gap-2">
+                        {members.map(member => {
+                          const leader = Number(member.id) === Number(g.created_by)
                           return (
-                            <li key={member.id} className="flex items-center gap-2 px-2.5 py-1.5">
-                              <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-semibold", groupsTheme.page.iconBg, groupsTheme.page.iconText)}>
-                                {memberInitials(member.full_name)}
+                            <li key={member.id} className="flex max-w-full items-center gap-2 rounded-2xl bg-[var(--muted)]/70 py-1.5 pl-1.5 pr-3">
+                              <span aria-hidden className={cn("grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold", leader ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-400/20 dark:text-indigo-200" : "bg-teal-100 text-teal-800 dark:bg-teal-400/20 dark:text-teal-200")}>{memberInitials(member.full_name)}</span>
+                              <span className="min-w-0 text-xs font-semibold [overflow-wrap:anywhere]">{member.full_name}
+                                <span className="flex items-center gap-1 text-[11px] font-normal text-[var(--cc-text-secondary)]">{leader ? <><Crown size={12} className="text-amber-600 dark:text-amber-400" /> Leader</> : "Member"}</span>
                               </span>
-                              <span className="min-w-0 flex-1 truncate text-sm text-[var(--cc-text)]">{member.full_name}</span>
-                              {leader ? (
-                                <span className="shrink-0 text-[11px] font-medium text-amber-600 dark:text-amber-400">Leader</span>
-                              ) : (
-                                <span className="shrink-0 text-[11px] text-[var(--cc-text-muted)]">Member</span>
-                              )}
                             </li>
                           )
                         })}
@@ -715,7 +765,7 @@ export function GroupsManager({
                       <CardDescription className={cn(
                         embedInDashboard ? "mt-0.5 text-xs text-[var(--cc-text-muted)]" : "text-xs sm:text-sm md:text-base dark:text-slate-400",
                       )}>
-                        {g.leader_name.split(" ")[0]} · {g.member_count} member{g.member_count !== 1 && "s"}
+                        {g.leader_name.split(" ")[0]} · {groupMemberCount(g)} member{groupMemberCount(g) !== 1 && "s"}
                         {isGroupLeader(g) ? " · leader" : isGroupMember(g) ? " · member" : ""}
                       </CardDescription>
                     </div>
@@ -767,7 +817,7 @@ export function GroupsManager({
                 )}>
                   {isGroupLeader(g) && (
                     <>
-                      {(g.status === "approved" || g.status === "pending_update") && (
+                      {leaderCanManageGroup(g) && !groupAtCapacity(g) && (
                         <>
                           <Button 
                             variant="outline" 
@@ -851,7 +901,7 @@ export function GroupsManager({
                   </p>
                   <p className="break-words">
                     <span className="sm:hidden">Create a group with just yourself</span>
-                    <span className="hidden sm:inline">You can create a group with just yourself if you prefer to work individually. Simply enter a group name and click "Propose" without adding any members.</span>
+                    <span className="hidden sm:inline">You can create a group with just yourself if you prefer to work individually. Simply enter a group name and click “Propose” without adding any members.</span>
                   </p>
                 </div>
               </div>
@@ -872,17 +922,25 @@ export function GroupsManager({
                 placeholder="Enter group name..."
               />
             </div>
+            {embedInDashboard && <div className="space-y-2 rounded-2xl border bg-muted/30 p-4">
+              <label htmlFor="idea-title" className="text-sm font-semibold">Project idea · optional</label>
+              <Input id="idea-title" disabled={isSubmitting} value={idea.title} maxLength={120} onChange={e=>setIdea({...idea,title:e.target.value})} placeholder="Working title"/>
+              {idea.title.trim()&&<textarea aria-label="Project summary" disabled={isSubmitting} className="w-full rounded-xl border bg-background p-3 text-sm" maxLength={1200} value={idea.summary} onChange={e=>setIdea({...idea,summary:e.target.value})} placeholder="What will your team build?"/>}
+              <p className="text-xs leading-relaxed text-muted-foreground">Saved privately in Projects on this device. Review and submit after team approval. Instructor templates still apply.</p>
+            </div>}
             <div className="space-y-2 sm:space-y-3">
               <Label className="text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-200">
                 <span className="sm:hidden">Members (Optional)</span>
-                <span className="hidden sm:inline">Add Initial Members (Optional - You can work alone)</span>
+                <span className="hidden sm:inline">
+                  Add initial members (optional — up to {maxTeamSize} including you)
+                </span>
               </Label>
               <div className="border border-slate-200/70 dark:border-slate-700/60 rounded-lg sm:rounded-xl p-3 sm:p-4 max-h-48 sm:max-h-60 overflow-y-auto space-y-2 sm:space-y-3 bg-white dark:bg-slate-800/50">
                 {getAvailableStudentsForCreation().map((s) => (
                   <div key={s.id} className="flex items-center space-x-2 sm:space-x-3 p-2 rounded-lg hover:bg-white/60 dark:hover:bg-slate-700/60 transition-colors duration-200">
                     <Checkbox
-                      checked={selectedInitialMembers.includes(s.id)}
-                      onCheckedChange={() => toggleInitialMember(s.id)}
+                      checked={selectedInitialMembers.some((id) => sameStudentId(id, s.id))}
+                      onCheckedChange={() => toggleInitialMember(Number(s.id))}
                       disabled={isSubmitting}
                       className="rounded dark:border-slate-600"
                     />
@@ -946,7 +1004,7 @@ export function GroupsManager({
             <Input 
               value={editGroupName} 
               onChange={(e) => setEditGroupName(e.target.value)} 
-              className="dark:bg-slate-900/80 dark:text-slate-200 dark:border-slate-700 dark:placeholder:text-slate-500 rounded-lg sm:rounded-xl h-9 sm:h-10 text-sm sm:text-base"
+              className="dark:bg-slate-900/80 dark:text-slate-200 dark:border-slate-700 dark:placeholder:text-slate-500 rounded-lg sm:rounded-xl h-11 text-sm sm:text-base"
               placeholder="Enter group name..."
             />
           </div>
@@ -987,10 +1045,10 @@ export function GroupsManager({
             <AlertDialogTitle className="text-lg sm:text-xl dark:text-slate-200">Delete Group</AlertDialogTitle>
             <AlertDialogDescription className="text-xs sm:text-sm dark:text-slate-400 break-words">
               <span className="sm:hidden">
-                Delete "{selectedGroup?.name}"? This cannot be undone.
+                Delete “{selectedGroup?.name}”? This cannot be undone.
               </span>
               <span className="hidden sm:inline">
-                Are you sure you want to delete "{selectedGroup?.name}"? This action cannot be undone and will remove all members and associated projects.
+                Are you sure you want to delete “{selectedGroup?.name}”? This action cannot be undone and will remove all members and associated projects.
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1020,10 +1078,10 @@ export function GroupsManager({
             <AlertDialogTitle className="text-lg sm:text-xl dark:text-slate-200">Leave Group</AlertDialogTitle>
             <AlertDialogDescription className="text-xs sm:text-sm dark:text-slate-400 break-words">
               <span className="sm:hidden">
-                Leave "{selectedGroup?.name}"?
+                Leave “{selectedGroup?.name}”?
               </span>
               <span className="hidden sm:inline">
-                Are you sure you want to leave "{selectedGroup?.name}"?
+                Are you sure you want to leave “{selectedGroup?.name}”?
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1047,8 +1105,9 @@ export function GroupsManager({
               <span className="hidden sm:inline">Add Member to {selectedGroup?.name}</span>
             </DialogTitle>
             {selectedGroup?.name && (
-              <DialogDescription className="text-xs sm:text-sm dark:text-slate-400 sm:hidden">
-                Group: {selectedGroup.name}
+              <DialogDescription className="text-xs sm:text-sm dark:text-slate-400">
+                {selectedGroup.name ? <span className="sm:hidden">Group: {selectedGroup.name}. </span> : null}
+                Up to {maxTeamSize} members per group.
               </DialogDescription>
             )}
           </DialogHeader>
@@ -1057,18 +1116,30 @@ export function GroupsManager({
               <span className="sm:hidden">Student</span>
               <span className="hidden sm:inline">Select Student</span>
             </Label>
-            <Select value={selectedStudentId} onValueChange={setSelectedStudentId}>
-              <SelectTrigger className="dark:bg-slate-900/80 dark:text-slate-200 dark:border-slate-700 rounded-lg sm:rounded-xl h-9 sm:h-10 text-sm sm:text-base">
-                <SelectValue placeholder="Choose a student" />
-              </SelectTrigger>
-              <SelectContent className="dark:bg-slate-800 dark:border-slate-700">
-                {getAvailableStudents().map((s) => (
-                  <SelectItem key={s.id} value={s.id.toString()} className="dark:text-slate-200 text-sm sm:text-base">
-                    {s.full_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="max-h-52 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--card)]">
+              {getAvailableStudents().length === 0 ? (
+                <p className="px-3 py-3 text-sm text-[var(--cc-text-muted)]">
+                  No classmates are free to add. They may already be in a group.
+                </p>
+              ) : (
+                getAvailableStudents().map((s) => {
+                  const selected = selectedStudentId === s.id.toString()
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSelectedStudentId(s.id.toString())}
+                      className={cn(
+                        "flex w-full items-center px-3 py-2.5 text-left text-sm text-[var(--cc-text)] hover:bg-[var(--muted)]",
+                        selected && "bg-[var(--cc-accent-soft)] font-semibold",
+                      )}
+                    >
+                      {s.full_name}
+                    </button>
+                  )
+                })
+              )}
+            </div>
           </div>
           <DialogFooter className="gap-2 sm:gap-3 px-4 sm:px-6 pb-4 sm:pb-6 flex-col sm:flex-row">
             <Button 
@@ -1080,7 +1151,7 @@ export function GroupsManager({
             </Button>
             <Button 
               onClick={handleAddMember}
-              disabled={isSubmitting}
+              disabled={isSubmitting || !selectedStudentId}
               className="w-full sm:w-auto text-xs sm:text-sm rounded-lg sm:rounded-xl h-9 sm:h-10 bg-emerald-500 hover:bg-emerald-600 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white"
             >
               {isSubmitting ? (

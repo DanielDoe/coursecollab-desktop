@@ -46,6 +46,7 @@ export function MfaSecurityStatusCard({
   issuer = "CourseCollab",
 }: Props) {
   const [loading, setLoading] = useState(true)
+  const [statusFailed,setStatusFailed] = useState(false)
   const [enabled, setEnabled] = useState(false)
   const [unusedRecoveryCodes, setUnusedRecoveryCodes] = useState(0)
   const [trustDurationDays, setTrustDurationDays] = useState("7")
@@ -70,6 +71,7 @@ export function MfaSecurityStatusCard({
 
   const refresh = useCallback(async () => {
     setLoading(true)
+    setStatusFailed(false)
     setError("")
     try {
       const res = await fetch(`/api/auth/mfa/status?${statusParams()}`)
@@ -79,6 +81,7 @@ export function MfaSecurityStatusCard({
       setUnusedRecoveryCodes(Number(data.unusedRecoveryCodes ?? 0))
       setTrustDurationDays(String(data.trustDurationDays ?? 7))
     } catch (e) {
+      setStatusFailed(true)
       setError(e instanceof Error ? e.message : "Failed to load MFA status")
     } finally {
       setLoading(false)
@@ -86,7 +89,9 @@ export function MfaSecurityStatusCard({
   }, [statusParams])
 
   useEffect(() => {
-    void refresh()
+    let active = true
+    queueMicrotask(()=>{if(active) void refresh()})
+    return ()=>{active=false}
   }, [refresh])
 
   const saveTrustDuration = async (value: string) => {
@@ -227,8 +232,7 @@ export function MfaSecurityStatusCard({
           Two-factor authentication
         </CardTitle>
         <CardDescription>
-          Off by default. Turn it on to require an authenticator app at sign-in. You can turn it off
-          anytime here.
+          Add an authenticator code to your sign-in process.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
@@ -236,6 +240,11 @@ export function MfaSecurityStatusCard({
           <div className="flex items-center gap-2 text-muted-foreground py-2">
             <Loader2 className="size-4 animate-spin" />
             Loading security status…
+          </div>
+        ) : statusFailed ? (
+          <div role="alert" className="space-y-3">
+            <p>Could not check two-factor authentication.</p>
+            <Button type="button" variant="outline" onClick={()=>void refresh()}>Try again</Button>
           </div>
         ) : (
           <>

@@ -103,7 +103,7 @@ export function sanitizePlaygroundEntryForStudent<T extends Record<string, unkno
   entry: T,
   currentStudentRosterId: string,
   options?: { blurPeerNames?: boolean },
-): Omit<T, "studentId" | "student_id" | "studentName" | "student_name" | "nickname"> & {
+): { rank: unknown; is_current_user: false; displayName: string } | Omit<T, "studentId" | "student_id" | "studentName" | "student_name" | "nickname"> & {
   is_current_user: boolean
   displayName: string
 } {
@@ -127,9 +127,6 @@ export function sanitizePlaygroundEntryForStudent<T extends Record<string, unkno
       rank: entry.rank,
       is_current_user: false,
       displayName: PRIVACY_PLACEHOLDER_NAME,
-    } as Omit<T, "studentId" | "student_id" | "studentName" | "student_name" | "nickname"> & {
-      is_current_user: boolean
-      displayName: string
     }
   }
 

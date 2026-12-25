@@ -1,8 +1,15 @@
 "use client"
 
+import { CourseDesk, RequestHeading, RequestJump } from "@/components/student/dashboard-v2/CourseDesk"
 
-import { studentApiFetch } from "@/lib/auth"
-import { useState, useEffect } from "react"
+
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { formatCentralDateTime, scheduleInstant } from "@/lib/timezone"
+import { resolveStudentDatabaseId, studentApiFetch } from "@/lib/auth"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useClientScope } from "@/lib/data/scope"
+import { officeRequests, type OfficeHoursRequest } from "@/lib/data/office-requests"
+import { useState } from "react"
 import {
   Loader2,
   Send,
@@ -49,6 +56,8 @@ import { cn } from "@/lib/utils"
 import { PORTAL_CTA, PORTAL_OUTLINE_BTN } from "@/lib/appearance/portal-nav-classes"
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 
+type SnippetAttachment = { contentType: "code"; content: string; fileName: string }
+
 const PRIORITY_OPTIONS = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
@@ -57,8 +66,13 @@ const PRIORITY_OPTIONS = [
 ]
 
 export default function DashboardV2OfficeHoursPage() {
-  const [requests, setRequests] = useState<any[]>([])
-  const [loading, setLoading] = useState(true)
+  const client = useQueryClient()
+  const scope = useClientScope()
+  const query = useQuery(officeRequests(scope))
+  const requests = query.data ?? []
+  const loading = query.isLoading
+  const loadFailed = query.isError || !scope.userId
+  const loadRequests = () => client.invalidateQueries({queryKey:["student-office-hours"]})
   const [submitting, setSubmitting] = useState(false)
   const [form, setForm] = useState({
     topic: "",
@@ -84,24 +98,14 @@ export default function DashboardV2OfficeHoursPage() {
   const [savingEdit, setSavingEdit] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
-  const loadRequests = async () => {
-    const dbId = sessionStorage.getItem("studentDatabaseId")
-    if (!dbId) return
+  function validTime(value: string) {
     try {
-      const res = await studentApiFetch(`/api/student/office-hours?studentId=${dbId}`)
-      const data = await res.json()
-      if (res.ok && data.requests) setRequests(data.requests)
-    } catch (e) {
-      console.error(e)
-      setRequests([])
-    } finally {
-      setLoading(false)
-    }
+      const instant = scheduleInstant(value,"open")
+      if (instant && Date.parse(instant) > Date.now()) return true
+    } catch { /* daylight saving gap */ }
+    toast.error("Choose a valid future time in Central Time.")
+    return false
   }
-
-  useEffect(() => {
-    loadRequests()
-  }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -109,14 +113,14 @@ export default function DashboardV2OfficeHoursPage() {
       toast.error("Topic is required")
       return
     }
-    const dbId = sessionStorage.getItem("studentDatabaseId")
+    const dbId = resolveStudentDatabaseId()
     if (!dbId) {
       toast.error("Please log in again")
       return
     }
     setSubmitting(true)
     try {
-      const attachments: any[] = []
+      const attachments: SnippetAttachment[] = []
       if (form.codeSnippet?.trim()) {
         attachments.push({
           contentType: "code",
@@ -133,7 +137,7 @@ export default function DashboardV2OfficeHoursPage() {
           areaOfConcern: form.areaOfConcern.trim() || undefined,
           description: form.description.trim() || undefined,
           priority: form.priority,
-          preferredDates: form.preferredDates.length > 0 ? form.preferredDates : undefined,
+          preferredDates: form.preferredDates.map(d => scheduleInstant(d,"open")),
           attachments,
         }),
       })
@@ -143,33 +147,25 @@ export default function DashboardV2OfficeHoursPage() {
           description: "Your office hours request has been sent. Your instructor will review and schedule a time.",
         })
         setForm({ topic: "", areaOfConcern: "", description: "", priority: "medium", preferredDates: [], codeSnippet: "" })
-        await loadRequests()
+        void loadRequests()
       } else {
         toast.error(data.error || "Failed to submit")
       }
-    } catch (err) {
+    } catch {
       toast.error("Failed to submit request")
     } finally {
       setSubmitting(false)
     }
   }
 
-  const openEdit = (r: any) => {
+  const openEdit = (r: OfficeHoursRequest) => {
     setEditId(r.id)
     setEditForm({
       topic: r.topic || "",
       areaOfConcern: r.area_of_concern || "",
       description: r.description || "",
       priority: r.priority || "medium",
-      preferredDates: (r.preferredDates || []).map((d: string) => {
-        const dt = new Date(d)
-        const y = dt.getFullYear()
-        const m = String(dt.getMonth() + 1).padStart(2, "0")
-        const day = String(dt.getDate()).padStart(2, "0")
-        const h = String(dt.getHours()).padStart(2, "0")
-        const min = String(dt.getMinutes()).padStart(2, "0")
-        return `${y}-${m}-${day}T${h}:${min}`
-      }),
+      preferredDates: (r.preferredDates || []).map(d => formatCentralDateTime(d,"yyyy-MM-dd'T'HH:mm")),
       codeSnippet: r.attachments?.[0]?.content || "",
     })
     setEditNewDate("")
@@ -177,14 +173,14 @@ export default function DashboardV2OfficeHoursPage() {
 
   const handleUpdate = async () => {
     if (!editId || !editForm.topic.trim()) return
-    const dbId = sessionStorage.getItem("studentDatabaseId")
+    const dbId = resolveStudentDatabaseId()
     if (!dbId) {
       toast.error("Please log in again")
       return
     }
     setSavingEdit(true)
     try {
-      const attachments: any[] = []
+      const attachments: SnippetAttachment[] = []
       if (editForm.codeSnippet?.trim()) {
         attachments.push({
           contentType: "code",
@@ -201,7 +197,7 @@ export default function DashboardV2OfficeHoursPage() {
           areaOfConcern: editForm.areaOfConcern.trim() || undefined,
           description: editForm.description.trim() || undefined,
           priority: editForm.priority,
-          preferredDates: editForm.preferredDates.length > 0 ? editForm.preferredDates : undefined,
+          preferredDates: editForm.preferredDates.map(d => scheduleInstant(d,"open")),
           attachments: editForm.codeSnippet?.trim()
             ? [{ contentType: "code", content: editForm.codeSnippet.trim(), fileName: "snippet.txt" }]
             : [],
@@ -213,7 +209,7 @@ export default function DashboardV2OfficeHoursPage() {
           description: "Your office hours request has been updated successfully.",
         })
         setEditId(null)
-        await loadRequests()
+        void loadRequests()
       } else {
         toast.error(data.error || "Failed to update")
       }
@@ -226,7 +222,7 @@ export default function DashboardV2OfficeHoursPage() {
 
   const handleDelete = async () => {
     if (!deleteId) return
-    const dbId = sessionStorage.getItem("studentDatabaseId")
+    const dbId = resolveStudentDatabaseId()
     if (!dbId) return
     setDeleting(true)
     try {
@@ -237,7 +233,7 @@ export default function DashboardV2OfficeHoursPage() {
           description: "Your office hours request has been cancelled.",
         })
         setDeleteId(null)
-        await loadRequests()
+        void loadRequests()
       } else {
         toast.error(data.error || "Failed to delete")
       }
@@ -270,9 +266,11 @@ export default function DashboardV2OfficeHoursPage() {
       className="space-y-5 w-full min-w-0 pb-8"
     >
       <EmbedModuleCard>
-        <div className="grid gap-5 p-4 sm:p-5 xl:grid-cols-2 xl:items-start">
-        <section className="rounded-xl bg-[var(--muted)]/30 p-4 sm:p-5">
-          <h2 className="text-sm font-semibold text-[var(--cc-text)]">New request</h2>
+        <div className="space-y-4 p-3 sm:p-5">
+          <CourseDesk kind="meetings"><RequestJump count={loading || loadFailed ? undefined : requests.length} /></CourseDesk>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <section className="min-w-0 rounded-2xl border border-[var(--border)] p-4 sm:p-5 shadow-sm [&_input]:min-h-11 [&_button[role=combobox]]:min-h-11">
+          <RequestHeading>New request</RequestHeading>
           <p className="mt-0.5 mb-4 text-xs text-[var(--cc-text-muted)]">Describe what you need help with</p>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
@@ -282,7 +280,7 @@ export default function DashboardV2OfficeHoursPage() {
                 value={form.topic}
                 onChange={(e) => setForm((p) => ({ ...p, topic: e.target.value }))}
                 placeholder="e.g. Quiz 3 Question 2, pointers, debugging"
-                className="rounded-lg border-[var(--border)] bg-[var(--muted)]/40"
+                className="h-11 w-full rounded-xl border-[var(--border)] bg-[var(--muted)]/40"
               />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -293,13 +291,13 @@ export default function DashboardV2OfficeHoursPage() {
                   value={form.areaOfConcern}
                   onChange={(e) => setForm((p) => ({ ...p, areaOfConcern: e.target.value }))}
                   placeholder="e.g. Linked lists"
-                  className="rounded-lg border-[var(--border)] bg-[var(--muted)]/40"
+                  className="h-11 w-full rounded-xl border-[var(--border)] bg-[var(--muted)]/40"
                 />
               </div>
               <div className="space-y-2">
                 <Label className="text-[var(--cc-text)]">Priority</Label>
                 <Select value={form.priority} onValueChange={(v) => setForm((p) => ({ ...p, priority: v }))}>
-                  <SelectTrigger className="rounded-lg border-[var(--border)] bg-[var(--muted)]/40">
+                  <SelectTrigger aria-label="Priority" className="!h-11 w-full rounded-xl border-[var(--border)] bg-[var(--muted)]/40">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-[var(--card)] border-[var(--border)]">
@@ -321,37 +319,37 @@ export default function DashboardV2OfficeHoursPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label className="text-[var(--cc-text)]">Preferred dates / times</Label>
+              <Label className="text-[var(--cc-text)]">Preferred times (CT)</Label>
               <div className="flex flex-wrap items-center gap-2">
                 <Dialog open={preferredDateModalOpen} onOpenChange={setPreferredDateModalOpen}>
                   <DialogTrigger asChild>
-                    <Button type="button" variant="ghost" size="sm" className={cn("rounded-full h-9", PORTAL_OUTLINE_BTN)}>
+                    <Button type="button" variant="ghost" size="sm" className={cn(PORTAL_OUTLINE_BTN, "rounded-xl h-11")}>
                       <Plus className="h-4 w-4 mr-2" />
                       Add times
                     </Button>
                   </DialogTrigger>
-                  <DialogContent className="sm:max-w-md border-[var(--border)] !bg-[var(--cc-modal-surface,#fff)]">
+                  <DialogContent className="sm:max-w-md border-[var(--border)] max-h-[90dvh] overflow-y-auto !bg-[var(--card)]">
                     <DialogHeader>
                       <DialogTitle>Add preferred dates</DialogTitle>
                       <DialogDescription>
-                        Add times that work for you. Your instructor will pick one or schedule during regular office hours.
+                        Choose times in Central Time. Your instructor will pick one or schedule during regular office hours.
                       </DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4">
                       <div className="flex gap-2">
                         <Input
-                          type="datetime-local"
+                          aria-label="Preferred time (Central)" type="datetime-local"
                           value={newPreferredDate}
                           onChange={(e) => setNewPreferredDate(e.target.value)}
-                          className="rounded-lg flex-1"
+                          className="h-11 min-w-0 max-w-full flex-1 rounded-xl"
                         />
-                        <Button
+                        <Button aria-label="Add preferred time"
                           type="button"
-                          size="sm"
-                          className={PORTAL_CTA}
+                          size="icon"
+                          className={cn(PORTAL_CTA,"!size-11 shrink-0")}
                           onClick={() => {
-                            if (newPreferredDate.trim()) {
-                              setForm((p) => ({ ...p, preferredDates: [...p.preferredDates, newPreferredDate].sort() }))
+                            if (validTime(newPreferredDate)) {
+                              setForm((p) => ({ ...p, preferredDates: Array.from(new Set([...p.preferredDates, newPreferredDate])).sort() }))
                               setNewPreferredDate("")
                             }
                           }}
@@ -363,8 +361,8 @@ export default function DashboardV2OfficeHoursPage() {
                         <ul className="max-h-40 space-y-1 overflow-y-auto">
                           {form.preferredDates.map((d, i) => (
                             <li key={i} className="flex items-center justify-between rounded-lg bg-[var(--muted)] px-2 py-1.5 text-sm">
-                              {new Date(d).toLocaleString()}
-                              <Button
+                              {formatCentralDateTime(scheduleInstant(d,"open")!)}
+                              <Button aria-label="Remove preferred time"
                                 type="button"
                                 variant="ghost"
                                 size="sm"
@@ -409,32 +407,35 @@ export default function DashboardV2OfficeHoursPage() {
                 className="min-h-[72px] rounded-lg border-[var(--border)] bg-[var(--muted)]/40 font-mono text-sm"
               />
             </div>
-            <Button type="submit" disabled={submitting} className={cn("rounded-full", PORTAL_CTA)}>
+            <Button type="submit" disabled={submitting} className={cn(PORTAL_CTA, "w-full sm:w-auto rounded-xl h-11")}>
               {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Send className="h-4 w-4 mr-2" />}
               Submit request
             </Button>
           </form>
         </section>
 
-        <section className="rounded-xl bg-[var(--muted)]/30 overflow-hidden min-h-[320px] flex flex-col">
+        <section id="request-history" tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl border border-[var(--border)] bg-[var(--muted)]/40 overflow-hidden min-h-[320px] flex flex-col">
           <div className="px-4 pt-4 pb-2 sm:px-5">
-            <h2 className="text-sm font-semibold text-[var(--cc-text)]">My requests</h2>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <RequestHeading history>My requests</RequestHeading>
+              <button type="button" disabled={query.isFetching} onClick={()=>void query.refetch()} className="min-h-11 rounded-xl px-3 text-xs font-semibold hover:bg-[var(--muted)]">{query.isFetching?"Updating…":"Refresh"}</button>
+            </div>
             <p className="text-xs text-[var(--cc-text-muted)]">Track status and meeting details</p>
           </div>
-          <div className="flex-1 overflow-y-auto px-2 pb-2 sm:px-3 sm:pb-3">
+
+          <div className="flex-1 xl:max-h-[32rem] overflow-y-auto px-2 pb-2 sm:px-3 sm:pb-3">
             {loading ? (
-              <div className="flex items-center justify-center gap-2 py-16 text-[var(--cc-text-muted)]">
-                <Loader2 className="h-5 w-5 animate-spin" />
-                Loading...
-              </div>
+              <ModuleListSkeleton rows={3} />
+            ) : loadFailed ? (
+              <p role="alert" className="p-4 text-sm">Could not load requests. <button className="min-h-11 underline" onClick={() => {void query.refetch()}}>Retry</button></p>
             ) : requests.length === 0 ? (
               <p className="px-4 py-12 text-center text-sm text-[var(--cc-text-muted)] sm:px-5">
                 No requests yet. Submit one using the form.
               </p>
             ) : (
               <ul className="space-y-2">
-                {requests.map((r: any) => (
-                  <li key={r.id} className="rounded-xl px-3 py-3 sm:px-4 sm:py-3.5 transition-colors hover:bg-[var(--muted)]/45">
+                {requests.map((r) => (
+                  <li key={r.id} className="rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm [overflow-wrap:anywhere] px-3 py-3 sm:px-4 sm:py-3.5 transition-colors hover:bg-[var(--muted)]/45">
                     <div className="flex flex-wrap items-center gap-2 mb-1.5">
                       <span className="font-medium text-[var(--cc-text)]">{r.topic}</span>
                       <Badge className={cn("border-0 capitalize", statusColor(r.status))}>{r.status}</Badge>
@@ -449,16 +450,17 @@ export default function DashboardV2OfficeHoursPage() {
                     )}
                     {r.preferredDates?.length > 0 && (
                       <p className="text-xs text-[var(--cc-text-muted)] mb-1">
-                        Preferred: {r.preferredDates.map((d: string) => new Date(d).toLocaleString()).join(" · ")}
+                        Preferred: {r.preferredDates.map((d: string) => formatCentralDateTime(d)).join(" · ")}
                       </p>
                     )}
                     {r.scheduled_date && (
                       <p className="text-sm flex items-center gap-1 text-[var(--cc-text)]">
                         <Calendar className="h-3.5 w-3.5 text-[var(--cc-accent-dark)]" />
-                        {new Date(r.scheduled_date).toLocaleString()}
+                        {formatCentralDateTime(r.scheduled_date)}
                       </p>
                     )}
-                    {r.meeting_link && (
+                    {r.instructor_notes && <p className="my-2 whitespace-pre-wrap rounded-xl bg-[var(--muted)] p-3 text-sm"><strong className="mb-1 block text-xs">Instructor reply</strong>{r.instructor_notes}</p>}
+                    {r.meeting_link && /^https?:\/\//i.test(r.meeting_link) && (
                       <a
                         href={r.meeting_link}
                         target="_blank"
@@ -473,14 +475,14 @@ export default function DashboardV2OfficeHoursPage() {
                     )}
                     {r.status === "pending" && (
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button type="button" variant="ghost" size="sm" className={cn("h-8 rounded-full", PORTAL_OUTLINE_BTN)} onClick={() => openEdit(r)}>
+                        <Button type="button" variant="ghost" size="sm" className={cn(PORTAL_OUTLINE_BTN, "h-11 rounded-xl")} onClick={() => openEdit(r)}>
                           <Pencil className="h-3.5 w-3.5 mr-1" /> Edit
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-8 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          className="h-11 rounded-xl text-destructive hover:bg-destructive/10 hover:text-destructive"
                           onClick={() => setDeleteId(r.id)}
                         >
                           <Trash2 className="h-3.5 w-3.5 mr-1" /> Cancel
@@ -492,11 +494,7 @@ export default function DashboardV2OfficeHoursPage() {
               </ul>
             )}
           </div>
-        </section>
-        </div>
-      </EmbedModuleCard>
-
-      <div className="grid gap-3 sm:grid-cols-3 text-sm rounded-xl border border-[var(--border)] bg-[var(--muted)]/30 p-4">
+      <div className="grid gap-4 border-t border-[var(--border)] bg-[var(--card)] p-4 text-sm sm:grid-cols-3 lg:grid-cols-1 sm:p-5">
         <div className="flex gap-3">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--cc-accent-soft)] text-xs font-semibold text-[var(--cc-accent-dark)]">1</span>
           <div>
@@ -519,9 +517,13 @@ export default function DashboardV2OfficeHoursPage() {
           </div>
         </div>
       </div>
+        </section>
+          </div>
+        </div>
+      </EmbedModuleCard>
 
       <Dialog open={!!editId} onOpenChange={(open) => !open && setEditId(null)}>
-        <DialogContent className="sm:max-w-lg border-[var(--border)] !bg-[var(--cc-modal-surface,#fff)]">
+        <DialogContent className="sm:max-w-lg border-[var(--border)] max-h-[90dvh] overflow-y-auto !bg-[var(--card)]">
           <DialogHeader>
             <DialogTitle>Edit request</DialogTitle>
             <DialogDescription>
@@ -570,20 +572,20 @@ export default function DashboardV2OfficeHoursPage() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Preferred dates</Label>
+              <Label>Preferred times (CT)</Label>
               <div className="flex gap-2">
                 <Input
-                  type="datetime-local"
+                  aria-label="Preferred time (Central)" type="datetime-local"
                   value={editNewDate}
                   onChange={(e) => setEditNewDate(e.target.value)}
-                  className="rounded-lg flex-1"
+                  className="h-11 min-w-0 max-w-full flex-1 rounded-xl"
                 />
-                <Button
+                <Button aria-label="Add preferred time"
                   type="button"
-                  size="sm"
+                  size="icon" className="size-11 shrink-0"
                   onClick={() => {
-                    if (editNewDate.trim()) {
-                      setEditForm((p) => ({ ...p, preferredDates: [...p.preferredDates, editNewDate].sort() }))
+                    if (validTime(editNewDate)) {
+                      setEditForm((p) => ({ ...p, preferredDates: Array.from(new Set([...p.preferredDates, editNewDate])).sort() }))
                       setEditNewDate("")
                     }
                   }}
@@ -595,8 +597,8 @@ export default function DashboardV2OfficeHoursPage() {
                 <ul className="space-y-1 max-h-24 overflow-y-auto">
                   {editForm.preferredDates.map((d, i) => (
                     <li key={i} className="flex items-center justify-between text-sm py-1 px-2 rounded bg-muted">
-                      {new Date(d).toLocaleString()}
-                      <Button
+                      {formatCentralDateTime(scheduleInstant(d,"open")!)}
+                      <Button aria-label="Remove preferred time"
                         type="button"
                         variant="ghost"
                         size="sm"
@@ -633,7 +635,7 @@ export default function DashboardV2OfficeHoursPage() {
       </Dialog>
 
       <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
-        <AlertDialogContent className="border-[var(--border)] !bg-[var(--cc-modal-surface,#fff)]">
+        <AlertDialogContent className="border-[var(--border)] max-h-[90dvh] overflow-y-auto !bg-[var(--card)]">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete request?</AlertDialogTitle>
             <AlertDialogDescription>

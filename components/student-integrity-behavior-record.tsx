@@ -71,8 +71,7 @@ export function StudentIntegrityBehaviorRecord({
     hasStalled ||
     (results.gemini_strikes_count && results.gemini_strikes_count >= 5) ||
     (results.tab_switch_count ?? 0) > 5 ||
-    (results.copy_paste_attempts ?? 0) > 3 ||
-    (results.mouse_leave_count ?? 0) > 10
+    (results.copy_paste_attempts ?? 0) > 3
 
   if (!isSevere) {
     return (
@@ -206,14 +205,11 @@ export function StudentIntegrityBehaviorRecord({
                   return (
                     <div className="space-y-2">
                       <div className="text-base font-medium text-red-800 dark:text-red-200 leading-relaxed">
-                        You switched tabs{" "}
-                        <span className="font-bold text-red-600 dark:text-red-400 text-lg">
-                          {results.tab_switch_count || 5}
-                        </span>{" "}
-                        times, exceeding the allowed limit. Your assessment was automatically submitted due to this
-                        policy violation.
+                        The tab switch limit was reached. Your assessment was submitted automatically.
                       </div>
-                      <div className="text-sm text-red-700 dark:text-red-300 font-medium">✓ All answers have been saved</div>
+                      {results.tab_switch_count != null && (
+                        <div className="text-sm font-medium">Recorded tab switches · {results.tab_switch_count}</div>
+                      )}
                     </div>
                   )
                 }
@@ -314,8 +310,7 @@ export function StudentIntegrityBehaviorRecord({
 
               if (
                 results.tab_switch_count > 5 ||
-                results.copy_paste_attempts > 3 ||
-                results.mouse_leave_count > 10
+                results.copy_paste_attempts > 3
               ) {
                 return (
                   <div className="space-y-2">
@@ -386,7 +381,7 @@ export function StudentIntegrityBehaviorRecord({
           {results.auto_submitted && (
             <div className="mt-4 p-3 bg-white/60 dark:bg-slate-800/60 rounded-lg border border-red-200 dark:border-red-700">
               <p className="text-sm text-center text-red-700 dark:text-red-300 font-medium">
-                All answers and scores have been recorded. Your instructor has been notified of this auto-submission.
+                This automatic submission is recorded in your attempt history.
               </p>
             </div>
           )}

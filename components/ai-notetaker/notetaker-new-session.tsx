@@ -1,12 +1,14 @@
 "use client"
 
-
 import { studentApiFetch } from "@/lib/auth"
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { useRouter, useSearchParams } from "next/navigation"
-import { motion } from "framer-motion"
+import { useSearchParams } from "next/navigation"
+
+import { StudioWave, StudyTools, DropAudio } from "./capture-studio"
 import {
+  Captions,
+  Clock3,
   Loader2,
   Mic,
   Send,
@@ -15,9 +17,7 @@ import {
   MessageCircle,
   Sparkles,
   ListOrdered,
-  Square,
-  FileText,
-  Chrome,
+  ArrowLeft,
 } from "lucide-react"
 import { toast } from "@/lib/app-toast"
 import { Button } from "@/components/ui/button"
@@ -34,31 +34,19 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Separator } from "@/components/ui/separator"
+
 import { LiveSpeechCaptions } from "@/components/ai-notetaker/live-speech-captions"
 import { NotetakerFloatingRecordBar } from "@/components/ai-notetaker/notetaker-floating-record-bar"
 import { useDashboardV2 } from "@/components/student/dashboard-v2/DashboardV2Context"
+import { requestMicrophone } from "./microphone"
 import { createAudioMediaRecorder } from "@/lib/mediarecorder-audio-mime"
 import { getNotetakerRecordingAudioConstraints } from "@/lib/notetaker-recording-audio"
 import { createNotetakerMicGainBridge } from "@/lib/notetaker-mic-gain"
 import { useMicLevelMeter } from "@/hooks/use-mic-level-meter"
 import { useNotetakerStudent } from "@/hooks/use-notetaker-student"
-import { notetakerAuthHeaders, notetakerListUrl } from "@/lib/notetaker-client"
-import {
-  notetakerText,
-  notetakerTextMuted,
-  notetakerTheme,
-} from "@/lib/ai-notetaker-ui-theme"
+import { useLibrary, useRefreshLibrary } from "./use-library"
+import { notetakerText, notetakerTextMuted, notetakerTheme } from "@/lib/ai-notetaker-ui-theme"
 import { cn } from "@/lib/utils"
-
-type LimitsPayload = {
-  tier: string
-  maxNoteDurationMinutes: number
-  transcriptionMinutes: number
-  maxNotesPerMonth: number
-  chatEnabled: boolean
-  maxChatMessagesPerMonth: number
-}
 
 type PendingSave = {
   blob: Blob
@@ -72,15 +60,21 @@ function defaultLectureTitle() {
 }
 
 export function NotetakerNewSession() {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const mode = searchParams.get("mode") === "upload" ? "upload" : "record"
   const { setAiNotetakerBreadcrumbTitle } = useDashboardV2()
   const { studentDbId, isNativeApp, navPath, replaceTo } = useNotetakerStudent()
 
-  const [limits, setLimits] = useState<LimitsPayload | null>(null)
-  const [tierBlockedMessage, setTierBlockedMessage] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const library = useLibrary(studentDbId)
+  const refresh = useRefreshLibrary(studentDbId)
+  const { limits, tierBlockedMessage } = library.data?.pages[0] ?? {}
+  const loading = library.isPending
+  const [starting, setStarting] = useState(false)
+  const [captions, setCaptions] = useState(false)
+  const [preview, setPreview] = useState("")
+  const draft = useRef<string | null>(null)
+  const submitting = useRef(false)
+  const mounted = useRef(false)
   const [processing, setProcessing] = useState(false)
   const [infoDialog, setInfoDialog] = useState<{ title: string; description: string } | null>(null)
 
@@ -108,7 +102,7 @@ export function NotetakerNewSession() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const maxRecordingSecondsRef = useRef(90 * 60)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const autoOpenedUploadRef = useRef(false)
+
   const stopRecordingRef = useRef<(durationOverride?: number) => Promise<void>>(async () => {})
 
   const resolvedRecordingMeterStream = recordingMeterStream ?? recordingMeterStreamRef.current
@@ -122,33 +116,24 @@ export function NotetakerNewSession() {
     return () => setAiNotetakerBreadcrumbTitle(null)
   }, [mode, setAiNotetakerBreadcrumbTitle])
 
-  const loadLimits = useCallback(async () => {
-    if (!studentDbId) return
-    setLoading(true)
-    try {
-      const res = await fetch(notetakerListUrl(studentDbId), {
-        headers: notetakerAuthHeaders(studentDbId),
-      })
-      const data = await res.json()
-      if (res.status === 403 && data.code === "NOTETAKER_TIER") {
-        setTierBlockedMessage(data.error || "This feature requires Explorer or Trailblazer.")
-        setLimits(null)
-        return
-      }
-      if (!res.ok) throw new Error(data.error || "Failed to load")
-      setTierBlockedMessage(null)
-      setLimits(data.limits as LimitsPayload)
-    } catch {
-      setLimits(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [studentDbId])
-
   useEffect(() => {
-    void loadLimits()
-  }, [loadLimits])
-
+    if (!pendingSave) return
+    const url = URL.createObjectURL(pendingSave.blob)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [pendingSave])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (timerRef.current) clearInterval(timerRef.current)
+      const mr = mediaRecorderRef.current
+      if (mr && mr.state !== "inactive") mr.stop()
+      mr?.stream.getTracks().forEach((t) => t.stop())
+      rawMicStreamRef.current?.getTracks().forEach((t) => t.stop())
+      micGainReleaseRef.current?.()
+    }
+  }, [])
   useEffect(() => {
     maxRecordingSecondsRef.current = (limits?.maxNoteDurationMinutes ?? 90) * 60
   }, [limits?.maxNoteDurationMinutes])
@@ -158,63 +143,61 @@ export function NotetakerNewSession() {
     document.title = mode === "upload" ? "Upload lecture · AI Notetaker" : "Record lecture · AI Notetaker"
   }, [mode])
 
-  useEffect(() => {
-    if (mode !== "upload" || !studentDbId || !limits || tierBlockedMessage) return
-    if (autoOpenedUploadRef.current) return
-    autoOpenedUploadRef.current = true
-    requestAnimationFrame(() => fileInputRef.current?.click())
-  }, [mode, studentDbId, limits, tierBlockedMessage])
-
   const createNoteAndUpload = useCallback(
     async (blob: Blob, durationSec: number, filename: string, lectureTitle: string) => {
       if (!studentDbId) return
       const trimmed = lectureTitle.trim().slice(0, 200)
-      const title =
-        trimmed ||
-        (mode === "upload" ? "Uploaded lecture" : "Voice lecture")
+      const title = trimmed || (mode === "upload" ? "Uploaded lecture" : "Voice lecture")
 
+      if (submitting.current) return
+      submitting.current = true
       setProcessing(true)
       try {
-        const createRes = await studentApiFetch("/api/student/ai-notetaker", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            studentDatabaseId: studentDbId,
-            title,
-          }),
-        })
-        const createData = await createRes.json()
-        if (!createRes.ok) throw new Error(createData.error || "Could not save lecture")
-        const id = createData.note?.id as number | undefined
-        const slug = createData.note?.slug as string | undefined
-        if (!id || !slug) throw new Error("Missing note id or slug")
-
+        if (!draft.current) {
+          const createRes = await studentApiFetch("/api/student/ai-notetaker", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              studentDatabaseId: studentDbId,
+              title,
+            }),
+          })
+          const createData = await createRes.json()
+          if (!createRes.ok) throw new Error(createData.error || "Could not save lecture")
+          draft.current = String(createData.note?.id ?? "") || null
+          if (!draft.current) throw new Error("Missing lecture ID")
+        }
+        const slug = draft.current
         const fd = new FormData()
         fd.append("studentDatabaseId", studentDbId)
+        fd.append("displayTitle", title)
         fd.append("file", blob, filename)
         fd.append("durationSeconds", String(durationSec))
-        const audioRes = await studentApiFetch(`/api/student/ai-notetaker/${encodeURIComponent(slug)}/audio`, {
-          method: "POST",
-          body: fd,
-        })
+        const audioRes = await studentApiFetch(
+          `/api/student/ai-notetaker/${encodeURIComponent(slug)}/audio`,
+          {
+            method: "POST",
+            body: fd,
+          },
+        )
         const audioData = await audioRes.json()
         if (!audioRes.ok) throw new Error(audioData.error || "Upload failed")
 
-        toast.success("Lecture saved", {
-          description: "Transcription and summary are running—you can leave this page.",
-        })
-        replaceTo(`/student/dashboard-v2/ai-notetaker/${encodeURIComponent(slug)}`)
+        toast.success("Lecture transcribed and summarized")
+        setPendingSave(null)
+        replaceTo("/student/dashboard-v2/ai-notetaker/" + encodeURIComponent(audioData.note?.slug || slug))
       } catch (e: unknown) {
         setInfoDialog({
           title: "Could not save lecture",
           description: e instanceof Error ? e.message : "Something went wrong. Please try again.",
         })
       } finally {
+        submitting.current = false
         setProcessing(false)
-        setPendingSave(null)
+        void refresh()
       }
     },
-    [studentDbId, mode, router],
+    [studentDbId, mode, replaceTo, refresh],
   )
 
   const openSaveDialog = (blob: Blob, durationSec: number, filename: string, suggestedTitle: string) => {
@@ -233,6 +216,9 @@ export function NotetakerNewSession() {
   }
 
   const discardPendingSave = () => {
+    if (processing) return
+    draft.current = null
+    chunksRef.current = []
     setPendingSave(null)
     setSaveTitleInput("")
   }
@@ -246,6 +232,7 @@ export function NotetakerNewSession() {
       }
       if (!mr) return
       const dur = durationOverride ?? seconds
+      setMobileNotetakerPanel("workspace")
       setRecording(false)
       recordingMeterStreamRef.current = null
       setRecordingMeterStream(null)
@@ -271,7 +258,13 @@ export function NotetakerNewSession() {
       })
       mediaRecorderRef.current = null
       setSeconds(0)
-      openSaveDialog(blob, dur, "lecture.webm", defaultLectureTitle())
+      chunksRef.current = []
+      openSaveDialog(
+        blob,
+        dur,
+        blob.type.includes("mp4") ? "lecture.m4a" : "lecture.webm",
+        defaultLectureTitle(),
+      )
     },
     [seconds],
   )
@@ -329,18 +322,36 @@ export function NotetakerNewSession() {
   }
 
   const startRecording = async () => {
+    if (starting || mediaRecorderRef.current) return
+    setStarting(true)
     let rawStream: MediaStream | null = null
     try {
-      rawStream = await navigator.mediaDevices.getUserMedia(getNotetakerRecordingAudioConstraints())
+      rawStream = await requestMicrophone(getNotetakerRecordingAudioConstraints())
+      if (!mounted.current) {
+        rawStream.getTracks().forEach((t) => t.stop())
+        return
+      }
       rawMicStreamRef.current = rawStream
       const { gainedStream, release } = await createNotetakerMicGainBridge(rawStream)
+      if (!mounted.current) {
+        release()
+        return
+      }
       micGainReleaseRef.current = release
       recordingMeterStreamRef.current = gainedStream
       setRecordingMeterStream(gainedStream)
       const mr = createAudioMediaRecorder(gainedStream)
       chunksRef.current = []
+      let bytes = 0
       mr.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data)
+        if (!e.data.size) return
+        chunksRef.current.push(e.data)
+        bytes += e.data.size
+        // Some browsers ignore the requested bit rate. Leave room for the final chunk.
+        if (bytes >= 24 * 1024 * 1024 && mr.state === "recording" && mounted.current) {
+          toast.info("Recording stopped near the upload limit. Review your audio before saving.")
+          void stopRecordingRef.current()
+        }
       }
       mr.start(800)
       mediaRecorderRef.current = mr
@@ -379,11 +390,17 @@ export function NotetakerNewSession() {
             ? e.message
             : "Your browser may not support this format. Try Chrome, Edge, or upload an audio file.",
       })
+    } finally {
+      setStarting(false)
     }
   }
 
   const sendLiveChat = async () => {
-    if (!studentDbId || !limits?.chatEnabled || !liveChatInput.trim()) return
+    if (liveChatSending || !studentDbId || !limits?.chatEnabled || !liveChatInput.trim()) return
+    if (liveCaptionContext.trim().length < 8) {
+      toast.error("Wait for a few words of captions first.")
+      return
+    }
     const text = liveChatInput.trim()
     setLiveChatInput("")
     setLiveChatMessages((m) => [...m, { role: "user", text }])
@@ -411,23 +428,44 @@ export function NotetakerNewSession() {
         return
       }
       setLiveChatMessages((m) => [...m, { role: "assistant", text: data.reply || "" }])
+    } catch {
+      setLiveChatMessages((m) => m.slice(0, -1))
+      setLiveChatInput(text)
+      toast.error("Couldn’t reach the tutor. Try again.")
     } finally {
       setLiveChatSending(false)
     }
   }
 
-  const onPickFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]
-    e.target.value = ""
+  const acceptFile = (f?: File) => {
     if (!f) return
-    const base = (f.name || "lecture").replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim() || "Uploaded lecture"
-    openSaveDialog(f, 0, f.name || "lecture.webm", base)
+    if (
+      !f.size ||
+      f.size > 25 * 1024 * 1024 ||
+      !/[.](mp3|wav|webm|mp4|m4a|mpga|mpeg|ogg|flac)$/i.test(f.name)
+    ) {
+      setInfoDialog({
+        title: "Choose another file",
+        description: "Use a nonempty audio file up to 25 MB, such as MP3, WAV or M4A.",
+      })
+      return
+    }
+    const base =
+      (f.name || "lecture")
+        .replace(/\.[^/.]+$/, "")
+        .replace(/[_-]+/g, " ")
+        .trim() || "Uploaded lecture"
+    openSaveDialog(f, 0, f.name || "lecture.webm", base.slice(0, 200))
   }
 
   if (!studentDbId || loading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Loader2 className={cn("h-10 w-10 animate-spin", notetakerTheme.page.iconText)} />
+        <div
+          role="status"
+          aria-label="Loading workspace"
+          className="h-60 w-full rounded-3xl bg-[var(--muted)] motion-safe:animate-pulse"
+        />
       </div>
     )
   }
@@ -448,7 +486,7 @@ export function NotetakerNewSession() {
           </CardHeader>
           <CardContent>
             <Button asChild className={cn("rounded-full", notetakerTheme.page.cta)}>
-                <Link href={navPath("/student/dashboard-v2/membership")}>View membership options</Link>
+              <Link href={navPath("/student/dashboard-v2/membership")}>View membership options</Link>
             </Button>
           </CardContent>
         </Card>
@@ -460,7 +498,10 @@ export function NotetakerNewSession() {
     return (
       <div className={cn("mx-auto max-w-lg py-12 text-center", notetakerTextMuted)}>
         Could not load your plan.{" "}
-        <Link href={navPath("/student/dashboard-v2/ai-notetaker")} className="font-medium text-[var(--cc-accent-dark)] underline">
+        <Link
+          href={navPath("/student/dashboard-v2/ai-notetaker")}
+          className="font-medium text-[var(--cc-accent-dark)] underline"
+        >
           Return to AI Notetaker
         </Link>
       </div>
@@ -469,215 +510,188 @@ export function NotetakerNewSession() {
 
   const maxSec = maxRecordingSecondsRef.current
 
+  const upload = mode === "upload"
   const workspaceColumn = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <h1 className={cn("text-xl font-bold tracking-tight sm:text-2xl", notetakerText)}>
-            {mode === "upload" ? "Upload lecture" : "Record lecture"}
-          </h1>
-          <p className={cn("text-sm", notetakerTextMuted)}>
-            Up to <strong>{limits.maxNoteDurationMinutes} min</strong> · name it when you save
-          </p>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="shrink-0 rounded-full text-[var(--cc-text-muted)] hover:bg-[var(--sidebar-accent)]/40 hover:text-[var(--cc-text)]"
-          asChild
-          aria-label="Close and return to notes"
-          data-notetaker-native-back
-        >
-          <Link href={navPath("/student/dashboard-v2/ai-notetaker")}>
-            <X className="h-5 w-5" />
+    <section className="mx-auto w-full max-w-6xl space-y-4 text-[var(--cc-text)]">
+      {!recording && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link
+            className="inline-flex min-h-10 items-center gap-2 text-sm font-medium hover:underline"
+            href={navPath("/student/dashboard-v2/ai-notetaker")}
+          >
+            <ArrowLeft size={16} />
+            Lecture library
           </Link>
-        </Button>
-      </div>
-
-      <motion.div
-        animate={
-          recording && !paused
-            ? {
-                boxShadow: [
-                  "0 0 0 1px rgba(139, 92, 246, 0.35)",
-                  "0 0 0 6px rgba(99, 102, 241, 0.12)",
-                  "0 0 0 1px rgba(139, 92, 246, 0.35)",
-                ],
-              }
-            : { boxShadow: "0 0 0 0px transparent" }
-        }
-        transition={{ duration: 2.2, repeat: recording && !paused ? Infinity : 0, ease: "easeInOut" }}
-        className="flex min-h-0 flex-1 flex-col rounded-2xl"
+          {!starting && !processing && !pendingSave && (
+            <nav
+              aria-label="Audio source"
+              className="grid w-full grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 sm:w-64"
+            >
+              {(["record", "upload"] as const).map((value) => (
+                <Link
+                  key={value}
+                  replace
+                  href={navPath("/student/dashboard-v2/ai-notetaker/new?mode=" + value)}
+                  aria-current={mode === value ? "page" : undefined}
+                  className={cn(
+                    "flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold",
+                    mode === value ? "bg-indigo-600 text-white" : "hover:bg-[var(--muted)]",
+                  )}
+                >
+                  {value === "upload" ? (
+                    <>
+                      <Upload size={16} />
+                      Upload
+                    </>
+                  ) : (
+                    <>
+                      <Mic size={16} />
+                      Record
+                    </>
+                  )}
+                </Link>
+              ))}
+            </nav>
+          )}
+        </div>
+      )}
+      <div
+        className={cn(
+          "grid items-stretch gap-5",
+          !recording && "lg:grid-cols-[minmax(0,1fr)_minmax(17rem,31%)]",
+        )}
       >
-        <Card className="flex min-h-0 flex-1 flex-col border-slate-200/90 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900/80">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-lg sm:text-xl">
-              {mode === "upload" ? "Upload audio" : recording ? "Recording" : "Workspace"}
-            </CardTitle>
-            <CardDescription className="text-pretty">
-              {mode === "record" ? (
-                <>
-                  Stop when you&apos;re done—we&apos;ll ask for a title, then transcribe on the server. Live captions
-                  (Chrome or Edge) power the Ask live column; other browsers still get a full transcript after you stop.
-                </>
-              ) : (
-                <>Choose a file, then name the lecture before we upload and transcribe.</>
-              )}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col gap-4 pb-6">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="audio/*,.webm,.mp3,.m4a,.wav"
-              className="hidden"
-              onChange={onPickFile}
+        <div className="min-w-0 space-y-5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm sm:p-6">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              {recording ? "Live lecture" : upload ? "Upload a recording" : "Record a lecture"}
+            </h1>
+            <p className="mt-1 text-sm leading-relaxed opacity-75">
+              {upload
+                ? "Preview your file and give it a title before transcription."
+                : recording
+                  ? "Stop to review your recording before transcription."
+                  : "Get permission before recording. You can listen back before saving."}
+            </p>
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".webm,.mp3,.mp4,.m4a,.wav,.ogg,.flac,.mpga,.mpeg"
+            className="hidden"
+            onChange={(e) => {
+              void acceptFile(e.target.files?.[0])
+              e.target.value = ""
+            }}
+          />
+          {upload && !recording ? (
+            <DropAudio
+              pick={() => fileInputRef.current?.click()}
+              acceptFile={acceptFile}
+              disabled={processing || !!pendingSave}
             />
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              {mode === "record" && (
-                <>
-                  {!recording ? (
-                    <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}>
-                      <Button
-                        type="button"
-                        className={cn("rounded-full gap-2 shadow-md", notetakerTheme.page.cta)}
-                        onClick={() => void startRecording()}
-                        disabled={processing || !!pendingSave}
-                      >
-                        <Mic className="h-4 w-4" />
-                        Start recording
-                      </Button>
-                    </motion.div>
-                  ) : null}
-                </>
-              )}
-              {mode === "upload" && (
-                <Button
-                  variant="outline"
-                  className="rounded-full gap-2"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={processing || !!pendingSave}
-                >
-                  <Upload className="h-4 w-4" />
-                  Choose file
-                </Button>
-              )}
-              {processing && (
-                <motion.span
-                  className="flex items-center gap-2 text-sm text-indigo-800 dark:text-indigo-200"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                >
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Saving…
-                </motion.span>
-              )}
-            </div>
-
-            {mode === "record" && !recording && !processing && !pendingSave && (
-              <div className="relative mt-1 flex min-h-[11rem] flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-gradient-to-br from-white via-slate-50/90 to-indigo-50/50 p-4 shadow-inner dark:border-slate-700/80 dark:from-slate-950 dark:via-slate-900/90 dark:to-indigo-950/40 sm:min-h-[12.5rem] sm:p-5">
+          ) : (
+            <>
+              <div
+                className="overflow-hidden rounded-2xl bg-[#191938] py-5 text-center text-white"
+                style={{
+                  backgroundImage: "radial-gradient(#ffffff12 1px, transparent 1px)",
+                  backgroundSize: "14px 14px",
+                }}
+              >
                 <div
-                  className="pointer-events-none absolute inset-0 opacity-[0.35] dark:opacity-20"
-                  style={{
-                    backgroundImage: `radial-gradient(circle at 1px 1px, rgb(148 163 184 / 0.45) 1px, transparent 0)`,
-                    backgroundSize: "20px 20px",
-                  }}
-                />
-                <p className="relative text-center text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
-                  How it works
-                </p>
-                <div className="relative mt-3 flex flex-1 flex-col gap-3 sm:flex-row sm:items-stretch sm:gap-0">
-                  <div className="flex flex-1 gap-3 rounded-xl bg-white/80 p-3 ring-1 ring-slate-200/60 dark:bg-slate-900/70 dark:ring-slate-700/80 sm:flex-col sm:items-center sm:text-center">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-700 dark:bg-violet-950/80 dark:text-violet-200">
-                      <Mic className="h-5 w-5" aria-hidden />
-                    </div>
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white">Capture</p>
-                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                        We record from your mic. Optional live text streams here in Chrome or Edge.
-                      </p>
-                    </div>
-                  </div>
-                  <Separator className="sm:hidden" />
-                  <Separator orientation="vertical" className="mx-2 hidden min-h-[5rem] self-stretch sm:block" />
-                  <div className="flex flex-1 gap-3 rounded-xl bg-white/80 p-3 ring-1 ring-slate-200/60 dark:bg-slate-900/70 dark:ring-slate-700/80 sm:flex-col sm:items-center sm:text-center">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-200">
-                      <Square className="h-4 w-4 fill-current" aria-hidden />
-                    </div>
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white">Finish</p>
-                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                        Tap stop, name the lecture, then we upload audio for transcription.
-                      </p>
-                    </div>
-                  </div>
-                  <Separator className="sm:hidden" />
-                  <Separator orientation="vertical" className="mx-2 hidden min-h-[5rem] self-stretch sm:block" />
-                  <div className="flex flex-1 gap-3 rounded-xl bg-white/80 p-3 ring-1 ring-slate-200/60 dark:bg-slate-900/70 dark:ring-slate-700/80 sm:flex-col sm:items-center sm:text-center">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-950/80 dark:text-fuchsia-200">
-                      <FileText className="h-5 w-5" aria-hidden />
-                    </div>
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white">Your note</p>
-                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                        Open the saved note for the full transcript, summary, and Trailblazer chat.
-                      </p>
-                    </div>
-                  </div>
+                  role="status"
+                  className="inline-flex items-center gap-2 text-xs font-medium tracking-wide text-[#dedcff]"
+                >
+                  <span
+                    className={cn(
+                      "size-2 rounded-full",
+                      recording && !paused ? "bg-rose-400 motion-safe:animate-pulse" : "bg-teal-300",
+                    )}
+                  />
+                  {recording
+                    ? paused
+                      ? "Paused"
+                      : "Recording"
+                    : starting
+                      ? "Connecting microphone"
+                      : "Ready to record"}
                 </div>
-                <div className="relative mt-3 flex flex-wrap items-center justify-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/90 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-600 dark:bg-slate-900/80 dark:text-slate-300">
-                    <Chrome className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                    Live captions: desktop Chrome / Edge
-                  </span>
-                  <span className="rounded-full border border-slate-200/90 bg-white/90 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-600 dark:bg-slate-900/80 dark:text-slate-300">
-                    Up to {limits.maxNoteDurationMinutes} min per lecture
-                  </span>
+                <div className="mt-2 font-mono text-4xl font-medium tracking-tight tabular-nums sm:text-5xl">
+                  {[Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+                    .map((v) => String(v).padStart(2, "0"))
+                    .join(":")}
                 </div>
-                <p className="relative mt-3 text-center text-xs text-slate-500 dark:text-slate-400">
-                  <Link
-                    href="/student/dashboard-v2/ai-notetaker/new?mode=upload"
-                    className="font-medium text-indigo-600 underline decoration-indigo-600/30 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400 dark:decoration-indigo-400/30"
-                  >
-                    Prefer to upload a file instead?
-                  </Link>
-                </p>
+                {recording ? (
+                  <div className="mx-auto my-6 h-2 w-2/3 overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="h-full bg-teal-300"
+                      style={{ width: (paused ? 0 : recordingMicLevel * 100) + "%" }}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="my-2 h-16 px-3 sm:h-20">
+                      <StudioWave />
+                    </div>
+                    <button
+                      className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#f9f9ff] px-5 text-sm font-semibold text-[#191938] shadow-sm transition hover:bg-indigo-100 disabled:opacity-60"
+                      disabled={starting || processing || !!pendingSave}
+                      onClick={() => void startRecording()}
+                    >
+                      <span className="size-3 rounded-full bg-rose-500 ring-4 ring-rose-100 mr-1" />
+                      {starting ? "Connecting…" : "Start recording"}
+                    </button>
+                  </>
+                )}
               </div>
-            )}
-
-            {mode === "upload" && !processing && !pendingSave && (
-              <div className="relative mt-1 flex min-h-[9rem] flex-1 flex-col justify-center overflow-hidden rounded-2xl border border-dashed border-slate-300/90 bg-slate-50/80 p-4 text-center dark:border-slate-600 dark:bg-slate-900/50 sm:min-h-[10rem]">
-                <Upload className="mx-auto h-8 w-8 text-slate-400 dark:text-slate-500" aria-hidden />
-                <p className="mt-2 text-sm font-medium text-slate-800 dark:text-slate-100">Drop a lecture recording</p>
-                <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  MP3, M4A, WAV, or WebM work well. After you pick a file, you&apos;ll name it—same transcription pipeline
-                  as recording.
-                </p>
-                <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-                  <Link
-                    href="/student/dashboard-v2/ai-notetaker/new?mode=record"
-                    className="font-medium text-indigo-600 underline decoration-indigo-600/30 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400"
+              {!recording && (
+                <label className="flex cursor-pointer items-start gap-3">
+                  <Captions className="mt-0.5 shrink-0 text-indigo-500" size={21} />
+                  <span className="flex-1 text-sm">
+                    <strong>{limits.chatEnabled ? "Live captions and Ask live" : "Live captions"}</strong>
+                    <span className="mt-1 block text-xs leading-relaxed opacity-75">
+                      Supported browsers may send speech to their recognition service.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="peer sr-only"
+                    checked={captions}
+                    disabled={starting}
+                    onChange={(e) => setCaptions(e.target.checked)}
+                  />
+                  <span
+                    aria-hidden
+                    className="flex h-6 w-11 shrink-0 items-center rounded-full bg-slate-400 p-1 peer-checked:bg-indigo-600 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400 peer-focus-visible:ring-offset-2 peer-checked:[&>span]:translate-x-5"
                   >
-                    Switch to microphone recording
-                  </Link>
-                </p>
-              </div>
-            )}
-
-            {mode === "record" && recording && (
-              <LiveSpeechCaptions
-                active={recording && !paused}
-                className="w-full shrink-0"
-                meterStream={recordingMeterStream}
-                meterStreamRef={recordingMeterStreamRef}
-                studentDatabaseId={studentDbId}
-                onTranscriptChange={setLiveCaptionContext}
-              />
-            )}
-          </CardContent>
-        </Card>
-      </motion.div>
-
+                    <span className="size-4 rounded-full bg-[#f9f9ff] shadow-sm motion-safe:transition-transform" />
+                  </span>
+                </label>
+              )}
+            </>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-4 text-xs font-medium opacity-75">
+            <span className="flex items-center gap-2">
+              <Clock3 size={15} />
+              {limits.maxNoteDurationMinutes} min per lecture
+            </span>
+            <span>25 MB maximum</span>
+          </div>
+          {recording && captions && (
+            <LiveSpeechCaptions
+              active={!paused}
+              className="mt-4 w-full"
+              meterStream={recordingMeterStream}
+              meterStreamRef={recordingMeterStreamRef}
+              studentDatabaseId={studentDbId}
+              onTranscriptChange={setLiveCaptionContext}
+            />
+          )}
+        </div>
+        {!recording && <StudyTools chat={!!limits.chatEnabled} />}
+      </div>
       <NotetakerFloatingRecordBar
         recording={recording}
         paused={paused}
@@ -686,27 +700,26 @@ export function NotetakerNewSession() {
         supportsPause={supportsPause}
         onPauseToggle={togglePause}
         onStop={() => void stopRecording()}
-        stopLabel="Stop and save lecture"
+        stopLabel="Stop and review"
         micLevel={recording ? recordingMicLevel : undefined}
       />
-    </div>
+    </section>
   )
-
   const chatColumn = (
-    <div className="flex min-h-0 min-w-0 flex-col border-t border-slate-200/90 bg-slate-50/80 dark:border-slate-700 dark:bg-slate-950/60 min-[880px]:border-t-0 min-[880px]:border-l">
+    <div className="flex min-h-0 min-w-0 flex-col border-t border-[var(--border)] bg-[var(--card)] min-[880px]:border-t-0 min-[880px]:border-l">
       <Tabs defaultValue="chat" className="flex h-full min-h-0 flex-1 flex-col gap-0">
-        <div className="border-b border-slate-200/80 px-3 pt-3 dark:border-slate-700">
-          <TabsList className="h-auto w-full justify-stretch gap-1 rounded-xl bg-white/90 p-1 shadow-sm dark:bg-slate-900/90">
+        <div className="rounded-t-xl bg-[#191938] p-3 text-white">
+          <TabsList className="h-12 w-full gap-1 rounded-xl bg-white/10 p-1">
             <TabsTrigger
               value="chat"
-              className="flex-1 gap-1.5 rounded-lg data-[state=active]:bg-indigo-600 data-[state=active]:text-white dark:data-[state=active]:bg-indigo-600"
+              className="h-10 flex-1 gap-1.5 rounded-lg text-white data-[state=active]:bg-indigo-600 data-[state=active]:text-white dark:data-[state=active]:bg-indigo-600"
             >
               <MessageCircle className="h-3.5 w-3.5" />
               Ask live
             </TabsTrigger>
             <TabsTrigger
               value="tips"
-              className="flex-1 gap-1.5 rounded-lg data-[state=active]:bg-indigo-600 data-[state=active]:text-white dark:data-[state=active]:bg-indigo-600"
+              className="h-10 flex-1 gap-1.5 rounded-lg text-white data-[state=active]:bg-indigo-600 data-[state=active]:text-white dark:data-[state=active]:bg-indigo-600"
             >
               <ListOrdered className="h-3.5 w-3.5" />
               Tips
@@ -714,11 +727,17 @@ export function NotetakerNewSession() {
           </TabsList>
         </div>
 
-        <TabsContent value="chat" className="mt-0 flex min-h-0 flex-1 flex-col px-3 pb-3 pt-2 data-[state=inactive]:hidden">
+        <TabsContent
+          value="chat"
+          className="mt-0 flex min-h-0 flex-1 flex-col px-3 pb-3 pt-2 data-[state=inactive]:hidden"
+        >
           {!limits.chatEnabled ? (
             <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400">
               Trailblazer can ask questions about live captions while recording.{" "}
-              <Link href="/student/dashboard-v2/membership" className="font-medium text-indigo-600 underline dark:text-indigo-400">
+              <Link
+                href="/student/dashboard-v2/membership"
+                className="font-medium text-indigo-600 underline dark:text-indigo-400"
+              >
                 View plans
               </Link>
             </p>
@@ -813,7 +832,10 @@ export function NotetakerNewSession() {
           )}
         </TabsContent>
 
-        <TabsContent value="tips" className="mt-0 flex-1 px-3 pb-4 pt-2 text-sm leading-relaxed text-slate-600 data-[state=inactive]:hidden dark:text-slate-400">
+        <TabsContent
+          value="tips"
+          className="mt-0 flex-1 px-3 pb-4 pt-2 text-sm leading-relaxed text-slate-600 data-[state=inactive]:hidden dark:text-slate-400"
+        >
           <ul className="list-disc space-y-2 pl-4">
             <li>Quiet room or headset helps live captions.</li>
             <li>Pause when supported—timer holds while paused.</li>
@@ -830,87 +852,100 @@ export function NotetakerNewSession() {
         One workspace + one chat in the tree. Do not render workspaceColumn twice: both were in the DOM
         before (CSS hid one), so two LiveSpeechCaptions fought over Web Speech and captions looked “replaced”.
       */}
-      <div
-        className={cn(
-          "flex min-h-[calc(100dvh-6rem)] flex-col",
-          isNativeApp && "min-h-[calc(100dvh-1.5rem)]",
-          "min-[880px]:grid min-[880px]:min-h-[calc(100dvh-5.75rem)] min-[880px]:grid-cols-[minmax(0,1fr)_400px] min-[880px]:divide-x min-[880px]:divide-[var(--border)] min-[880px]:rounded-2xl min-[880px]:border min-[880px]:border-[var(--border)] min-[880px]:bg-[var(--card)] min-[880px]:shadow-sm",
-        )}
-      >
-        <div
-          className="mx-3 mt-2 grid h-11 shrink-0 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800 min-[880px]:hidden"
-          role="tablist"
-          aria-label="Workspace or live chat"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobileNotetakerPanel === "workspace"}
-            className={cn(
-              "inline-flex h-9 items-center justify-center rounded-lg text-sm font-medium transition-colors",
-              mobileNotetakerPanel === "workspace"
-                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white",
-            )}
-            onClick={() => setMobileNotetakerPanel("workspace")}
-          >
-            Workspace
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobileNotetakerPanel === "chat"}
-            className={cn(
-              "inline-flex h-9 items-center justify-center rounded-lg text-sm font-medium transition-colors",
-              mobileNotetakerPanel === "chat"
-                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white",
-            )}
-            onClick={() => setMobileNotetakerPanel("chat")}
-          >
-            Ask live
-          </button>
-        </div>
-
+      {!recording || !captions ? (
+        workspaceColumn
+      ) : (
         <div
           className={cn(
-            "min-h-0 min-w-0 overflow-y-auto overflow-x-hidden",
-            mobileNotetakerPanel === "workspace" ? "flex min-h-0 flex-1 flex-col" : "hidden",
-            "min-[880px]:flex min-[880px]:min-h-0 min-[880px]:min-w-0 min-[880px]:overflow-y-auto",
+            "flex min-h-[calc(100dvh-6rem)] flex-col",
+            isNativeApp && "min-h-[calc(100dvh-1.5rem)]",
+            "min-[880px]:grid min-[880px]:min-h-[calc(100dvh-5.75rem)] min-[880px]:grid-cols-[minmax(0,1fr)_400px] min-[880px]:divide-x min-[880px]:divide-[var(--border)] min-[880px]:rounded-2xl min-[880px]:border min-[880px]:border-[var(--border)] min-[880px]:bg-[var(--card)] min-[880px]:shadow-sm",
           )}
         >
-          {workspaceColumn}
-        </div>
-        <div
-          className={cn(
-            "min-h-0 min-w-0 overflow-hidden",
-            mobileNotetakerPanel === "chat" ? "flex min-h-0 flex-1 flex-col" : "hidden",
-            "min-[880px]:flex min-[880px]:min-h-0 min-[880px]:min-w-0",
-          )}
-        >
-          {chatColumn}
-        </div>
-      </div>
+          <div
+            className="mx-3 mt-2 grid h-11 shrink-0 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800 min-[880px]:hidden"
+            role="tablist"
+            aria-label="Workspace or live chat"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileNotetakerPanel === "workspace"}
+              className={cn(
+                "inline-flex h-9 items-center justify-center rounded-lg text-sm font-medium transition-colors",
+                mobileNotetakerPanel === "workspace"
+                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white",
+              )}
+              onClick={() => setMobileNotetakerPanel("workspace")}
+            >
+              Workspace
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileNotetakerPanel === "chat"}
+              className={cn(
+                "inline-flex h-9 items-center justify-center rounded-lg text-sm font-medium transition-colors",
+                mobileNotetakerPanel === "chat"
+                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white",
+              )}
+              onClick={() => setMobileNotetakerPanel("chat")}
+            >
+              Ask live
+            </button>
+          </div>
 
-      <Dialog
-        open={!!pendingSave}
-        onOpenChange={(open) => {
-          if (!open) discardPendingSave()
-        }}
-      >
-        <DialogContent className="rounded-2xl sm:max-w-md" showCloseButton>
+          <div
+            className={cn(
+              "min-h-0 min-w-0 overflow-y-auto overflow-x-hidden",
+              mobileNotetakerPanel === "workspace" ? "flex min-h-0 flex-1 flex-col" : "hidden",
+              "min-[880px]:flex min-[880px]:min-h-0 min-[880px]:min-w-0 min-[880px]:overflow-y-auto",
+            )}
+          >
+            {workspaceColumn}
+          </div>
+          <div
+            className={cn(
+              "min-h-0 min-w-0 overflow-hidden",
+              mobileNotetakerPanel === "chat" ? "flex min-h-0 flex-1 flex-col" : "hidden",
+              "min-[880px]:flex min-[880px]:min-h-0 min-[880px]:min-w-0",
+            )}
+          >
+            {chatColumn}
+          </div>
+        </div>
+      )}
+      <Dialog open={!!pendingSave}>
+        <DialogContent
+          className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl sm:max-w-md"
+          showCloseButton={false}
+        >
           <DialogHeader>
-            <DialogTitle>Name this lecture</DialogTitle>
-            <DialogDescription>
-              This is how it will appear in your notes. You can edit details later on the note page.
+            <DialogTitle className="text-xl">Review lecture</DialogTitle>
+            <DialogDescription className="break-all">
+              {pendingSave?.filename} · {((pendingSave?.blob.size ?? 0) / 1048576).toFixed(2)} MB
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 py-2">
-            <label htmlFor="notetaker-save-title" className="text-sm font-medium text-slate-800 dark:text-slate-200">
+            {preview && (
+              <div className="mb-4 rounded-xl bg-[#191938] p-3">
+                <div className="mb-2 h-12">
+                  <StudioWave />
+                </div>
+                <audio className="h-11 w-full" aria-label="Review recording" controls src={preview} />
+              </div>
+            )}
+            <label
+              htmlFor="notetaker-save-title"
+              className="text-sm font-medium text-slate-800 dark:text-slate-200"
+            >
               Lecture title
             </label>
             <Input
               id="notetaker-save-title"
+              disabled={processing}
               value={saveTitleInput}
               onChange={(e) => setSaveTitleInput(e.target.value)}
               placeholder="e.g. ELEG 4031 — Exam review"
@@ -925,12 +960,23 @@ export function NotetakerNewSession() {
               }}
             />
           </div>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button type="button" variant="outline" className="rounded-full" onClick={discardPendingSave} disabled={processing}>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 rounded-xl"
+              onClick={discardPendingSave}
+              disabled={processing}
+            >
               Discard
             </Button>
-            <Button type="button" className="rounded-full" onClick={confirmSaveRecording} disabled={processing || !saveTitleInput.trim()}>
-              {processing ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save & transcribe"}
+            <Button
+              type="button"
+              className="h-11 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
+              onClick={confirmSaveRecording}
+              disabled={processing || !saveTitleInput.trim()}
+            >
+              {processing ? <span role="status">Transcribing…</span> : "Save & transcribe"}
             </Button>
           </DialogFooter>
         </DialogContent>

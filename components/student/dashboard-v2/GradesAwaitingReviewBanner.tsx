@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { format } from "date-fns"
+import { dbTimeToCDT } from "@/lib/timezone"
 import { ArrowUpRight, ClipboardCheck, X } from "lucide-react"
 import { AnimatePresence, motion } from "@/components/student/dashboard-v2/light-motion"
 import { resolveStudentDatabaseId, getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
@@ -65,8 +65,11 @@ export function GradesAwaitingReviewBanner() {
       return
     }
 
-    studentApiFetch(`/api/grades/student/awaiting-review?studentId=${dbId}`, {
-      headers: getStudentAuthHeaders(),
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      studentApiFetch(`/api/grades/student/awaiting-review?studentId=${dbId}`, {
+      cache:"no-store", headers: getStudentAuthHeaders(), signal: AbortSignal.timeout(12_000),
     })
       .then((r) => r.json())
       .then((data) => {
@@ -76,6 +79,8 @@ export function GradesAwaitingReviewBanner() {
       })
       .catch(() => setItems([]))
       .finally(() => setLoading(false))
+    })
+    return () => { active = false }
   }, [])
 
   if (loading || items.length === 0 || dismissed) return null
@@ -85,7 +90,7 @@ export function GradesAwaitingReviewBanner() {
   const countLabel = items.length === 1 ? "1 submission" : `${items.length} submissions`
   const meta = [
     typeLabel[first.assessmentType] ?? "Assessment",
-    first.completedAt ? `Submitted ${format(new Date(first.completedAt), "MMM d")}` : null,
+    first.completedAt ? `Submitted ${dbTimeToCDT(first.completedAt, "MMM d")}` : null,
     extra > 0 ? `+${extra} more` : null,
   ]
     .filter(Boolean)
@@ -128,10 +133,10 @@ export function GradesAwaitingReviewBanner() {
           </div>
 
           <Link
-            href="/student/dashboard-v2/grades"
+            href={first.resultsHref.replace("/student/results/", "/student/dashboard-v2/quiz-history/")}
             className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[var(--cc-accent-soft)] px-3 text-xs font-semibold text-[var(--cc-accent-dark)]"
           >
-            Grades
+            Review submission
             <ArrowUpRight className="size-3.5" aria-hidden />
           </Link>
           <button

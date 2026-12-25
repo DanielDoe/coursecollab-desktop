@@ -1,7 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-import { useEditor, EditorContent, type Editor } from "@tiptap/react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { Node, mergeAttributes } from "@tiptap/core"
+import { useEditor, EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type Editor } from "@tiptap/react"
+import type { NodeViewProps } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import Underline from "@tiptap/extension-underline"
 import Link from "@tiptap/extension-link"
@@ -19,6 +21,7 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  ImagePlus,
   Heading1,
   Heading2,
   Heading3,
@@ -40,12 +43,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import "./announcement-editor.css"
 
@@ -56,7 +54,68 @@ type AnnouncementRichTextEditorProps = {
   placeholder?: string
   className?: string
   defaultExpanded?: boolean
+  /** Upload an image and return its URL. Independent of the project file-upload setting. */
+  onInsertImage?: (file: File) => Promise<string | null>
 }
+
+function FigureNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) {
+  const label = String(node.attrs.label || "")
+  return (
+    <NodeViewWrapper className="cc-report-figure" data-report-figure="1">
+      <img src={String(node.attrs.src || "")} alt={label || "Figure"} />
+      <label>
+        <span>Label</span>
+        <input
+          value={label}
+          placeholder="Name this image"
+          onChange={(event) => updateAttributes({ label: event.target.value })}
+        />
+      </label>
+      <button type="button" onClick={deleteNode}>
+        Remove
+      </button>
+    </NodeViewWrapper>
+  )
+}
+
+const ReportFigure = Node.create({
+  name: "reportFigure",
+  group: "block",
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      src: { default: null },
+      label: { default: "" },
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: "figure[data-report-figure]",
+        getAttrs: (element) => {
+          const node = element as HTMLElement
+          return {
+            src: node.querySelector("img")?.getAttribute("src"),
+            label: node.querySelector("figcaption")?.textContent || "",
+          }
+        },
+      },
+    ]
+  },
+  renderHTML({ HTMLAttributes }) {
+    const label = String(HTMLAttributes.label || "")
+    return [
+      "figure",
+      mergeAttributes(HTMLAttributes, { "data-report-figure": "1", class: "cc-report-figure" }),
+      ["img", { src: HTMLAttributes.src, alt: label || "Figure" }],
+      ["figcaption", {}, label],
+    ]
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(FigureNodeView)
+  },
+})
 
 function ToolbarButton({
   label,
@@ -101,23 +160,71 @@ function EditorToolbar({
   disabled,
   isExpanded,
   onToggleExpand,
+  onInsertImage,
 }: {
   editor: Editor | null
   disabled?: boolean
   isExpanded?: boolean
   onToggleExpand?: () => void
+  onInsertImage?: (file: File) => Promise<string | null>
 }) {
-  const setLink = useCallback(() => {
-    if (!editor) return
-    const prev = editor.getAttributes("link").href as string | undefined
-    const url = window.prompt("Link URL", prev ?? "https://")
-    if (url === null) return
-    if (url.trim() === "") {
-      editor.chain().focus().extendMarkRange("link").unsetLink().run()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [inserting, setInserting] = useState(false)
+  const [insertError, setInsertError] = useState<string | null>(null)
+
+  const insertImage = useCallback(
+    async (file: File | undefined) => {
+      if (!editor || !file || !onInsertImage) return
+      setInserting(true)
+      setInsertError(null)
+      try {
+        const url = await onInsertImage(file)
+        if (!url) {
+          setInsertError("Could not add that image.")
+          return
+        }
+        const suggested =
+          file.name
+            .replace(/\.[^.]+$/, "")
+            .replace(/[_-]+/g, " ")
+            .trim() || "Figure"
+        editor
+          .chain()
+          .focus()
+          .insertContent({
+            type: "reportFigure",
+            attrs: { src: url, label: suggested },
+          })
+          .run()
+      } catch (err) {
+        setInsertError(err instanceof Error ? err.message : "Could not add that image.")
+      } finally {
+        setInserting(false)
+      }
+    },
+    [editor, onInsertImage],
+  )
+
+  const [linkUrl, setLinkUrl] = useState<string | null>(null)
+  const [invalidLink, setInvalidLink] = useState(false)
+  const setLink = () => {
+    setInvalidLink(false)
+    setLinkUrl(editor?.getAttributes("link").href ?? "")
+  }
+  const applyLink = () => {
+    const href = linkUrl?.trim() ?? ""
+    if (!editor || !/^(https?:\/\/|mailto:|tel:)/i.test(href) || !URL.canParse(href)) {
+      setInvalidLink(true)
       return
     }
-    editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run()
-  }, [editor])
+    const chain = editor.chain().focus()
+    if (editor.state.selection.empty && !editor.isActive("link")) {
+      chain.insertContent({ type: "text", text: href, marks: [{ type: "link", attrs: { href } }] }).run()
+    } else {
+      chain.extendMarkRange("link").setLink({ href }).run()
+    }
+    setLinkUrl(null)
+  }
 
   if (!editor) return null
 
@@ -296,9 +403,7 @@ function EditorToolbar({
         <ToolbarButton
           label="Insert table"
           disabled={disabled}
-          onClick={() =>
-            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-          }
+          onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
         >
           <TableIcon className="h-4 w-4" />
         </ToolbarButton>
@@ -328,6 +433,31 @@ function EditorToolbar({
           </>
         ) : null}
 
+        {onInsertImage ? (
+          <>
+            <Separator orientation="vertical" className="mx-1 h-7" />
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*,.heic,.heif,.jpg,.jpeg,.png,.webp,.gif"
+              className="fixed left-0 top-0 h-px w-px opacity-0"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ""
+                void insertImage(file)
+              }}
+            />
+            <ToolbarButton
+              label={inserting ? "Uploading image" : "Insert image"}
+              disabled={disabled || inserting}
+              onClick={() => fileRef.current?.click()}
+            >
+              <ImagePlus className="h-4 w-4" />
+            </ToolbarButton>
+            {insertError ? <span className="px-1 text-xs text-red-600">{insertError}</span> : null}
+          </>
+        ) : null}
+
         {onToggleExpand ? (
           <>
             <Separator orientation="vertical" className="mx-1 h-7" />
@@ -342,6 +472,43 @@ function EditorToolbar({
           </>
         ) : null}
       </div>
+      {linkUrl !== null && (
+        <div className="flex flex-wrap items-center gap-2 border-x border-t p-2 text-sm">
+          <input
+            autoFocus
+            aria-label="Link URL"
+            placeholder="https://…"
+            value={linkUrl}
+            disabled={disabled}
+            className="min-w-0 flex-1 rounded-lg border bg-transparent px-2 py-1.5"
+            onChange={(e) => {
+              setLinkUrl(e.target.value)
+              setInvalidLink(false)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault()
+                applyLink()
+              }
+              if (e.key === "Escape") {
+                e.stopPropagation()
+                setLinkUrl(null)
+              }
+            }}
+          />
+          <button className="px-2 font-medium" type="button" disabled={disabled} onClick={applyLink}>
+            Apply link
+          </button>
+          <button className="px-2" type="button" onClick={() => setLinkUrl(null)}>
+            Cancel link
+          </button>
+          {invalidLink && (
+            <p className="w-full text-red-600" role="alert">
+              Enter a full web, mailto or telephone URL.
+            </p>
+          )}
+        </div>
+      )}
     </TooltipProvider>
   )
 }
@@ -353,6 +520,7 @@ export function AnnouncementRichTextEditor({
   placeholder = "Write your announcement… Use the toolbar for headings, lists, tables, links, and alignment.",
   className,
   defaultExpanded = false,
+  onInsertImage,
 }: AnnouncementRichTextEditorProps) {
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
 
@@ -362,8 +530,11 @@ export function AnnouncementRichTextEditor({
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
         horizontalRule: false,
+        link: false,
+        underline: false,
       }),
       Underline,
+      ReportFigure,
       Highlight,
       HorizontalRule,
       Link.configure({
@@ -418,6 +589,7 @@ export function AnnouncementRichTextEditor({
         disabled={disabled}
         isExpanded={isExpanded}
         onToggleExpand={() => setIsExpanded((prev) => !prev)}
+        onInsertImage={onInsertImage}
       />
       <div
         className={cn(

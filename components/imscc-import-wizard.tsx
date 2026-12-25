@@ -289,19 +289,12 @@ export function ImsccImportWizard({ portal, facultyOptions, onImported, onOpenCo
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0]
-            if (file) void parseFile(file)
+            e.target.value = ""
+            if (file && !busy) void parseFile(file)
           }}
         />
         <div
-          role="button"
-          tabIndex={0}
-          onClick={() => inputRef.current?.click()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault()
-              inputRef.current?.click()
-            }
-          }}
+          onClick={() => { if (!busy) inputRef.current?.click() }}
           onDragOver={(e) => {
             e.preventDefault()
             setDrag(true)
@@ -311,7 +304,7 @@ export function ImsccImportWizard({ portal, facultyOptions, onImported, onOpenCo
             e.preventDefault()
             setDrag(false)
             const file = e.dataTransfer.files[0]
-            if (file) void parseFile(file)
+            if (file && !busy) void parseFile(file)
           }}
           className={cn(
             "flex w-full flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition-colors",
@@ -436,6 +429,7 @@ export function ImsccImportWizard({ portal, facultyOptions, onImported, onOpenCo
                   <button
                     type="button"
                     className="text-[11px] font-medium text-[var(--cc-accent)]"
+                    disabled={Boolean(busy)}
                     onClick={() => toggleGroup(enabled, !allOn)}
                   >
                     {allOn ? "Deselect" : "Select all"}
@@ -448,7 +442,8 @@ export function ImsccImportWizard({ portal, facultyOptions, onImported, onOpenCo
                     <input
                       type="checkbox"
                       className="mt-1"
-                      disabled={item.mapping.blocked}
+                      aria-label={item.title}
+                      disabled={Boolean(busy) || item.mapping.blocked}
                       checked={selected.has(item.identifier)}
                       onChange={(e) => toggle(item.identifier, e.target.checked)}
                     />
@@ -471,14 +466,14 @@ export function ImsccImportWizard({ portal, facultyOptions, onImported, onOpenCo
       {error ? <p className="text-sm text-[var(--cc-danger)]">{error}</p> : null}
 
       <div className="flex flex-wrap gap-2">
-        <Button type="button" className={cn("rounded-lg", cta)} onClick={() => void onCommit()} disabled={busy === "commit" || selected.size === 0}>
-          {busy === "commit" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+        <Button type="button" className={cn("rounded-lg", cta)} onClick={() => void onCommit()} disabled={Boolean(busy) || selected.size === 0}>
           Import as drafts
         </Button>
         <Button
           type="button"
           variant="outline"
           className="rounded-lg"
+          disabled={Boolean(busy)}
           onClick={() => {
             setCatalog(null)
             setSelected(new Set())

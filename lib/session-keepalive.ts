@@ -27,10 +27,17 @@ export async function tryKeepAliveServerSession(options?: { force?: boolean }): 
     try {
       const { isAuthPublicPath, shouldBlockSessionRestore } = await import("@/lib/session-restore-guard")
       if (shouldBlockSessionRestore() || isAuthPublicPath()) return false
-      const res = await fetch("/api/auth/refresh", {
-        method: "POST",
-        credentials: "include",
-      })
+      const { captureRefreshTokenFromResponse, withDesktopRefreshInit } = await import(
+        "@/lib/desktop-refresh-token"
+      )
+      const res = await fetch(
+        "/api/auth/refresh",
+        withDesktopRefreshInit({
+          method: "POST",
+          credentials: "include",
+        }),
+      )
+      captureRefreshTokenFromResponse(res)
       if (!res.ok) return false
       const data = (await res.json()) as {
         userType?: string

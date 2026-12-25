@@ -109,6 +109,7 @@ export function LectureAiNotesPanel({
   lectureId,
 }: LectureAiNotesPanelProps) {
   const { toast } = useToast()
+  const [failed, setFailed] = useState(false)
   const [notes, setNotes] = useState<LectureAiNote[]>([])
   const [loading, setLoading] = useState(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
@@ -119,16 +120,17 @@ export function LectureAiNotesPanel({
   const fetchNotes = useCallback(async () => {
     if (!studentRosterId) return
     setLoading(true)
+    setFailed(false)
     try {
       const q = new URLSearchParams({ studentId: studentRosterId })
       if (lectureId != null) q.set("lectureId", String(lectureId))
-      const res = await studentApiFetch(`/api/student/lecture-notes?${q}`)
+      const res = await studentApiFetch(`/api/student/lecture-notes?${q}`, { cache: "reload" })
       const data = await res.json()
-      if (res.ok) {
-        setNotes(Array.isArray(data.notes) ? data.notes : [])
-        setIndex(0)
-      }
+      if (!res.ok) throw new Error("Notes unavailable")
+      setNotes(Array.isArray(data.notes) ? data.notes : [])
+      setIndex(0)
     } catch {
+      setFailed(true)
       toast({ title: "Failed to load notes", variant: "destructive" })
     } finally {
       setLoading(false)
@@ -242,11 +244,11 @@ export function LectureAiNotesPanel({
         )}
       >
         <DialogHeader className="shrink-0 border-b border-[var(--border)] px-4 py-3 sm:px-5">
-          <div className="flex items-start justify-between gap-3 pr-8">
+          <div className="flex items-center justify-between gap-1 pr-7 text-left sm:gap-3 sm:pr-8">
             <div>
-              <DialogTitle className="flex items-center gap-2 text-base text-[var(--cc-text)]">
+              <DialogTitle className="flex items-center gap-2 whitespace-nowrap text-base text-[var(--cc-text)]">
                 <span
-                  className="flex size-9 items-center justify-center rounded-[14px]"
+                  className="hidden size-9 items-center justify-center rounded-[14px] sm:flex"
                   style={{ backgroundColor: "var(--cc-accent)", color: "#FFFFFF" }}
                 >
                   <Sparkles className="h-4 w-4" aria-hidden />
@@ -255,7 +257,7 @@ export function LectureAiNotesPanel({
               </DialogTitle>
               <DialogDescription className="text-xs text-[var(--cc-text-muted)]">
                 {notes.length} saved
-                <span> · from the slide assistant</span>
+                <span className="hidden sm:inline"> · from Cora</span>
               </DialogDescription>
             </div>
             {notes.length > 1 ? (
@@ -271,7 +273,7 @@ export function LectureAiNotesPanel({
                 ) : (
                   <NotebookPen className="mr-1.5 h-3.5 w-3.5" />
                 )}
-                Save all to My Notes
+                <span className="sm:hidden">Save all</span><span className="hidden sm:inline">Save all to My Notes</span>
               </Button>
             ) : null}
           </div>
@@ -283,6 +285,8 @@ export function LectureAiNotesPanel({
               <Loader2 className="h-5 w-5 animate-spin" />
               Loading notes…
             </div>
+          ) : failed ? (
+            <Button variant="outline" onClick={fetchNotes}>Retry loading notes</Button>
           ) : !note ? (
             <div className="px-4 py-16 text-center">
               <span
@@ -300,7 +304,7 @@ export function LectureAiNotesPanel({
             <article className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
               <div className="flex items-start gap-3 px-3 py-3 sm:px-5 sm:py-4">
                 <span
-                  className="flex size-14 shrink-0 items-center justify-center rounded-[14px] text-xs font-semibold"
+                  className="flex size-9 shrink-0 items-center sm:size-14 justify-center rounded-[14px] text-xs font-semibold"
                   style={{ backgroundColor: "var(--cc-accent)", color: "#FFFFFF" }}
                 >
                   {note.slideNumber ? `S${note.slideNumber}` : "AI"}

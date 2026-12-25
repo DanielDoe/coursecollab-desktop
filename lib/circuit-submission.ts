@@ -255,7 +255,7 @@ export function parseCircuitSubmissionAnswer(raw: unknown): CircuitSubmissionAns
       workspace_replay,
       solution_uploads: uploads,
       instructor_feedback:
-        typeof obj.instructor_feedback === "string" ? obj.instructor_feedback : obj.instructor_feedback ?? null,
+        typeof obj.instructor_feedback === "string" ? obj.instructor_feedback : null,
       manual_score: typeof obj.manual_score === "number" ? obj.manual_score : null,
       rubric_scores,
       graded_at: typeof obj.graded_at === "string" ? obj.graded_at : null,
@@ -597,7 +597,7 @@ export function resolveCircuitSubmissionInstructorGrading(input: {
   const rubricMax = circuitSubmissionRubricMaxPoints(CIRCUIT_SUBMISSION_DEFAULT_RUBRIC) || 10
   let finalSuggested = Number(suggestedScore) || 0
   let finalRubric = rubricScores
-  if (af && finalSuggested > 0 && input.override_points == null) {
+  if (af && finalSuggested > 0 && input.overridePoints == null) {
     const flooredTotal = applyCircuitDisplayScoreFloor(finalSuggested, rubricMax, af)
     if (flooredTotal > finalSuggested) {
       finalSuggested = flooredTotal
@@ -813,16 +813,7 @@ export function isCircuitSubmissionPendingReview(q: {
   override_points?: number | null
   selected_answer?: unknown
   answer_data?: unknown
-  ai_feedback?: {
-    aiGraded?: boolean
-    requiresManualReview?: boolean
-    circuitSubmissionAiGraded?: boolean
-    gradingOutcome?: CircuitSubmissionGradingOutcome
-    errorType?: string
-    feedback?: string
-    totalScore?: number
-    totalScorePreview?: number
-  } | null
+  ai_feedback?: unknown
   points_earned?: number | null
   reviewed_at?: string | null
   reviewed_by?: string | null
@@ -839,7 +830,7 @@ export function isCircuitSubmissionPendingReview(q: {
 
   const af =
     q.ai_feedback && typeof q.ai_feedback === "object"
-      ? q.ai_feedback
+      ? q.ai_feedback as Record<string, unknown>
       : null
   const outcome = readCircuitSubmissionGradingOutcome(af)
 

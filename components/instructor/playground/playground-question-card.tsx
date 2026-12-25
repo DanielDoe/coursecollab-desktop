@@ -27,6 +27,7 @@ export function PlaygroundQuestionCard({
   return (
     <button
       type="button"
+      aria-pressed={selected}
       onClick={onToggle}
       className={cn(
         "w-full rounded-2xl border p-3 text-left transition-colors",
@@ -51,14 +52,14 @@ export function PlaygroundQuestionCard({
             {stripHtmlToPlain(questionText) || questionText}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+            <span className="rounded-full bg-slate-500/10 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
               {typeLabel}
             </span>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold capitalize text-muted-foreground">
+            <span className="rounded-full bg-slate-500/10 px-2 py-0.5 text-[10px] font-semibold capitalize text-muted-foreground">
               {difficulty}
             </span>
             {topic ? (
-              <span className="max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <span className="max-w-full truncate rounded-full bg-slate-500/10 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                 {topic}
               </span>
             ) : null}

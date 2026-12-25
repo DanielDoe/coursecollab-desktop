@@ -297,7 +297,7 @@ export function ProjectStarVoting({
                 {scoreData.studentPoints.toFixed(1)} / 30
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div className="h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/20">
               <div
                 className="h-full rounded-full bg-[var(--cc-accent)]"
                 style={{ width: `${Math.min(100, (scoreData.studentPoints / 30) * 100)}%` }}
@@ -318,7 +318,7 @@ export function ProjectStarVoting({
                 {scoreData.instructorPoints.toFixed(1)} / 20
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div className="h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/20">
               <div
                 className="h-full rounded-full bg-[var(--cc-accent)]"
                 style={{ width: `${Math.min(100, (scoreData.instructorPoints / 20) * 100)}%` }}
@@ -332,7 +332,7 @@ export function ProjectStarVoting({
           </div>
           <div className="flex items-center justify-between border-t border-[var(--border)] pt-3">
             <span className={cn("text-sm font-semibold", PORTAL_TEXT)}>Total</span>
-            <span className={cn("rounded-full bg-muted px-3 py-1 text-sm font-semibold tabular-nums", PORTAL_TEXT)}>
+            <span className="rounded-full bg-black/10 px-3 py-1 text-sm font-semibold tabular-nums text-[var(--cc-text,var(--foreground))] dark:bg-white/15">
               {scoreData.totalScore.toFixed(1)} / 50
             </span>
           </div>

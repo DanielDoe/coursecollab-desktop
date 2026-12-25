@@ -12,6 +12,20 @@ import {
 } from "@/lib/codebench-languages"
 import { stripCodebenchProbeComments } from "@/lib/codebench-strip-probe-comments"
 
+type FolderResult = { ok:boolean;path:string;canceled?:boolean }
+type StudentKey = string|null|undefined
+export function desktopWorkspace() {
+  if(typeof window==="undefined") return undefined
+  return (window as Window & {courseCollabDesktop?:{codebench?:{
+    loadWorkspace?:(id:StudentKey)=>Promise<{workspace?:unknown}>
+    saveWorkspace?:(workspace:IdeWorkspace,id:StudentKey)=>Promise<unknown>
+    syncProjectFiles?:(workspace:IdeWorkspace,id:StudentKey)=>Promise<{ok:boolean;root?:string}>
+    getLocalProjectsRoot?:(id:StudentKey)=>Promise<FolderResult>
+    revealLocalProjectsFolder?:()=>Promise<FolderResult>
+    chooseLocalProjectsFolder?:()=>Promise<FolderResult>
+  }}}).courseCollabDesktop?.codebench
+}
+
 export const CODEBENCH_IDE_STORAGE_KEY = "codebench_ide_workspace_v1"
 
 export type IdeNodeKind = "file" | "folder"
@@ -142,9 +156,9 @@ export function uniqueChildName(project: IdeProject, name: string, parentId: str
   return nextCopyName(project, name, parentId, excludeId)
 }
 
-function seedProjectFromLegacyEditor(): IdeProject {
+function seedProjectFromLegacyEditor(allowLegacy:boolean): IdeProject {
   const storedLanguage = readStoredCodebenchLanguageId()
-  const content = resolveCodebenchEditorCode(storedLanguage)
+  const content = allowLegacy ? resolveCodebenchEditorCode(storedLanguage) : getCodebenchLanguage(storedLanguage).defaultCode
   const language = getCodebenchLanguage(storedLanguage)
   const file = createFileNode(language.fileName, language.id, content)
   const now = Date.now()
@@ -159,8 +173,8 @@ function seedProjectFromLegacyEditor(): IdeProject {
   }
 }
 
-export function createEmptyWorkspace(): IdeWorkspace {
-  const project = seedProjectFromLegacyEditor()
+export function createEmptyWorkspace(allowLegacy=true): IdeWorkspace {
+  const project = seedProjectFromLegacyEditor(allowLegacy)
   return {
     version: 1,
     explorerOpen: true,
@@ -190,6 +204,9 @@ export function isValidWorkspace(value: unknown): value is IdeWorkspace {
     workspace.version === 1 &&
     Array.isArray(workspace.projects) &&
     workspace.projects.length > 0 &&
+    workspace.projects.every(project => project && Array.isArray(project.nodes) && Array.isArray(project.openFileIds)
+      && Number.isSafeInteger(project.updatedAt) && typeof project.id==="string"
+      && project.nodes.every(node=>node && typeof node.name==="string" && (node.content==null || typeof node.content==="string"))) &&
     typeof workspace.activeProjectId === "string"
   )
 }
@@ -202,7 +219,6 @@ export function ideWorkspaceStorageKey(studentId?: string | null): string {
 export function readStoredIdeWorkspace(studentId?: string | null): IdeWorkspace | null {
   if (typeof window === "undefined") return null
   const keys = [ideWorkspaceStorageKey(studentId)]
-  if (studentId) keys.push(CODEBENCH_IDE_STORAGE_KEY)
   for (const key of keys) {
     try {
       const raw = window.localStorage.getItem(key)
@@ -238,27 +254,24 @@ function sanitizeWorkspaceFiles(workspace: IdeWorkspace): IdeWorkspace {
 }
 
 export function loadIdeWorkspace(studentId?: string | null): IdeWorkspace {
-  return sanitizeWorkspaceFiles(readStoredIdeWorkspace(studentId) ?? createEmptyWorkspace())
+  return sanitizeWorkspaceFiles(readStoredIdeWorkspace(studentId) ?? createEmptyWorkspace(!studentId))
 }
 
 export function persistIdeWorkspace(workspace: IdeWorkspace, studentId?: string | null): void {
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(ideWorkspaceStorageKey(studentId), JSON.stringify(workspace))
-    if (studentId) {
-      window.localStorage.setItem(CODEBENCH_IDE_STORAGE_KEY, JSON.stringify(workspace))
-    }
   } catch {
     // quota / private mode
   }
 }
 
 function canUseDiskWorkspace(): boolean {
-  return Boolean(typeof window !== "undefined" && window.courseCollabDesktop?.codebench?.loadWorkspace)
+  return Boolean(typeof window !== "undefined" && desktopWorkspace()?.loadWorkspace)
 }
 
 export function canUseLocalProjectFiles(): boolean {
-  return Boolean(typeof window !== "undefined" && window.courseCollabDesktop?.codebench?.syncProjectFiles)
+  return Boolean(typeof window !== "undefined" && desktopWorkspace()?.syncProjectFiles)
 }
 
 export function workspaceUpdatedAt(workspace: IdeWorkspace): number {
@@ -283,20 +296,20 @@ export function preferNewerWorkspace(left: IdeWorkspace, right: IdeWorkspace): I
 }
 
 export async function loadIdeWorkspaceFromDisk(studentId?: string | null): Promise<IdeWorkspace | null> {
-  if (!canUseDiskWorkspace() || !window.courseCollabDesktop?.codebench.loadWorkspace) return null
+  if (!canUseDiskWorkspace() || !desktopWorkspace()?.loadWorkspace) return null
   try {
-    const result = await window.courseCollabDesktop.codebench.loadWorkspace(studentId)
-    return isValidWorkspace(result.workspace) ? result.workspace : null
+    const result = await desktopWorkspace()?.loadWorkspace?.(studentId)
+    return isValidWorkspace(result?.workspace) ? result?.workspace : null
   } catch {
     return null
   }
 }
 
 export async function loadIdeWorkspaceFromCloud(studentId?: string | null): Promise<IdeWorkspace | null> {
-  if (!studentId || typeof window === "undefined") return null
+  if (!studentId || studentId.startsWith("instructor:") || typeof window === "undefined") return null
   try {
     const { studentApiFetch } = await import("@/lib/auth")
-    const response = await studentApiFetch(`/api/codebench/workspace?studentId=${encodeURIComponent(studentId)}`)
+    const response = await studentApiFetch(`/api/codebench/ide-workspace?studentId=${encodeURIComponent(studentId)}`, {cache:"no-store",signal:AbortSignal.timeout(8000)})
     if (!response.ok) return null
     const data = (await response.json()) as { workspace?: unknown }
     return isValidWorkspace(data.workspace) ? data.workspace : null
@@ -309,17 +322,18 @@ export async function persistIdeWorkspaceCloud(
   workspace: IdeWorkspace,
   studentId?: string | null,
 ): Promise<IdeWorkspace | null> {
-  if (!studentId || typeof window === "undefined") return null
+  if (!studentId || studentId.startsWith("instructor:") || typeof window === "undefined") return null
   try {
     const { studentApiFetch } = await import("@/lib/auth")
-    const response = await studentApiFetch("/api/codebench/workspace", {
-      method: "PUT",
+    const response = await studentApiFetch("/api/codebench/ide-workspace", {
+      method: "POST",
+      signal: AbortSignal.timeout(12000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ studentId, workspace }),
     })
     if (!response.ok) return null
     const data = (await response.json()) as { workspace?: unknown; conflict?: boolean }
-    if (data.conflict && isValidWorkspace(data.workspace)) return data.workspace
+    if (data.conflict) return isValidWorkspace(data.workspace) ? data.workspace : null
     return workspace
   } catch {
     return null
@@ -331,9 +345,9 @@ export async function persistIdeWorkspaceDurable(
   studentId?: string | null,
 ): Promise<void> {
   persistIdeWorkspace(workspace, studentId)
-  if (!canUseDiskWorkspace() || !window.courseCollabDesktop?.codebench.saveWorkspace) return
+  if (!canUseDiskWorkspace() || !desktopWorkspace()?.saveWorkspace) return
   try {
-    await window.courseCollabDesktop.codebench.saveWorkspace(workspace, studentId)
+    await desktopWorkspace()?.saveWorkspace?.(workspace, studentId)
   } catch {
     // keep the localStorage copy even if disk write fails
   }
@@ -343,9 +357,9 @@ export async function persistIdeWorkspaceProjectFiles(
   workspace: IdeWorkspace,
   studentId?: string | null,
 ): Promise<{ ok: boolean; root?: string } | null> {
-  if (!canUseLocalProjectFiles() || !window.courseCollabDesktop?.codebench.syncProjectFiles) return null
+  if (!canUseLocalProjectFiles() || !desktopWorkspace()?.syncProjectFiles) return null
   try {
-    return await window.courseCollabDesktop.codebench.syncProjectFiles(workspace, studentId)
+    return (await desktopWorkspace()?.syncProjectFiles?.(workspace, studentId)) ?? null
   } catch {
     return null
   }
@@ -358,7 +372,7 @@ export async function resolvePersistedIdeWorkspace(studentId?: string | null): P
     loadIdeWorkspaceFromCloud(studentId),
   ])
   const copies = [local, disk, cloud].filter((item): item is IdeWorkspace => item != null)
-  if (copies.length === 0) return createEmptyWorkspace()
+  if (copies.length === 0) return createEmptyWorkspace(!studentId)
   return sanitizeWorkspaceFiles(copies.reduce((newest, item) => preferNewerWorkspace(newest, item)))
 }
 

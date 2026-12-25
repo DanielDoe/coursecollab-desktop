@@ -250,29 +250,11 @@ function getBreadcrumbParts(
   return parts
 }
 
-function getVisibleParts(parts: CrumbPart[]) {
-  if (parts.length <= 4) return parts.map((part, index) => ({ part, index, collapsed: false }))
-
-  const first = { part: parts[0], index: 0, collapsed: false }
-  const tail = parts.slice(-2).map((part, i) => ({
-    part,
-    index: parts.length - 2 + i,
-    collapsed: false,
-  }))
-
-  return [
-    first,
-    { part: { href: "#", label: "…" }, index: -1, collapsed: true },
-    ...tail,
-  ]
-}
-
 function BreadcrumbChip({
   part,
   isLast,
   isFirst,
   isGroup,
-  isCollapsed,
   groupIcons,
   activeGroupId,
 }: {
@@ -280,7 +262,6 @@ function BreadcrumbChip({
   isLast: boolean
   isFirst: boolean
   isGroup: boolean
-  isCollapsed?: boolean
   groupIcons: Record<string, LucideIcon>
   activeGroupId: string
 }) {
@@ -289,10 +270,9 @@ function BreadcrumbChip({
 
   const chipClass = cn(
     "inline-flex max-w-[10rem] sm:max-w-[14rem] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium transition-all duration-200",
-    isCollapsed && "text-[var(--cc-text-muted)]",
+    isLast && "min-w-0 max-sm:max-w-full",
     isLast && facultyModuleBreadcrumbClass(activeGroupId),
     !isLast &&
-      !isCollapsed &&
       !isGroup &&
       "text-[var(--cc-text-secondary)] hover:bg-[var(--sidebar-accent)] hover:text-[var(--cc-text)]",
     !isLast &&
@@ -309,21 +289,13 @@ function BreadcrumbChip({
       ) : GroupIcon ? (
         <GroupIcon className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
       ) : null}
-      <span className="truncate">{part.label}</span>
+      <span className={isFirst ? "max-sm:sr-only" : "truncate"}>{part.label}</span>
     </>
   )
 
-  if (isCollapsed) {
-    return (
-      <span className={chipClass} aria-hidden>
-        …
-      </span>
-    )
-  }
-
   if (isLast || isGroup || part.nonNavigable) {
     return (
-      <span className={chipClass} aria-current={isLast ? "page" : undefined}>
+      <span className={chipClass} title={part.label} aria-current={isLast ? "page" : undefined}>
         {content}
       </span>
     )
@@ -372,11 +344,13 @@ export function InstructorDashboardBreadcrumbs({ compact }: { compact?: boolean 
 
   if (parts.length <= 1) return null
 
-  const mobileVisible = getVisibleParts(parts)
-  const desktopVisible = parts.map((part, index) => ({ part, index, collapsed: false }))
+  const desktopVisible = parts
+    .map((part, index) => ({ part, index }))
+    .filter(({ part, index }) => !part.groupId || part.label !== parts[index + 1]?.label)
+  const mobileVisible = [desktopVisible[0], desktopVisible[desktopVisible.length - 1]]
 
   return (
-    <nav aria-label="Breadcrumb" className={cn("mb-3 sm:mb-5", compact && "mb-3", isCoraPage && "hidden sm:block")}>
+    <nav aria-label="Breadcrumb" className={cn(compact ? "mb-3" : "mb-3 sm:mb-5", isCoraPage && "hidden sm:block")}>
       <div
         className={cn(
           "relative overflow-hidden rounded-xl sm:rounded-2xl",
@@ -386,23 +360,14 @@ export function InstructorDashboardBreadcrumbs({ compact }: { compact?: boolean 
           "px-2.5 py-2 sm:px-3 sm:py-2.5",
         )}
       >
-        <div
-          className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-[var(--card)] to-transparent sm:hidden"
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--card)] to-transparent sm:hidden"
-          aria-hidden
-        />
-
-        <ol className="flex sm:hidden items-center gap-1 overflow-x-auto scrollbar-none [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {mobileVisible.map(({ part, index, collapsed }, i) => {
+        <ol className="flex sm:hidden items-center gap-1">
+          {mobileVisible.map(({ part, index }, i) => {
             const isLast = i === mobileVisible.length - 1
             const isFirst = i === 0
             const isGroup = part.href === "#" && part.label !== "…"
 
             return (
-              <li key={`m-${part.href}-${index}-${i}`} className="flex shrink-0 items-center gap-1">
+              <li key={`m-${part.href}-${index}-${i}`} className={cn("flex items-center gap-1", isLast ? "min-w-0" : "shrink-0")}>
                 {i > 0 && (
                   <ChevronRight
                     className="h-3.5 w-3.5 shrink-0 text-[var(--cc-text-muted)]"
@@ -412,9 +377,8 @@ export function InstructorDashboardBreadcrumbs({ compact }: { compact?: boolean 
                 <BreadcrumbChip
                   part={part}
                   isLast={isLast}
-                  isFirst={isFirst && !collapsed}
+                  isFirst={isFirst}
                   isGroup={isGroup}
-                  isCollapsed={collapsed}
                   groupIcons={groupIcons}
                   activeGroupId={activeGroupId}
                 />

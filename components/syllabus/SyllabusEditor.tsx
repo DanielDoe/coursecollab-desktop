@@ -1,8 +1,9 @@
 "use client"
 
-
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
+import dynamic from "next/dynamic"
+import { useMemo, useEffect, useRef, useState } from "react"
 import {
   DndContext,
   closestCenter,
@@ -25,12 +26,28 @@ import { toast } from "@/lib/app-toast"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Skeleton } from "@/components/ui/skeleton"
+import { Eye, RotateCcw, Search } from "lucide-react"
+const SyllabusCanvas = dynamic(
+  () => import("@/components/syllabus/SyllabusCanvas").then((m) => m.SyllabusCanvas),
+  { loading: () => <p role="status">Loading…</p> },
+)
 import { SyllabusSectionEditor } from "@/components/syllabus/SyllabusSectionEditor"
-import { SyllabusViewer } from "@/components/syllabus/SyllabusViewer"
-import { SyllabusPdfUploadSection } from "@/components/syllabus/SyllabusPdfUploadSection"
-import { SyllabusLogoUploadSection } from "@/components/syllabus/SyllabusLogoUploadSection"
-import { SyllabusExchangePanel } from "@/components/syllabus/SyllabusExchangePanel"
+const SyllabusViewer = dynamic(
+  () => import("@/components/syllabus/SyllabusViewer").then((m) => m.SyllabusViewer),
+  { loading: () => <p role="status">Loading…</p> },
+)
+const SyllabusPdfUploadSection = dynamic(
+  () => import("@/components/syllabus/SyllabusPdfUploadSection").then((m) => m.SyllabusPdfUploadSection),
+  { loading: () => <p role="status">Loading…</p> },
+)
+const SyllabusLogoUploadSection = dynamic(
+  () => import("@/components/syllabus/SyllabusLogoUploadSection").then((m) => m.SyllabusLogoUploadSection),
+  { loading: () => <p role="status">Loading…</p> },
+)
+const SyllabusExchangePanel = dynamic(
+  () => import("@/components/syllabus/SyllabusExchangePanel").then((m) => m.SyllabusExchangePanel),
+  { loading: () => <p role="status">Loading…</p> },
+)
 import { SyllabusProvenanceBanner } from "@/components/syllabus/SyllabusProvenanceBanner"
 import { FacultyIntegratedToolbar } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
@@ -42,12 +59,16 @@ import type { CourseSyllabus, SyllabusContentMode, SyllabusSection } from "@/lib
 import type { SyllabusCourseInfo } from "@/lib/syllabus/syllabus-course-info"
 import { getDefaultSyllabusTemplate } from "@/lib/syllabus/default-template"
 
-export type SyllabusEditorPanel = "structured" | "pdf" | "branding" | "exchange"
+export type SyllabusEditorPanel = "structured" | "pdf" | "branding" | "exchange" | "canvas"
 
 type SyllabusEditorProps = {
   courseId: number
   courseInfo?: SyllabusCourseInfo | null
-  fetchUrl: string
+  initial: CourseSyllabus
+  onSaved?: (s: CourseSyllabus) => void
+  onDirty?: (dirty: boolean) => void
+  onBusy?: (busy: boolean) => void
+  onPanelChange?: (panel: SyllabusEditorPanel) => void
   saveUrl: string
   buildHeaders: () => Record<string, string>
   activePanel?: SyllabusEditorPanel
@@ -90,7 +111,7 @@ function SortableSection({
   }
 
   return (
-    <div ref={setNodeRef} style={style}>
+    <div id={"syllabus-" + section.sectionId} ref={setNodeRef} style={style}>
       <SyllabusSectionEditor
         section={section}
         index={index}
@@ -110,24 +131,38 @@ function SortableSection({
 }
 
 export function SyllabusEditor({
-  courseId,
   courseInfo,
-  fetchUrl,
+  initial,
+  onSaved,
+  onDirty,
+  onBusy,
+  onPanelChange,
   saveUrl,
   buildHeaders,
   activePanel: controlledPanel,
   onStatusChange,
 }: SyllabusEditorProps) {
-  const [syllabus, setSyllabus] = useState<CourseSyllabus | null>(null)
-  const [title, setTitle] = useState("")
-  const [term, setTerm] = useState("")
-  const [sections, setSections] = useState<SyllabusSection[]>([])
-  const [contentMode, setContentMode] = useState<SyllabusContentMode>("structured")
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null)
-  const [pdfFileName, setPdfFileName] = useState<string | null>(null)
-  const [logoUrl, setLogoUrl] = useState<string | null>(null)
-  const [logoFileName, setLogoFileName] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [syllabus, setSyllabus] = useState(initial)
+  const [title, setTitle] = useState(initial.title)
+  const [term, setTerm] = useState(initial.term)
+  const [sections, setSections] = useState(initial.sections)
+  const [contentMode, setContentMode] = useState(initial.contentMode)
+  const [pdfUrl, setPdfUrl] = useState(initial.pdfUrl)
+  const [pdfFileName, setPdfFileName] = useState(initial.pdfFileName)
+  const [logoUrl, setLogoUrl] = useState(initial.logoUrl)
+  const [logoFileName, setLogoFileName] = useState(initial.logoFileName)
+  const [added, setAdded] = useState("")
+  const [search, setSearch] = useState("")
+  const [removal, setRemoval] = useState<{ name: string; remove: () => Promise<void> } | null>(null)
+  const confirmRemoval = (name: string, remove: () => Promise<void>) => async () => setRemoval({ name, remove })
+  const [pending, setPending] = useState<"reset" | "draft" | "publish" | null>(null)
+  const savingRef = useRef(false)
+  const changedSections = useMemo(
+    () => sections !== syllabus.sections && JSON.stringify(sections) !== JSON.stringify(syllabus.sections),
+    [sections, syllabus.sections],
+  )
+  const dirty =
+    title !== syllabus.title || term !== syllabus.term || contentMode !== syllabus.contentMode || changedSections
   const [saving, setSaving] = useState(false)
   const [pdfUploading, setPdfUploading] = useState(false)
   const [logoUploading, setLogoUploading] = useState(false)
@@ -136,59 +171,37 @@ export function SyllabusEditor({
   const [previewMode, setPreviewMode] = useState(false)
   const [internalPanel, setInternalPanel] = useState<SyllabusEditorPanel>("structured")
   const activePanel = controlledPanel ?? internalPanel
-  const panelControlledRef = useRef(controlledPanel != null)
-  panelControlledRef.current = controlledPanel != null
-
+  const busy = !!(saving || pdfUploading || logoUploading || imageUploadingSection || documentUploadingSection)
+  useEffect(() => onDirty?.(dirty), [onDirty, dirty])
+  useEffect(() => onBusy?.(busy), [onBusy, busy])
+  useEffect(() => {
+    setRemoval(null)
+    setPreviewMode(false)
+    setPending(null)
+  }, [activePanel])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ""
+    }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [dirty])
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
 
-  const loadSyllabus = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch(fetchUrl, { headers: buildHeaders() })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to load syllabus")
-      const s = data.syllabus as CourseSyllabus
-      setSyllabus(s)
-      setTitle(s.title)
-      setTerm(s.term)
-      setSections(s.sections)
-      setContentMode(s.contentMode ?? "structured")
-      setPdfUrl(s.pdfUrl ?? null)
-      setPdfFileName(s.pdfFileName ?? null)
-      setLogoUrl(s.logoUrl ?? null)
-      setLogoFileName(s.logoFileName ?? null)
-      if (!panelControlledRef.current) {
-        setInternalPanel((s.contentMode ?? "structured") === "pdf" ? "pdf" : "structured")
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to load syllabus")
-    } finally {
-      setLoading(false)
-    }
-  }, [fetchUrl, buildHeaders])
-
-  useEffect(() => {
-    void loadSyllabus()
-  }, [loadSyllabus, courseId])
-
-  useEffect(() => {
-    onStatusChange?.(syllabus?.status ?? null)
-  }, [onStatusChange, syllabus?.status])
-
-  useEffect(() => {
-    if (activePanel === "structured") setContentMode("structured")
-    if (activePanel === "pdf") setContentMode("pdf")
-  }, [activePanel])
-
+  useEffect(() => onStatusChange?.(syllabus.status), [onStatusChange, syllabus.status])
+  const selectPanel = onPanelChange ?? setInternalPanel
+  const visible = sections.filter((s) => s.title.toLowerCase().includes(search.trim().toLowerCase()))
   const reorderSections = (next: SyllabusSection[]) =>
     next.map((section, index) => ({ ...section, order: index + 1 }))
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event
-    if (!over || active.id === over.id) return
+    if (search.trim() || !over || active.id === over.id) return
     const oldIndex = sections.findIndex((s) => s.sectionId === active.id)
     const newIndex = sections.findIndex((s) => s.sectionId === over.id)
     if (oldIndex < 0 || newIndex < 0) return
@@ -203,17 +216,23 @@ export function SyllabusEditor({
     setSections((prev) => reorderSections(prev.filter((s) => s.sectionId !== sectionId)))
   }
 
-  const addOptionalSection = () => {
+  const addOptionalSection = (text?: string) => {
+    setSearch("")
+    if (text) {
+      selectPanel("structured")
+      setContentMode("structured")
+    }
     const id = `custom-${Date.now()}`
+    setAdded(id)
     setSections((prev) =>
       reorderSections([
         ...prev,
         {
           sectionId: id,
-          title: "Additional Section",
+          title: text ? "eCourses syllabus" : "Additional section",
           order: prev.length + 1,
           type: "text",
-          content: { markdown: "Add content here..." },
+          content: { markdown: text ?? "" },
           isRequired: false,
           isVisible: true,
           isEditable: true,
@@ -222,18 +241,22 @@ export function SyllabusEditor({
     )
   }
 
+  useEffect(() => {
+    if (added) document.getElementById("syllabus-" + added)?.scrollIntoView?.({ block: "center" })
+  }, [added])
   const resetToTemplate = () => {
     const template = getDefaultSyllabusTemplate()
-    setTitle(template.title)
-    setTerm(template.term)
+    setSearch("")
     setSections(template.sections)
     toast.message("Template loaded", { description: "Review and save when ready." })
   }
 
   const save = async (action: "draft" | "publish") => {
+    if (busy || savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     try {
-      const res = await fetch(saveUrl, {
+      const res = await instructorApiFetch(saveUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...buildHeaders() },
         body: JSON.stringify({
@@ -247,6 +270,9 @@ export function SyllabusEditor({
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to save syllabus")
       setSyllabus(data.syllabus)
+      onSaved?.(data.syllabus)
+      setTitle(data.syllabus.title)
+      setTerm(data.syllabus.term)
       setSections(data.syllabus.sections)
       setContentMode(data.syllabus.contentMode ?? contentMode)
       setPdfUrl(data.syllabus.pdfUrl ?? pdfUrl)
@@ -255,6 +281,7 @@ export function SyllabusEditor({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to save syllabus")
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -273,10 +300,11 @@ export function SyllabusEditor({
       if (!res.ok) throw new Error(data.error || "Failed to upload PDF")
       const s = data.syllabus as CourseSyllabus
       setSyllabus(s)
-      setContentMode("pdf")
+      onSaved?.(s)
+      setContentMode(s.contentMode)
       setPdfUrl(s.pdfUrl ?? data.pdfUrl ?? null)
       setPdfFileName(s.pdfFileName ?? file.name)
-      toast.success("Syllabus PDF uploaded")
+      toast.success("PDF uploaded. Choose PDF in Student view to display it.")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to upload PDF")
     } finally {
@@ -285,6 +313,7 @@ export function SyllabusEditor({
   }
 
   const removePdf = async () => {
+    setPdfUploading(true)
     try {
       const res = await instructorApiFetch("/api/instructor/syllabus/document", {
         method: "DELETE",
@@ -294,12 +323,15 @@ export function SyllabusEditor({
       if (!res.ok) throw new Error(data.error || "Failed to remove PDF")
       const s = data.syllabus as CourseSyllabus
       setSyllabus(s)
+      onSaved?.(s)
       setContentMode("structured")
       setPdfUrl(null)
       setPdfFileName(null)
       toast.success("PDF removed")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to remove PDF")
+    } finally {
+      setPdfUploading(false)
     }
   }
 
@@ -313,7 +345,39 @@ export function SyllabusEditor({
     setPdfFileName(s.pdfFileName ?? null)
     setLogoUrl(s.logoUrl ?? null)
     setLogoFileName(s.logoFileName ?? null)
-    setActivePanel((s.contentMode ?? "structured") === "pdf" ? "pdf" : "structured")
+    setSearch("")
+  }
+  useEffect(() => {
+    if (!dirty && !busy && initial !== syllabus && onSaved) applySyllabusFromServer(initial)
+  }, [initial, syllabus, dirty, busy, onSaved])
+  const mergeAssets = (s: CourseSyllabus) => {
+    setSyllabus(s)
+    onSaved?.(s)
+    setLogoUrl(s.logoUrl)
+    setLogoFileName(s.logoFileName)
+    setSections((current) =>
+      current.map((row) => {
+        const remote = s.sections.find((other) => other.sectionId === row.sectionId)
+        if (!remote) return row
+        const { imageUrl, imageCaption, imageFileName, documentUrl, documentFileName } = remote.content
+        const old = syllabus.sections.find((x) => x.sectionId === row.sectionId)
+        return {
+          ...row,
+          content: {
+            ...row.content,
+            imageUrl,
+            imageCaption,
+            imageFileName,
+            documentUrl,
+            documentFileName,
+            markdown:
+              old && old.content.markdown === row.content.markdown
+                ? remote.content.markdown
+                : row.content.markdown,
+          },
+        }
+      }),
+    )
   }
 
   const uploadSectionImage = async (sectionId: string, file: File, caption?: string) => {
@@ -330,10 +394,8 @@ export function SyllabusEditor({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to upload image")
-      if (data.syllabus) applySyllabusFromServer(data.syllabus as CourseSyllabus)
-      toast.success(
-        sectionId === "instructor-info" ? "Instructor photo uploaded" : "Textbook image uploaded",
-      )
+      if (data.syllabus) mergeAssets(data.syllabus as CourseSyllabus)
+      toast.success(sectionId === "instructor-info" ? "Instructor photo uploaded" : "Textbook image uploaded")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to upload image")
     } finally {
@@ -344,13 +406,13 @@ export function SyllabusEditor({
   const removeSectionImage = async (sectionId: string) => {
     setImageUploadingSection(sectionId)
     try {
-      const res = await fetch(
+      const res = await instructorApiFetch(
         `/api/instructor/syllabus/section-image?sectionId=${encodeURIComponent(sectionId)}`,
         { method: "DELETE", headers: buildHeaders() },
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to remove image")
-      if (data.syllabus) applySyllabusFromServer(data.syllabus as CourseSyllabus)
+      if (data.syllabus) mergeAssets(data.syllabus as CourseSyllabus)
       toast.success("Image removed")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to remove image")
@@ -372,7 +434,7 @@ export function SyllabusEditor({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to upload document")
-      if (data.syllabus) applySyllabusFromServer(data.syllabus as CourseSyllabus)
+      if (data.syllabus) mergeAssets(data.syllabus as CourseSyllabus)
       toast.success("Curriculum vitae uploaded")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to upload document")
@@ -384,13 +446,13 @@ export function SyllabusEditor({
   const removeSectionDocument = async (sectionId: string) => {
     setDocumentUploadingSection(sectionId)
     try {
-      const res = await fetch(
+      const res = await instructorApiFetch(
         `/api/instructor/syllabus/section-document?sectionId=${encodeURIComponent(sectionId)}`,
         { method: "DELETE", headers: buildHeaders() },
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to remove document")
-      if (data.syllabus) applySyllabusFromServer(data.syllabus as CourseSyllabus)
+      if (data.syllabus) mergeAssets(data.syllabus as CourseSyllabus)
       toast.success("Curriculum vitae removed")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to remove document")
@@ -411,7 +473,7 @@ export function SyllabusEditor({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to upload logo")
-      if (data.syllabus) applySyllabusFromServer(data.syllabus as CourseSyllabus)
+      if (data.syllabus) mergeAssets(data.syllabus as CourseSyllabus)
       toast.success("University logo uploaded")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to upload logo")
@@ -429,7 +491,7 @@ export function SyllabusEditor({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Failed to remove logo")
-      if (data.syllabus) applySyllabusFromServer(data.syllabus as CourseSyllabus)
+      if (data.syllabus) mergeAssets(data.syllabus as CourseSyllabus)
       toast.success("Custom logo removed")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to remove logo")
@@ -457,26 +519,14 @@ export function SyllabusEditor({
 
   const chrome = facultyEmbedChrome("syllabus")
 
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        <Skeleton className="h-4 w-64" />
-        <Skeleton className="h-20 rounded-2xl" />
-        <Skeleton className="h-16 rounded-2xl" />
-        <Skeleton className="h-16 rounded-2xl" />
-        <Skeleton className="h-16 rounded-2xl" />
-      </div>
-    )
-  }
-
   const saveActions = (
     <div className="flex flex-wrap items-center gap-2">
       <Button
         type="button"
         size="sm"
         className={cn("rounded-lg", chrome.quiet)}
-        onClick={() => save("draft")}
-        disabled={saving}
+        onClick={() => (syllabus.status === "published" ? setPending("draft") : void save("draft"))}
+        disabled={busy || !title.trim() || (contentMode === "pdf" && !pdfUrl)}
       >
         {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
         Save draft
@@ -485,8 +535,8 @@ export function SyllabusEditor({
         type="button"
         size="sm"
         className={cn("rounded-lg", chrome.solid)}
-        onClick={() => save("publish")}
-        disabled={saving}
+        onClick={() => setPending("publish")}
+        disabled={busy || !title.trim() || (contentMode === "pdf" && !pdfUrl)}
       >
         {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
         Publish
@@ -519,178 +569,264 @@ export function SyllabusEditor({
 
   return (
     <div className="space-y-4">
-      <p className={cn("text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>
-        Create and manage your course syllabus using the reusable template. Publish when ready for students.
-      </p>
-
-      {syllabus?.templateProvenance ? (
-        <SyllabusProvenanceBanner provenance={syllabus.templateProvenance} />
-      ) : null}
-
-      <div className="space-y-4">
-        <div className={cn(PORTAL_CARD, "grid gap-3 p-3 sm:grid-cols-2 sm:p-4")}>
-          <div className="space-y-1.5">
-            <Label htmlFor="syllabus-title" className={cn("text-xs", PORTAL_TEXT)}>
-              Syllabus title
-            </Label>
-            <Input
-              id="syllabus-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="h-9 rounded-lg border-0 bg-[var(--muted)] shadow-none"
-            />
+      {activePanel === "canvas" && <SyllabusCanvas onCopy={addOptionalSection} />}
+      {activePanel === "exchange" &&
+        (dirty ? (
+          <p>Save your changes before applying another template.</p>
+        ) : (
+          <SyllabusExchangePanel
+            buildHeaders={buildHeaders}
+            onApplied={(s) => {
+              applySyllabusFromServer(s)
+              onSaved?.(s)
+              selectPanel(s.contentMode)
+            }}
+          />
+        ))}
+      {activePanel !== "exchange" && activePanel !== "canvas" && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              Student view
+              <select
+                aria-label="Student view"
+                className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 text-sm"
+                value={contentMode}
+                onChange={(e) => setContentMode(e.target.value as SyllabusContentMode)}
+              >
+                <option value="structured">Sections</option>
+                <option value="pdf" disabled={!pdfUrl}>
+                  PDF
+                </option>
+              </select>
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={contentMode === "pdf" && !pdfUrl}
+                onClick={() => setPreviewMode(true)}
+              >
+                <Eye size={15} />
+                Preview
+              </Button>
+              {saveActions}
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="syllabus-term" className={cn("text-xs", PORTAL_TEXT)}>
-              Term
-            </Label>
-            <Input
-              id="syllabus-term"
-              value={term}
-              onChange={(e) => setTerm(e.target.value)}
-              className="h-9 rounded-lg border-0 bg-[var(--muted)] shadow-none"
-            />
-          </div>
-        </div>
+          {pending && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] p-3 text-sm"
+            >
+              <p className="min-w-0 flex-1 basis-52">
+                {pending === "reset"
+                  ? "Replace your sections with the default template?"
+                  : pending === "draft"
+                    ? "Saving as a draft will hide the published syllabus from students."
+                    : "Publish this syllabus for students" +
+                      (syllabus.sessionId ? " in this section?" : " in all sections?")}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => setPending(null)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setPending(null)
+                  if (pending === "reset") resetToTemplate()
+                  else void save(pending)
+                }}
+              >
+                Confirm {pending === "reset" ? "reset" : pending}
+              </Button>
+            </div>
+          )}
+          <Dialog
+            open={!!removal}
+            onOpenChange={(v) => {
+              if (!v) setRemoval(null)
+            }}
+          >
+            <DialogContent>
+              <DialogTitle>Remove attachment?</DialogTitle>
+              <DialogDescription>
+                This will immediately remove the {removal?.name} from the syllabus.
+              </DialogDescription>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setRemoval(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    setRemoval(null)
+                    void removal?.remove()
+                  }}
+                >
+                  Remove
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+          <fieldset disabled={busy || !!removal} className="min-w-0 space-y-4">
+            {syllabus?.templateProvenance ? (
+              <SyllabusProvenanceBanner provenance={syllabus.templateProvenance} />
+            ) : null}
 
-        {activePanel === "structured" ? (
-          <>
-            <FacultyIntegratedToolbar
-              moduleId="syllabus"
-              meta={<span className={PORTAL_TEXT_MUTED}>{sections.length} sections</span>}
-              trailing={
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" size="sm" className={cn("rounded-lg", chrome.solid)} onClick={addOptionalSection}>
-                    <Plus className="h-3.5 w-3.5" />
-                    Add section
-                  </Button>
-                  <Button type="button" size="sm" className={cn("rounded-lg", chrome.quiet)} onClick={resetToTemplate}>
-                    Load template
-                  </Button>
-                  <Button type="button" size="sm" className={cn("rounded-lg", chrome.quiet)} onClick={() => setPreviewMode(true)}>
-                    Preview
-                  </Button>
-                  {saveActions}
+            <div className="space-y-4">
+              <div className={cn("grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(7rem,25%)]")}>
+                <div className="space-y-1.5">
+                  <Label htmlFor="syllabus-title" className={cn("text-xs", PORTAL_TEXT)}>
+                    Syllabus title
+                  </Label>
+                  <Input
+                    id="syllabus-title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="h-10 rounded-xl border border-[var(--border)] bg-transparent shadow-none"
+                  />
                 </div>
-              }
-            />
+                <div className="space-y-1.5">
+                  <Label htmlFor="syllabus-term" className={cn("text-xs", PORTAL_TEXT)}>
+                    Term
+                  </Label>
+                  <Input
+                    id="syllabus-term"
+                    value={term}
+                    onChange={(e) => setTerm(e.target.value)}
+                    className="h-10 rounded-xl border border-[var(--border)] bg-transparent shadow-none"
+                  />
+                </div>
+              </div>
 
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-              <SortableContext items={sections.map((s) => s.sectionId)} strategy={verticalListSortingStrategy}>
-                <div className="space-y-2">
-                  {sections.length === 0 ? (
-                    <div className={cn(PORTAL_CARD, "flex flex-col items-center px-6 py-14 text-center")}>
-                      <div className={cn("mb-3", chrome.iconBadge())}>
-                        <BookOpen className="h-5 w-5 !text-white" />
-                      </div>
-                      <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>No sections yet</p>
-                      <p className={cn("mt-1 max-w-sm text-xs", PORTAL_TEXT_MUTED)}>
-                        Add a custom section or load the course template to get started.
-                      </p>
-                      <div className="mt-4 flex flex-wrap justify-center gap-2">
-                        <Button type="button" size="sm" className={cn("rounded-lg", chrome.solid)} onClick={addOptionalSection}>
-                          <Plus className="h-3.5 w-3.5" />
-                          Add section
-                        </Button>
-                        <Button type="button" size="sm" className={cn("rounded-lg", chrome.quiet)} onClick={resetToTemplate}>
-                          Load template
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    sections.map((section, index) => (
-                      <SortableSection
-                        key={section.sectionId}
-                        section={section}
-                        index={index}
-                        defaultExpanded={index === 0}
-                        onChange={(updated) => updateSection(section.sectionId, updated)}
-                        onRemove={!section.isRequired ? () => removeSection(section.sectionId) : undefined}
-                        imageUploading={imageUploadingSection === section.sectionId}
-                        onImageUpload={
-                          section.sectionId === "required-materials" ||
-                          section.sectionId === "instructor-info"
-                            ? (file, caption) => uploadSectionImage(section.sectionId, file, caption)
-                            : undefined
-                        }
-                        onImageRemove={
-                          section.sectionId === "required-materials" ||
-                          section.sectionId === "instructor-info"
-                            ? () => removeSectionImage(section.sectionId)
-                            : undefined
-                        }
-                        documentUploading={documentUploadingSection === section.sectionId}
-                        onDocumentUpload={
-                          section.sectionId === "curriculum-vitae"
-                            ? (file) => uploadSectionDocument(section.sectionId, file)
-                            : undefined
-                        }
-                        onDocumentRemove={
-                          section.sectionId === "curriculum-vitae"
-                            ? () => removeSectionDocument(section.sectionId)
-                            : undefined
-                        }
+              {activePanel === "structured" ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex h-10 min-w-0 flex-1 basis-48 items-center gap-2 rounded-xl border border-[var(--border)] px-3 focus-within:border-violet-500">
+                      <Search size={16} />
+                      <input
+                        type="search"
+                        aria-label="Find a section"
+                        placeholder="Find a section"
+                        className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
                       />
-                    ))
+                    </label>
+                    <Button variant="outline" size="sm" onClick={() => setPending("reset")}>
+                      <RotateCcw size={14} />
+                      Reset template
+                    </Button>
+                    <Button size="sm" className={chrome.quiet} onClick={() => addOptionalSection()}>
+                      <Plus size={15} />
+                      Add section
+                    </Button>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300" role="status">
+                    {search.trim()
+                      ? visible.length +
+                        (visible.length === 1 ? " match" : " matches") +
+                        " · Clear search to reorder"
+                      : sections.length +
+                        " sections · " +
+                        sections.filter((s) => s.isVisible).length +
+                        " visible to students"}
+                  </p>
+                  {!visible.length && search.trim() && (
+                    <Button variant="outline" onClick={() => setSearch("")}>
+                      Clear search
+                    </Button>
                   )}
-                </div>
-              </SortableContext>
-            </DndContext>
-          </>
-        ) : null}
+                  <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                    <SortableContext
+                      items={sections.map((s) => s.sectionId)}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      <div className="space-y-2">
+                        {sections.length === 0 ? (
+                          <div className={cn(PORTAL_CARD, "flex flex-col items-center px-6 py-14 text-center")}>
+                            <div className={cn("mb-3", chrome.iconBadge())}>
+                              <BookOpen className="h-5 w-5 !text-white" />
+                            </div>
+                            <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>No sections yet</p>
+                            <p className={cn("mt-1 max-w-sm text-xs", PORTAL_TEXT_MUTED)}>
+                              Add a custom section or load the course template to get started.
+                            </p>
+                          </div>
+                        ) : (
+                          visible.map((section) => (
+                            <SortableSection
+                              key={section.sectionId}
+                              section={section}
+                              index={sections.indexOf(section)}
+                              defaultExpanded={section.sectionId === added}
+                              onChange={(updated) => updateSection(section.sectionId, updated)}
+                              onRemove={!section.isRequired ? () => removeSection(section.sectionId) : undefined}
+                              imageUploading={imageUploadingSection === section.sectionId}
+                              onImageUpload={
+                                section.sectionId === "required-materials" ||
+                                section.sectionId === "instructor-info"
+                                  ? (file, caption) => uploadSectionImage(section.sectionId, file, caption)
+                                  : undefined
+                              }
+                              onImageRemove={
+                                section.sectionId === "required-materials" ||
+                                section.sectionId === "instructor-info"
+                                  ? confirmRemoval("image", () => removeSectionImage(section.sectionId))
+                                  : undefined
+                              }
+                              documentUploading={documentUploadingSection === section.sectionId}
+                              onDocumentUpload={
+                                section.sectionId === "curriculum-vitae"
+                                  ? (file) => uploadSectionDocument(section.sectionId, file)
+                                  : undefined
+                              }
+                              onDocumentRemove={
+                                section.sectionId === "curriculum-vitae"
+                                  ? confirmRemoval("document", () => removeSectionDocument(section.sectionId))
+                                  : undefined
+                              }
+                            />
+                          ))
+                        )}
+                      </div>
+                    </SortableContext>
+                  </DndContext>
+                </>
+              ) : null}
 
-        {activePanel === "pdf" ? (
-          <>
-            <FacultyIntegratedToolbar
-              moduleId="syllabus"
-              meta={<span className={PORTAL_TEXT_MUTED}>{pdfUrl ? "PDF attached" : "No PDF uploaded"}</span>}
-              trailing={
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className={cn("rounded-lg", chrome.quiet)}
-                    onClick={() => setPreviewMode(true)}
-                    disabled={!pdfUrl}
-                  >
-                    Preview
-                  </Button>
-                  {saveActions}
-                </div>
-              }
-            />
-            <SyllabusPdfUploadSection
-              pdfUrl={pdfUrl}
-              pdfFileName={pdfFileName}
-              title={title}
-              uploading={pdfUploading}
-              onUpload={uploadPdf}
-              onRemove={pdfUrl ? removePdf : undefined}
-            />
-          </>
-        ) : null}
+              {activePanel === "pdf" ? (
+                <>
+                  <SyllabusPdfUploadSection
+                    pdfUrl={pdfUrl}
+                    pdfFileName={pdfFileName}
+                    title={title}
+                    uploading={pdfUploading}
+                    onUpload={uploadPdf}
+                    onRemove={pdfUrl ? confirmRemoval("PDF", removePdf) : undefined}
+                  />
+                </>
+              ) : null}
 
-        {activePanel === "branding" ? (
-          <>
-            <FacultyIntegratedToolbar moduleId="syllabus" trailing={saveActions} />
-            <SyllabusLogoUploadSection
-              logoUrl={logoUrl}
-              logoFileName={logoFileName}
-              fallbackLogoUrl={defaultLogoUrl}
-              universityName={universityBranding.displayName}
-              primaryColor={universityBranding.primaryColor}
-              secondaryColor={universityBranding.secondaryColor}
-              uploading={logoUploading}
-              onUpload={uploadLogo}
-              onRemove={logoUrl ? removeLogo : undefined}
-            />
-          </>
-        ) : null}
-
-        {activePanel === "exchange" ? (
-          <SyllabusExchangePanel buildHeaders={buildHeaders} onApplied={applySyllabusFromServer} />
-        ) : null}
-      </div>
+              {activePanel === "branding" ? (
+                <>
+                  <SyllabusLogoUploadSection
+                    logoUrl={logoUrl}
+                    logoFileName={logoFileName}
+                    fallbackLogoUrl={defaultLogoUrl}
+                    universityName={universityBranding.displayName}
+                    primaryColor={universityBranding.primaryColor}
+                    secondaryColor={universityBranding.secondaryColor}
+                    uploading={logoUploading}
+                    onUpload={uploadLogo}
+                    onRemove={logoUrl ? confirmRemoval("custom logo", removeLogo) : undefined}
+                  />
+                </>
+              ) : null}
+            </div>
+          </fieldset>
+        </>
+      )}
     </div>
   )
 }

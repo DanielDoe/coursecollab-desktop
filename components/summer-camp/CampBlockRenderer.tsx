@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import {
   Check,
   Circle,
@@ -18,9 +18,8 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { CAMP_PRESENTATION_NESTED_PANEL } from "@/lib/summer-camp/camp-presentation-styles"
 import type { CampBlockType, CampModuleBlock } from "@/lib/summer-camp/types"
-import { CampRichMarkdown } from "@/components/summer-camp/CampRichMarkdown"
 import { CampKnowledgeCheck } from "@/components/summer-camp/CampKnowledgeCheck"
-import { scoreQuizAnswers } from "@/lib/summer-camp/quiz-xp-scoring"
+import { checkQuestions, scoreQuizAnswers } from "@/lib/summer-camp/quiz-xp-scoring"
 import { CampCheckpointCompareImages } from "@/components/summer-camp/CampCheckpointCompareImages"
 import { CampScaledImage } from "@/components/summer-camp/CampScaledImage"
 import { CampColumnGridBlock } from "@/components/summer-camp/camp-column-grid-block"
@@ -181,7 +180,6 @@ import {
   CampTrainingVsInferenceBlock,
   CampInferencePollBlock,
   CampCommandLessonBlock,
-  CampGitQuizBlock,
   CampFolderPathBlock,
   CampSetupScriptBlock,
   CampLibAtlasBlock,
@@ -264,16 +262,6 @@ function toYouTubeWatchUrl(embedOrWatchUrl: string): string | null {
   return null
 }
 
-type QuizQuestion = {
-  id: string
-  prompt: string
-  options: string[]
-  correctIndex?: number
-  correctIndices?: number[]
-  multiSelect?: boolean
-  trueFalse?: boolean
-}
-
 export type BlockProgressMap = Record<string, Record<string, unknown>>
 
 function CampEditableImagePreview({
@@ -320,16 +308,18 @@ function CampEditableImagePreview({
 interface CampBlockRendererProps {
   block: CampModuleBlock
   isStepComplete?: boolean
-  submission?: { id: number; status: string; feedback?: string | null; file_name?: string | null } | null
+  submission?: {
+    id: number
+    status: string
+    feedback?: string | null
+    file_name?: string | null
+    file_url?: string | null
+  } | null
   blockProgress?: BlockProgressMap
   onMarkStep?: (blockId: number) => void
   onSubmitCheckpoint?: (blockId: number, file: File) => void
   onNeedHelp?: (blockId: number) => void
-  onSaveProgress?: (
-    blockId: number,
-    progressType: string,
-    metadata: Record<string, unknown>,
-  ) => Promise<void>
+  onSaveProgress?: (blockId: number, progressType: string, metadata: Record<string, unknown>) => Promise<void>
   onSaveProfile?: (patch: Record<string, unknown>) => Promise<void | { ok: boolean; error?: string }>
   onContinueModuleSections?: () => void
   onOpenSupport?: () => void
@@ -368,7 +358,6 @@ export function CampBlockRenderer({
   readOnly,
   layoutEditable,
   onContentChange,
-  isLocked,
   onMarkSectionComplete,
   omitLeadingSectionHeading,
   collapsibleMarkdownSections = true,
@@ -376,42 +365,23 @@ export function CampBlockRenderer({
   const inPresentation = useCampPresentation()
   const inLecture = useCampLecture()
   const content = block.content as Record<string, unknown>
-  const savedQuiz = blockProgress?.quiz_response as
-    | { answers?: Record<string, number | number[]> }
-    | undefined
-  const [quizAnswers, setQuizAnswers] = useState<Record<string, number | number[]>>(
-    savedQuiz?.answers ?? {},
-  )
+  const savedQuiz = blockProgress?.quiz_response as { answers?: Record<string, number | number[]> } | undefined
   const [uploading, setUploading] = useState(false)
   const [reflectionDraft, setReflectionDraft] = useState(
     String(blockProgress?.reflection?.text ?? blockProgress?.reflection?.selection ?? ""),
   )
   const [reflectionOption, setReflectionOption] = useState<number | null>(
-    blockProgress?.reflection?.optionIndex != null
-      ? Number(blockProgress.reflection.optionIndex)
-      : null,
+    blockProgress?.reflection?.optionIndex != null ? Number(blockProgress.reflection.optionIndex) : null,
   )
   const [activitySelection, setActivitySelection] = useState<number[]>(
     (blockProgress?.engagement?.selected as number[]) ?? [],
   )
-  const [activityRevealed, setActivityRevealed] = useState(
-    Boolean(blockProgress?.engagement?.revealed),
-  )
+  const [activityRevealed, setActivityRevealed] = useState(Boolean(blockProgress?.engagement?.revealed))
   const [expandedInteractive, setExpandedInteractive] = useState<string | null>(null)
-  const [journeyRevealed, setJourneyRevealed] = useState(
-    Boolean(blockProgress?.engagement?.journeyRevealed),
-  )
+  const [journeyRevealed, setJourneyRevealed] = useState(Boolean(blockProgress?.engagement?.journeyRevealed))
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    if (savedQuiz?.answers) setQuizAnswers(savedQuiz.answers)
-  }, [block.id, savedQuiz?.answers])
-
-  const save = async (
-    progressType: string,
-    metadata: Record<string, unknown>,
-    markSection = false,
-  ) => {
+  const save = async (progressType: string, metadata: Record<string, unknown>, markSection = false) => {
     if (!onSaveProgress || readOnly) return
     setSaving(true)
     try {
@@ -424,6 +394,40 @@ export function CampBlockRenderer({
     }
   }
 
+  function knowledgeCheck() {
+    const questions = checkQuestions(block.block_type, content)
+    if (!questions.length)
+      return <p className="text-sm text-[var(--cc-text-secondary)]">No questions in this check.</p>
+    return (
+      <CampKnowledgeCheck
+        title={String(content.title ?? "Knowledge check")}
+        questions={questions}
+        initialAnswers={savedQuiz?.answers}
+        initiallySubmitted={blockProgress?.quiz_response?.submitted === true}
+        readOnly={readOnly}
+        saving={saving}
+        onSubmit={async (answers) => {
+          const { correct, total } = scoreQuizAnswers(questions, answers)
+          await save(
+            "quiz_response",
+            {
+              answers,
+              submitted: true,
+              correctCount: correct,
+              totalQuestions: total,
+              completedAt: new Date().toISOString(),
+            },
+            true,
+          )
+        }}
+      />
+    )
+  }
+  const saveProfileOnly = onSaveProfile
+    ? async (patch: Record<string, unknown>) => {
+        await onSaveProfile(patch)
+      }
+    : undefined
   const calloutIcon = (variant: string) => {
     if (variant === "warning") return <AlertTriangle className="h-4 w-4" />
     if (variant === "tip") return <Lightbulb className="h-4 w-4" />
@@ -566,8 +570,12 @@ export function CampBlockRenderer({
             {isStepComplete ? <Check className="h-4 w-4" /> : <Circle className="h-4 w-4 text-violet-400" />}
           </button>
           <div className="flex-1 min-w-0">
-            <p className="font-semibold text-base text-slate-900 dark:text-white">{String(content.title ?? "Step")}</p>
-            <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">{String(content.description ?? "")}</p>
+            <p className="font-semibold text-base text-slate-900 dark:text-white">
+              {String(content.title ?? "Step")}
+            </p>
+            <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+              {String(content.description ?? "")}
+            </p>
             {!readOnly && onNeedHelp && (
               <Button
                 variant="ghost"
@@ -634,9 +642,7 @@ export function CampBlockRenderer({
                   >
                     {submission.status}
                   </Badge>
-                  {submission.file_name && (
-                    <span className="text-xs text-slate-500">{submission.file_name}</span>
-                  )}
+                  {submission.file_name && <span className="text-xs text-slate-500">{submission.file_name}</span>}
                   {submission.feedback && (
                     <p className="w-full text-sm text-slate-600 dark:text-slate-300 mt-1">
                       Feedback: {submission.feedback}
@@ -682,34 +688,8 @@ export function CampBlockRenderer({
       )
     }
 
-    case "quiz": {
-      const questions = (content.questions as QuizQuestion[]) ?? []
-      return (
-        <CampKnowledgeCheck
-          title={String(content.title ?? "Knowledge Check")}
-          questions={questions}
-          initialAnswers={savedQuiz?.answers}
-          readOnly={readOnly}
-          saving={saving}
-          onSubmit={async (answers) => {
-            setQuizAnswers(answers)
-            const { correct, total } = scoreQuizAnswers(questions, answers)
-            await save(
-              "quiz_response",
-              {
-                answers,
-                submitted: true,
-                correctCount: correct,
-                totalQuestions: total,
-                completedAt: new Date().toISOString(),
-              },
-              true,
-            )
-          }}
-        />
-      )
-    }
-
+    case "quiz":
+      return knowledgeCheck()
     case "reflection": {
       const options = (content.options as string[]) ?? []
       const hasOptions = options.length > 0
@@ -732,7 +712,7 @@ export function CampBlockRenderer({
           >
             {String(content.prompt ?? "")}
           </p>
-          {content.hint && (
+          {Boolean(content.hint) && (
             <p className={cn("text-xs italic", inPresentation ? "text-slate-500" : "text-slate-500")}>
               {String(content.hint)}
             </p>
@@ -870,50 +850,52 @@ export function CampBlockRenderer({
               }}
             />
           )}
-          {!readOnly && onSaveProgress && isPoll && content.multiSelect && activitySelection.length > 0 && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={saving}
-              onClick={() => {
-                void save(
-                  "engagement",
-                  {
-                    activityType: content.activityType,
-                    selected: activitySelection,
-                    labels: activitySelection.map((i) => options[i]),
-                    revealed: true,
-                  },
-                  true,
-                )
-                if (content.revealMessage) setActivityRevealed(true)
-              }}
-            >
-              {saving ? "Saving…" : "Submit"}
-            </Button>
-          )}
-          {!content.multiSelect &&
-            (activityRevealed || blockProgress?.engagement?.revealed) &&
-            !content.revealMessage &&
-            !content.revealTitle && (
-              <p className="text-xs text-emerald-600">Response saved.</p>
+          {!readOnly &&
+            onSaveProgress &&
+            isPoll &&
+            Boolean(content.multiSelect) &&
+            activitySelection.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={saving}
+                onClick={() => {
+                  void save(
+                    "engagement",
+                    {
+                      activityType: content.activityType,
+                      selected: activitySelection,
+                      labels: activitySelection.map((i) => options[i]),
+                      revealed: true,
+                    },
+                    true,
+                  )
+                  if (content.revealMessage) setActivityRevealed(true)
+                }}
+              >
+                {saving ? "Saving…" : "Submit"}
+              </Button>
             )}
-          {(activityRevealed || blockProgress?.engagement?.revealed) &&
-            (content.revealMessage || content.revealTitle) && (
-            <div
-              className={cn(
-                "rounded-lg border p-3 text-sm space-y-1",
-                inPresentation
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
-              )}
-            >
-              {content.revealTitle && (
-                <p className="font-bold text-base">{String(content.revealTitle)}</p>
-              )}
-              {content.revealMessage && <p>{String(content.revealMessage)}</p>}
-            </div>
-          )}
+          {!content.multiSelect &&
+            Boolean(activityRevealed || blockProgress?.engagement?.revealed) &&
+            !content.revealMessage &&
+            !content.revealTitle && <p className="text-xs text-emerald-600">Response saved.</p>}
+          {Boolean(activityRevealed || blockProgress?.engagement?.revealed) &&
+            Boolean(content.revealMessage || content.revealTitle) && (
+              <div
+                className={cn(
+                  "rounded-lg border p-3 text-sm space-y-1",
+                  inPresentation
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
+                )}
+              >
+                {Boolean(content.revealTitle) && (
+                  <p className="font-bold text-base">{String(content.revealTitle)}</p>
+                )}
+                {Boolean(content.revealMessage) && <p>{String(content.revealMessage)}</p>}
+              </div>
+            )}
           {content.activityType === "intro" && (
             <p className="text-xs text-slate-500">Share your introduction in the discussion thread below.</p>
           )}
@@ -1049,8 +1031,7 @@ export function CampBlockRenderer({
       if (variant === "training_demo") return <CampTrainingPipelineBlock />
       if (variant === "programming_traditional")
         return <CampProgrammingFlowBlock content={{ ...content, mode: "traditional" }} />
-      if (variant === "programming_ml")
-        return <CampProgrammingFlowBlock content={{ ...content, mode: "ml" }} />
+      if (variant === "programming_ml") return <CampProgrammingFlowBlock content={{ ...content, mode: "ml" }} />
       if (variant === "ai_hierarchy") return <CampAiHierarchyBlock content={content} />
       if (variant === "comparison_table") return <CampComparisonTableBlock content={content} />
       if (variant === "industry_sectors") return <CampIndustrySectorsBlock content={content} />
@@ -1095,7 +1076,7 @@ export function CampBlockRenderer({
           <CampVisionDesignBlock
             content={content}
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1116,7 +1097,7 @@ export function CampBlockRenderer({
           <CampIotSystemBuilderBlock
             content={content}
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1146,7 +1127,7 @@ export function CampBlockRenderer({
           <CampEdgeAiDesignBlock
             content={content}
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1167,7 +1148,7 @@ export function CampBlockRenderer({
           <CampPiSetupBuilderBlock
             content={content}
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1195,7 +1176,7 @@ export function CampBlockRenderer({
       if (variant === "training_vs_inference") return <CampTrainingVsInferenceBlock />
       if (variant === "inference_poll") return <CampInferencePollBlock />
       if (variant === "command_lesson") return <CampCommandLessonBlock content={content} />
-      if (variant === "git_quiz") return <CampGitQuizBlock />
+      if (variant === "git_quiz") return knowledgeCheck()
       if (variant === "folder_path") return <CampFolderPathBlock />
       if (variant === "setup_script") return <CampSetupScriptBlock />
       if (variant === "libatlas_insight") return <CampLibAtlasBlock />
@@ -1238,7 +1219,7 @@ export function CampBlockRenderer({
           <CampOdDesignChallengeBlock
             content={content}
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1247,7 +1228,7 @@ export function CampBlockRenderer({
           <CampOdSecurityDesignBlock
             content={content}
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1260,7 +1241,7 @@ export function CampBlockRenderer({
         return (
           <CampReflectionReportGuideBlock
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1272,7 +1253,7 @@ export function CampBlockRenderer({
         return (
           <CampFinalSurveyBlock
             camperProfile={camperProfile}
-            onSaveProfile={onSaveProfile}
+            onSaveProfile={saveProfileOnly}
             readOnly={readOnly}
           />
         )
@@ -1349,7 +1330,7 @@ export function CampBlockRenderer({
       const watchUrl = toYouTubeWatchUrl(rawUrl) ?? toYouTubeWatchUrl(embedUrl)
       return (
         <div className="space-y-3">
-          {content.title && (
+          {Boolean(content.title) && (
             <p className="font-semibold text-slate-900 dark:text-white">{String(content.title)}</p>
           )}
           <div className="rounded-xl border border-dashboard-v2-border overflow-hidden aspect-video bg-black">
@@ -1481,7 +1462,9 @@ export function CampDiscussionPanel({
         discussions.map((d) => (
           <div key={d.id} className="space-y-2 border-b border-dashboard-v2-border pb-3 last:border-0">
             <div className="flex items-center gap-2">
-              <Badge variant="outline" className="text-xs">{d.status}</Badge>
+              <Badge variant="outline" className="text-xs">
+                {d.status}
+              </Badge>
               {d.title && <span className="text-sm font-medium">{d.title}</span>}
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-300">{d.body}</p>

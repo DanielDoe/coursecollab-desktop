@@ -1,15 +1,10 @@
 "use client"
 
-import dynamic from "next/dynamic"
+
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
-import { AssessmentHistorySkeleton } from "@/components/assessment-history"
+import { AssessmentHistory } from "@/components/assessment-history"
 import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
-
-const AssessmentHistory = dynamic(
-  () => import("@/components/assessment-history").then((m) => ({ default: m.AssessmentHistory })),
-  { loading: () => <AssessmentHistorySkeleton embedInDashboard /> },
-)
 
 export default function DashboardV2QuizHistoryPage() {
   return (

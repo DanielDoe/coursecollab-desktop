@@ -1,6 +1,9 @@
 "use client"
+import { PracticeHero, PracticeLoading } from "./PracticeHero"
+import { centralDateISO } from "@/lib/timezone"
 
-import { useState, useEffect, useMemo, type LucideIcon } from "react"
+import { useState, useEffect, useMemo } from "react"
+import type { LucideIcon } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Badge as UIBadge } from "@/components/ui/badge"
@@ -91,7 +94,7 @@ function PodiumPlace({
           style={{ backgroundColor: accentFill, color: accentInk }}
         >
           <span className={cn(isFirst ? "text-2xl" : "text-xl")} style={{ color: accentInk }}>
-            {blurPeerNames ? "#" : initialsFromName(entry.student_name, String(place))}
+            {blurPeerNames ? "#" : initialsFromName(entry.student_name ?? "", String(place))}
           </span>
         </div>
         <div
@@ -148,6 +151,7 @@ export function PracticeLeaderboardDashboardV2() {
   const [studentId, setStudentId] = useState<number | null>(null)
   const [studentName, setStudentName] = useState("")
   const [studentSession, setStudentSession] = useState("")
+  const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [leaderboardLocked, setLeaderboardLocked] = useState(false)
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([])
@@ -155,7 +159,10 @@ export function PracticeLeaderboardDashboardV2() {
   const [badges, setBadges] = useState<Badge[]>([])
   const [blurPeerNames, setBlurPeerNames] = useState(false)
   const [showAccuracyOnLeaderboard, setShowAccuracyOnLeaderboard] = useState(true)
-  const [analytics, setAnalytics] = useState<any>(null)
+  const [analytics, setAnalytics] = useState<{
+    xpInfo?: { level_progress: number; xp_to_next_level: number; current_level: number }
+    activityHeatmap?: Array<{ date: string; sessions: number }>
+  } | null>(null)
   const [topicCount, setTopicCount] = useState(0)
 
   const gold = practiceChromeKpi(4, roles)
@@ -177,11 +184,9 @@ export function PracticeLeaderboardDashboardV2() {
     setStudentName(studentData.name)
     setStudentSession(studentData.section || "")
 
-    void Promise.all([
-      fetchLeaderboard(studentDbId, studentData.section, courseId),
-      fetchAnalytics(studentDbId),
-      fetchTopicCount(studentDbId, studentData.section, courseId),
-    ]).finally(() => setLoading(false))
+    void fetchLeaderboard(studentDbId, studentData.section, courseId).finally(() => setLoading(false))
+    void fetchAnalytics(studentDbId)
+    void fetchTopicCount(studentDbId, studentData.section, courseId)
   }, [router])
 
   useEffect(() => {
@@ -197,6 +202,7 @@ export function PracticeLeaderboardDashboardV2() {
       const courseQs = courseId != null ? `&courseId=${courseId}` : ""
       const response = await studentApiFetch(
         `/api/practice/leaderboard?studentId=${studentDbId}&session=${encodeURIComponent(session)}&limit=100${courseQs}`,
+        { signal: AbortSignal.timeout(15000) },
       )
       const data = await response.json()
       if (response.status === 403) {
@@ -206,6 +212,7 @@ export function PracticeLeaderboardDashboardV2() {
         setBadges([])
         return
       }
+      if (!response.ok) throw Error()
       if (response.ok) {
         setLeaderboardLocked(false)
         setLeaderboard(data.leaderboard || [])
@@ -215,6 +222,7 @@ export function PracticeLeaderboardDashboardV2() {
         setShowAccuracyOnLeaderboard(data.leaderboardDisplay?.showAccuracy ?? true)
       }
     } catch (error) {
+      setError(true)
       console.error("Failed to fetch leaderboard:", error)
     }
   }
@@ -229,11 +237,7 @@ export function PracticeLeaderboardDashboardV2() {
     }
   }
 
-  const fetchTopicCount = async (
-    studentDbId: number,
-    session: string,
-    courseId: number | null,
-  ) => {
+  const fetchTopicCount = async (studentDbId: number, session: string, courseId: number | null) => {
     try {
       const courseQs = courseId != null ? `&courseId=${courseId}` : ""
       const response = await studentApiFetch(
@@ -292,14 +296,13 @@ export function PracticeLeaderboardDashboardV2() {
   const topThree = leaderboard.slice(0, 3)
   const rankedList = topThree.length >= 3 ? leaderboard.slice(3) : leaderboard
 
-  if (loading) {
+  if (error)
     return (
-      <div className={cn("flex min-h-[280px] items-center justify-center", EMBED_MATERIAL_PANEL)}>
-        <div className="animate-pulse p-12 text-[var(--cc-text-muted)]">Loading leaderboard…</div>
-      </div>
+      <button className="rounded-xl border p-4" onClick={() => location.reload()}>
+        Couldn’t load rankings. Retry
+      </button>
     )
-  }
-
+  if (loading) return <PracticeLoading />
   if (leaderboardLocked) {
     return (
       <div className="space-y-4 sm:space-y-5">
@@ -327,6 +330,19 @@ export function PracticeLeaderboardDashboardV2() {
 
   return (
     <div className="space-y-4 sm:space-y-5 min-w-0">
+      <PracticeHero
+        title="Class leaderboard"
+        detail={
+          (currentStudent?.total_practice_points ?? 0) + " practice XP · " + badges.length + " badges earned"
+        }
+        value={currentStudent?.rank ? "#" + currentStudent.rank : "—"}
+        label="Your rank"
+        percent={
+          analytics?.xpInfo
+            ? (100 * analytics.xpInfo.level_progress) / Math.max(1, analytics.xpInfo.xp_to_next_level)
+            : 0
+        }
+      />
       {kpiStats.length > 0 ? (
         <div className="grid grid-cols-2 gap-x-2.5 gap-y-5 pt-3 sm:grid-cols-4 sm:gap-x-3 sm:gap-y-5">
           {kpiStats.map((stat) => (
@@ -349,9 +365,7 @@ export function PracticeLeaderboardDashboardV2() {
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-[var(--cc-text)]">Top practitioners</h3>
               <p className="text-xs text-[var(--cc-text-muted)]">
-                {blurPeerNames
-                  ? "Names hidden for privacy"
-                  : `${studentSession || "Class"} podium`}
+                {blurPeerNames ? "Names hidden for privacy" : `${studentSession || "Class"} podium`}
               </p>
             </div>
           </div>
@@ -426,8 +440,7 @@ export function PracticeLeaderboardDashboardV2() {
                   </div>
                   <Progress
                     value={
-                      (analytics.xpInfo.level_progress / Math.max(1, analytics.xpInfo.xp_to_next_level)) *
-                      100
+                      (analytics.xpInfo.level_progress / Math.max(1, analytics.xpInfo.xp_to_next_level)) * 100
                     }
                     className="h-1.5"
                   />
@@ -458,16 +471,16 @@ export function PracticeLeaderboardDashboardV2() {
                 { label: "Streak", value: currentStudent?.current_streak_days || 0 },
                 { label: "Topics", value: topicCount },
               ].map((s) => (
-                <div key={s.label} className="rounded-xl bg-[var(--muted)]/35 px-3 py-2.5 dark:bg-white/[0.04]">
+                <div
+                  key={s.label}
+                  className="rounded-xl bg-[var(--muted)]/35 px-3 py-2.5 dark:bg-white/[0.04]"
+                >
                   <div className="text-base font-semibold tabular-nums text-[var(--cc-text)]">{s.value}</div>
                   <div className="text-[11px] text-[var(--cc-text-muted)]">{s.label}</div>
                 </div>
               ))}
             </div>
-            <div
-              className="mb-3 rounded-xl p-3"
-              style={{ backgroundColor: `${soft}33` }}
-            >
+            <div className="mb-3 rounded-xl p-3" style={{ backgroundColor: `${soft}33` }}>
               <div className="flex items-start gap-2.5">
                 <Lightbulb className="mt-0.5 h-4 w-4 shrink-0" style={{ color: accent }} />
                 <p className="text-xs leading-relaxed text-[var(--cc-text-secondary)]">
@@ -528,10 +541,10 @@ export function PracticeLeaderboardDashboardV2() {
               </div>
               <div className="grid grid-cols-7 gap-1">
                 {Array.from({ length: 28 }).map((_, i) => {
-                  const date = new Date()
-                  date.setDate(date.getDate() - (27 - i))
+                  const date = new Date(centralDateISO(new Date()) + "T12:00:00Z")
+                  date.setUTCDate(date.getUTCDate() - (27 - i))
                   const dateStr = date.toISOString().split("T")[0]
-                  const activity = analytics.activityHeatmap.find(
+                  const activity = analytics.activityHeatmap?.find(
                     (a: { date: string; sessions?: number }) => a.date.split("T")[0] === dateStr,
                   )
                   const sessions = activity?.sessions || 0
@@ -614,12 +627,7 @@ export function PracticeLeaderboardDashboardV2() {
                         >
                           {entry.rank === 1 ? <Crown className="h-4 w-4" /> : entry.rank}
                         </div>
-                        <div
-                          className={cn(
-                            "min-w-0 flex-1",
-                            hidePeerDetails && "blur-[6px] select-none",
-                          )}
-                        >
+                        <div className={cn("min-w-0 flex-1", hidePeerDetails && "blur-[6px] select-none")}>
                           <p
                             className={cn(
                               "truncate text-sm font-semibold",

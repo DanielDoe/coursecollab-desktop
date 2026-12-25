@@ -47,6 +47,8 @@ export function FacultyCoraCapabilityPanel({ capability, chrome, onAsk, children
         <p className="text-sm leading-relaxed text-[var(--cc-text-secondary)]">{capability.description}</p>
       ) : null}
 
+      {capability.id === "insights" && children}
+
       <GroupedList label="Try asking">
         {capability.examplePrompts.length ? (
           capability.examplePrompts.map((prompt) => (
@@ -99,7 +101,7 @@ export function FacultyCoraCapabilityPanel({ capability, chrome, onAsk, children
         </GroupedList>
       ) : null}
 
-      {children}
+      {capability.id !== "insights" && children}
     </div>
   )
 }

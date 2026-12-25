@@ -1,11 +1,12 @@
-import { unescapeNewlinesOutsideMath } from "@/lib/math-markdown"
-
 const FENCE_LANG =
   "cpp|c\\+\\+|python|java|javascript|typescript|matlab"
 const FENCE_LANG_OR_C = `${FENCE_LANG}|c`
 const INLINE_ESCAPE = "\uE000"
 
-/** Keep `\n` / `\t` inside inline code as the characters students must read. */
+/**
+ * Keep `\n` / `\t` inside `inline code` as the characters students must read.
+ * Fenced code blocks still turn `\n` into real line breaks.
+ */
 export function protectInlineEscapeSequences(input: string): string {
   if (!input) return input
   return input.replace(/```[\s\S]*?```|`([^`\n]+)`/g, (full, inline: string | undefined) => {
@@ -29,15 +30,63 @@ export function restoreInlineEscapeSequences(input: string): string {
     .replace(new RegExp(`${INLINE_ESCAPE}r`, "g"), "\\r")
 }
 
+/** True when a stem was saved as a JSON string (`\n`, `\"`) instead of real text. */
+export function looksJsonEscapedStem(input: string): boolean {
+  const escapedNewlines = input.split("\\n").length - 1
+  const escapedQuotes = input.split('\\"').length - 1
+  const realNewlines = input.split("\n").length - 1
+  return (escapedNewlines >= 2 && escapedNewlines > realNewlines) || escapedQuotes >= 2
+}
+
+/** Turn dumped JSON escapes into real newlines and quotes. Already-clean text is unchanged. */
+export function unescapeJsonEscapedStem(input: string): string {
+  if (!input || !looksJsonEscapedStem(input)) return input
+  const placeholder = "\u0000"
+  return input
+    .replace(/\\\\/g, placeholder)
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "\n")
+    .replace(/\\t/g, "\t")
+    .replace(/\\"/g, '"')
+    .replace(new RegExp(placeholder, "g"), "\\")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+
+/** ``cpp → ```cpp. Avoids lookbehind so older WebKit does not throw. */
+function upgradeLooseFences(input: string): string {
+  const langRe = new RegExp(`^(${FENCE_LANG})\\b`, "i")
+  let out = ""
+  for (let i = 0; i < input.length; i++) {
+    const prev = i > 0 ? input[i - 1] : ""
+    if (input[i] === "`" && input[i + 1] === "`" && prev !== "`") {
+      const rest = input.slice(i + 2)
+      const lang = rest.match(langRe)
+      if (lang) {
+        out += "```" + lang[1]
+        i += 1 + lang[1].length
+        continue
+      }
+      if (/^c(?![a-z+])/i.test(rest)) {
+        out += "```c"
+        i += 2
+        continue
+      }
+    }
+    out += input[i]
+  }
+  return out
+}
+
 /** Normalize instructor stems so ``` / `` fences render in QuestionTextRenderer. */
 export function normalizeQuestionStemMarkdown(input: string): string {
   if (!input) return input
 
-  let t = unescapeNewlinesOutsideMath(input)
+  let t = unescapeJsonEscapedStem(input).replace(/\\n/g, "\n")
 
-  // Double-backtick fences (Word/export): ``cpp → ```cpp — not when already ```cpp
-  t = t.replace(new RegExp("(?<!`)``(" + FENCE_LANG + ")\\b", "gi"), "```$1")
-  t = t.replace(/(?<!`)``c\b(?![a-z+])/gi, "```c")
+  t = upgradeLooseFences(t)
 
   // Opening fence glued to code on same line: ```cpp #include → ```cpp\n#include
   t = t.replace(
@@ -68,11 +117,14 @@ export function normalizeQuestionStemMarkdown(input: string): string {
 }
 
 export function questionStemHasCodeFence(text: string): boolean {
-  return (
-    text.includes("```") ||
-    text.includes("~~~") ||
-    /(?<!`)``(?:cpp|c\+\+|c|python|java|javascript|typescript|matlab)\b/i.test(text)
-  )
+  if (text.includes("```") || text.includes("~~~")) return true
+  const langRe = /^(?:cpp|c\+\+|c|python|java|javascript|typescript|matlab)\b/i
+  for (let i = 0; i < text.length - 1; i++) {
+    if (text[i] === "`" && text[i + 1] === "`" && text[i - 1] !== "`" && langRe.test(text.slice(i + 2))) {
+      return true
+    }
+  }
+  return false
 }
 
 /** True when a fenced block is only default C++ main boilerplate (not the actual problem). */
@@ -109,7 +161,7 @@ export function isCppStarterBoilerplate(code: string): boolean {
 export function stripStarterBoilerplateFromQuestionStem(text: string): string {
   if (!text?.trim()) return text
 
-  let t = unescapeNewlinesOutsideMath(text)
+  let t = text.replace(/\\n/g, "\n")
 
   t = t.replace(
     /^\s*(?:starter\s*code|boilerplate(?:\s*code)?|template\s*code|sample\s*code|skeleton\s*code)\s*:?\s*$/gim,

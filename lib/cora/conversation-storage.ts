@@ -1,6 +1,7 @@
 /** Client-side Cora workspace conversation persistence (localStorage, per student). */
 
 export type StoredCoraMessageVersion = {
+  files?: import("./chat-attachments").FileReceipts
   content: string
   importedQuestion?: unknown
   importedQuestionLabel?: string
@@ -13,6 +14,8 @@ export type StoredCoraMessage = {
   content: string
   timestamp: string
   topic?: string
+  files?: import("./chat-attachments").FileReceipts
+  ui?: import("./models/ui-payloads").CoraUiPayload
   isBookmarked?: boolean
   lessonBlock?: Record<string, string>
   importedQuestion?: unknown
@@ -35,7 +38,7 @@ export type StoredCoraConversation = {
   capabilityId?: string
 }
 
-const LEGACY_KEY = "aiTutorConversations"
+
 
 export function coraConversationsStorageKey(studentId: string): string {
   return `coraWorkspaceConversations:${studentId}`
@@ -92,24 +95,11 @@ export function loadCoraConversationsFromStorage(studentId: string | undefined |
   if (typeof window === "undefined" || !studentId) return []
 
   const canonicalKey = coraConversationsStorageKey(studentId)
-  const keys = new Set<string>([canonicalKey, LEGACY_KEY])
-  const rosterId = sessionStorage.getItem("studentId")
-  if (rosterId && rosterId !== studentId) {
-    keys.add(coraConversationsStorageKey(rosterId))
-  }
-
-  const mergedRaw = mergeCoraConversations(
-    ...[...keys].map((key) => readStoredConversations(key)),
-  )
-
+  // A shared browser can contain legacy chats with no verifiable owner.
+  const mergedRaw = readStoredConversations(canonicalKey)
   if (mergedRaw.length === 0) return []
 
   const revived = mergedRaw.map(reviveConversation)
-  const canonicalStored = readStoredConversations(canonicalKey)
-  if (canonicalStored.length !== mergedRaw.length) {
-    localStorage.setItem(canonicalKey, JSON.stringify(mergedRaw))
-  }
-
   return revived
 }
 
@@ -119,7 +109,12 @@ export function saveCoraConversationsToStorage(
 ) {
   if (typeof window === "undefined" || !studentId) return
   const key = coraConversationsStorageKey(studentId)
-  localStorage.setItem(key, JSON.stringify(conversations))
+  try {
+    localStorage.setItem(key, JSON.stringify(conversations))
+  } catch {
+    // Keep server sync working when large threads exceed browser storage.
+    console.warn("[Cora] Browser storage unavailable. Keeping the previous local copy.")
+  }
 }
 
 export function serializeCoraConversations<
@@ -132,6 +127,8 @@ export function serializeCoraConversations<
       content: string
       timestamp: Date
       topic?: string
+  files?: import("./chat-attachments").FileReceipts
+  ui?: import("./models/ui-payloads").CoraUiPayload
       isBookmarked?: boolean
       lessonBlock?: Record<string, string>
       importedQuestion?: unknown
@@ -163,6 +160,8 @@ export function serializeCoraConversations<
       content: msg.content,
       timestamp: msg.timestamp.toISOString(),
       topic: msg.topic,
+      files:msg.files,
+      ui: msg.ui,
       isBookmarked: msg.isBookmarked,
       lessonBlock: msg.lessonBlock,
       importedQuestion: msg.importedQuestion,

@@ -1,16 +1,20 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { ChevronLeft, ChevronRight, BookOpen, Loader2, Search } from "lucide-react"
+import { useRef, useCallback, useEffect, useMemo, useState } from "react"
+import { Clock3, FileText, PenLine, ChevronLeft, ChevronRight, BookOpen, Loader2, Search } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { CircuitWorkspaceEditor } from "@/components/circuit-workspace-editor"
+import dynamic from "next/dynamic"
 import { DigitalNoteEditor } from "@/components/student/digital-notes/digital-note-editor"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
 import type { CourseDigitalNote } from "@/lib/course-digital-notes"
 import { createEmptyWorkspace, workspaceHasContent } from "@/lib/circuit-workspace"
 import { cn } from "@/lib/utils"
 import { toast } from "@/lib/app-toast"
+
+const CircuitWorkspaceEditor = dynamic(() => import("@/components/circuit-workspace-editor").then(m => m.CircuitWorkspaceEditor), {
+  loading: () => <div role="status" aria-label="Loading ink workspace" className="h-full rounded-xl bg-[var(--muted)] motion-safe:animate-pulse" />,
+})
 
 type Props = {
   nativeLayout?: boolean
@@ -19,12 +23,26 @@ type Props = {
   layout?: "full" | "detail"
   controlledActiveId?: number | null
   /** Pre-loaded notes (hub owns fetch). */
+  trackView?: boolean
   notesOverride?: CourseDigitalNote[]
 }
 
 type ContentTab = "typed" | "ink"
 
-export function CourseNoteReader({ note }: { note: CourseDigitalNote }) {
+export function CourseNoteReader({ note, trackView = true }: { note: CourseDigitalNote; trackView?: boolean }) {
+  const minutes = useMemo(() => {
+    const words = note.bodyText.replace(/data:image[^)"]+/g, "").replace(/<[^>]*>/g, " ").trim().split(/\s+/).length
+    return Math.max(1, Math.ceil(words / 220))
+  }, [note.bodyText])
+  const article = useMemo(() => {
+    // Suppress only an exact duplicate title in the read-only preview.
+    const original = note.bodyText
+    const lines = original.trimStart().split("\n")
+    const heading = lines[0]?.trim().replace(/^#{1,6}\s+/, "").replace(/^\*\*(.+)\*\*$/, "$1")
+    if (heading !== note.title.trim() || lines.length < 2) return original
+    return lines.slice(1).join("\n").trimStart() || original
+  }, [note.bodyText, note.title])
+  const viewed = useRef<number | null>(null)
   const inkWorkspace = note.inkWorkspace ?? createEmptyWorkspace()
   const hasInk = workspaceHasContent(inkWorkspace)
   const defaultTab: ContentTab = hasInk && !note.bodyText.trim() ? "ink" : "typed"
@@ -35,47 +53,39 @@ export function CourseNoteReader({ note }: { note: CourseDigitalNote }) {
   }, [note.id, hasInk, note.bodyText])
 
   useEffect(() => {
-    if (!note.bodyText.trim() && !hasInk) return
+    if (!trackView || viewed.current === note.id || (!note.bodyText.trim() && !hasInk)) return
+    viewed.current = note.id
     studentApiFetch("/api/student/course-notes/view", {
       method: "POST",
       headers: { ...getStudentAuthHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({ noteId: note.id }),
     }).catch(() => undefined)
-  }, [note.id, note.bodyText, hasInk])
+  }, [note.id, note.bodyText, hasInk, trackView])
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="shrink-0">
-        <h2 className="text-lg font-semibold text-[var(--cc-text)] sm:text-xl">{note.title}</h2>
-        {note.topic ? (
-          <Badge
-            variant="outline"
-            className="mt-2 border-[var(--cc-accent-border)] text-[var(--cc-accent-dark)]"
-          >
-            {note.topic}
-          </Badge>
-        ) : hasInk ? (
-          <Badge variant="outline" className="mt-2 border-[var(--border)] text-[var(--cc-text-muted)]">
-            Has ink
-          </Badge>
-        ) : null}
-      </div>
-
+      <h2 className="line-clamp-3 shrink-0 break-words text-lg font-semibold leading-tight tracking-tight text-[var(--cc-text)] sm:text-2xl">{note.title}</h2>
       <Tabs
         value={contentTab}
         onValueChange={(value) => setContentTab(value as ContentTab)}
-        className="flex min-h-0 w-full flex-1 flex-col"
+        className="flex min-h-0 w-full flex-1 flex-col gap-0"
       >
-        <TabsList className="grid w-full shrink-0 grid-cols-2">
-          <TabsTrigger value="typed">Typed</TabsTrigger>
-          <TabsTrigger value="ink">Handwritten</TabsTrigger>
-        </TabsList>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--cc-text-secondary)]">
+            {note.topic && <span className="max-w-[11rem] truncate rounded-lg bg-[var(--cc-accent-soft)] px-2 py-1 font-semibold text-[var(--cc-accent-dark)]">{note.topic}</span>}
+            {note.bodyText.trim() && <span className="inline-flex shrink-0 items-center gap-1"><Clock3 className="size-3.5" />{minutes} min read</span>}
+          </div>
+          <TabsList className="grid h-9 w-full shrink-0 grid-cols-2 rounded-xl bg-[var(--muted)] sm:w-auto">
+            <TabsTrigger className="gap-1.5 rounded-lg px-2 text-xs" value="typed"><FileText className="size-3.5" /> Typed</TabsTrigger>
+            <TabsTrigger className="gap-1.5 rounded-lg px-2 text-xs" value="ink"><PenLine className="size-3.5" /> Handwritten</TabsTrigger>
+          </TabsList>
+        </div>
         <TabsContent value="typed" className="mt-3 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col">
           <DigitalNoteEditor
             noteKey={note.id}
-            value={note.bodyText}
+            value={article}
             disabled
-            className="min-h-0 flex-1"
+            className="course-note-paper min-h-0 flex-1 rounded-none border-0 shadow-none"
             placeholder="This course note has no typed content."
             onChange={() => undefined}
           />
@@ -101,7 +111,7 @@ export function StudentCourseNotesPanel({
   onNativeStackChange,
   layout = "full",
   controlledActiveId = null,
-  notesOverride,
+  notesOverride, trackView,
 }: Props) {
   const [loading, setLoading] = useState(!notesOverride)
   const [notes, setNotes] = useState<CourseDigitalNote[]>(notesOverride ?? [])
@@ -143,9 +153,9 @@ export function StudentCourseNotesPanel({
   }, [])
 
   useEffect(() => {
-    if (!nativeLayout) return
+    if (!nativeLayout || layout === "detail") return
     onNativeStackChange?.(nativeScreen === "read")
-  }, [nativeLayout, nativeScreen, onNativeStackChange])
+  }, [layout, nativeLayout, nativeScreen, onNativeStackChange])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -192,14 +202,14 @@ export function StudentCourseNotesPanel({
             All notes
           </button>
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
-            <CourseNoteReader note={active} />
+            <CourseNoteReader trackView={trackView} note={active} />
           </div>
         </div>
       )
     }
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col">
-        <CourseNoteReader note={active} />
+        <CourseNoteReader trackView={trackView} note={active} />
       </div>
     )
   }
@@ -244,7 +254,7 @@ export function StudentCourseNotesPanel({
           Course notes
         </button>
         <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-          <CourseNoteReader note={active} />
+          <CourseNoteReader trackView={trackView} note={active} />
         </div>
       </div>
     )
@@ -357,7 +367,7 @@ export function StudentCourseNotesPanel({
       </aside>
       <section className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
         {active ? (
-          <CourseNoteReader note={active} />
+          <CourseNoteReader trackView={trackView} note={active} />
         ) : (
           <p className="text-sm text-[var(--cc-text-muted)]">Select a note</p>
         )}

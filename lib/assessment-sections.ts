@@ -208,7 +208,7 @@ function getSectionIndexForQuestionType(
  * When config has question_order_start/end, uses position-based assignment.
  * Returns sections with start/end indices for UI display.
  */
-function resolveQuestionOrder1Based<T extends { question_order?: number }>(
+function resolveQuestionOrder1Based<T extends { question_order?: number | null }>(
   question: T,
   arrayIndex: number,
 ): number {
@@ -225,7 +225,7 @@ export function shortSectionNavigatorTitle(title: string): string {
 }
 
 export function groupQuestionsBySections<
-  T extends { question_type?: string; question_order?: number },
+  T extends { question_type?: string | null; question_order?: number | null },
 >(
   questions: T[],
   sectionConfig?: SectionConfig[] | null

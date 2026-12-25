@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion"
 import { CardWrapper } from "@/components/student/dashboard-v2/CardWrapper"
-import { InstructorAnnouncementsContent } from "@/app/instructor/announcements-v2/page"
+import { InstructorAnnouncementsContent } from "@/app/instructor/announcements-v2/route-content"
 
 export default function CommunicationAnnouncementsPage() {
   return (

@@ -23,6 +23,9 @@ export type ProjectIntegritySettings = {
 export type ProjectSectionIntegrityOverride = Partial<ProjectIntegritySettings>
 
 export type ProjectAiStrictness = "relaxed" | "standard" | "strict" | "very_strict"
+export type ProjectGradingProfile = "balanced" | "strict" | "custom"
+export type ProjectCourseLevel = "introductory" | "intermediate" | "advanced"
+export type ProjectContributionMode = "equal" | "contribution_adjusted" | "manual"
 
 export type ProjectAiGradingSettings = {
   scope: "whole_project" | "section_by_section"
@@ -34,6 +37,21 @@ export type ProjectAiGradingSettings = {
   ai_model_by_task: Partial<Record<AiGradingTask, AiModelPreset>> | null
   ai_enable_opus_fallback: boolean
   ai_opus_confidence_threshold: number
+  grading_profile: ProjectGradingProfile
+  course_level: ProjectCourseLevel
+  include_section_attachments: boolean
+  include_figures: boolean
+  include_code_evidence: boolean
+  cross_reference_sections: boolean
+  apply_solo_expectations: boolean
+  apply_group_expectations: boolean
+  contribution_mode: ProjectContributionMode
+  contribution_sensitivity: number
+  contribution_max_up: number
+  contribution_max_down: number
+  review_low_confidence: boolean
+  review_major_deductions: boolean
+  require_approval_before_release: boolean
 }
 
 export type ProjectFeedbackReleaseSettings = {
@@ -73,6 +91,21 @@ export const DEFAULT_AI_GRADING_SETTINGS = (): ProjectAiGradingSettings => ({
   ai_model_by_task: null,
   ai_enable_opus_fallback: true,
   ai_opus_confidence_threshold: DEFAULT_OPUS_CONFIDENCE_THRESHOLD,
+  grading_profile: "balanced",
+  course_level: "intermediate",
+  include_section_attachments: true,
+  include_figures: true,
+  include_code_evidence: true,
+  cross_reference_sections: true,
+  apply_solo_expectations: true,
+  apply_group_expectations: true,
+  contribution_mode: "contribution_adjusted",
+  contribution_sensitivity: 0.4,
+  contribution_max_up: 8,
+  contribution_max_down: 12,
+  review_low_confidence: true,
+  review_major_deductions: true,
+  require_approval_before_release: true,
 })
 
 export const DEFAULT_FEEDBACK_RELEASE = (): ProjectFeedbackReleaseSettings => ({

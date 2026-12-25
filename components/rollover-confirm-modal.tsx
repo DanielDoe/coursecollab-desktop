@@ -67,17 +67,17 @@ export function RolloverConfirmModal({
       <DialogContent className="sm:max-w-lg max-h-[min(90vh,640px)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg">
-            <Clock className="h-5 w-5 text-amber-600 shrink-0" />
+            <Clock className="h-5 w-5 text-[var(--cc-warning)] shrink-0" />
             Confirm Extend (rollover)
           </DialogTitle>
         </DialogHeader>
-        <div className="text-left space-y-3 text-sm text-slate-600 dark:text-slate-400">
+        <div className="text-left space-y-3 text-sm text-[var(--cc-text-secondary)]">
           <p>
             You are about to apply an extension for:{" "}
-            <span className="font-medium text-slate-900 dark:text-slate-100">{quizTitle}</span>
+            <span className="font-medium text-[var(--cc-text)]">{quizTitle}</span>
           </p>
           {policy?.academic_term != null && policy.academic_end_year != null && (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-[var(--cc-text-muted)]">
               Semester anchor: {policy.academic_term === "fall" ? "Fall" : "Spring"}{" "}
               {policy.academic_end_year} (PVAMU calendar)
             </p>
@@ -115,7 +115,7 @@ export function RolloverConfirmModal({
               membership extension(s) for this assessment.
             </li>
           </ul>
-          <div className="flex gap-2 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800 px-3 py-2 text-amber-900 dark:text-amber-100">
+          <div className="flex gap-2 rounded-md bg-[var(--cc-modal-muted)] border border-[var(--border)] px-3 py-2 text-[var(--cc-text)]">
             <Info className="h-4 w-4 shrink-0 mt-0.5" />
             <p className="text-xs leading-relaxed">
               If you do not agree, choose Cancel — the extension will <strong>not</strong> be applied.
@@ -131,7 +131,7 @@ export function RolloverConfirmModal({
           />
           <label
             htmlFor="rollover-rules-understood"
-            className="text-sm font-medium leading-snug cursor-pointer text-slate-800 dark:text-slate-200"
+            className="text-sm font-medium leading-snug cursor-pointer text-[var(--cc-text)]"
           >
             I have read and understand these rules.
           </label>

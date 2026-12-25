@@ -2,11 +2,11 @@
 
 import type React from "react"
 
+import { QuizOutcome } from "./quiz-focus"
 import { useEffect, useRef, useState, memo, useCallback } from "react"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Checkbox } from "@/components/ui/checkbox"
-import { CheckCircle2, XCircle, GripVertical, Lock } from "lucide-react"
+import { Check, CheckCircle2, XCircle, GripVertical, Lock } from "lucide-react"
 import { QuestionTextRenderer } from "@/components/question-text-renderer"
 import { AiFeedbackMarkdown } from "@/components/ai-feedback-markdown"
 import { briefAiFeedback } from "@/lib/ai-feedback-brief"
@@ -38,6 +38,7 @@ import type { PracticeAnswerReview } from "@/lib/practice-answer-review"
 import { PracticeAnswerReviewBanner } from "@/components/practice-answer-review-banner"
 
 import { QuizAssessmentMonacoEditor } from "@/components/quiz-assessment-monaco-editor"
+import { questionRelaxesBrowserLockdown } from "@/lib/antiCheatConfig"
 
 function FeedbackMarkdown({ text, className = "text-sm" }: { text: string; className?: string }) {
   if (!text?.trim()) return null
@@ -350,7 +351,6 @@ const AIFeedbackDisplay = memo(function AIFeedbackDisplay({
             {aiFeedback.scoreBreakdown.penaltyReason ? ` — ${aiFeedback.scoreBreakdown.penaltyReason}` : ""}
           </p>
         )}
-
       {sampleAnswers && sampleAnswers.length > 0 && (
         <div className="mb-4 p-4 rounded-xl border border-slate-200/60 dark:border-slate-600 bg-white/50 dark:bg-slate-800">
           <h5 className={FEEDBACK_SECTION_TITLE}>Sample Correct Answers</h5>
@@ -443,6 +443,7 @@ const AIFeedbackDisplay = memo(function AIFeedbackDisplay({
 })
 
 interface Question {
+  points?: number
   id: number
   question_text: string
   option_a: string
@@ -461,6 +462,7 @@ interface Question {
 }
 
 interface QuestionRendererProps {
+  useCodeDraftForExplanations?: boolean
   question: Question
   selectedAnswer: string
   selectedMultiAnswers: string[]
@@ -507,7 +509,7 @@ interface QuestionRendererProps {
   onPlotUpload?: (file: File, base64: string) => void
   onPlotRemove?: () => void
   /** Callback to record typing replay for anti-cheat (code questions only) */
-  onTypingReplay?: (replay: { startTime: number; events: Array<{ t: number; op: "i" | "d"; offset: number; text: string; len?: number }>; initialDocument?: string }) => void
+  onCodeEdit?: (before:string, after:string)=>void
   attemptId?: number | null
   studentDatabaseId?: number | null
   /** Pause strict anti-cheat while solution file picker is open. */
@@ -519,6 +521,7 @@ interface QuestionRendererProps {
   circuitAnswerSnapshotRef?: React.MutableRefObject<(() => string) | null>
   circuitPrepareSubmitRef?: React.MutableRefObject<(() => void) | null>
   /** Practice Hub: full option review after submit (wrong-answer feedback). */
+  practiceInlineFeedback?: boolean
   answerReview?: PracticeAnswerReview | null
   /** Locked MCQ/T/F/select_all grade from server (for correct/incorrect banner). */
   lockedObjectiveGrade?: {
@@ -533,6 +536,7 @@ interface QuestionRendererProps {
 
 // Memoized to prevent unnecessary re-renders during quiz taking
 export const QuestionRenderer = memo(function QuestionRenderer({
+  useCodeDraftForExplanations = false,
   question,
   selectedAnswer,
   selectedMultiAnswers,
@@ -554,7 +558,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
   uploadedPlot,
   onPlotUpload,
   onPlotRemove,
-  onTypingReplay,
+  onCodeEdit,
   attemptId,
   studentDatabaseId,
   onAntiCheatSuspendChange,
@@ -564,9 +568,19 @@ export const QuestionRenderer = memo(function QuestionRenderer({
   circuitAnswerSnapshotRef,
   circuitPrepareSubmitRef,
   answerReview,
+  practiceInlineFeedback=false,
   lockedObjectiveGrade,
 }: QuestionRendererProps) {
-  const questionType = question.question_type?.toLowerCase() || "mcq"
+  const rawType = question.question_type?.toLowerCase() || "mcq"
+  const questionType = rawType === "multiple_choice" ? "mcq" : rawType
+  const codeStaysEditableWhileOpen = [
+    "code_write",
+    "code_write_plot",
+    "code_problem",
+    "code_explain",
+    "debug_code",
+    "code_debug",
+  ].includes(questionType)
   const solutionUploadOn = questionSolutionUploadEnabled(question)
   const solutionCfg = parseQuestionSolutionUploadConfig(question.solution_upload_config)
   const { gradable: gradableAnswerRaw, solutionUploads: parsedUploads } = unwrapStudentAnswerForGrading(
@@ -622,11 +636,6 @@ export const QuestionRenderer = memo(function QuestionRenderer({
   const debounceRef = useRef<any>(null)
   const lastEventDispatchRef = useRef<number>(0)
   const eventDebounceDelay = 5000 // Only dispatch event once every 5 seconds
-  const replayRef = useRef<{ startTime: number; events: Array<{ t: number; op: "i" | "d"; offset: number; text: string; len?: number }>; initialDocument?: string }>({ startTime: 0, events: [] })
-  useEffect(() => {
-    replayRef.current = { startTime: 0, events: [] }
-  }, [question.id])
-
   // Responsive Monaco Editor height
   const [monacoHeight, setMonacoHeight] = useState("400px")
   useEffect(() => {
@@ -698,17 +707,27 @@ export const QuestionRenderer = memo(function QuestionRenderer({
   })
 
 
-  // Initialize reordered lines for code_reorder type
-  useState(() => {
-    if (questionType === "code_reorder" && question.option_a) {
+  useEffect(() => {
+    if (questionType !== "code_reorder") return
+    for (const raw of [selectedAnswer, question.option_a]) {
       try {
-        const lines = JSON.parse(question.option_a)
-        setReorderedLines(lines)
-      } catch (e) {
-        // Failed to parse code_reorder lines
-      }
+        const lines = JSON.parse(raw)
+        if (Array.isArray(lines) && lines.every(line => typeof line === "string")) {
+          setReorderedLines(lines)
+          return
+        }
+      } catch { /* fall back to the original order */ }
     }
-  })
+    setReorderedLines([])
+  }, [questionType, question.id, question.option_a, selectedAnswer])
+
+  const moveLine = (index: number, offset: number) => {
+    const lines = [...reorderedLines]
+    const [line] = lines.splice(index, 1)
+    lines.splice(index + offset, 0, line)
+    setReorderedLines(lines)
+    onAnswerChange(JSON.stringify(lines))
+  }
 
   const handleDragStart = (index: number) => {
     if (isLocked) return
@@ -761,6 +780,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
   }
 
       const LockedBanner = () => {
+        if (practiceInlineFeedback) return null
         if (!isLocked) return null
 
         const isCircuitProvisionalLocked = questionType === "circuit_submission"
@@ -787,115 +807,9 @@ export const QuestionRenderer = memo(function QuestionRenderer({
         }
 
         if (isObjectiveLocked && lockedObjectiveGrade) {
-          const partial =
-            !lockedObjectiveGrade.isCorrect && (lockedObjectiveGrade.pointsEarned ?? 0) > 0
-          const tone = lockedObjectiveGrade.isCorrect
-            ? "emerald"
-            : partial
-              ? "amber"
-              : "red"
-          const maxPts = lockedObjectiveGrade.maxPoints ?? question.points ?? 1
-          const earnedPts = lockedObjectiveGrade.pointsEarned ?? 0
-          const isSelectAllType = questionType === "select_all" || questionType === "multi_output"
-
-          if (isSelectAllType) {
-            const statusLabel = lockedObjectiveGrade.isCorrect
-              ? "Correct"
-              : partial
-                ? "Partial credit"
-                : "Incorrect"
-            const ptsLabel = `${earnedPts}/${maxPts} pt${maxPts === 1 ? "" : "s"}`
-
-            return (
-              <div
-                className={`mb-2 flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                  tone === "emerald"
-                    ? "bg-emerald-50/90 dark:bg-emerald-900/25 border-emerald-200/70 dark:border-emerald-700/50 text-emerald-900 dark:text-emerald-100"
-                    : tone === "amber"
-                      ? "bg-amber-50/90 dark:bg-amber-900/25 border-amber-200/70 dark:border-amber-700/50 text-amber-900 dark:text-amber-100"
-                      : "bg-red-50/90 dark:bg-red-900/25 border-red-200/70 dark:border-red-700/50 text-red-900 dark:text-red-100"
-                }`}
-              >
-                {lockedObjectiveGrade.isCorrect ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                ) : partial ? (
-                  <Lock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                ) : (
-                  <XCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
-                )}
-                <span className="font-medium">{statusLabel}</span>
-                <span className="opacity-60">·</span>
-                <span>{ptsLabel}</span>
-                <span className="opacity-60">·</span>
-                <span className="text-xs opacity-75">Locked</span>
-              </div>
-            )
-          }
-
-          const title = lockedObjectiveGrade.isCorrect
-            ? "✓ Correct — answer locked"
-            : partial
-              ? "Partial credit — answer locked"
-              : "✗ Incorrect — answer locked"
-          const detail = lockedObjectiveGrade.isCorrect
-            ? `You earned ${lockedObjectiveGrade.pointsEarned} point${lockedObjectiveGrade.pointsEarned === 1 ? "" : "s"}. Correct options are highlighted below.`
-            : partial
-              ? `You earned ${lockedObjectiveGrade.pointsEarned} of ${maxPts} point${maxPts === 1 ? "" : "s"}. Review the highlighted options below.`
-              : "That answer is incorrect. Correct options are highlighted below. You cannot change your answer."
-
-          return (
-            <div
-              className={`mb-4 sm:mb-6 p-3 sm:p-4 rounded-xl sm:rounded-2xl flex items-start gap-2 sm:gap-3 border ${
-                tone === "emerald"
-                  ? "bg-emerald-50/80 dark:bg-emerald-900/30 border-emerald-200/60 dark:border-emerald-700/60"
-                  : tone === "amber"
-                    ? "bg-amber-50/80 dark:bg-amber-900/30 border-amber-200/60 dark:border-amber-700/60"
-                    : "bg-red-50/80 dark:bg-red-900/30 border-red-200/60 dark:border-red-700/60"
-              }`}
-            >
-              <div
-                className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl flex-shrink-0 ${
-                  tone === "emerald"
-                    ? "bg-emerald-100/80 dark:bg-emerald-800/80"
-                    : tone === "amber"
-                      ? "bg-amber-100/80 dark:bg-amber-800/80"
-                      : "bg-red-100/80 dark:bg-red-800/80"
-                }`}
-              >
-                {lockedObjectiveGrade.isCorrect ? (
-                  <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-700 dark:text-emerald-400" />
-                ) : partial ? (
-                  <Lock className="h-4 w-4 sm:h-5 sm:w-5 text-amber-700 dark:text-amber-400" />
-                ) : (
-                  <XCircle className="h-4 w-4 sm:h-5 sm:w-5 text-red-700 dark:text-red-400" />
-                )}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p
-                  className={`font-semibold text-xs sm:text-sm mb-1 ${
-                    tone === "emerald"
-                      ? "text-emerald-900 dark:text-emerald-200"
-                      : tone === "amber"
-                        ? "text-amber-900 dark:text-amber-200"
-                        : "text-red-900 dark:text-red-200"
-                  }`}
-                >
-                  {title}
-                </p>
-                <p
-                  className={`text-xs sm:text-sm break-words ${
-                    tone === "emerald"
-                      ? "text-emerald-800 dark:text-emerald-300"
-                      : tone === "amber"
-                        ? "text-amber-800 dark:text-amber-300"
-                        : "text-red-800 dark:text-red-300"
-                  }`}
-                >
-                  {detail}
-                </p>
-              </div>
-            </div>
-          )
+          return <QuizOutcome correct={lockedObjectiveGrade.isCorrect}
+            earned={lockedObjectiveGrade.pointsEarned ?? 0} max={lockedObjectiveGrade.maxPoints ?? question.points ?? 1}
+            feedback={lockedObjectiveGrade.feedback} />
         }
 
         return (
@@ -904,14 +818,15 @@ export const QuestionRenderer = memo(function QuestionRenderer({
               <Lock className="h-4 w-4 sm:h-5 sm:w-5 text-green-700 dark:text-green-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="font-semibold text-xs sm:text-sm text-green-900 dark:text-green-200 mb-1">Question Locked - Answer Recorded</p>
-              <p className="text-xs sm:text-sm text-green-800 dark:text-green-300 break-words">Your answer has been submitted and points awarded. You cannot make changes to this question.</p>
+              <p className="font-semibold text-xs sm:text-sm text-green-900 dark:text-green-200 mb-1">Question locked</p>
+              <p className="text-xs sm:text-sm text-green-800 dark:text-green-300 break-words">You can review this question, but you can no longer edit it.</p>
             </div>
           </div>
         )
       }
 
   const PracticeAnswerReviewBlock = () => {
+    if (practiceInlineFeedback) return null
     if ((!showFeedback && !isLocked) || !answerReview) return null
     return <PracticeAnswerReviewBanner review={answerReview} />
   }
@@ -945,7 +860,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
       return (
         <div className={isPreviewMode ? "space-y-3" : QUIZ_OBJECTIVE_SHELL}>
           <LockedBanner />
-          <div className="space-y-2.5">
+          <div className="space-y-2.5" role="radiogroup" aria-label="Answer choices">
           {[
             { text: "True", letter: "A" },
             { text: "False", letter: "B" },
@@ -970,16 +885,19 @@ export const QuestionRenderer = memo(function QuestionRenderer({
 
             return (
               <motion.button
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
                 key={option.text}
-                initial={{ opacity: 0, y: 20 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.1, duration: 0.3 }}
+                transition={{ duration: 0.12 }}
                 whileHover={!showFeedback && !isLocked ? { scale: 1.02, boxShadow: "0 4px 12px rgba(0,0,0,0.1)" } : {}}
                 whileTap={!showFeedback && !isLocked ? { scale: 0.98 } : {}}
                 onClick={() => {
                   if (showFeedback || isSubmittingAnswer || isLocked) return
                   // Log answer selection
-                  queueEvent("quiz", "question", "ANSWER_SELECT", {
+                  if (!isPreviewMode) queueEvent("quiz", "question", "ANSWER_SELECT", {
                     questionId: question.id,
                     questionType: "true_false",
                     selectedOption: option.letter,
@@ -990,7 +908,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                 }}
                 disabled={showFeedback || isSubmittingAnswer || isLocked}
                 className={cn(
-                  "w-full rounded-xl border-2 p-3.5 text-left sm:p-4",
+                  "w-full min-h-14 rounded-2xl border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)] sm:p-4",
                   isCorrectOption
                     ? "border-green-500 bg-green-50 dark:border-green-400 dark:bg-green-950/50"
                     : isWrongSelection
@@ -998,7 +916,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                       : isSelected
                         ? "border-[var(--cc-accent)] bg-[var(--cc-accent)]/10 shadow-sm shadow-[var(--cc-accent)]/10 dark:bg-[var(--cc-accent)]/15"
                         : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--cc-accent)]/45 hover:shadow-sm",
-                  (showFeedback || isSubmittingAnswer || isLocked) && "cursor-not-allowed opacity-60",
+                  (showFeedback || isSubmittingAnswer || isLocked) && "cursor-not-allowed",
                 )}
                 data-nosnippet
               >
@@ -1015,9 +933,9 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                     }`}
                   >
                     {isCorrectOption ? (
-                      <CheckCircle2 className="h-5 w-5" />
+                      <CheckCircle2 className="h-5 w-5" aria-hidden />
                     ) : isWrongSelection ? (
-                      <XCircle className="h-5 w-5" />
+                      <XCircle className="h-5 w-5" aria-hidden />
                     ) : (
                       option.text[0]
                     )}
@@ -1025,6 +943,8 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                   <div className="text-[var(--cc-text)]">
                     <QuestionTextRenderer text={option.text} />
                   </div>
+                  {isCorrectOption ? <span className="sr-only">Correct</span> : null}
+                  {isWrongSelection ? <span className="sr-only">Incorrect</span> : null}
                 </div>
               </motion.button>
             )
@@ -1047,7 +967,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
       return (
         <div className={isPreviewMode ? "space-y-3" : QUIZ_OBJECTIVE_SHELL}>
           <LockedBanner />
-          <div className="space-y-2.5">
+          <div className="space-y-2.5" role="radiogroup" aria-label="Answer choices">
           {mcqOptions.map((option, index) => {
             const optionKey = `option_${option.toLowerCase()}` as keyof Question
             const optionText = question[optionKey] as string
@@ -1079,16 +999,19 @@ export const QuestionRenderer = memo(function QuestionRenderer({
 
             return (
               <motion.button
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
                 key={option}
-                initial={{ opacity: 0, y: 20 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.1, duration: 0.3 }}
+                transition={{ duration: 0.12 }}
                 whileHover={!showFeedback && !isLocked ? { scale: 1.02, boxShadow: "0 4px 12px rgba(0,0,0,0.1)" } : {}}
                 whileTap={!showFeedback && !isLocked ? { scale: 0.98 } : {}}
                 onClick={() => {
                   if (showFeedback || isSubmittingAnswer || isLocked) return
                   // Log answer selection
-                  queueEvent("quiz", "question", "ANSWER_SELECT", {
+                  if (!isPreviewMode) queueEvent("quiz", "question", "ANSWER_SELECT", {
                     questionId: question.id,
                     questionType: "mcq",
                     selectedOption: option,
@@ -1099,7 +1022,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                 }}
                 disabled={showFeedback || isSubmittingAnswer || isLocked}
                 className={cn(
-                  "w-full rounded-xl border-2 p-3.5 text-left sm:p-4",
+                  "w-full min-h-14 rounded-2xl border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--cc-accent)] sm:p-4",
                   isCorrectOption
                     ? "border-green-500 bg-green-50 dark:border-green-400 dark:bg-green-950/50"
                     : isWrongSelection
@@ -1107,7 +1030,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                       : isSelected
                         ? "border-[var(--cc-accent)] bg-[var(--cc-accent)]/10 shadow-sm shadow-[var(--cc-accent)]/10 dark:bg-[var(--cc-accent)]/15"
                         : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--cc-accent)]/45 hover:shadow-sm",
-                  (showFeedback || isSubmittingAnswer || isLocked) && "cursor-not-allowed opacity-60",
+                  (showFeedback || isSubmittingAnswer || isLocked) && "cursor-not-allowed",
                 )}
                 data-nosnippet
               >
@@ -1124,16 +1047,18 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                     }`}
                   >
                     {isCorrectOption ? (
-                      <CheckCircle2 className="h-5 w-5" />
+                      <CheckCircle2 className="h-5 w-5" aria-hidden />
                     ) : isWrongSelection ? (
-                      <XCircle className="h-5 w-5" />
+                      <XCircle className="h-5 w-5" aria-hidden />
                     ) : (
                       option
                     )}
                   </div>
-                  <div className="text-slate-900 dark:text-slate-100 flex-1 min-w-0">
+                  <div className="text-[var(--cc-text)] flex-1 min-w-0 [overflow-wrap:anywhere]">
                     <QuestionTextRenderer text={optionText} />
                   </div>
+                  {isCorrectOption ? <span className="sr-only">Correct</span> : null}
+                  {isWrongSelection ? <span className="sr-only">Incorrect</span> : null}
                 </div>
               </motion.button>
             )
@@ -1162,13 +1087,15 @@ export const QuestionRenderer = memo(function QuestionRenderer({
         !lockedObjectiveGrade!.isCorrect &&
         (lockedObjectiveGrade!.pointsEarned ?? 0) > 0
 
+      const stemAlreadySaysSelectAll = /select\s+all/i.test(String(question.question_text || ""))
+
       return (
         <div className={isPreviewMode ? "space-y-3" : QUIZ_OBJECTIVE_SHELL}>
           <LockedBanner />
-          {!isLocked ? (
+          {!isLocked && !stemAlreadySaysSelectAll ? (
             <p className="text-sm italic text-muted-foreground dark:text-slate-200">Select all that apply:</p>
           ) : null}
-          <div className="space-y-2.5">
+          <div className="space-y-2.5" role="group" aria-label="Select all that apply">
           {selectAllOptions.map((option, index) => {
             const optionKey = `option_${option.toLowerCase()}` as keyof Question
             const optionText = question[optionKey] as string
@@ -1178,7 +1105,8 @@ export const QuestionRenderer = memo(function QuestionRenderer({
             let isWrongSelection = false
             let isPartialCreditSelection = false
 
-            if ((showFeedback || isLocked) && answerReview) {
+            const revealSelectAllKey = isLocked
+            if (revealSelectAllKey && answerReview) {
               const row = answerReview.options.find((o) => o.letter === option)
               const partialCredit =
                 !answerReview.isCorrect &&
@@ -1188,15 +1116,15 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                     answerReview.score < 100))
 
               if (partialCredit && row) {
-                isCorrectOption = row.isCorrect === true
+                isCorrectOption = row.isSelected === true && row.isCorrect === true
                 isWrongSelection = row.isSelected === true && !row.isCorrect
                 isPartialCreditSelection = row.isSelected === true && row.isCorrect === true
               } else {
-                isCorrectOption = row?.isCorrect === true
+                isCorrectOption = row?.isSelected === true && row?.isCorrect === true
                 isWrongSelection = row?.isSelected === true && !row?.isCorrect
               }
-            } else if ((showFeedback || isLocked) && lockedObjectiveGrade) {
-              isCorrectOption = selectAllCorrectLetters.has(option)
+            } else if (revealSelectAllKey && lockedObjectiveGrade) {
+              isCorrectOption = isSelected && selectAllCorrectLetters.has(option)
               isWrongSelection =
                 isSelected && !isCorrectOption && !lockedObjectiveGrade.isCorrect
               isPartialCreditSelection =
@@ -1209,7 +1137,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                 isWrongSelection = false
                 isPartialCreditSelection = true
               }
-              if (lockedObjectiveGrade.isCorrect && isSelected) {
+              if (lockedObjectiveGrade?.isCorrect && isSelected) {
                 isCorrectOption = true
                 isWrongSelection = false
                 isPartialCreditSelection = false
@@ -1227,16 +1155,19 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                     : "border-slate-200 dark:border-slate-500 hover:border-primary/50 bg-white dark:bg-slate-800"
 
             return (
-              <motion.div
+              <motion.button
+                type="button"
+                role="checkbox"
+                aria-checked={isSelected}
                 key={option}
-                initial={{ opacity: 0, y: 20 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.1, duration: 0.3 }}
+                transition={{ duration: 0.12 }}
                 whileHover={!showFeedback && !isLocked ? { scale: 1.02, boxShadow: "0 4px 12px rgba(0,0,0,0.1)" } : {}}
                 whileTap={!showFeedback && !isLocked ? { scale: 0.98 } : {}}
                 onClick={() => {
-                  if (showFeedback || isSubmittingAnswer || isLocked) return
-                  queueEvent("quiz", "question", "MULTI_ANSWER_TOGGLE", {
+                  if (isSubmittingAnswer || isLocked) return
+                  if (!isPreviewMode) queueEvent("quiz", "question", "MULTI_ANSWER_TOGGLE", {
                     questionId: question.id,
                     questionType: questionType,
                     option: option,
@@ -1246,33 +1177,49 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                   }, "info")
                   onMultiAnswerToggle(option)
                 }}
-                className={`w-full text-left rounded-xl border-2 cursor-pointer p-3.5 sm:p-4 ${optionToneClass} ${showFeedback || isSubmittingAnswer || isLocked ? "cursor-not-allowed" : "hover:shadow-sm"}`}
+                className={`w-full text-left rounded-xl border-2 cursor-pointer px-3 py-2.5 ${optionToneClass} ${isSubmittingAnswer || isLocked ? "cursor-not-allowed" : "hover:shadow-sm"}`}
                 data-nosnippet
               >
-                <div className="flex items-center gap-3" data-nosnippet>
-                  <Checkbox 
-                    checked={isSelected} 
-                    disabled={showFeedback || isSubmittingAnswer || isLocked}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      if (showFeedback || isSubmittingAnswer || isLocked) return
-                      onMultiAnswerToggle(option)
-                    }}
-                  />
-                  <div className="text-slate-900 dark:text-slate-100 flex-1 min-w-0">
+                <div className="flex items-start gap-3" data-nosnippet>
+                  <span
+                    aria-hidden
+                    className={`mt-1 flex size-[1.125rem] shrink-0 items-center justify-center rounded-[4px] border-2 shadow-xs ${
+                      isSelected
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-input bg-background"
+                    } ${isSubmittingAnswer || isLocked ? "opacity-50" : ""}`}
+                  >
+                    {isSelected ? <Check className="size-3.5" /> : null}
+                  </span>
+                  <span
+                    className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full border-2 text-sm font-semibold ${
+                      isCorrectOption
+                        ? "border-green-500 bg-green-500 text-white"
+                        : isWrongSelection
+                          ? "border-red-500 bg-red-500 text-white"
+                          : isSelected
+                            ? "border-[var(--cc-accent)] bg-[var(--cc-accent)] text-white"
+                            : "border-[var(--border)] bg-[var(--muted)]/40 text-[var(--cc-text)]"
+                    }`}
+                  >
+                    {option}
+                  </span>
+                  <div className="min-w-0 flex-1 text-slate-900 dark:text-slate-100">
                     <QuestionTextRenderer text={optionText} />
                   </div>
-                  {(showFeedback || isLocked) && isCorrectOption && !isPartialCreditSelection ? (
+                  {revealSelectAllKey && isCorrectOption && !isPartialCreditSelection ? (
                     <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600 dark:text-green-400" />
                   ) : null}
-                  {(showFeedback || isLocked) && isPartialCreditSelection ? (
+                  {revealSelectAllKey && isPartialCreditSelection ? (
                     <CheckCircle2 className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
                   ) : null}
-                  {(showFeedback || isLocked) && isWrongSelection ? (
-                    <XCircle className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
+                  {revealSelectAllKey && isWrongSelection ? (
+                    <XCircle className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" aria-hidden />
                   ) : null}
+                  {isCorrectOption ? <span className="sr-only">Correct</span> : null}
+                  {isWrongSelection ? <span className="sr-only">Incorrect</span> : null}
                 </div>
-              </motion.div>
+              </motion.button>
             )
           })}
           </div>
@@ -1295,10 +1242,11 @@ export const QuestionRenderer = memo(function QuestionRenderer({
           <LockedBanner />
           <Input
             type="text"
+            aria-label="Your answer"
             value={selectedAnswer || ""}
             onChange={(e) => {
               // Log text input change
-              queueEvent("quiz", "question", "TEXT_INPUT_CHANGE", {
+              if (!isPreviewMode) queueEvent("quiz", "question", "TEXT_INPUT_CHANGE", {
                 questionId: question.id,
                 questionType: "fill_blank",
                 inputLength: e.target.value.length,
@@ -1332,17 +1280,20 @@ export const QuestionRenderer = memo(function QuestionRenderer({
 
     case "code_debug":
     case "code_problem":
-    case "code_write":
+    case "code_write": {
+      const matlabWrite = questionRelaxesBrowserLockdown(question)
       return (
         <div className="space-y-3">
           <LockedBanner />
           <div
             className="border border-slate-200 dark:border-slate-500 rounded-lg overflow-hidden"
-            onContextMenu={!isPreviewMode ? (e) => e.preventDefault() : undefined}
+            onContextMenu={!isPreviewMode && !matlabWrite ? (e) => e.preventDefault() : undefined}
           >
             <QuizAssessmentMonacoEditor
+              key={question.id}
+              onEdit={isPreviewMode ? undefined : onCodeEdit}
               height={monacoHeight}
-              language="cpp"
+              language={matlabWrite ? "matlab" : "cpp"}
               value={code || ""}
               onMount={(editor) => {
                 editorRef.current = editor
@@ -1356,41 +1307,8 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                   }
                 } catch {}
                 
-                // Typing replay: record edits for anti-cheat (replay + paste detection)
-                if (!isPreviewMode && onTypingReplay) {
-                  const model = editor.getModel()
-                  if (model) {
-                    // Capture initial document (Trailblazer template or Scholar empty) - playback starts with this
-                    replayRef.current.initialDocument = model.getValue()
-                    const dispose = model.onDidChangeContent((e) => {
-                      const now = Date.now()
-                      if (replayRef.current.events.length === 0) {
-                        replayRef.current.startTime = now
-                      }
-                      const startTime = replayRef.current.startTime
-                      // Monaco changes are ordered end-to-beginning; reverse for chronological
-                      const changes = [...(e.changes || [])].reverse()
-                      for (const c of changes) {
-                        const offset = (c as any).rangeOffset ?? 0
-                        const rangeLength = (c as any).rangeLength ?? 0
-                        const text = (c as any).text ?? ""
-                        if (rangeLength > 0 && text.length === 0) {
-                          replayRef.current.events.push({ t: now - startTime, op: "d", offset, text: "", len: rangeLength })
-                        } else if (text.length > 0) {
-                          if (rangeLength > 0) {
-                            replayRef.current.events.push({ t: now - startTime, op: "d", offset, text: "", len: rangeLength })
-                          }
-                          replayRef.current.events.push({ t: now - startTime, op: "i", offset, text })
-                        }
-                      }
-                      onTypingReplay({ ...replayRef.current })
-                    })
-                    // Store dispose for cleanup if needed (editor unmounts on question change)
-                  }
-                }
-
-                // Anti-cheat: Disable copy/paste for code questions (keyboard + right-click)
-                if (!isPreviewMode) {
+                // C++ blocks copy and paste. MATLAB code_write keeps both.
+                if (!isPreviewMode && !matlabWrite) {
                   editor.onKeyDown((e) => {
                     const ev = e.browserEvent
                     const ctrlOrCmd = ev.ctrlKey || ev.metaKey
@@ -1418,7 +1336,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                 }
               }}
               onChange={(v) => {
-                queueEvent("quiz", "codeWrite", "CODE_EDIT", {
+                if (!isPreviewMode) queueEvent("quiz", "codeWrite", "CODE_EDIT", {
                   questionId: question.id,
                   questionType: questionType,
                   codeLength: v.length,
@@ -1446,30 +1364,13 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                 autoIndent: "none",
                 tabSize: 4,
                 insertSpaces: true,
-                readOnly: isLocked || (showFeedback && !aiFeedback?.aiGraded),
+                readOnly: isLocked || (showFeedback && !aiFeedback?.aiGraded && !codeStaysEditableWhileOpen),
                 contextmenu: isPreviewMode,
                 acceptSuggestionOnEnter: "off",
                 acceptSuggestionOnCommitCharacter: false,
               }}
             />
           </div>
-          {(() => {
-            // Auto-save to localStorage every 30s using stable composite key
-            const studentId = typeof window !== 'undefined' ? sessionStorage.getItem('studentId') || 'anon' : 'anon'
-            const quizId = typeof window !== 'undefined' ? sessionStorage.getItem('currentQuizId') || 'unknown' : 'unknown'
-            const key = `code_${studentId}_${quizId}_${question.id}`
-            // Load once if present
-            if (typeof window !== 'undefined') {
-              try {
-                const saved = localStorage.getItem(key)
-                if (saved && !code) {
-                  onCodeChange(saved)
-                }
-              } catch {}
-            }
-            return null
-          })()}
-          <AutoSaveCode code={code} questionId={question.id} />
           {questionType === "code_debug" && question.hint && (
             <p className="text-sm text-muted-foreground dark:text-slate-300 italic">Hint: {question.hint}</p>
           )}
@@ -1477,16 +1378,12 @@ export const QuestionRenderer = memo(function QuestionRenderer({
           <ExplainSection />
         </div>
       )
+    }
 
     case "code_write_plot":
       // Ensure MATLAB template for code_write_plot questions
       const matlabTemplate = `% MATLAB Script\n% Start your code here\n\ndisp('Hello, MATLAB!');\n`
       const matlabCode = code || matlabTemplate
-      
-      // Initialize code with MATLAB template if empty
-      if (!code && !isPreviewMode) {
-        onCodeChange(matlabTemplate)
-      }
       
       return (
         <div className="space-y-4">
@@ -1499,9 +1396,10 @@ export const QuestionRenderer = memo(function QuestionRenderer({
             </h4>
             <div
               className="border rounded-lg overflow-hidden"
-              onContextMenu={!isPreviewMode ? (e) => e.preventDefault() : undefined}
             >
               <QuizAssessmentMonacoEditor
+              key={question.id}
+              onEdit={isPreviewMode ? undefined : onCodeEdit}
                 height={monacoHeight}
                 language="matlab"
                 value={matlabCode}
@@ -1517,43 +1415,9 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                     }
                   } catch {}
                   
-                  // Typing replay for anti-cheat
-                  if (onTypingReplay) {
-                    const model = editor.getModel()
-                    if (model) {
-                      model.onDidChangeContent((e) => {
-                        const now = Date.now()
-                        if (replayRef.current.events.length === 0) replayRef.current.startTime = now
-                        const startTime = replayRef.current.startTime
-                        const changes = [...(e.changes || [])].reverse()
-                        for (const c of changes) {
-                          const offset = (c as any).rangeOffset ?? 0
-                          const rangeLength = (c as any).rangeLength ?? 0
-                          const text = (c as any).text ?? ""
-                          if (rangeLength > 0 && text.length === 0) {
-                            replayRef.current.events.push({ t: now - startTime, op: "d", offset, text: "", len: rangeLength })
-                          } else if (text.length > 0) {
-                            if (rangeLength > 0) replayRef.current.events.push({ t: now - startTime, op: "d", offset, text: "", len: rangeLength })
-                            replayRef.current.events.push({ t: now - startTime, op: "i", offset, text })
-                          }
-                        }
-                        onTypingReplay({ ...replayRef.current })
-                      })
-                    }
-                  }
-                  
-                  // Anti-cheat + mobile keyboard handling
+                  // MATLAB plot questions keep copy and paste. Block Enter-submit on phones.
                   editor.onKeyDown((e) => {
                     const ev = e.browserEvent
-                    if (!isPreviewMode) {
-                      const ctrlOrCmd = ev.ctrlKey || ev.metaKey
-                      const key = e.keyCode
-                      if (ctrlOrCmd && (key === 67 || key === 86 || key === 88)) {
-                        ev.preventDefault()
-                        ev.stopPropagation()
-                        return
-                      }
-                    }
                     const isMobile = /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(navigator.userAgent)
                     if (isMobile && e.keyCode === 13 && ev) {
                       ev.stopPropagation()
@@ -1563,7 +1427,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                 onChange={(value) => {
                   const v = value || ""
                   // Log code edit
-                  queueEvent("quiz", "codePlot", "CODE_EDIT", {
+                  if (!isPreviewMode) queueEvent("quiz", "codePlot", "CODE_EDIT", {
                     questionId: question.id,
                     questionType: questionType,
                     codeLength: v.length,
@@ -1590,14 +1454,14 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                   formatOnPaste: false,
                   tabSize: 2,
                   insertSpaces: true,
-                  readOnly: isLocked || (showFeedback && !aiFeedback?.aiGraded),
+                  readOnly: isLocked || (showFeedback && !aiFeedback?.aiGraded && !codeStaysEditableWhileOpen),
                   contextmenu: isPreviewMode,
                   acceptSuggestionOnEnter: "off",
                   acceptSuggestionOnCommitCharacter: false,
                 }}
               />
             </div>
-            <AutoSaveCode code={code} questionId={question.id} />
+
           </div>
 
           {/* Plot Upload Section */}
@@ -1716,7 +1580,7 @@ export const QuestionRenderer = memo(function QuestionRenderer({
       return (
         <div className="space-y-3">
           <LockedBanner />
-          <p className="text-sm text-muted-foreground dark:text-slate-200 italic">Drag to reorder the code lines:</p>
+          <p className="text-sm text-muted-foreground dark:text-slate-200 italic">Drag lines or use the arrows to change their order.</p>
           <div className="space-y-2">
             {reorderedLines.map((line, index) => (
               <div
@@ -1727,12 +1591,17 @@ export const QuestionRenderer = memo(function QuestionRenderer({
                 onDragEnd={handleDragEnd}
                 className={`flex items-center gap-3 p-3 border-2 rounded-lg border-slate-200 dark:border-slate-500 bg-white dark:bg-slate-800 ${
                   showFeedback || isSubmittingAnswer || isLocked
-                    ? "cursor-not-allowed opacity-60"
+                    ? "cursor-not-allowed"
                     : "cursor-move hover:border-primary/50"
                 }`}
               >
                 <GripVertical className="h-5 w-5 text-muted-foreground dark:text-slate-400 flex-shrink-0" />
-                <span className="font-mono text-sm text-foreground dark:text-slate-200">{line}</span>
+                <span className="min-w-0 flex-1 break-words font-mono text-sm text-foreground dark:text-slate-200">{line}</span>
+                {[-1,1].map(offset => <button type="button" key={offset}
+                  aria-label={"Move line " + (index+1) + (offset < 0 ? " up" : " down")}
+                  className="size-10 shrink-0 rounded-lg border disabled:opacity-30"
+                  disabled={showFeedback || isLocked || isSubmittingAnswer || !reorderedLines.hasOwnProperty(index + offset)}
+                  onClick={() => moveLine(index, offset)}>{offset < 0 ? "↑" : "↓"}</button>)}
               </div>
             ))}
           </div>
@@ -1764,8 +1633,13 @@ export const QuestionRenderer = memo(function QuestionRenderer({
             <QuestionTextRenderer text={question.option_a || ""} className="whitespace-pre" />
           </div>
           <Textarea
-            value={selectedAnswer || ""}
-            onChange={(e) => onAnswerChange(e.target.value)}
+            value={useCodeDraftForExplanations ? code : selectedAnswer}
+            onChange={(e) => {
+              if (useCodeDraftForExplanations) {
+                if (!isPreviewMode) onCodeEdit?.(code ?? "", e.target.value)
+                onCodeChange(e.target.value)
+              } else onAnswerChange(e.target.value)
+            }}
             placeholder="Describe the bug and how to fix it..."
             rows={6}
             disabled={isSubmittingAnswer || isLocked}
@@ -1781,8 +1655,13 @@ export const QuestionRenderer = memo(function QuestionRenderer({
         <div className="space-y-3">
           <LockedBanner />
           <Textarea
-            value={selectedAnswer || ""}
-            onChange={(e) => onAnswerChange(e.target.value)}
+            value={useCodeDraftForExplanations ? code : selectedAnswer}
+            onChange={(e) => {
+              if (useCodeDraftForExplanations) {
+                if (!isPreviewMode) onCodeEdit?.(code ?? "", e.target.value)
+                onCodeChange(e.target.value)
+              } else onAnswerChange(e.target.value)
+            }}
             placeholder="Explain what this code does..."
             rows={8}
             disabled={isSubmittingAnswer || isLocked}
@@ -1876,16 +1755,3 @@ export const QuestionRenderer = memo(function QuestionRenderer({
       )
   }
 })
-
-// Auto-save helper component to avoid re-renders in main tree
-function AutoSaveCode({ code, questionId }: { code: string; questionId: number }) {
-  useEffect(() => {
-    const interval = setInterval(() => {
-      try {
-        localStorage.setItem(`code_answer_${questionId}`, code || "")
-      } catch {}
-    }, 30000)
-    return () => clearInterval(interval)
-  }, [code, questionId])
-  return null
-}

@@ -94,7 +94,7 @@ export function StudentAttendanceContent({ embedInDashboard = false }: StudentAt
 
   useEffect(() => {
     const student = getStudentData()
-    if (!student) {
+    if (!student?.databaseId) {
       router.push("/student/login")
       return
     }
@@ -107,7 +107,7 @@ export function StudentAttendanceContent({ embedInDashboard = false }: StudentAt
       setLoading(true)
       const student = getStudentData()
       const headers: HeadersInit = {}
-      if (student) {
+      if (student?.databaseId) {
         headers["x-student-id"] = student.databaseId
         headers["x-student-session"] = student.section
       }
@@ -182,7 +182,7 @@ export function StudentAttendanceContent({ embedInDashboard = false }: StudentAt
           totalPoints: streaksData.streak?.totalPoints || 0,
         })
 
-        const processedLeaderboard = (leaderboardData?.leaderboard || []).map((entry: any) => ({
+        const processedLeaderboard: LeaderboardEntry[] = (leaderboardData?.leaderboard || []).map((entry: LeaderboardEntry) =>({
           id: entry.id,
           rank: entry.rank || 0,
           studentName: entry.full_name || entry.studentName,
@@ -948,9 +948,9 @@ export function StudentAttendanceContent({ embedInDashboard = false }: StudentAt
         )}
       </div>
 
-      {showScanner && (
+      {showScanner && studentData && (
         <StudentQRScanner
-          studentId={studentData?.databaseId}
+          studentId={studentData.databaseId}
           onSuccess={handleScanSuccess}
           onClose={() => setShowScanner(false)}
         />

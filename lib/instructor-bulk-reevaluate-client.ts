@@ -1,3 +1,6 @@
+import { instructorApiFetch } from "@/lib/instructor-api-headers"
+import { studentApiFetch } from "@/lib/auth"
+
 /**
  * Calls POST /api/instructor/re-evaluate-attempt until done — same chunked protocol as the UI.
  * Does not create attempts; only updates existing quiz_answers / attempt score via server core.
@@ -90,7 +93,7 @@ export async function runStudentBulkReevaluateBatch(
   mode: BulkReevalMode,
   studentDatabaseId: string
 ): Promise<Record<string, unknown>> {
-  const res = await instructorApiFetch("/api/instructor/re-evaluate-attempt-batch", {
+  const res = await studentApiFetch("/api/instructor/re-evaluate-attempt-batch", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

@@ -1,35 +1,33 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { AnimatePresence, motion } from "framer-motion"
-import { Search, Sparkles, Star, Workflow } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { cn } from "@/lib/utils"
-import { AIToolsSlidePanel } from "@/components/ai-tutor/AIToolsSlidePanel"
-import { useCoraOptional } from "@/components/cora/CoraProvider"
-import { useCoraContentPalette } from "@/hooks/use-cora-content-palette"
-import { coraContextFromQuestion } from "@/lib/cora/question-context"
+import { Search, Star, ArrowUpRight, Sparkles, Layers, Clock3 } from "lucide-react"
+import dynamic from "next/dynamic"
+import { useRouter } from "next/navigation"
+const AIToolsSlidePanel = dynamic(
+  () => import("@/components/ai-tutor/AIToolsSlidePanel").then((m) => m.AIToolsSlidePanel),
+  {
+    loading: () => (
+      <div role="status" className="fixed right-0 top-16 z-50 h-screen w-96 max-w-full bg-card p-5 shadow-xl">
+        Opening tool…
+      </div>
+    ),
+  },
+)
 import type { CoraStudentContextPayload } from "@/lib/cora/fetch-student-context"
 import type { CoraPlatformTab } from "@/lib/cora/platform-nav"
 import {
-  deriveStudioRecommendations,
-  featuredTools,
-  loadStudioIdList,
-  newAiFeatures,
-  popularThisWeek,
-  resolveStudioDrawerToolId,
-  saveStudioIdList,
   searchStudioTools,
+  loadStudioIdList,
+  saveStudioIdList,
+  resolveStudioDrawerToolId,
   STUDIO_FAVORITES_KEY,
-  STUDIO_GENERATED_KEY,
-  STUDIO_PROMPT_CHIPS,
+  STUDIO_TOOLS,
   STUDIO_RECENT_KEY,
   STUDIO_TEMPLATES,
   STUDIO_TOOL_ICONS,
   STUDIO_WORKFLOWS,
   STUDIO_WORKSPACES,
-  toolsByWorkspace,
   type StudioLaunch,
   type StudioTool,
   type StudioWorkspaceId,
@@ -37,6 +35,7 @@ import {
 import { isStudioToolChat } from "@/lib/cora/studio-tool-chat"
 
 type Props = {
+  onDraft?: (text: string, files?: import("@/lib/cora/chat-attachments").ChatAttachment[]) => void
   studentId: string
   studentDatabaseId?: number | null
   studentFirstName?: string
@@ -46,6 +45,7 @@ type Props = {
 }
 
 export function CoraToolsPanel({
+  onDraft,
   studentId,
   studentDatabaseId,
   studentFirstName,
@@ -53,529 +53,241 @@ export function CoraToolsPanel({
   initialToolId = null,
   onNavigate,
 }: Props) {
-  const { cta, soft, mid, accent, tone } = useCoraContentPalette()
-  const cora = useCoraOptional()
+  const router = useRouter()
   const [query, setQuery] = useState("")
-  const [workspace, setWorkspace] = useState<StudioWorkspaceId>("learn")
-  const [selectedTool, setSelectedTool] = useState<string | null>(initialToolId)
+  const [filter, setFilter] = useState<StudioWorkspaceId | "all" | "saved" | "recent">("all")
+  const [selectedTool, select] = useState<string | null>(null)
   const [favorites, setFavorites] = useState<string[]>([])
   const [recent, setRecent] = useState<string[]>([])
-  const [generated, setGenerated] = useState<string[]>([])
-
+  const scope = studentId + "." + (studentContext?.account?.courseCode ?? "")
+  const savedKey = STUDIO_FAVORITES_KEY + "." + scope
+  const recentKey = STUDIO_RECENT_KEY + "." + scope
   useEffect(() => {
-    setFavorites(loadStudioIdList(STUDIO_FAVORITES_KEY))
-    setRecent(loadStudioIdList(STUDIO_RECENT_KEY))
-    setGenerated(
-      loadStudioIdList(STUDIO_GENERATED_KEY).length
-        ? loadStudioIdList(STUDIO_GENERATED_KEY)
-        : ["Lecture 5 Summary", "Flashcards", "Practice Quiz", "Formula Sheet", "Study Plan"],
-    )
-  }, [])
-
+    setFavorites(loadStudioIdList(savedKey))
+    setRecent(loadStudioIdList(recentKey))
+  }, [savedKey, recentKey])
   useEffect(() => {
-    if (initialToolId) setSelectedTool(initialToolId)
+    if (!initialToolId) return
+    if (isStudioToolChat(initialToolId)) select(initialToolId)
+    else setQuery(initialToolId.replaceAll("-", " "))
   }, [initialToolId])
-
-  const recs = useMemo(() => deriveStudioRecommendations(studentContext), [studentContext])
-  const featured = useMemo(() => featuredTools(), [])
-  const workspaceTools = useMemo(() => {
-    if (query.trim()) return searchStudioTools(query)
-    return toolsByWorkspace(workspace)
-  }, [query, workspace])
-  const popular = useMemo(() => popularThisWeek(), [])
-  const newest = useMemo(() => newAiFeatures(), [])
-
-  const resolveTool = (id: string) => searchStudioTools("").find((t) => t.id === id)
-
-  const openDrawerTool = (toolId: string) => {
-    setRecent((prev) => {
-      const next = [toolId, ...prev.filter((x) => x !== toolId)].slice(0, 8)
-      saveStudioIdList(STUDIO_RECENT_KEY, next)
-      return next
-    })
-    setSelectedTool(toolId)
+  const tools = useMemo(() => {
+    const results = searchStudioTools(query)
+    if (filter === "recent") return recent.flatMap((id) => results.filter((t) => t.id === id))
+    return results.filter(
+      (t) => filter === "all" || (filter === "saved" ? favorites.includes(t.id) : filter === t.workspace),
+    )
+  }, [filter, query, recent, favorites])
+  function launch(intent: StudioLaunch, tool?: StudioTool) {
+    if (tool) {
+      const next = [tool.id, ...recent.filter((id) => id !== tool.id)].slice(0, 8)
+      setRecent(next)
+      saveStudioIdList(recentKey, next)
+    }
+    if (intent.kind === "tab") return onNavigate?.(intent.tab)
+    if (intent.kind === "href") return router.push(intent.href)
+    const drawer = resolveStudioDrawerToolId(intent)
+    if (drawer && isStudioToolChat(drawer)) return select(drawer)
+    onDraft?.(
+      intent.kind === "prompt"
+        ? intent.prompt
+        : "Help me use " + (tool?.title ?? intent.toolId) + " for my course.",
+    )
   }
-
-  const runLaunch = (launch: StudioLaunch, toolId?: string) => {
-    const drawerId = resolveStudioDrawerToolId(launch) ?? toolId ?? null
-    if (drawerId && isStudioToolChat(drawerId)) {
-      openDrawerTool(drawerId)
-      return
-    }
-
-    if (toolId) {
-      setRecent((prev) => {
-        const next = [toolId, ...prev.filter((x) => x !== toolId)].slice(0, 8)
-        saveStudioIdList(STUDIO_RECENT_KEY, next)
-        return next
-      })
-    }
-
-    if (launch.kind === "tool") {
-      // Unknown tool id — still try drawer if registered, else ignore modal fallback
-      if (isStudioToolChat(launch.toolId)) {
-        openDrawerTool(launch.toolId)
-        return
-      }
-      setSelectedTool(launch.toolId)
-      return
-    }
-    if (launch.kind === "tab") {
-      onNavigate?.(launch.tab)
-      return
-    }
-    if (launch.kind === "href") {
-      window.location.href = launch.href
-      return
-    }
-    if (launch.kind === "prompt") {
-      setGenerated((prev) => {
-        const next = [launch.title, ...prev.filter((x) => x !== launch.title)].slice(0, 8)
-        saveStudioIdList(STUDIO_GENERATED_KEY, next)
-        return next
-      })
-      // Prefer Study Notes / matching drawer over Cora modal whenever possible
-      const mapped = resolveStudioDrawerToolId(launch)
-      if (mapped && isStudioToolChat(mapped)) {
-        openDrawerTool(mapped)
-        return
-      }
-      if (cora) {
-        cora.openCora(
-          coraContextFromQuestion({
-            source: "custom",
-            domain: "generic",
-            title: `Studio · ${launch.title}`,
-            questionText: launch.prompt,
-            studentDatabaseId: studentDatabaseId ?? (studentId ? Number(studentId) : null),
-          }),
-        )
-        return
-      }
-      onNavigate?.("workspace")
-    }
-  }
-
-  const openTool = (tool: StudioTool) => {
-    const drawerId = resolveStudioDrawerToolId(tool.launch) ?? tool.id
-    if (isStudioToolChat(drawerId) || tool.launch.kind === "tool") {
-      runLaunch(tool.launch, tool.id)
-      return
-    }
-    runLaunch(tool.launch, tool.id)
-  }
-
-  const toggleFavorite = (id: string) => {
-    setFavorites((prev) => {
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev].slice(0, 12)
-      saveStudioIdList(STUDIO_FAVORITES_KEY, next)
-      return next
-    })
-  }
-
+  const topic = studentContext?.strugglingTopics?.[0]
+  const filters = [
+    { id: "all", label: "All tools" },
+    ...STUDIO_WORKSPACES,
+    { id: "saved", label: "Saved" },
+    { id: "recent", label: "Recent" },
+  ] as const
   return (
-    <div className="relative space-y-6 pb-8">
-      {/* Hero */}
-      <header className="relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 sm:p-8">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-80"
-          style={{
-            backgroundImage: `radial-gradient(ellipse at 0% 0%, ${soft}40, transparent 55%), radial-gradient(ellipse at 100% 0%, ${mid}28, transparent 50%), radial-gradient(ellipse at 50% 100%, ${accent}16, transparent 45%)`,
-          }}
-        />
-        <div className="relative space-y-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--cc-text-muted)]">
-              Cora Studio
-            </p>
-            <h2 className="mt-1 text-2xl font-bold tracking-tight text-[var(--cc-text)] sm:text-3xl">
-              Create, analyze, generate & automate
-            </h2>
-            <p className="mt-2 max-w-2xl text-sm text-[var(--cc-text-secondary)]">
-              Everything Cora can create, analyze, generate, and automate — in one AI workspace.
-            </p>
-          </div>
-
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="What would you like Cora to help you create today?"
-              className="h-12 rounded-2xl border-[var(--border)] bg-[var(--background)]/60 pl-10 text-sm"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {STUDIO_PROMPT_CHIPS.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() =>
-                  runLaunch(
-                    chip.launch,
-                    chip.launch.kind === "tool" ? chip.launch.toolId : undefined,
-                  )
-                }
-                className="rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-semibold text-[var(--cc-text-secondary)] transition-colors hover:border-[var(--cc-accent)]/40 hover:text-[var(--cc-text)]"
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
-
-      {/* Featured */}
-      <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--cc-text)]">Featured tools</h3>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {featured.map((tool, i) => (
-            <ToolCard
-              key={tool.id}
-              tool={tool}
-              favorited={favorites.includes(tool.id)}
-              onOpen={() => openTool(tool)}
-              onFavorite={() => toggleFavorite(tool.id)}
-              accent={tone(i).fill}
-              onFill={tone(i).icon}
+    <div className="@container/studio space-y-5 pb-6">
+      <header className="relative isolate overflow-hidden rounded-2xl bg-[#171933] p-5 text-white sm:p-7">
+        <svg
+          viewBox="0 0 300 190"
+          aria-hidden
+          className="pointer-events-none absolute right-0 top-0 -z-10 h-full w-1/3 opacity-15 @[560px]/studio:opacity-90"
+        >
+          {[0, 1, 2, 3, 4, 5].map((n) => (
+            <path
+              key={n}
+              d="M40 58 155 8 270 58 155 108Z"
+              transform={"translate(0 " + n * 15 + ")"}
+              fill={n === 0 ? "#7971ff" : "none"}
+              stroke={n < 3 ? "#a49cff" : "#66e6d2"}
+              strokeWidth="2"
             />
           ))}
-        </div>
-      </section>
-
-      {/* Workspaces */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-[var(--cc-text)]">Workspaces</h3>
-          {query.trim() ? (
-            <p className="text-xs text-[var(--cc-text-muted)]">{workspaceTools.length} results</p>
-          ) : null}
-        </div>
-        {!query.trim() ? (
-          <div className="flex flex-wrap gap-2">
-            {STUDIO_WORKSPACES.map((w, i) => (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => setWorkspace(w.id)}
-                className={cn(
-                  "rounded-full px-4 py-1.5 text-xs font-semibold transition-colors",
-                  workspace === w.id
-                    ? "text-white"
-                    : "border border-[var(--border)] text-[var(--cc-text-secondary)] hover:border-[var(--cc-accent)]/40",
-                )}
-                style={
-                  workspace === w.id
-                    ? { backgroundColor: tone(i).fill, color: tone(i).icon }
-                    : undefined
-                }
-              >
-                {w.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {workspaceTools.map((tool, i) => (
-            <ToolCard
-              key={tool.id}
-              tool={tool}
-              favorited={favorites.includes(tool.id)}
-              onOpen={() => openTool(tool)}
-              onFavorite={() => toggleFavorite(tool.id)}
-              accent={tone(i + 2).fill}
-              onFill={tone(i + 2).icon}
-            />
-          ))}
-          {workspaceTools.length === 0 ? (
-            <p className="col-span-full rounded-2xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--cc-text-muted)]">
-              No tools match that search. Try “flashcards”, “formula”, or “quiz”.
-            </p>
-          ) : null}
-        </div>
-      </section>
-
-      {/* Workflows */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Workflow className="h-4 w-4 text-[var(--cc-accent)]" />
-          <h3 className="text-sm font-semibold text-[var(--cc-text)]">AI workflows</h3>
-        </div>
-        <div className="grid gap-3 lg:grid-cols-2">
-          {STUDIO_WORKFLOWS.map((wf) => (
-            <button
-              key={wf.id}
-              type="button"
-              onClick={() => runLaunch(wf.launch)}
-              className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 text-left transition-all hover:border-[var(--cc-accent)]/35 hover:shadow-sm"
-            >
-              <p className="text-base font-semibold text-[var(--cc-text)]">{wf.title}</p>
-              <p className="mt-1 text-xs text-[var(--cc-text-muted)]">{wf.description}</p>
-              <p className="mt-3 text-[11px] leading-relaxed text-[var(--cc-text-secondary)]">
-                {wf.steps.join(" → ")}
-              </p>
-              <span className="mt-3 inline-block text-xs font-semibold text-[var(--cc-accent)]">Launch workflow →</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Recommended */}
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 sm:p-6">
-        <div className="mb-3 flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-[var(--cc-accent)]" />
-          <h3 className="text-sm font-semibold text-[var(--cc-text)]">Recommended for you</h3>
-        </div>
-        <p className="mb-4 text-sm text-[var(--cc-text-secondary)]">
-          You struggled with <span className="font-semibold text-[var(--cc-text)]">{recs.topic}</span>. Start here:
+        </svg>
+        <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-teal-200">
+          <Layers size={16} />
+          Cora Studio
         </p>
-        <div className="flex gap-3 overflow-x-auto pb-1">
-          {recs.actions.map((tool) => (
-            <button
+        <h2 className="mt-3 text-2xl font-semibold tracking-tight @[560px]/studio:w-2/3 @[700px]/studio:text-3xl">What will you create?</h2>
+        <p className="mt-2 max-w-[32rem] text-sm text-slate-200 @[560px]/studio:w-2/3">
+          {topic
+            ? studentFirstName + ", try a short review of " + topic + "."
+            : "Build study guides, explore concepts or prepare a practice session."}
+        </p>
+        <button
+          type="button"
+          className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-teal-200 px-4 text-sm font-semibold text-slate-950 hover:bg-teal-100"
+          onClick={() =>
+            onDraft?.(
+              topic
+                ? "Give me a short practice question on " + topic + " and wait for my answer."
+                : "Help me choose a topic for a short study session.",
+            )
+          }
+        >
+          <Sparkles size={16} />
+          Plan a review
+        </button>
+      </header>
+      <div className="flex flex-col gap-2 @[460px]/studio:flex-row">
+        <label className="flex h-12 min-w-0 @[460px]/studio:flex-1 items-center gap-3 rounded-xl border bg-background px-4 focus-within:ring-2 focus-within:ring-indigo-400">
+          <Search size={18} />
+          <input
+            type="search"
+            aria-label="Search Studio tools"
+            className="min-w-0 flex-1 bg-transparent text-base outline-none sm:text-sm"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setFilter("all")
+            }}
+            placeholder={"Search " + STUDIO_TOOLS.length + " tools"}
+          />
+          <span className="text-xs text-muted-foreground" aria-live="polite">
+            {tools.length} found
+          </span>
+        </label>
+        <select
+          aria-label="Filter Studio tools"
+          value={filter}
+          onChange={event => setFilter(event.target.value as typeof filter)}
+          className="h-12 rounded-xl border bg-background px-3 text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {filters.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </div>
+      {!tools.length && (
+        <div className="rounded-xl border border-dashed p-6 text-center">
+          <p>
+            {filter === "saved"
+              ? "Use the star to save a tool here."
+              : filter === "recent"
+                ? "Tools you open will appear here."
+                : "No matching tools."}
+          </p>
+          <button
+            type="button"
+            className="mt-3 underline"
+            onClick={() => {
+              setFilter("all")
+              setQuery("")
+            }}
+          >
+            Browse all tools
+          </button>
+        </div>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {tools.map((tool) => {
+          const Icon = STUDIO_TOOL_ICONS[tool.id] ?? Sparkles
+          const saved = favorites.includes(tool.id)
+          const tint = {
+            learn: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300",
+            practice: "bg-teal-500/10 text-teal-700 dark:text-teal-300",
+            create: "bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300",
+            analyze: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
+            plan: "bg-orange-500/10 text-orange-700 dark:text-orange-300",
+          }[tool.workspace]
+          return (
+            <article
               key={tool.id}
-              type="button"
-              onClick={() => openTool(tool)}
-              className="min-w-[200px] shrink-0 rounded-2xl border border-[var(--border)] px-4 py-3 text-left hover:border-[var(--cc-accent)]/40"
+              className="group relative flex min-w-0 flex-col rounded-2xl border bg-card p-4 transition hover:border-indigo-400 hover:shadow-sm"
             >
-              <p className="text-sm font-semibold text-[var(--cc-text)]">{tool.title}</p>
-              <p className="mt-1 text-[11px] text-[var(--cc-text-muted)]">{tool.eta}</p>
+              <span className={"mb-3 grid size-10 place-items-center rounded-xl " + tint}>
+                <Icon size={20} />
+              </span>
+              <h3 className="text-base font-semibold">
+                <button
+                  type="button"
+                  className="text-left after:absolute after:inset-0 after:rounded-2xl"
+                  onClick={() => launch(tool.launch, tool)}
+                >
+                  {tool.title}
+                </button>
+              </h3>
+              <p className="mb-4 mt-1 flex-1 text-sm text-muted-foreground">{tool.description}</p>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Clock3 size={14} />
+                {tool.eta}
+                <ArrowUpRight className="ml-auto text-indigo-500" size={17} />
+              </div>
+              <button
+                type="button"
+                aria-pressed={saved}
+                aria-label={(saved ? "Unsave " : "Save ") + tool.title}
+                className="absolute right-2 top-2 grid size-10 place-items-center rounded-xl hover:bg-muted"
+                onClick={() => {
+                  const next = saved ? favorites.filter((x) => x !== tool.id) : [tool.id, ...favorites]
+                  setFavorites(next)
+                  saveStudioIdList(savedKey, next)
+                }}
+              >
+                <Star
+                  size={17}
+                  className={saved ? "fill-amber-400 text-amber-500" : "text-muted-foreground"}
+                />
+              </button>
+            </article>
+          )
+        })}
+      </div>
+      <details className="rounded-2xl border p-4">
+        <summary className="cursor-pointer font-semibold">Workflows and templates</summary>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          {STUDIO_WORKFLOWS.map((w) => (
+            <button
+              type="button"
+              key={w.id}
+              onClick={() => launch(w.launch)}
+              className="rounded-xl bg-muted p-3 text-left text-sm"
+            >
+              <strong>{w.title}</strong>
+              <p>{w.steps.join(" → ")}</p>
             </button>
           ))}
         </div>
-      </section>
-
-      {/* Recent / Favorites / Generated */}
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Rail
-          title="Continue where you left off"
-          empty="Open a tool to build your recent list."
-          items={recent
-            .map((id) => resolveTool(id))
-            .filter((t): t is StudioTool => Boolean(t))
-            .map((t) => ({ id: t.id, label: t.title, onClick: () => openTool(t) }))}
-        />
-        <Rail
-          title="My favorites"
-          empty="Star tools to pin them here."
-          items={favorites
-            .map((id) => resolveTool(id))
-            .filter((t): t is StudioTool => Boolean(t))
-            .map((t) => ({ id: t.id, label: `⭐ ${t.title}`, onClick: () => openTool(t) }))}
-        />
-        <Rail
-          title="Recently generated"
-          empty="Generated artifacts appear here."
-          items={generated.map((label, i) => ({
-            id: `g-${i}`,
-            label,
-            onClick: () =>
-              runLaunch({
-                kind: "prompt",
-                title: label,
-                prompt: `Continue working on: ${label}`,
-              }),
-          }))}
-        />
-      </div>
-
-      {/* Templates */}
-      <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--cc-text)]">Templates</h3>
-        <div className="flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
           {STUDIO_TEMPLATES.map((t) => (
             <button
-              key={t}
               type="button"
-              onClick={() =>
-                runLaunch({
-                  kind: "prompt",
-                  title: t,
-                  prompt: `Start the "${t}" learning workflow using my CourseCollab profile.`,
-                })
-              }
-              className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs font-semibold text-[var(--cc-text-secondary)] hover:border-[var(--cc-accent)]/40"
+              className="rounded-xl border px-3 py-2 text-sm"
+              key={t}
+              onClick={() => onDraft?.("Help me create a " + t + " for my course.")}
             >
               {t}
             </button>
           ))}
         </div>
-      </section>
-
-      {/* Explore more */}
-      <section className="space-y-4">
-        <h3 className="text-sm font-semibold text-[var(--cc-text)]">Explore more</h3>
-        <div className="grid gap-5 lg:grid-cols-2">
-          <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
-              Popular this week
-            </p>
-            <div className="flex gap-3 overflow-x-auto pb-1">
-              {popular.map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => openTool(tool)}
-                  className="min-w-[160px] shrink-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3 py-3 text-left text-sm font-medium text-[var(--cc-text)]"
-                >
-                  {tool.title}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
-              New AI features
-            </p>
-            <div className="flex gap-3 overflow-x-auto pb-1">
-              {newest.map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => openTool(tool)}
-                  className="min-w-[160px] shrink-0 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3 py-3 text-left text-sm font-medium text-[var(--cc-text)]"
-                >
-                  {tool.title}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        <p className="text-xs text-[var(--cc-text-muted)]">Coming soon · Python live viz · Collaborative workflows · Saved custom pipelines</p>
-      </section>
-
-      {/* Quick actions strip */}
-      <div className="flex flex-wrap gap-2">
-        {STUDIO_PROMPT_CHIPS.slice(0, 6).map((chip) => (
-          <Button
-            key={`qa-${chip.id}`}
-            size="sm"
-            variant="outline"
-            className="rounded-full"
-            onClick={() =>
-              runLaunch(
-                chip.launch,
-                chip.launch.kind === "tool" ? chip.launch.toolId : undefined,
-              )
-            }
-          >
-            {chip.label}
-          </Button>
-        ))}
-        <Button
-          size="sm"
-          className="rounded-full"
-          style={{ background: cta.fill, color: cta.icon }}
-          onClick={() => onNavigate?.("workspace")}
-        >
-          Ask Cora
-        </Button>
-      </div>
-
-      <AnimatePresence>
-        {selectedTool ? (
-          <motion.div key={selectedTool} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <AIToolsSlidePanel
-              toolId={selectedTool}
-              onClose={() => setSelectedTool(null)}
-              studentId={studentId}
-              studentDatabaseId={studentDatabaseId}
-              studentFirstName={studentFirstName}
-              studentContext={studentContext}
-              onNavigate={onNavigate}
-              autoStart
-            />
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-    </div>
-  )
-}
-
-function ToolCard({
-  tool,
-  favorited,
-  onOpen,
-  onFavorite,
-  accent,
-  onFill = "#FFFFFF",
-}: {
-  tool: StudioTool
-  favorited: boolean
-  onOpen: () => void
-  onFavorite: () => void
-  accent: string
-  onFill?: string
-}) {
-  const Icon = STUDIO_TOOL_ICONS[tool.id] || Sparkles
-  return (
-    <div className="group relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5 transition-all hover:border-[var(--cc-accent)]/35 hover:shadow-sm">
-      <div
-        className="pointer-events-none absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100"
-        style={{
-          backgroundImage: `radial-gradient(ellipse at 0% 0%, ${accent}18, transparent 55%)`,
-        }}
-      />
-      <div className="relative flex items-start justify-between gap-2">
-        <span
-          className="flex h-11 w-11 items-center justify-center rounded-2xl"
-          style={{ background: accent, color: onFill }}
-        >
-          <Icon className="h-5 w-5" />
-        </span>
-        <button
-          type="button"
-          aria-label={favorited ? "Remove favorite" : "Add favorite"}
-          onClick={onFavorite}
-          className="rounded-full p-1.5 text-[var(--cc-text-muted)] hover:bg-[var(--muted)]"
-        >
-          <Star className={cn("h-4 w-4", favorited && "fill-amber-400 text-amber-400")} />
-        </button>
-      </div>
-      <h4 className="relative mt-4 text-base font-semibold text-[var(--cc-text)]">{tool.title}</h4>
-      <p className="relative mt-1.5 text-xs leading-relaxed text-[var(--cc-text-muted)]">{tool.description}</p>
-      <div className="relative mt-4 flex items-center justify-between gap-2">
-        <span className="text-[11px] text-[var(--cc-text-muted)]">
-          {"★".repeat(Math.min(5, Math.round(tool.popularity / 20)))}
-          <span className="ml-2">{tool.eta}</span>
-        </span>
-        <Button size="sm" variant="outline" className="rounded-xl" onClick={onOpen}>
-          Open →
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function Rail({
-  title,
-  empty,
-  items,
-}: {
-  title: string
-  empty: string
-  items: Array<{ id: string; label: string; onClick: () => void }>
-}) {
-  return (
-    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-5">
-      <h3 className="mb-3 text-sm font-semibold text-[var(--cc-text)]">{title}</h3>
-      {items.length === 0 ? (
-        <p className="text-xs text-[var(--cc-text-muted)]">{empty}</p>
-      ) : (
-        <ul className="space-y-2">
-          {items.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                onClick={item.onClick}
-                className="w-full rounded-2xl border border-[var(--border)] px-3 py-2 text-left text-sm text-[var(--cc-text)] hover:border-[var(--cc-accent)]/40"
-              >
-                {item.label}
-              </button>
-            </li>
-          ))}
-        </ul>
+      </details>
+      {selectedTool && (
+        <AIToolsSlidePanel
+          key={selectedTool}
+          toolId={selectedTool}
+          onClose={() => select(null)}
+          studentId={studentId}
+          studentDatabaseId={studentDatabaseId}
+          studentFirstName={studentFirstName}
+          studentContext={studentContext}
+          onNavigate={onNavigate}
+          autoStart={false}
+        />
       )}
-    </section>
+    </div>
   )
 }

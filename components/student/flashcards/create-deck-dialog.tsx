@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Loader2 } from "lucide-react"
+import { Layers, ArrowRight, LockKeyhole } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -36,16 +36,28 @@ export function CreateDeckDialog({ open, creating = false, onOpenChange, onSubmi
   }, [open])
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>New deck</DialogTitle>
-          <DialogDescription>Name the deck and add a short description.</DialogDescription>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!creating) onOpenChange(next)
+      }}
+    >
+      <DialogContent
+        showCloseButton={!creating}
+        className="max-h-[92dvh] gap-5 overflow-y-auto rounded-3xl p-5 sm:max-w-[460px] sm:p-6"
+      >
+        <DialogHeader className="gap-2 text-left">
+          <span className="mb-1 grid size-11 place-items-center rounded-2xl bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)]">
+            <Layers size={22} />
+          </span>
+          <DialogTitle className="text-xl font-bold tracking-tight">New deck</DialogTitle>
+          <DialogDescription>Give your deck a name, then add your first card.</DialogDescription>
         </DialogHeader>
         <form
-          className="space-y-4"
+          className="min-w-0 space-y-5"
           onSubmit={(event) => {
             event.preventDefault()
+            if (creating || !title.trim()) return
             void onSubmit({
               title: title.trim() || "My flashcards",
               description: description.trim(),
@@ -53,35 +65,63 @@ export function CreateDeckDialog({ open, creating = false, onOpenChange, onSubmi
           }}
         >
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-[var(--cc-text-muted)]">Title</span>
+            <span className="text-sm font-semibold text-[var(--cc-text)]">Title</span>
             <Input
+              disabled={creating}
+              className="h-12 rounded-xl px-3.5 text-base"
+              required
+              maxLength={120}
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder="Chapter 6 — Op-amps"
+              placeholder="e.g. Circuit fundamentals"
               autoFocus
             />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-[var(--cc-text-muted)]">Description</span>
+            <span className="text-sm font-semibold text-[var(--cc-text)]">
+              Description <span className="text-xs font-normal text-[var(--cc-text)]/70">(optional)</span>
+            </span>
             <textarea
+              disabled={creating}
+              maxLength={500}
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               placeholder="What should this deck cover?"
               rows={3}
-              className="w-full resize-none rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm text-[var(--cc-text)] outline-none placeholder:text-[var(--cc-text-muted)] focus-visible:border-[var(--cc-accent)]/40"
+              className="block w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-3 text-base sm:text-sm text-[var(--cc-text)] outline-none placeholder:text-[var(--cc-text)]/55 focus-visible:border-[var(--cc-accent)]/40"
             />
           </label>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+          <div className="flex items-center justify-between gap-2 text-xs text-[var(--cc-text)]/75">
+            <span className="inline-flex items-center gap-1.5">
+              <LockKeyhole size={14} />
+              Private to you
+            </span>
+            <span aria-label="Description length" className="tabular-nums">
+              {description.length} / 500
+            </span>
+          </div>
+          <DialogFooter className="grid grid-cols-[auto_1fr] gap-2 border-t border-[var(--border)] pt-4 sm:grid-cols-[1fr_auto]">
+            <Button
+              type="button"
+              disabled={creating}
+              className="h-11 rounded-xl"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
               Cancel
             </Button>
             <Button
               type="submit"
-              disabled={creating}
-              className="border-0 bg-[var(--cc-accent)] text-white hover:bg-[var(--cc-accent-hover)]"
+              disabled={creating || !title.trim()}
+              className="h-11 gap-2 rounded-xl bg-[var(--cc-accent)] px-4 text-white hover:bg-[var(--cc-accent-hover)]"
             >
-              {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Create deck
+              {creating ? (
+                "Creating…"
+              ) : (
+                <>
+                  Create deck <ArrowRight size={16} />
+                </>
+              )}
             </Button>
           </DialogFooter>
         </form>

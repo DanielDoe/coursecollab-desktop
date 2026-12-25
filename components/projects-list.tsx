@@ -1,5 +1,6 @@
 "use client";
 
+import { DirectoryPager, useDirectoryPage } from "@/components/student/dashboard-v2/DirectoryPager"
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -141,6 +142,7 @@ export function ProjectsList({
   }, [projects, searchQuery]);
 
   // Loading state
+  const directory = useDirectoryPage(filteredProjects, 3, JSON.stringify([studentId, searchQuery]))
   if (loading) {
     if (embedInDashboard) {
       return <ProjectsListPanelSkeleton />;
@@ -153,10 +155,10 @@ export function ProjectsList({
         <div className="relative">
           <Search className="absolute left-2.5 sm:left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-3.5 w-3.5 sm:h-4 sm:w-4 dark:text-slate-500" />
           <Input
-            placeholder="Search..."
+            placeholder="Search projects"
             aria-label="Search projects"
             disabled
-            className="pl-8 sm:pl-10 h-9 sm:h-10 rounded-lg sm:rounded-xl border-2 text-sm sm:text-base dark:bg-slate-800/50 dark:border-slate-700"
+            className="pl-8 sm:pl-10 h-11 rounded-xl border text-sm sm:text-base dark:bg-slate-800/50 dark:border-slate-700"
             title="Search projects..."
           />
         </div>
@@ -166,7 +168,7 @@ export function ProjectsList({
   }
 
   return (
-    <div className={cn(embedInDashboard ? "flex h-full min-h-0 flex-col space-y-3 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4" : "space-y-3 sm:space-y-4 pt-3 sm:pt-5")}>
+    <div className={cn(embedInDashboard ? "flex h-full min-w-0 min-h-0 flex-col space-y-3 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 sm:p-4" : "space-y-3 sm:space-y-4 pt-3 sm:pt-5")}>
       <h3 className={cn(
         embedInDashboard
           ? "text-sm font-semibold text-[var(--cc-text)]"
@@ -187,12 +189,12 @@ export function ProjectsList({
       >
         <Search className="absolute left-2.5 sm:left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-3.5 w-3.5 sm:h-4 sm:w-4 dark:text-slate-500" />
         <Input
-          placeholder="Search..."
+          placeholder="Search projects"
           aria-label="Search projects"
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={(e) => {setSearchQuery(e.target.value);setExpandedProject(null)}}
           className={cn(
-            "pl-8 sm:pl-10 h-9 sm:h-10 rounded-lg sm:rounded-xl border-2 transition-colors text-sm sm:text-base dark:bg-slate-800/50 dark:border-slate-700 dark:text-slate-200 dark:placeholder:text-slate-500",
+            "pl-8 sm:pl-10 h-11 rounded-xl border transition-colors text-sm sm:text-base dark:bg-slate-800/50 dark:border-slate-700 dark:text-slate-200 dark:placeholder:text-slate-500",
             embedInDashboard ? "border-[var(--border)] bg-[var(--muted)]/40 text-[var(--cc-text)]" : "focus:border-indigo-500 dark:focus:border-indigo-400"
           )}
           title="Search projects..."
@@ -200,13 +202,13 @@ export function ProjectsList({
       </motion.div>
 
       {/* Projects Grid */}
+      {embedInDashboard && <DirectoryPager label="projects" data={directory} />}
       {filteredProjects.length === 0 ? (
         <motion.div
-          className={embedInDashboard ? "min-h-0 flex-1" : undefined}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
-          className="text-center py-12"
+          className={cn("text-center py-12",embedInDashboard && "min-h-0 flex-1")}
         >
           <div className={cn(
             "p-4 rounded-2xl inline-block mb-4",
@@ -233,7 +235,7 @@ export function ProjectsList({
           "flex min-h-0 flex-col overflow-y-auto pr-1",
           embedInDashboard ? "flex-1 gap-2" : "gap-5 max-h-[70vh] pr-2 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-600 scrollbar-track-transparent",
         )}>
-          {filteredProjects.map((project, index) => {
+          {(embedInDashboard ? directory.rows : filteredProjects).map((project, index) => {
             const isMine =
               studentId != null &&
               (project.members?.some((member) => member.id === studentId) ||
@@ -249,7 +251,7 @@ export function ProjectsList({
                 type: "spring",
                 stiffness: 200,
               }}
-              whileHover={{ scale: 1.02 }}
+              whileHover={embedInDashboard ? undefined : { scale: 1.02 }}
               className={cn(
                 embedInDashboard
                   ? "rounded-xl border border-[var(--border)] bg-[var(--card)] p-3"
@@ -361,7 +363,7 @@ export function ProjectsList({
                         expandedProject === project.id ? null : project.id
                       )
                     }
-                    className="flex-1 rounded-lg sm:rounded-full text-xs h-8 sm:h-9 dark:border-slate-700 dark:text-slate-300"
+                    className="flex-1 rounded-xl text-sm h-11 dark:border-slate-700 dark:text-slate-300"
                   >
                     {expandedProject === project.id ? "Hide" : "View"}
                   </Button>
@@ -370,7 +372,7 @@ export function ProjectsList({
                       size="sm"
                       onClick={() => setGradeProject(project)}
                       className={cn(
-                        "flex-1 rounded-lg sm:rounded-full text-xs h-8 sm:h-9",
+                        "flex-1 rounded-xl text-sm h-11",
                         embedInDashboard
                           ? "border-0 shadow-none hover:opacity-90"
                           : "bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-700 dark:hover:bg-indigo-800",
@@ -389,7 +391,7 @@ export function ProjectsList({
                         )
                       }
                       className={cn(
-                        "flex-1 rounded-lg sm:rounded-full text-xs h-8 sm:h-9",
+                        "flex-1 rounded-xl text-sm h-11",
                         embedInDashboard
                           ? "border-0 shadow-none hover:opacity-90"
                           : "bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-700 dark:hover:bg-indigo-800",
@@ -495,23 +497,12 @@ export function ProjectsList({
 
                   {/* Timeline */}
                   {(() => {
-                    // Handle different timeline formats
-                    let timelineArray: any[] = [];
-                    if (project.timeline) {
-                      if (Array.isArray(project.timeline)) {
-                        timelineArray = project.timeline;
-                      } else if (typeof project.timeline === 'string') {
-                        try {
-                          const parsed = JSON.parse(project.timeline);
-                          timelineArray = Array.isArray(parsed) ? parsed : (parsed?.phases || []);
-                        } catch {
-                          // If parsing fails, timelineArray remains empty
-                        }
-                      } else if (typeof project.timeline === 'object' && 'phases' in project.timeline) {
-                        timelineArray = Array.isArray(project.timeline.phases) ? project.timeline.phases : [];
-                      }
+                    let raw: unknown = project.timeline
+                    if (typeof raw === "string") {
+                      try { raw = JSON.parse(raw) } catch { return null }
                     }
-
+                    if (raw && typeof raw === "object" && "phases" in raw) raw = raw.phases
+                    const timelineArray = Array.isArray(raw) ? raw.filter(item => item && typeof item === "object") : []
                     if (timelineArray.length > 0) {
                       return (
                         <div>
@@ -522,7 +513,7 @@ export function ProjectsList({
                             </h4>
                           </div>
                           <div className="space-y-1.5 pl-5">
-                            {timelineArray.slice(0, 3).map((milestone: any, idx: number) => (
+                            {timelineArray.slice(0, 3).map((milestone, idx) => (
                               <div
                                 key={milestone.id || milestone.title || idx}
                                 className="flex items-start gap-2"

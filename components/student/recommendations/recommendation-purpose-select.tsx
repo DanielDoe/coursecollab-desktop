@@ -13,15 +13,11 @@ import { RECOMMENDATION_PURPOSES, purposeLabel } from "@/lib/recommendation-lett
 /** Ring + blur + tinted shadow — use on triggers in recommendation flows (course, instructor, purpose). */
 export function recommendSelectTriggerCn(extra?: string) {
   return cn(
-    "!w-full min-w-0 justify-between rounded-xl border border-slate-200/90 bg-white/95 shadow-sm shadow-black/[0.03] backdrop-blur-sm",
-    "px-3.5 py-2 h-11 min-h-11 text-sm text-slate-900 dark:text-slate-100 transition-[color,border-color,box-shadow] duration-200 ease-out",
-    "hover:border-sky-600/42 hover:bg-white hover:shadow-md hover:shadow-sky-600/14",
-    "focus-visible:border-sky-600/60 focus-visible:!ring-sky-600/35 focus-visible:!ring-[3px] focus-visible:ring-offset-0",
-    "data-[state=open]:border-sky-600/52 data-[state=open]:bg-white data-[state=open]:shadow-md data-[state=open]:shadow-sky-600/22",
-    "dark:border-white/[0.12] dark:bg-slate-950/58 dark:text-slate-50",
-    "dark:hover:border-sky-300/45 dark:data-[state=open]:border-sky-300/50 dark:data-[state=open]:shadow-[0_8px_32px_-12px_rgba(0,0,0,0.55)]",
-    "[&>[data-slot=select-value]_span]:truncate [&>[data-slot=select-value]_span]:text-left [&_[data-slot=select-placeholder]]:text-slate-400 dark:[&_[data-slot=select-placeholder]]:text-slate-500",
-    "[&>*:last-child_svg]:shrink-0 [&>*:last-child_svg]:text-sky-600/85 dark:[&>*:last-child_svg]:text-sky-300/90",
+    "!w-full min-w-0 justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm",
+    "px-3.5 py-2 h-11 min-h-11 text-sm text-[var(--cc-text)] motion-safe:transition-colors",
+    "hover:bg-[var(--muted)] data-[state=open]:bg-[var(--cc-accent-soft)]",
+    "[&>[data-slot=select-value]_span]:truncate [&>[data-slot=select-value]_span]:text-left",
+    "[&>*:last-child_svg]:shrink-0 [&>*:last-child_svg]:text-[var(--cc-accent-dark)]",
     "[&>*:last-child_svg]:transition-transform [&>*:last-child_svg]:duration-300 [&>*:last-child_svg]:ease-[cubic-bezier(0.34,1.56,0.64,1)]",
     "data-[state=open]:[&>*:last-child_svg]:rotate-180",
     extra,
@@ -31,8 +27,7 @@ export function recommendSelectTriggerCn(extra?: string) {
 /** Popover panel for dropdown lists */
 export function recommendSelectContentCn(extra?: string) {
   return cn(
-    "rounded-xl border border-slate-200/90 bg-[#fffefc]/[0.99] backdrop-blur-xl backdrop-saturate-150 dark:border-sky-300/16 dark:bg-slate-900/[0.99]",
-    "shadow-[0_18px_50px_-12px_rgba(88,44,131,0.22),0_8px_16px_-8px_rgba(15,23,42,0.1)] dark:shadow-[0_22px_48px_-8px_rgba(0,0,0,0.55)]",
+    "rounded-xl border border-[var(--border)] bg-[var(--cc-modal-surface)] text-[var(--cc-text)] shadow-lg",
     "!p-1.5 max-h-[min(320px,var(--radix-select-content-available-height))]",
     extra,
   )
@@ -43,8 +38,7 @@ export function recommendSelectItemCn(extra?: string) {
   return cn(
     "rounded-[0.55rem] !py-2.5 !pl-2 !pr-8 text-[13px] leading-snug whitespace-normal break-words",
     "outline-none cursor-pointer motion-safe:transition-[background,color] motion-safe:duration-150",
-    "data-[highlighted]:bg-sky-600/13 data-[highlighted]:text-sky-900",
-    "dark:data-[highlighted]:bg-sky-600/35 dark:data-[highlighted]:text-sky-200",
+    "data-[highlighted]:bg-[var(--cc-accent-soft)] data-[highlighted]:text-[var(--cc-accent-dark)]",
     extra,
   )
 }

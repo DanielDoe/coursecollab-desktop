@@ -30,7 +30,7 @@ export function getStudentCourseIdFromSession(): number | null {
   if (typeof window === "undefined") return null
   const session = getStudentData()
   const raw = session?.courseId
-  if (raw == null || raw === "") return null
+  if (raw == null) return null
   const n = Number.parseInt(String(raw), 10)
   return Number.isFinite(n) ? n : null
 }

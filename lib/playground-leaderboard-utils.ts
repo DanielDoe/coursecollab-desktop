@@ -81,6 +81,39 @@ type StatsSlice = {
   maxScore?: number
 } | null
 
+type RankedSessionCounts = {
+  ranked_student_count?: number | string | null
+  participant_count?: number | string | null
+  waiting_count?: number | string | null
+}
+
+function asCount(value: number | string | null | undefined): number {
+  const n = Number(value ?? 0)
+  return Number.isFinite(n) ? Math.max(0, n) : 0
+}
+
+/** Students who joined and played (not waiting-room only). */
+export function playgroundRankedStudentCount(session: RankedSessionCounts): number {
+  if (session.ranked_student_count != null && session.ranked_student_count !== "") {
+    return asCount(session.ranked_student_count)
+  }
+  return Math.max(0, asCount(session.participant_count) - asCount(session.waiting_count))
+}
+
+export function playgroundSessionHasLeaderboard(session: RankedSessionCounts): boolean {
+  return playgroundRankedStudentCount(session) > 0
+}
+
+export function pickDefaultPlaygroundLeaderboardSessionId<T extends RankedSessionCounts & { id: number }>(
+  sessions: T[],
+  currentId?: string | null,
+): string | null {
+  if (sessions.length === 0) return null
+  if (currentId && sessions.some((session) => session.id.toString() === currentId)) return currentId
+  const withRankings = sessions.find((session) => playgroundSessionHasLeaderboard(session))
+  return String((withRankings ?? sessions[0]).id)
+}
+
 export function playgroundLeaderboardFingerprint(
   entries: InstructorLeaderboardEntry[],
   stats: StatsSlice,

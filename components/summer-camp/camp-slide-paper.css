@@ -1,0 +1,16 @@
+/* The dashboard remaps white cards to its dark theme. Slide copy and controls
+   use a print palette, so keep the paper and its white insets together. */
+html[data-cc-theme-id] body .camp-presentation-dark-reset.camp-presentation-interactive.bg-white,
+html[data-cc-theme-id] body .camp-presentation-dark-reset.camp-presentation-interactive .bg-white,
+html[data-cc-theme-id] body .camp-presentation-dark-reset.camp-presentation-interactive .bg-white\/80 {
+  background-color: #fff !important;
+  color: #1e293b !important;
+  color-scheme: light;
+  border-color: #dce3ed !important;
+}
+html[data-cc-theme-id]
+  body
+  .camp-presentation-dark-reset.camp-presentation-interactive
+  :is(.text-slate-900, .text-slate-800, .text-slate-700, .text-slate-600, .text-slate-500) {
+  color: #334155 !important;
+}

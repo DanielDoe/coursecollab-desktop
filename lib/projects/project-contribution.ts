@@ -253,6 +253,7 @@ export function summarizeContributions(
 
   let wordTotal = 0
   let itemTotal = 0
+  const coveredSections = new Set<number>()
   for (const section of sections) {
     for (const block of section.current_revision?.content?.blocks ?? []) {
       if (!blockHasContent(block)) continue
@@ -262,6 +263,7 @@ export function summarizeContributions(
       if (!owner) {
         wordTotal += words
         itemTotal += 1
+        coveredSections.add(section.id)
         const loose = touch(0, "Earlier draft")
         loose.words += words
         loose.items += 1
@@ -270,6 +272,7 @@ export function summarizeContributions(
       }
       wordTotal += words
       itemTotal += 1
+      coveredSections.add(section.id)
       for (const credit of credits) {
         const key = credit.studentId ?? -Math.abs(hashName(credit.name))
         const row = touch(key, credit.name)
@@ -280,19 +283,28 @@ export function summarizeContributions(
     }
   }
 
-  return [...byId.values()]
-    .filter((row) => row.id !== 0 || row.words > 0 || row.items > 0)
-    .map((row) => {
-      const share = wordTotal > 0 ? row.words / wordTotal : itemTotal > 0 ? row.items / itemTotal : 0
-      return {
-        id: row.id,
-        name: row.name,
-        words: row.words,
-        items: row.items,
-        sections: row.sectionIds.size,
-        pct: Math.round(share * 100),
-      }
-    })
+  const rows = [...byId.values()].filter((row) => row.id !== 0 || row.words > 0 || row.items > 0)
+  const covered = coveredSections.size
+  const efforts = rows.map((row) => {
+    const wordShare = wordTotal > 0 ? row.words / wordTotal : 0
+    const sectionShare = covered > 0 ? row.sectionIds.size / covered : 0
+    const itemShare = itemTotal > 0 ? row.items / itemTotal : 0
+    // Words and sections count equally. A long write-up in one section cannot
+    // outweigh a teammate who worked the rest of the report.
+    const effort =
+      wordTotal > 0 && covered > 0 ? (wordShare + sectionShare) / 2 : wordTotal > 0 ? wordShare : itemShare
+    return { row, effort }
+  })
+  const effortTotal = efforts.reduce((sum, item) => sum + item.effort, 0)
+
+  return efforts.map(({ row, effort }) => ({
+    id: row.id,
+    name: row.name,
+    words: row.words,
+    items: row.items,
+    sections: row.sectionIds.size,
+    pct: effortTotal > 0 ? Math.round((effort / effortTotal) * 100) : 0,
+  }))
 }
 
 function hashName(name: string) {

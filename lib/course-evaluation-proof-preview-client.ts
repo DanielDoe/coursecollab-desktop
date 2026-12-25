@@ -53,11 +53,7 @@ export async function createProofImagePreviewUrl(
   try {
     if (typeof createImageBitmap === "function") {
       try {
-        const bitmap = await createImageBitmap(file, {
-          resizeWidth: maxEdge,
-          resizeHeight: maxEdge,
-          resizeQuality: "medium",
-        })
+        const bitmap = await createImageBitmap(file)
         const url = await canvasPreviewFromBitmap(bitmap, bitmap.width, bitmap.height, maxEdge)
         if (url) return url
       } catch {

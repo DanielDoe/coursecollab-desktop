@@ -97,13 +97,18 @@ function hasLocalPortalSession(): boolean {
 }
 
 /**
- * Skip only when this looks like an anonymous/misrouted call AND the user
- * has no local portal session. A stored session + 401 means the server
- * session died — log them out instead of leaving a zombie shell.
+ * Skip logout when the 401 was not actually a faculty/student session check.
+ *
+ * Faculty shared routes (projects, groups) fall through to student auth when
+ * `x-instructor-id` is missing. That 401 must not wipe a still-valid faculty
+ * session — especially after switching courses.
+ *
+ * Requests that include portal identity headers still log out on 401, because
+ * that is a dead server session.
  */
 function lacksCurrentPortalIdentity(headers: Headers): boolean {
-  if (hasLocalPortalSession()) return false
   if (isFacultyPortalPath()) return !headers.get("x-instructor-id")?.trim()
+  if (hasLocalPortalSession()) return false
   if (isStudentPortalPath()) return !headers.get("x-student-id")?.trim()
   if (window.location.pathname.startsWith("/admin")) return !headers.get("x-admin-id")?.trim()
   return false

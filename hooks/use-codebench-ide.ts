@@ -5,9 +5,11 @@ import { studentApiFetch } from "@/lib/auth"
 import {
   type CodebenchLanguageId,
   editorCodeForLanguage,
+  isAnyCodebenchBoilerplate,
   isCodebenchBoilerplate,
 } from "@/lib/codebench-languages"
 import {
+  desktopWorkspace,
   type IdeNode,
   type IdeProject,
   type IdeWorkspace,
@@ -30,7 +32,6 @@ import {
   persistIdeWorkspaceCloud,
   persistIdeWorkspaceDurable,
   persistIdeWorkspaceProjectFiles,
-  preferNewerWorkspace,
   renameNodeInProject,
   resolvePersistedIdeWorkspace,
   saveFileInProject,
@@ -38,7 +39,6 @@ import {
   shouldAskCoraToName,
   updateFileContent,
   updateProject,
-  workspaceUpdatedAt,
 } from "@/lib/codebench-ide-workspace"
 
 type Options = {
@@ -58,74 +58,78 @@ export function useCodebenchIde({ studentId = null }: Options = {}) {
   const workspaceRef = useRef(workspace)
   workspaceRef.current = workspace
 
+  const [syncStatus,setSyncStatus] = useState("Local")
+  const pending = useRef<IdeWorkspace | null>(null)
+  const initialized = useRef(workspace)
+  const owner = useRef(studentId)
+  const flushRef = useRef(() => {})
   useEffect(() => {
     let cancelled = false
+    let inFlight: IdeWorkspace | null = null
     setHydrated(false)
-    const baseline = workspaceRef.current
+    setSyncStatus("Local")
+    pending.current = null
+    const baseline = owner.current === studentId ? workspaceRef.current : loadIdeWorkspace(studentId)
+    owner.current = studentId
+    initialized.current = workspaceRef.current = baseline
+    setWorkspace(baseline)
     void resolvePersistedIdeWorkspace(studentId).then((loaded) => {
       if (cancelled) return
-      // The cloud copy can land seconds after mount. Typing or a live-classroom restore
-      // in that window must not be replaced by an older stored copy.
-      const current = workspaceRef.current
-      const next = current === baseline ? loaded : preferNewerWorkspace(loaded, current)
-      workspaceRef.current = next
-      setWorkspace(next)
-      persistIdeWorkspace(next, studentId)
+      if (workspaceRef.current === baseline) {
+        initialized.current = workspaceRef.current = loaded
+        setWorkspace(loaded)
+        persistIdeWorkspace(loaded, studentId)
+      }
       setHydrated(true)
     })
+    const flush = () => {
+      const draft = pending.current
+      if (!draft || draft === inFlight) return
+      void persistIdeWorkspaceDurable(draft,studentId)
+      void persistIdeWorkspaceProjectFiles(draft,studentId)
+      if (!studentId || studentId.startsWith("instructor:") || isPlaceholderWorkspace(draft)) return
+      inFlight = draft
+      if (!cancelled) setSyncStatus("Syncing…")
+      void persistIdeWorkspaceCloud(draft,studentId).then(saved => {
+        if (cancelled || draft !== inFlight) return
+        inFlight = null
+        if (pending.current !== draft) return
+        if (saved === draft) pending.current = null
+        setSyncStatus(!saved ? "Sync failed" : saved === draft ? "Synced" : "Cloud copy newer")
+      })
+    }
+    flushRef.current = flush
+    const hide = () => { if(document.hidden) flush() }
+    window.addEventListener("online", flush)
+    window.addEventListener("pagehide", flush)
+    document.addEventListener("visibilitychange", hide)
     return () => {
       cancelled = true
+      flush()
+      window.removeEventListener("online",flush)
+      window.removeEventListener("pagehide",flush)
+      document.removeEventListener("visibilitychange",hide)
     }
   }, [studentId])
 
   useEffect(() => {
-    persistIdeWorkspace(workspace, studentId)
-    if (!hydrated) return
-    const timer = window.setTimeout(() => {
-      void persistIdeWorkspaceDurable(workspace, studentId)
-      void persistIdeWorkspaceProjectFiles(workspace, studentId)
-    }, 400)
-    const cloudTimer = window.setTimeout(() => {
-      if (!studentId || isPlaceholderWorkspace(workspace)) return
-      void persistIdeWorkspaceCloud(workspace, studentId).then((newer) => {
-        if (
-          newer &&
-          workspaceUpdatedAt(newer) > workspaceUpdatedAt(workspaceRef.current)
-        ) {
-          setWorkspace(newer)
-        }
-      })
-    }, 1600)
+    if (workspace === initialized.current || workspace !== workspaceRef.current) return
+    pending.current = workspace
+    setSyncStatus("Local")
+    const local = window.setTimeout(() => persistIdeWorkspace(workspace,studentId),150)
+    const cloud = window.setTimeout(() => flushRef.current(),1200)
     return () => {
-      window.clearTimeout(timer)
-      window.clearTimeout(cloudTimer)
+      window.clearTimeout(local)
+      window.clearTimeout(cloud)
     }
-  }, [hydrated, studentId, workspace])
+  }, [studentId,workspace])
 
   useEffect(() => {
-    if (!hydrated) return
-    const flush = () => {
-      persistIdeWorkspace(workspace, studentId)
-      void persistIdeWorkspaceDurable(workspace, studentId)
-      void persistIdeWorkspaceProjectFiles(workspace, studentId)
-      if (studentId && !isPlaceholderWorkspace(workspace)) {
-        void persistIdeWorkspaceCloud(workspace, studentId)
-      }
-    }
-    window.addEventListener("beforeunload", flush)
-    document.addEventListener("visibilitychange", flush)
-    return () => {
-      window.removeEventListener("beforeunload", flush)
-      document.removeEventListener("visibilitychange", flush)
-    }
-  }, [hydrated, studentId, workspace])
-
-  useEffect(() => {
-    if (!canUseLocalProjectFiles() || !window.courseCollabDesktop?.codebench.getLocalProjectsRoot) {
+    if (!canUseLocalProjectFiles() || !desktopWorkspace()?.getLocalProjectsRoot) {
       setLocalRoot(null)
       return
     }
-    void window.courseCollabDesktop.codebench.getLocalProjectsRoot(studentId).then((result) => {
+    void desktopWorkspace()?.getLocalProjectsRoot?.(studentId).then((result) => {
       if (result.ok) setLocalRoot(result.path)
     })
   }, [studentId])
@@ -239,11 +243,14 @@ export function useCodebenchIde({ studentId = null }: Options = {}) {
     (languageId: CodebenchLanguageId, content?: string) => {
       if (!activeFile) return
       const currentLanguage = activeFile.languageId ?? languageId
+      const currentContent = activeFile.content ?? ""
+      const starter =
+        !currentContent.trim() ||
+        isCodebenchBoilerplate(currentContent, currentLanguage) ||
+        isAnyCodebenchBoilerplate(currentContent)
       const nextContent =
         content ??
-        (isCodebenchBoilerplate(activeFile.content ?? "", currentLanguage)
-          ? editorCodeForLanguage(languageId, { preferTemplate: true })
-          : activeFile.content)
+        (starter ? editorCodeForLanguage(languageId, { preferTemplate: true }) : currentContent)
       patchProject((current) => setFileLanguageInProject(current, activeFile.id, languageId, nextContent))
     },
     [activeFile, patchProject],
@@ -302,14 +309,14 @@ export function useCodebenchIde({ studentId = null }: Options = {}) {
   }, [activeFile, nameWithCora])
 
   const revealLocalFolder = useCallback(async () => {
-    const result = await window.courseCollabDesktop?.codebench.revealLocalProjectsFolder?.()
+    const result = await desktopWorkspace()?.revealLocalProjectsFolder?.()
     return result ?? { ok: false, path: localRoot ?? "" }
   }, [localRoot])
 
   const chooseLocalFolder = useCallback(async () => {
-    const result = await window.courseCollabDesktop?.codebench.chooseLocalProjectsFolder?.()
+    const result = await desktopWorkspace()?.chooseLocalProjectsFolder?.()
     if (result?.ok) {
-      const next = await window.courseCollabDesktop?.codebench.getLocalProjectsRoot?.(studentId)
+      const next = await desktopWorkspace()?.getLocalProjectsRoot?.(studentId)
       setLocalRoot(next?.path ?? result.path)
       void persistIdeWorkspaceProjectFiles(workspaceRef.current, studentId)
     }
@@ -318,6 +325,7 @@ export function useCodebenchIde({ studentId = null }: Options = {}) {
 
   return {
     hydrated,
+    syncStatus,
     workspace,
     project,
     projects: workspace.projects,

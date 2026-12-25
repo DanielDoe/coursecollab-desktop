@@ -1,5 +1,8 @@
 "use client"
 
+import { CoursePlannerHeader } from "@/components/student/dashboard-v2/CoursePlannerHeader"
+import Link from "next/link"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
 import { useCallback, useEffect, useState } from "react"
 import { CalendarClock, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,7 +15,6 @@ import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
 import { AvailabilityPicker, type SlotHeatmapCell, type TopMeetingWindow } from "@/components/schedule-adjustment/AvailabilityPicker"
-import { ScheduleAdjustmentNoticeBanner } from "@/components/schedule-adjustment/ScheduleAdjustmentNoticeBanner"
 import { StudentScheduleChangeCard } from "@/components/schedule-adjustment/StudentScheduleChangeCard"
 import { ProposedArrangementCard } from "@/components/schedule-adjustment/ProposedArrangementCard"
 import { DIRECT_PROPOSAL_CONSENT_INTRO, isDirectProposal } from "@/lib/schedule-adjustment/types"
@@ -32,26 +34,12 @@ import { formatTime12h } from "@/lib/schedule-adjustment/time-slots"
 function requestTitle(request: { section_code?: string | null; meeting_type?: string; reason?: string }) {
   const meeting = request.meeting_type ? String(request.meeting_type) : "meeting"
   const section = request.section_code?.trim() || "Course"
-  return `${section} · ${meeting}`
-}
-
-function getStudentId(): string | null {
-  if (typeof window === "undefined") return null
-  try {
-    const db = sessionStorage.getItem("studentDatabaseId")
-    if (db?.trim()) return db.trim()
-    const raw = localStorage.getItem("studentSession")
-    if (!raw) return null
-    const s = JSON.parse(raw) as { databaseId?: string; studentId?: string; id?: string }
-    return s.databaseId ?? s.studentId ?? s.id ?? null
-  } catch {
-    return null
-  }
+  return `${section} · ${meeting === "both" ? "Lecture and lab" : meeting.replace(/_/g, " ")}`
 }
 
 export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: number }) {
   const { toast } = useToast()
-  const studentId = getStudentId()
+  const studentId = getStudentData()?.databaseId
   const [loading, setLoading] = useState(true)
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null)
   const [grid, setGrid] = useState<{
@@ -67,7 +55,6 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
   const [signatureName, setSignatureName] = useState("")
   const [acknowledged, setAcknowledged] = useState(false)
   const [declineReason, setDeclineReason] = useState("")
-  const [declineCategory, setDeclineCategory] = useState("other")
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [slots, setSlots] = useState<Record<string, AvailabilitySlotState>>({})
@@ -90,7 +77,7 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
         const dRes = await studentApiFetch(
           `/api/student/schedule-adjustments/${requestId}?studentId=${encodeURIComponent(studentId)}`,
           {
-            credentials: "include",
+            cache: "no-store", credentials: "include", signal:AbortSignal.timeout(15000),
             headers,
           },
         )
@@ -102,19 +89,22 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
           req &&
           studentSection &&
           !scheduleRequestMatchesSectionScope(
-            { section_code: req.section_code, section_id: req.section_id ?? null },
+            { section_code: req.section_code ?? null, section_id: req.section_id ?? null },
             { sectionCode: studentSection },
           )
         ) {
           throw new Error("This schedule adjustment belongs to another section.")
         }
         setDetail(d)
+        setGrid(null)
+        if (d.request?.status !== "COLLECTING_AVAILABILITY" || isDirectProposal(d.request.adjustment_mode)) return
         try {
-          const gRes = await fetch(
+          const gRes = await studentApiFetch(
             `/api/student/schedule-adjustments/${requestId}/availability?studentId=${encodeURIComponent(studentId)}`,
-            { credentials: "include", headers },
+            { credentials: "include", headers, signal:AbortSignal.timeout(15000) },
           )
-          const g = gRes.ok ? await gRes.json() : {}
+          if (!gRes.ok) throw new Error("Availability could not load")
+          const g = await gRes.json()
           setGrid({
             candidateDays: g.candidateDays ?? [],
             timeSlots: g.timeSlots ?? [],
@@ -126,13 +116,14 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
           setBlockedSlotKeys(Array.isArray(g.blockedSlotKeys) ? g.blockedSlotKeys : [])
           setEnrolledTotal(Number(g.pollStats?.enrolled ?? d.pollStats?.enrolled ?? 0))
         } catch {
-          setEnrolledTotal(Number(d.pollStats?.enrolled ?? 0))
+          setLoadError("Availability could not load. Retry to choose your times.")
         }
         const existing = (d.myAvailability as { availability_data?: { slots?: Record<string, AvailabilitySlotState> } })
           ?.availability_data?.slots
         if (existing) setSlots(existing)
       } else {
         const listRes = await studentApiFetch("/api/student/schedule-adjustments", {
+          signal:AbortSignal.timeout(15000), cache:"no-store",
           credentials: "include",
           headers,
         })
@@ -154,7 +145,9 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
   }, [requestId, studentId, toast])
 
   useEffect(() => {
-    void load()
+    let active = true
+    queueMicrotask(() => { if (active) void load() })
+    return () => { active = false }
   }, [load])
 
   const submitAvailability = async () => {
@@ -185,7 +178,7 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
     }
   }
 
-  const submitConsent = async (agreed: boolean, category = declineCategory) => {
+  const submitConsent = async (agreed: boolean, category = "other") => {
     if (!requestId || !studentId) return
     if (!agreed && !declineReason.trim()) {
       toast({
@@ -241,11 +234,7 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
   }
 
   if (loading) {
-    return (
-      <div className="flex min-h-[40vh] w-full items-center justify-center gap-2 text-sm text-[var(--muted-foreground)]">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-      </div>
-    )
+    return <ModuleListSkeleton rows={5} />
   }
 
   if (!requestId) {
@@ -261,21 +250,19 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
       <PageEnter className={dashboardV2PageRootClass}>
         <EmbedModuleCard>
           <div className="w-full min-w-0 p-3 sm:p-4 md:p-5">
-            <h1 className="text-lg font-semibold sm:text-xl">Schedule Adjustment</h1>
-            <p className="mt-1 text-sm text-[var(--cc-text-muted)]">
-              Review availability polls and sign consent for proposed class time changes.
-            </p>
-            <div className="mt-3">
-              <ScheduleAdjustmentNoticeBanner audience="student" />
-            </div>
-            <div className="mt-4 divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
+            <CoursePlannerHeader icon={CalendarClock} title="Schedule adjustment" subtitle="Review proposed changes and share your availability." href="/student/dashboard-v2/calendar" action="Calendar" />
+            {!loadError && <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-semibold">Class requests <span className="ml-1 rounded-full bg-[var(--muted)] px-2 py-1 text-xs">{list.length}</span></h2>
+              <Link className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--cc-accent-dark)]" href="/student/dashboard-v2/timeline">Semester timeline →</Link>
+            </div>}
+            <div className="mt-2 space-y-3">
               {loadError ? (
                 <div className="p-4 text-sm text-[var(--muted-foreground)]">
-                  <p>{loadError}</p>
+                  <p>{loadError}</p><button className="min-h-11 underline" onClick={() => void load()}>Retry</button>
                   {/auth|sign in|session/i.test(loadError) ? (
-                    <a href="/student/login" className="mt-2 inline-block font-medium text-[var(--cc-accent)]">
+                    <Link href="/student/login" className="mt-2 inline-block font-medium text-[var(--cc-accent)]">
                       Sign in again
-                    </a>
+                    </Link>
                   ) : null}
                 </div>
               ) : list.length === 0 ? (
@@ -284,24 +271,27 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
                 list.map((item, index) => {
                   const stripe = portalListStripe(index, "sky")
                   return (
-                  <a
+                  <Link
                     key={item.id}
                     href={`/student/dashboard-v2/schedule-adjustment/${item.id}`}
-                    className="flex items-start justify-between gap-3 p-3 hover:bg-[var(--muted)]/40 sm:p-4"
+                    className="flex flex-col items-start gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-colors hover:bg-[var(--muted)]/50 sm:flex-row sm:justify-between sm:p-5"
                   >
                     <div className="flex min-w-0 items-start gap-3">
                       <span className={cn("mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl", stripe.iconBg, stripe.iconText)}>
                         <CalendarClock className="h-4 w-4" />
                       </span>
                       <div className="min-w-0">
-                        <p className="font-medium capitalize text-[var(--cc-text)]">{requestTitle(item)}</p>
-                        <p className="truncate text-sm text-[var(--cc-text-muted)]">
+                        <p className="break-words font-medium text-[var(--cc-text)]">{requestTitle(item)}</p>
+                        <p className="mt-1 break-words text-sm leading-relaxed text-[var(--cc-text-muted)]">
                           {item.reason || "No reason provided"}
                         </p>
                       </div>
                     </div>
-                    <ScheduleStatusPill status={item.status} />
-                  </a>
+                    <div className="flex flex-wrap items-center gap-3 sm:shrink-0">
+                      <ScheduleStatusPill status={item.status} />
+                      <span className="text-sm font-medium text-[var(--cc-accent-dark)]">Review →</span>
+                    </div>
+                  </Link>
                   )
                 })
               )}
@@ -335,7 +325,7 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
     <PageEnter className={dashboardV2PageRootClass}>
       <EmbedModuleCard>
         <div className="w-full min-w-0 space-y-6 p-3 sm:p-4 md:p-5">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-2xl bg-[var(--muted)]/60 p-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <h1 className="text-lg font-semibold capitalize text-[var(--cc-text)] sm:text-xl">
                 {request ? requestTitle(request) : "Schedule Adjustment"}
@@ -356,11 +346,11 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
             />
           ) : null}
 
-          <ScheduleAdjustmentNoticeBanner audience="student" />
+
 
           {loadError ? (
             <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
-              <p>{loadError}</p>
+              <p>{loadError}</p><button className="min-h-11 underline" onClick={() => void load()}>Retry</button>
               {/auth|sign in|session/i.test(loadError) ? (
                 <a href="/auth/university" className="mt-2 inline-block font-medium text-[var(--cc-accent)]">
                   Sign in again
@@ -474,7 +464,7 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
               )}
               <p className="text-xs text-[var(--muted-foreground)]">{String(detail?.conflictDisclaimer ?? "")}</p>
               <p className="text-xs text-[var(--cc-text-muted)]">
-                Course {String(request?.section_code ?? "")} · Section {String(request?.section_code ?? "")} ·
+                Section {String(request?.section_code ?? "")} ·
                 Instructor {String(detail?.instructorName ?? "")} · Student {String(detail?.studentName ?? "")} ·
                 Effective {String(request?.effective_date ?? "").slice(0, 10)}
               </p>
@@ -494,8 +484,8 @@ export function StudentScheduleAdjustmentPanel({ requestId }: { requestId?: numb
                     <span>I acknowledge and agree to the revised instructional arrangement described above.</span>
                   </label>
                   <div className="space-y-2">
-                    <Label>Type your full name</Label>
-                    <Input value={signatureName} onChange={(e) => setSignatureName(e.target.value)} />
+                    <Label htmlFor="schedule-signature">Type your full name</Label>
+                    <Input id="schedule-signature" value={signatureName} onChange={(e) => setSignatureName(e.target.value)} />
                   </div>
                   <Button
                     className={cn(PORTAL_CTA, "w-full !text-white sm:w-auto")}

@@ -1,7 +1,7 @@
 "use client"
 
 import { usePathname } from "next/navigation"
-import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
+
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { PracticeHubBrowseShell } from "@/components/student/dashboard-v2/PracticeHubBrowseShell"
 import { PracticeHubMembershipGate } from "@/components/student/dashboard-v2/PracticeHubMembershipGate"
@@ -22,15 +22,9 @@ export default function PracticeHubLayout({ children }: { children: React.ReactN
   return (
     <PracticeHubMembershipGate>
       <PageEnter className="w-full min-w-0">
-        <EmbedModuleCard>
-          <div className="p-4 sm:p-5">
-            {isTopicsRoot ? (
-              children
-            ) : (
-              <PracticeHubBrowseShell>{children}</PracticeHubBrowseShell>
-            )}
-          </div>
-        </EmbedModuleCard>
+        <div className="min-w-0">
+          {isTopicsRoot ? children : <PracticeHubBrowseShell>{children}</PracticeHubBrowseShell>}
+        </div>
       </PageEnter>
     </PracticeHubMembershipGate>
   )

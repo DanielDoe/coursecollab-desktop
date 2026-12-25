@@ -9,6 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { ChevronLeft, ChevronRight } from "lucide-react"
+import { cn } from "@/lib/utils"
 import {
   PROJECT_LIST_PAGE_SIZES,
   type ProjectListPageSize,
@@ -39,87 +40,75 @@ export function ProjectListPaginationBar({
   if (totalItems === 0) return null
 
   return (
-    <div className="flex flex-col gap-3 pt-4 mt-2 border-t border-slate-200/80 dark:border-white/[0.08]">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">Per page</span>
-          <Select
-            value={String(pageSize)}
-            onValueChange={(v) => onPageSizeChange(Number(v) as ProjectListPageSize)}
-          >
-            <SelectTrigger className="h-8 w-[76px] text-xs rounded-lg border-slate-200 dark:border-white/10">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PROJECT_LIST_PAGE_SIZES.map((n) => (
-                <SelectItem key={n} value={String(n)}>
-                  {n}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-          Showing {start}–{end} of {totalItems}
-        </p>
-      </div>
-
-      {totalPages > 1 && (
-        <div className="flex flex-wrap items-center justify-center gap-1.5 sm:justify-between">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1"
-            disabled={pageClamped <= 1}
-            onClick={() => onPageChange(pageClamped - 1)}
-            aria-label="Previous page"
-          >
-            <ChevronLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Previous</span>
-          </Button>
-
-          <div className="flex flex-wrap items-center justify-center gap-1 order-3 sm:order-none w-full sm:w-auto">
-            {pageItems.map((item, idx) =>
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+      <p className="text-xs tabular-nums text-[var(--cc-text-muted)]">
+        {start}–{end} of {totalItems}
+      </p>
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-8 w-8 rounded-full"
+          disabled={pageClamped <= 1}
+          onClick={() => onPageChange(pageClamped - 1)}
+          aria-label="Previous page"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        {totalPages > 1
+          ? pageItems.map((item, idx) =>
               item === "ellipsis" ? (
-                <span
-                  key={`ellipsis-${idx}`}
-                  className="px-1.5 text-slate-400 text-sm select-none"
-                  aria-hidden
-                >
+                <span key={`ellipsis-${idx}`} className="px-1 text-sm text-[var(--cc-text-muted)]" aria-hidden>
                   …
                 </span>
               ) : (
                 <Button
                   key={item}
                   type="button"
-                  variant={item === pageClamped ? "secondary" : "outline"}
+                  variant="outline"
                   size="sm"
-                  className="h-8 min-w-8 px-2"
+                  className={cn(
+                    "h-8 min-w-8 rounded-full px-2",
+                    item === pageClamped && "border-[var(--cc-accent)] bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)] dark:text-[var(--cc-accent)]",
+                  )}
                   onClick={() => onPageChange(item)}
                   aria-label={`Page ${item}`}
                   aria-current={item === pageClamped ? "page" : undefined}
                 >
                   {item}
                 </Button>
-              )
-            )}
-          </div>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1"
-            disabled={pageClamped >= totalPages}
-            onClick={() => onPageChange(pageClamped + 1)}
-            aria-label="Next page"
-          >
-            <span className="hidden sm:inline">Next</span>
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      )}
+              ),
+            )
+          : (
+            <span className="px-2 text-xs tabular-nums text-[var(--cc-text-muted)]">
+              {pageClamped} / {totalPages}
+            </span>
+          )}
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-8 w-8 rounded-full"
+          disabled={pageClamped >= totalPages}
+          onClick={() => onPageChange(pageClamped + 1)}
+          aria-label="Next page"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+        <Select value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v) as ProjectListPageSize)}>
+          <SelectTrigger className="ml-1 h-8 w-[4.5rem] rounded-full text-xs shadow-none" aria-label="Rows per page">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PROJECT_LIST_PAGE_SIZES.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
     </div>
   )
 }

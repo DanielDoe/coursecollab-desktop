@@ -2,7 +2,7 @@
 
 
 import { studentApiFetch } from "@/lib/auth"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -15,7 +15,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { ReportIssueModal } from "./report-issue-modal"
 import { IssueDetailModal } from "./issue-detail-modal"
-import { useAssessmentType, configForType } from "@/context/assessment-type-context"
+import { useAssessmentTypeOptional, configForType, resolveAssessmentTypeKey } from "@/context/assessment-type-context"
 import { useAppearance } from "@/components/appearance/AppearanceProvider"
 import { ctaInkOnFill, inkOnFillForMode } from "@/lib/appearance/chrome-ink"
 import {
@@ -132,20 +132,16 @@ function IssueEmbedList({
 }
 
 export function QuizIssuesPanel({
-  assessmentType = "quiz",
+  assessmentType: assessmentTypeProp = "quiz",
   embedInDashboard = false,
 }: {
   assessmentType?: string
   embedInDashboard?: boolean
 }) {
-  // Use context for colors and terminology (with fallback)
-  let assessmentConfig
-  try {
-    assessmentConfig = useAssessmentType()
-  } catch {
-    // Fallback for pages without provider
-    assessmentConfig = configForType("quiz")
-  }
+  // Dashboard embeds set the type on AssessmentTypeProvider. The prop is only the fallback.
+  const assessmentConfig =
+    useAssessmentTypeOptional() ?? configForType(resolveAssessmentTypeKey(assessmentTypeProp))
+  const assessmentType = assessmentConfig.assessmentType
 
   const { themeId, tokens } = useAppearance()
   const issuesChrome = useMemo((): IssuesChrome => {
@@ -181,71 +177,41 @@ export function QuizIssuesPanel({
     }
   }, [themeId, tokens])
 
-  const [issues, setIssues] = useState<Issue[]>([])
+  const [lists, setLists] = useState<Partial<Record<"open"|"closed",Issue[] | null>>>({})
   const [selectedTab, setSelectedTab] = useState<"open" | "closed">("open")
   const [showReportModal, setShowReportModal] = useState(false)
   const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null)
-  const [studentId, setStudentId] = useState("")
-  const [closedCount, setClosedCount] = useState(0)
-  const [openCount, setOpenCount] = useState(0)
-
+  const issues = lists[selectedTab] ?? []
+  const closedCount = lists.closed?.length ?? 0
+  const openCount = lists.open?.length ?? 0
+  const feedback = lists[selectedTab] === null
+    ? <button className="min-h-11 text-sm font-medium" onClick={() => setRefreshKey(n=>n+1)}>Couldn’t load issues · Retry</button>
+    : lists[selectedTab] === undefined ? <div role="status" aria-label="Loading issues" className="my-3 h-20 rounded-xl bg-muted motion-safe:animate-pulse"/> : null
+  const refreshId = useRef(0)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const handleIssueSubmitted = () => setRefreshKey(n => n + 1)
   useEffect(() => {
     const id = sessionStorage.getItem("studentId")
-    if (id) {
-      setStudentId(id)
-      fetchIssues(id)
-      fetchIssueCounts(id)
-    }
-  }, [selectedTab, assessmentType])
-
-  const fetchIssues = async (id: string) => {
-    try {
-      const params = buildStudentScopedSearchParams({
-        status: selectedTab,
-        studentId: id,
-        assessmentType,
-      })
-      const res = await studentApiFetch(`/api/student/issues?${params}`)
+    if (!id) { setLists({open:null,closed:null}); return }
+    const controller = new AbortController()
+    const run = ++refreshId.current
+    const load = async (status: "open" | "closed") => {
+      const params = buildStudentScopedSearchParams({ status, studentId: id, assessmentType })
+      const res = await studentApiFetch(`/api/student/issues?${params}`, {cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])})
+      if (!res.ok) throw new Error("Issues unavailable")
       const data = await res.json()
-      setIssues(data.issues || [])
-    } catch (error) {
-      // Failed to fetch issues
+      if (controller.signal.aborted || refreshId.current !== run) return
+      if (!Array.isArray(data.issues)) throw new Error("Invalid issues")
+      setLists(old => ({...old,[status]:data.issues}))
     }
-  }
-
-  const fetchIssueCounts = async (id: string) => {
-    try {
-      const [openRes, closedRes] = await Promise.all([
-        fetch(
-          `/api/student/issues?${buildStudentScopedSearchParams({
-            status: "open",
-            studentId: id,
-            assessmentType,
-          })}`,
-        ),
-        fetch(
-          `/api/student/issues?${buildStudentScopedSearchParams({
-            status: "closed",
-            studentId: id,
-            assessmentType,
-          })}`,
-        ),
-      ])
-      const openData = await openRes.json()
-      const closedData = await closedRes.json()
-      setOpenCount(openData.issues?.length || 0)
-      setClosedCount(closedData.issues?.length || 0)
-    } catch {
-      // Failed to fetch issue counts
-    }
-  }
-
-  const handleIssueSubmitted = () => {
-    if (studentId) {
-      fetchIssues(studentId)
-      fetchIssueCounts(studentId)
-    }
-  }
+    setLists({})
+    const start = window.setTimeout(() => {
+      for (const status of ["open","closed"] as const) void load(status).catch(()=>{
+        if (!controller.signal.aborted && run === refreshId.current) setLists(old=>({...old,[status]:null}))
+      })
+    }, 0)
+    return () => { window.clearTimeout(start); controller.abort() }
+  }, [assessmentType, refreshKey])
 
   const closedTabCountClass = (active: boolean) =>
     cn(
@@ -292,6 +258,7 @@ export function QuizIssuesPanel({
               </div>
               <Button
                 size="sm"
+                aria-label="Report an issue"
                 onClick={() => setShowReportModal(true)}
                 className="h-9 shrink-0 gap-1 rounded-lg px-3 text-xs touch-manipulation hover:opacity-90 shadow-none border-0"
                 style={{ backgroundColor: "var(--cc-accent)", color: "#FFFFFF" }}
@@ -348,7 +315,7 @@ export function QuizIssuesPanel({
               </button>
             </div>
 
-            {selectedTab === "open" ? (
+            {feedback ? feedback : selectedTab === "open" ? (
               <IssueEmbedList
                 issues={issues}
                 emptyIcon={FileWarning}
@@ -459,6 +426,7 @@ export function QuizIssuesPanel({
               {embedInDashboard ? (
                 <Button
                   size="sm"
+                  aria-label="Report an issue"
                   onClick={() => setShowReportModal(true)}
                   className={cn(
                     "gap-1 rounded-xl h-9 min-h-[36px] shrink-0 px-3 text-xs text-white touch-manipulation shadow-sm",
@@ -474,6 +442,7 @@ export function QuizIssuesPanel({
             {!embedInDashboard ? (
               <Button
                 size="sm"
+                aria-label="Report an issue"
                 onClick={() => setShowReportModal(true)}
                 className={cn(
                   "gap-1.5 rounded-xl sm:rounded-2xl h-9 min-h-[36px] shrink-0 text-xs sm:text-sm px-3 sm:px-4 text-white touch-manipulation w-full sm:w-auto min-h-[44px]",
@@ -560,7 +529,7 @@ export function QuizIssuesPanel({
             <div
               className="space-y-3 sm:space-y-4 max-h-[400px] sm:max-h-[500px] md:max-h-[580px] overflow-y-auto scrollbar-thin scrollbar-thumb-amber-500/50 dark:scrollbar-thumb-amber-500/70 scrollbar-track-transparent pr-1"
             >
-              {issues.length === 0 ? (
+              {feedback ? feedback : issues.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-8 sm:py-12 md:py-16 text-center text-slate-500 dark:text-slate-400">
                   <div className="p-3 sm:p-4 bg-slate-100/80 dark:bg-slate-700/80 rounded-xl sm:rounded-2xl mb-3 sm:mb-4">
                     <FileWarning className="h-6 w-6 sm:h-8 sm:w-8 opacity-50 dark:text-slate-500" />
@@ -580,7 +549,7 @@ export function QuizIssuesPanel({
                       embedInDashboard ? "p-2.5 sm:p-3" : "p-3 sm:p-4",
                       embedInDashboard
                         ? "bg-slate-50/90 dark:bg-white/[0.04] ring-1 ring-slate-200/60 dark:ring-white/[0.08] hover:bg-slate-100/90 dark:hover:bg-white/[0.06] border-0 shadow-none"
-                        : "border-l-4 border-l-amber-400/70 dark:border-l-amber-500/70 hover:border-amber-500/90 dark:hover:border-amber-400/90 hover:shadow-lg bg-white/80 dark:bg-slate-700/80 border border-slate-200/50 dark:border-slate-600/50 rounded-lg sm:rounded-xl"
+                        : "hover:border-amber-500/90 dark:hover:border-amber-400/90 hover:shadow-lg bg-white/80 dark:bg-slate-700/80 border border-slate-200/50 dark:border-slate-600/50 rounded-lg sm:rounded-xl"
                     )}
                     onClick={() => setSelectedIssue(issue)}
                   >
@@ -622,7 +591,7 @@ export function QuizIssuesPanel({
                         <div className="flex flex-col sm:flex-row justify-between gap-1 sm:gap-0 mt-2 text-[10px] sm:text-xs text-slate-600 dark:text-slate-400">
                           <span className="truncate">by {issue.reporter_name}</span>
                           <span className="shrink-0">
-                            {new Date(issue.created_at).toLocaleDateString(undefined, {
+                            {new Date(issue.created_at).toLocaleDateString("en-US", { timeZone:"America/Chicago",
                               month: "short",
                               day: "numeric",
                             })}
@@ -659,7 +628,7 @@ export function QuizIssuesPanel({
             <div
               className="space-y-3 sm:space-y-4 max-h-[400px] sm:max-h-[500px] md:max-h-[580px] overflow-y-auto scrollbar-thin scrollbar-thumb-emerald-500/40 dark:scrollbar-thumb-emerald-500/60 scrollbar-track-transparent pr-1"
             >
-              {issues.length === 0 ? (
+              {feedback ? feedback : issues.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-8 sm:py-12 md:py-16 text-center text-slate-500 dark:text-slate-400">
                   <div className="p-3 sm:p-4 bg-slate-100/80 dark:bg-slate-700/80 rounded-xl sm:rounded-2xl mb-3 sm:mb-4">
                     <FolderOpen className="h-6 w-6 sm:h-8 sm:w-8 opacity-50 dark:text-slate-500" />
@@ -679,7 +648,7 @@ export function QuizIssuesPanel({
                       embedInDashboard ? "p-2.5 sm:p-3" : "p-3 sm:p-4",
                       embedInDashboard
                         ? "bg-slate-50/90 dark:bg-white/[0.04] ring-1 ring-slate-200/60 dark:ring-white/[0.08] hover:bg-slate-100/90 dark:hover:bg-white/[0.06] border-0 shadow-none"
-                        : "border-l-4 border-l-emerald-400/70 dark:border-l-emerald-500/70 bg-white/80 dark:bg-slate-700/80 hover:shadow-lg border border-slate-200/50 dark:border-slate-600/50 rounded-lg sm:rounded-xl"
+                        : "bg-white/80 dark:bg-slate-700/80 hover:shadow-lg border border-slate-200/50 dark:border-slate-600/50 rounded-lg sm:rounded-xl"
                     )}
                     onClick={() => setSelectedIssue(issue)}
                   >
@@ -697,7 +666,7 @@ export function QuizIssuesPanel({
                         </p>
                         <p className="text-[10px] text-slate-500 dark:text-slate-400">
                           Resolved{" "}
-                          {new Date(issue.created_at).toLocaleDateString(undefined, {
+                          {new Date(issue.created_at).toLocaleDateString("en-US", { timeZone:"America/Chicago",
                             month: "short",
                             day: "numeric",
                           })}
@@ -714,10 +683,10 @@ export function QuizIssuesPanel({
                           {issue.description}
                         </p>
                         <p className="text-[10px] sm:text-xs text-slate-600 dark:text-slate-400 mt-2">
-                          <span className="sm:hidden">Resolved {new Date(issue.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+                          <span className="sm:hidden">Reported {new Date(issue.created_at).toLocaleDateString("en-US", { timeZone:"America/Chicago", month: "short", day: "numeric" })}</span>
                           <span className="hidden sm:inline">
                             Resolved on{" "}
-                            {new Date(issue.created_at).toLocaleDateString(undefined, {
+                            {new Date(issue.created_at).toLocaleDateString("en-US", { timeZone:"America/Chicago",
                               month: "short",
                               day: "numeric",
                             })}

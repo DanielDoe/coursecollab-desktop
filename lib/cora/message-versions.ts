@@ -1,5 +1,6 @@
 export type CoraMessageVersion = {
   content: string
+  files?: import("./chat-attachments").FileReceipts
   importedQuestion?: unknown
   importedQuestionLabel?: string
   assistantContent?: string
@@ -10,6 +11,7 @@ type VersionedUserMessage = {
   content: string
   versions?: CoraMessageVersion[]
   activeVersionIndex?: number
+  files?: import("./chat-attachments").FileReceipts
   importedQuestion?: unknown
   importedQuestionLabel?: string
 }
@@ -21,6 +23,7 @@ export function getUserMessageVersions(message: VersionedUserMessage): CoraMessa
   return [
     {
       content: message.content,
+      files:message.files,
       importedQuestion: message.importedQuestion,
       importedQuestionLabel: message.importedQuestionLabel,
     },
@@ -56,11 +59,12 @@ export function saveAssistantOnActiveVersion<T extends VersionedUserMessage>(
 
 export function appendUserMessageVersion<T extends VersionedUserMessage>(
   message: T,
-  next: Pick<CoraMessageVersion, "content" | "importedQuestion" | "importedQuestionLabel">,
+  next: Pick<CoraMessageVersion, "content" | "files" | "importedQuestion" | "importedQuestionLabel">,
 ): T {
   const versions = getUserMessageVersions(message).map((v) => ({ ...v }))
   versions.push({
     content: next.content,
+    files:next.files,
     importedQuestion: next.importedQuestion,
     importedQuestionLabel: next.importedQuestionLabel,
   })
@@ -70,6 +74,7 @@ export function appendUserMessageVersion<T extends VersionedUserMessage>(
     versions,
     activeVersionIndex,
     content: next.content,
+    files:next.files,
     importedQuestion: next.importedQuestion as T["importedQuestion"],
     importedQuestionLabel: next.importedQuestionLabel,
   }
@@ -87,6 +92,7 @@ export function applyUserMessageVersion<T extends VersionedUserMessage>(
     versions: message.versions?.length ? message.versions : versions,
     activeVersionIndex: idx,
     content: ver.content,
+    files:ver.files,
     importedQuestion: ver.importedQuestion as T["importedQuestion"],
     importedQuestionLabel: ver.importedQuestionLabel,
   }

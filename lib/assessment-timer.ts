@@ -16,7 +16,7 @@ export function isUntimedAssessmentType(assessmentType: string | null | undefine
   return t === "homework" || t === "homeworks"
 }
 
-/** Quiz, homework, mid-semester, and final sittings share one countdown. */
+/** Quiz, mid-semester, and final sittings share one countdown. Homework stays open until its due time. */
 export function isExamWideAssessmentType(assessmentType: string | null | undefined): boolean {
   const t = String(assessmentType ?? "")
     .trim()
@@ -25,8 +25,6 @@ export function isExamWideAssessmentType(assessmentType: string | null | undefin
   return (
     t === "quiz" ||
     t === "quizzes" ||
-    t === "homework" ||
-    t === "homeworks" ||
     t === "mid_semester" ||
     t === "midsem" ||
     t === "midsemester" ||
@@ -406,8 +404,8 @@ export function usesSectionCountdown(
   section: SectionConfig | null | undefined,
   assessmentType?: string | null,
 ): boolean {
-  if (isExamWideAssessmentType(assessmentType)) return true
   if (isUntimedAssessmentType(assessmentType)) return false
+  if (isExamWideAssessmentType(assessmentType)) return true
   return isSectionTimerSection(section)
 }
 

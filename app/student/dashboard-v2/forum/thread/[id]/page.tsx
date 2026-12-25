@@ -1,7 +1,9 @@
 "use client"
 
+const FORUM_BASE="/student/dashboard-v2/forum"
+import {studentApiFetch} from "@/lib/auth"
 import type React from "react"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useRouter, useParams } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import {
@@ -80,23 +82,14 @@ export default function DashboardV2ThreadDetailPage() {
   const [submittingReply, setSubmittingReply] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
 
-  useEffect(() => {
-    const id = sessionStorage.getItem("studentDatabaseId")
-    if (!id) {
-      router.push("/student/login")
-      return
-    }
-    setStudentId(id)
-    fetchThreadData()
-  }, [threadId])
-
-  const fetchThreadData = async () => {
+  const fetchThreadData = useCallback(async () => {
     try {
       const [threadRes, repliesRes] = await Promise.all([
-        fetch(`/api/forum/threads/${threadId}`),
-        fetch(`/api/forum/replies?threadId=${threadId}`),
+        studentApiFetch(`/api/forum/threads/${threadId}`),
+        studentApiFetch(`/api/forum/replies?threadId=${threadId}`),
       ])
 
+      if(!threadRes.ok||!repliesRes.ok)throw new Error("Discussion unavailable")
       if (threadRes.ok) {
         const threadData = await threadRes.json()
         setThread(threadData.thread)
@@ -116,20 +109,30 @@ export default function DashboardV2ThreadDetailPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [threadId, toast])
+
+  useEffect(() => {
+    const id = sessionStorage.getItem("studentDatabaseId")
+    if (!id) {
+      router.push("/student/login")
+      return
+    }
+    setStudentId(id)
+    fetchThreadData()
+  }, [fetchThreadData, router])
 
   const handleVote = async (type: "thread" | "reply", id: number, voteType: "up" | "down") => {
     if (!studentId) return
 
     try {
-      const response = await fetch("/api/forum/votes", {
+      const response = await studentApiFetch("/api/forum/votes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId: parseInt(studentId),
           type,
-          itemId: id,
-          voteType,
+          [type==="reply"?"replyId":"threadId"]:id,
+          voteType:voteType==="up"?"upvote":"downvote",
         }),
       })
 
@@ -153,13 +156,13 @@ export default function DashboardV2ThreadDetailPage() {
 
     setSubmittingReply(true)
     try {
-      const response = await fetch("/api/forum/replies", {
+      const response = await studentApiFetch("/api/forum/replies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId: parseInt(studentId),
           threadId: parseInt(threadId),
-          content: newReply,
+          replyText: newReply,
         }),
       })
 
@@ -170,7 +173,7 @@ export default function DashboardV2ThreadDetailPage() {
       } else {
         throw new Error("Failed to post reply")
       }
-    } catch (error) {
+    } catch {
       toast({
         title: "Error",
         description: "Failed to post reply",
@@ -187,7 +190,7 @@ export default function DashboardV2ThreadDetailPage() {
       setCopiedCode(true)
       toast({ title: "Copied!", description: "Code copied to clipboard" })
       setTimeout(() => setCopiedCode(false), 2000)
-    } catch (error) {
+    } catch {
       toast({
         title: "Error",
         description: "Failed to copy code",
@@ -226,7 +229,7 @@ export default function DashboardV2ThreadDetailPage() {
         <div className="flex flex-col items-center justify-center py-16 text-center">
           <AlertCircle className="h-16 w-16 text-red-500 mx-auto" />
           <h1 className="text-2xl font-bold text-dashboard-v2-fg mt-4">Thread Not Found</h1>
-          <p className="text-dashboard-v2-muted mt-2">The thread you're looking for doesn't exist or has been removed.</p>
+          <p className="text-dashboard-v2-muted mt-2">This thread is unavailable or has been removed.</p>
           <Button onClick={() => router.push(FORUM_BASE)} className={cn("mt-6", forumTheme.page.cta)}>
             Back to Forum
           </Button>
@@ -243,7 +246,7 @@ export default function DashboardV2ThreadDetailPage() {
       className="space-y-4 sm:space-y-6 w-full min-w-0 overflow-x-hidden"
     >
       <div>
-        <Button variant="ghost" onClick={() => router.push(FORUM_BASE)} className={cn("mb-2 -ml-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]", forumTheme.page.iconText)}>
+        <Button variant="ghost" onClick={() => router.push(FORUM_BASE)} className={cn("mb-2 -ml-2 text-[var(--cc-text-secondary)] hover:bg-slate-100 dark:hover:bg-white/[0.06]", forumTheme.page.iconText)}>
           <ArrowLeft className="h-4 w-4 mr-2" />
           Back to Forum
         </Button>
@@ -255,7 +258,7 @@ export default function DashboardV2ThreadDetailPage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6 }}
           >
-            <Card className="border border-slate-200/60 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] rounded-2xl shadow-sm overflow-hidden">
+            <Card className="border border-[var(--border)] bg-[var(--card)] rounded-2xl shadow-sm overflow-hidden">
               <CardHeader className="p-4 sm:p-6 md:p-8">
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 sm:gap-6">
                   <div className="space-y-4 flex-1 min-w-0">
@@ -264,10 +267,10 @@ export default function DashboardV2ThreadDetailPage() {
                         <MessageSquare className={cn("h-5 w-5 sm:h-6 sm:w-6", forumTheme.page.iconText)} />
                       </div>
                       <div>
-                        <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-slate-800 dark:text-white mb-2 break-words">
+                        <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-[var(--cc-text)] mb-2 break-words">
                           {thread.title}
                         </h1>
-                        <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-slate-600 dark:text-slate-300 text-sm">
+                        <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-[var(--cc-text-secondary)] text-sm">
                           <div className="flex items-center gap-2">
                             <User className="h-4 w-4" />
                             <span className="text-sm">
@@ -296,7 +299,7 @@ export default function DashboardV2ThreadDetailPage() {
                       variant="outline"
                       size="sm"
                       onClick={() => handleVote("thread", thread.id, "up")}
-                      className="text-slate-500 dark:text-slate-400 hover:text-green-600 dark:hover:text-green-400 border-slate-200 dark:border-slate-600 rounded-xl"
+                      className="text-[var(--cc-text-muted)] hover:text-green-600 dark:hover:text-green-400 border-[var(--border)] rounded-xl"
                     >
                       <ThumbsUp className="h-4 w-4" />
                       <span className="ml-1">{thread.upvotes}</span>
@@ -305,15 +308,15 @@ export default function DashboardV2ThreadDetailPage() {
                       variant="outline"
                       size="sm"
                       onClick={() => handleVote("thread", thread.id, "down")}
-                      className="text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 border-slate-200 dark:border-slate-600 rounded-xl"
+                      className="text-[var(--cc-text-muted)] hover:text-red-600 dark:hover:text-red-400 border-[var(--border)] rounded-xl"
                     >
                       <ThumbsDown className="h-4 w-4" />
                       <span className="ml-1">{thread.downvotes}</span>
                     </Button>
-                    <Button variant="outline" size="sm" className="rounded-xl border-slate-200 dark:border-slate-600 dark:text-slate-300">
+                    <Button variant="outline" size="sm" className="rounded-xl border-[var(--border)] dark:text-slate-300">
                       <Share2 className="h-4 w-4" />
                     </Button>
-                    <Button variant="outline" size="sm" className="rounded-xl border-slate-200 dark:border-slate-600 dark:text-slate-300">
+                    <Button variant="outline" size="sm" className="rounded-xl border-[var(--border)] dark:text-slate-300">
                       <Bookmark className="h-4 w-4" />
                     </Button>
                   </div>
@@ -322,7 +325,7 @@ export default function DashboardV2ThreadDetailPage() {
 
               <CardContent className="p-3 sm:p-4 md:p-5 lg:p-6 w-full min-w-0 overflow-x-hidden">
                 <div className="prose prose-slate dark:prose-invert max-w-none">
-                  <p className="text-lg text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                  <p className="text-lg text-[var(--cc-text)] leading-relaxed whitespace-pre-wrap">
                     {thread.description}
                   </p>
                 </div>
@@ -330,7 +333,7 @@ export default function DashboardV2ThreadDetailPage() {
                 {thread.code_snippet && (
                   <div className="mt-6">
                     <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-lg font-semibold text-slate-800 dark:text-white flex items-center gap-2">
+                      <h3 className="text-lg font-semibold text-[var(--cc-text)] flex items-center gap-2">
                         <Code className="h-5 w-5" />
                         Code Snippet
                       </h3>
@@ -363,7 +366,7 @@ export default function DashboardV2ThreadDetailPage() {
 
                 {thread.tags.length > 0 && (
                   <div className="mt-6">
-                    <h3 className="text-lg font-semibold text-slate-800 dark:text-white mb-3">Tags</h3>
+                    <h3 className="text-lg font-semibold text-[var(--cc-text)] mb-3">Tags</h3>
                     <div className="flex flex-wrap gap-2">
                       {thread.tags.map((tag) => (
                         <Badge key={tag} variant="outline" className="rounded-xl px-3 py-1">
@@ -383,7 +386,7 @@ export default function DashboardV2ThreadDetailPage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.2 }}
           >
-            <Card className="border border-slate-200/60 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] rounded-2xl shadow-sm">
+            <Card className="border border-[var(--border)] bg-[var(--card)] rounded-2xl shadow-sm">
               <CardHeader className="p-6">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -392,7 +395,7 @@ export default function DashboardV2ThreadDetailPage() {
                     </div>
                     <div>
                       <CardTitle className="text-xl font-bold">Replies ({replies.length})</CardTitle>
-                      <p className="text-slate-600 dark:text-slate-300">Share your thoughts and help others</p>
+                      <p className="text-[var(--cc-text-secondary)]">Share your thoughts and help others</p>
                     </div>
                   </div>
                 </div>
@@ -462,7 +465,7 @@ export default function DashboardV2ThreadDetailPage() {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-start justify-between mb-3">
                               <div className="flex items-center gap-3">
-                                <h4 className="font-semibold text-slate-800 dark:text-white">
+                                <h4 className="font-semibold text-[var(--cc-text)]">
                                   {reply.author_name}
                                 </h4>
                                 {reply.author_reputation > 0 && (
@@ -485,7 +488,7 @@ export default function DashboardV2ThreadDetailPage() {
                               </div>
                             </div>
                             <div className="prose prose-slate dark:prose-invert max-w-none mb-4">
-                              <p className="text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                              <p className="text-[var(--cc-text)] leading-relaxed whitespace-pre-wrap">
                                 {reply.content}
                               </p>
                             </div>
@@ -532,10 +535,10 @@ export default function DashboardV2ThreadDetailPage() {
                       className="text-center py-12"
                     >
                       <MessageCircle className="h-16 w-16 text-slate-400 mx-auto mb-4" />
-                      <h3 className="text-lg font-semibold text-slate-600 dark:text-slate-300 mb-2">
+                      <h3 className="text-lg font-semibold text-[var(--cc-text-secondary)] mb-2">
                         No replies yet
                       </h3>
-                      <p className="text-slate-500 dark:text-slate-400">
+                      <p className="text-[var(--cc-text-muted)]">
                         Be the first to share your thoughts and help others!
                       </p>
                     </motion.div>

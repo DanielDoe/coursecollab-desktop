@@ -1,16 +1,9 @@
 "use client"
+import { useBenchSections } from "@/hooks/use-instructor-classroom-assignments"
 
 import Link from "next/link"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import {
-  ArrowUpRight,
-  Code2,
-  FolderOpen,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Target,
-} from "lucide-react"
+import { ArrowUpRight, Code2, FolderOpen, Loader2, Plus, RefreshCw, Target } from "lucide-react"
 import {
   ClassroomAssignmentAvailabilityFields,
   ClassroomAssignmentFormFields,
@@ -31,35 +24,32 @@ import {
   type ClassroomAssignmentRow,
   type InstructorClassroomHandoff,
 } from "@/lib/codebench-instructor-classroom"
-import {
-  loadInstructorLibrary,
-  type InstructorLibraryItem,
-} from "@/lib/codebench-instructor-library"
+import { loadInstructorLibrary, type InstructorLibraryItem } from "@/lib/codebench-instructor-library"
 import { CLASSROOM_SUBMISSION_KIND_CODE } from "@/lib/classroom-solution-submission"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { studentApiFetch } from "@/lib/auth"
+
 import { InstructorClassroomAssignmentActions } from "@/components/instructor/InstructorClassroomAssignmentActions"
 import {
-  CODEBENCH_CHALLENGES_PAGE_SIZE,
-  CodebenchListPagination,
-  paginateCodebenchList,
-} from "@/components/instructor/codebench/CodebenchListPagination"
+  ClassroomAssignmentPager,
+  CLASSROOM_ASSIGNMENT_PAGE_SIZE,
+  classroomAssignmentPageCount,
+  sliceClassroomAssignmentPage,
+} from "@/components/instructor/codebench/classroom-assignment-pager"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { cn } from "@/lib/utils"
 
 type Props = {
+  active?: boolean
+  seed?: string | null
+  onSeedHandled: () => void
   onOpenClassroomInIde: (handoff: InstructorClassroomHandoff) => void
   onOpenLibraryInIde: (item: InstructorLibraryItem) => void
 }
 
 const CLASSROOM_POINTS_HREF = "/faculty/dashboard/assessments/classroom-points"
 
-function questionPreview(text: string, max = 160) {
-  const plain = text.replace(/\s+/g, " ").trim()
-  if (plain.length <= max) return plain
-  return `${plain.slice(0, max).trim()}…`
-}
+import { questionPreview } from "./question-preview"
 
 function ChallengeCard({
   row,
@@ -80,15 +70,11 @@ function ChallengeCard({
     <article className={cn(chrome.card, "instructor-lift-card flex flex-col gap-3 p-4")}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
-          <p className={cn("text-sm font-semibold leading-snug", PORTAL_TEXT)}>{row.title}</p>
+          <p className={cn("text-sm font-semibold leading-snug", PORTAL_TEXT)}>{questionPreview(row.title)}</p>
           <p className={cn("line-clamp-3 text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>{preview}</p>
         </div>
         <div className="flex shrink-0 items-start gap-1">
-          <InstructorClassroomAssignmentActions
-            submission={row}
-            sessions={sessions}
-            onMutated={onMutated}
-          />
+          <InstructorClassroomAssignmentActions submission={row} sessions={sessions} onMutated={onMutated} />
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--cc-accent)_12%,var(--card))] text-[var(--cc-accent)]">
             <Code2 className="h-4 w-4" />
           </div>
@@ -141,7 +127,9 @@ function DraftChallengeCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <p className={cn("text-sm font-semibold leading-snug", PORTAL_TEXT)}>{item.title}</p>
-          <p className={cn("line-clamp-2 text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>{item.description}</p>
+          <p className={cn("line-clamp-2 text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>
+            {questionPreview(item.description ?? "")}
+          </p>
         </div>
         <Badge variant="outline" className="shrink-0 text-[10px]">
           Draft
@@ -164,16 +152,23 @@ function DraftChallengeCard({
   )
 }
 
-export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpenLibraryInIde }: Props) {
+export function InstructorCodebenchChallengesPanel({
+  active = true,
+  seed,
+  onSeedHandled,
+  onOpenClassroomInIde,
+  onOpenLibraryInIde,
+}: Props) {
   const chrome = facultyEmbedChrome("codebench")
   const { toast } = useToast()
   const { courseScopeVersion } = useInstructorDashboardV2()
   const [sessionFilter, setSessionFilter] = useState<string>(defaultFacultySessionFilter)
   const [showCreate, setShowCreate] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [sessions, setSessions] = useState<string[]>(["all"])
+  const sessions = useBenchSections()
   const [formValues, setFormValues] = useState<ClassroomAssignmentFormValues>(() => ({
     ...emptyClassroomAssignmentForm(),
+    session: sessionFilter === "all" ? null : sessionFilter,
     submissionKind: CLASSROOM_SUBMISSION_KIND_CODE,
     neverExpires: true,
   }))
@@ -181,53 +176,50 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
 
   const { submissions, loading, error, reload } = useInstructorClassroomAssignments(sessionFilter)
   const libraryDrafts = useMemo(
-    () => loadInstructorLibrary().items.filter((item) => item.category === "challenges"),
-    [],
+    () => (active ? loadInstructorLibrary().items.filter((item) => item.category === "challenges") : []),
+    [active],
   )
 
   useEffect(() => {
     setSessionFilter(defaultFacultySessionFilter())
   }, [courseScopeVersion])
 
+  const [query, setQuery] = useState("")
+  useEffect(() => {
+    if (!seed) return
+    if (formValues.title.trim() || formValues.description.trim()) {
+      setShowCreate(true)
+      return
+    }
+    setFormValues((prev) => ({ ...prev, title: seed, session: sessionFilter === "all" ? null : sessionFilter }))
+    setShowCreate(true)
+    onSeedHandled()
+  }, [seed, onSeedHandled, formValues.title, formValues.description, sessionFilter])
   const codeChallenges = useMemo(
     () =>
       submissions.filter(
-        (row) => String(row.submission_kind ?? CLASSROOM_SUBMISSION_KIND_CODE).toLowerCase() === CLASSROOM_SUBMISSION_KIND_CODE,
+        (row) =>
+          (row.title ?? "").toLowerCase().includes(query.trim().toLowerCase()) &&
+          String(row.submission_kind ?? CLASSROOM_SUBMISSION_KIND_CODE).toLowerCase() ===
+            CLASSROOM_SUBMISSION_KIND_CODE,
       ),
-    [submissions],
+    [submissions, query],
   )
-
-  const challengePaging = paginateCodebenchList(codeChallenges, listPage, CODEBENCH_CHALLENGES_PAGE_SIZE)
+  const listPageCount = classroomAssignmentPageCount(codeChallenges.length)
+  const safeListPage = Math.min(listPage, listPageCount)
+  const pagedChallenges = sliceClassroomAssignmentPage(codeChallenges, safeListPage)
 
   useEffect(() => {
     setListPage(1)
   }, [sessionFilter, submissions.length])
 
   const sessionOptions = useMemo(() => {
-    const set = new Set<string>(["all"])
+    const set = new Set<string>([...sessions, sessionFilter])
     for (const row of submissions) {
       if (row.session?.trim()) set.add(row.session.trim())
     }
     return Array.from(set)
-  }, [submissions])
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const response = await instructorApiFetch("/api/instructor/sessions", {
-          headers: buildInstructorAuthorizedApiHeaders(),
-        })
-        if (!response.ok) return
-        const data = (await response.json()) as { sessions?: Array<{ code?: string }> }
-        const codes = [
-          ...new Set((data.sessions?.map((entry) => entry.code).filter(Boolean) as string[]) ?? []),
-        ]
-        setSessions(["all", ...codes])
-      } catch {
-        setSessions(["all"])
-      }
-    })()
-  }, [courseScopeVersion])
+  }, [submissions, sessions, sessionFilter])
 
   const handleCreate = useCallback(async () => {
     if (!formValues.title.trim()) {
@@ -257,9 +249,8 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
       return
     }
 
-    const instructorId =
-      typeof window !== "undefined" ? Number(window.localStorage.getItem("instructorId")) : NaN
-    if (!Number.isFinite(instructorId)) {
+    const instructorId = typeof window !== "undefined" ? Number(window.localStorage.getItem("instructorId")) : NaN
+    if (!Number.isSafeInteger(instructorId) || instructorId < 1) {
       toast({
         title: "Session error",
         description: "Could not resolve your instructor session. Sign in again and retry.",
@@ -270,7 +261,7 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
 
     try {
       setCreating(true)
-      const response = await studentApiFetch("/api/classroom-points/submissions", {
+      const response = await instructorApiFetch("/api/classroom-points/submissions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -296,6 +287,7 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
       })
       setFormValues({
         ...emptyClassroomAssignmentForm(),
+        session: sessionFilter === "all" ? null : sessionFilter,
         submissionKind: CLASSROOM_SUBMISSION_KIND_CODE,
         neverExpires: true,
       })
@@ -310,7 +302,7 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
     } finally {
       setCreating(false)
     }
-  }, [formValues, reload, toast])
+  }, [formValues, reload, toast, sessionFilter])
 
   return (
     <div className="instructor-challenges-panel flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden pr-1">
@@ -319,38 +311,41 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
           <div className="min-w-0 space-y-2">
             <div className="flex items-center gap-2">
               <Target className="h-4 w-4 shrink-0 text-[var(--cc-accent)]" />
-              <h2 className={cn("text-base font-semibold", PORTAL_TEXT)}>Coding challenges</h2>
+              <h2 className={cn("text-base font-semibold", PORTAL_TEXT)}>Challenges</h2>
             </div>
             <p className={cn("max-w-2xl text-sm leading-relaxed", PORTAL_TEXT_MUTED)}>
-              Publish assignable coding problems through{" "}
-              <strong className="font-medium text-[var(--cc-text)]">Classroom Points</strong>. Students submit code
-              there; you approve submissions and award points. Use the IDE here to write starter code and demo live.
+              Create a coding challenge or open an existing assignment in the IDE.
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" onClick={() => void reload()} disabled={loading}>
-              {loading ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+              {loading ? (
+                <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="mr-1 h-3.5 w-3.5" />
+              )}
               Refresh
             </Button>
-            <Button type="button" size="sm" onClick={() => setShowCreate((value) => !value)}>
-              <Plus className="mr-1 h-3.5 w-3.5" />
-              {showCreate ? "Cancel" : "New challenge"}
-            </Button>
+            {!showCreate && (
+              <Button type="button" size="sm" onClick={() => setShowCreate(true)} disabled={creating}>
+                <Plus className="mr-1 h-3.5 w-3.5" />
+                New challenge
+              </Button>
+            )}
           </div>
         </div>
 
-        <ol className={cn("instructor-steps-grid text-xs", PORTAL_TEXT_MUTED)}>
-          <li className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/30 px-3 py-2">
-            <span className="font-semibold text-[var(--cc-text)]">1. Create</span> — title + problem description
-          </li>
-          <li className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/30 px-3 py-2">
-            <span className="font-semibold text-[var(--cc-text)]">2. Teach</span> — open in IDE with starter code
-          </li>
-          <li className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/30 px-3 py-2">
-            <span className="font-semibold text-[var(--cc-text)]">3. Grade</span> — approve in Classroom Points
-          </li>
-        </ol>
-
+        <input
+          type="search"
+          aria-label="Search challenges"
+          placeholder="Search challenges by title"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setListPage(1)
+          }}
+          className="w-full h-10 px-3 rounded-xl border bg-[var(--card)] text-sm focus-visible:outline-violet-500"
+        />
         <Link
           href={CLASSROOM_POINTS_HREF}
           className="inline-flex items-center gap-1 text-xs font-medium text-[var(--cc-accent)] hover:underline"
@@ -360,13 +355,35 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
         </Link>
       </div>
 
+      {seed && (
+        <section className="space-y-2 rounded-xl border border-[var(--border)] p-3 text-sm">
+          <p>
+            Keep this draft or replace its title with <strong>{seed}</strong> from Canvas.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setFormValues((prev) => ({ ...prev, title: seed }))
+                onSeedHandled()
+                setShowCreate(true)
+              }}
+            >
+              Replace title
+            </Button>
+            <Button size="sm" variant="outline" onClick={onSeedHandled}>
+              Keep draft
+            </Button>
+          </div>
+        </section>
+      )}
       {showCreate ? (
         <div className={cn(chrome.card, "space-y-5 p-4 sm:p-5")}>
           <div>
             <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>New coding challenge</p>
             <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>
-              This creates a <strong>Code assignment</strong> in Classroom Points. Solution uploads use the Classroom
-              Points module directly.
+              This creates a <strong>Code assignment</strong> in Classroom Points. Solution uploads use the
+              Classroom Points module directly.
             </p>
           </div>
 
@@ -383,7 +400,7 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
           />
 
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={() => void handleCreate()} disabled={creating}>
+            <Button type="button" onClick={() => void handleCreate()} disabled={creating || !!seed}>
               {creating ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
               Publish challenge
             </Button>
@@ -396,7 +413,7 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Published challenges</h3>
+          <h3 className={cn("text-sm font-semibold", PORTAL_TEXT)}>Classroom questions</h3>
           {sessionOptions.length > 1 ? (
             <div className="flex flex-wrap gap-1.5">
               {sessionOptions.map((session) => (
@@ -406,7 +423,12 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
                   size="sm"
                   variant={sessionFilter === session ? "default" : "outline"}
                   className="h-7 text-xs"
-                  onClick={() => setSessionFilter(session)}
+                  aria-pressed={sessionFilter === session}
+                  onClick={() => {
+                    setSessionFilter(session)
+                    if (!showCreate && !formValues.title && !formValues.description)
+                      setFormValues((prev) => ({ ...prev, session: session === "all" ? null : session }))
+                  }}
                 >
                   {session === "all" ? "All sections" : session}
                 </Button>
@@ -422,6 +444,13 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
             <Loader2 className="h-4 w-4 animate-spin" />
             Loading course challenges…
           </div>
+        ) : !codeChallenges.length && query.trim() ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-4 text-sm">
+            No matching challenges
+            <Button variant="outline" size="sm" onClick={() => setQuery("")}>
+              Clear search
+            </Button>
+          </div>
         ) : codeChallenges.length === 0 ? (
           <div className={cn(chrome.card, "space-y-3 p-6 text-center")}>
             <p className={cn("text-sm font-medium", PORTAL_TEXT)}>No coding challenges yet</p>
@@ -436,7 +465,7 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
         ) : (
           <div className="space-y-3">
             <div className="instructor-challenges-grid grid grid-cols-1 gap-4">
-              {challengePaging.rows.map((row) => (
+              {pagedChallenges.map((row) => (
                 <ChallengeCard
                   key={row.id}
                   row={row}
@@ -446,10 +475,10 @@ export function InstructorCodebenchChallengesPanel({ onOpenClassroomInIde, onOpe
                 />
               ))}
             </div>
-            <CodebenchListPagination
-              page={challengePaging.page}
-              pageSize={CODEBENCH_CHALLENGES_PAGE_SIZE}
-              totalItems={challengePaging.total}
+            <ClassroomAssignmentPager
+              page={safeListPage}
+              total={codeChallenges.length}
+              pageSize={CLASSROOM_ASSIGNMENT_PAGE_SIZE}
               onPageChange={setListPage}
             />
           </div>

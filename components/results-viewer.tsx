@@ -1,5 +1,9 @@
 "use client"
 
+import { ResultsSkeleton } from "@/components/results/results-skeleton"
+import {useQueryClient} from "@tanstack/react-query"
+import {useRef} from "react"
+import {reportQuery,reportScope,invalidateReports} from "@/lib/data/faculty-reports"
 import { useEffect, useState, useMemo, useCallback, startTransition } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -17,7 +21,6 @@ import {
   AlertTriangle, 
   Flag,
   Eye, 
-  Edit, 
   LayoutGrid, 
   List, 
   Users, 
@@ -74,18 +77,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { InstructorAdvancedAnalytics } from "@/components/instructor-advanced-analytics"
+import { CanvasSync } from "@/components/canvas-assessment-sync"
 import { CanvasExportPanel } from "@/components/canvas-export-panel"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import { facultyInnerMenuProps, FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
 import {
   FacultyIntegratedToolbar,
-  facultyToolbarFilterButtonClass,
   facultyToolbarIconButtonClass,
   facultyToolbarSelectTriggerClass,
 } from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
 import { getFacultyModuleTheme } from "@/lib/faculty-module-themes"
-import { AN_META, AN_PANEL, PORTAL_TEXT_MUTED } from "@/lib/analytics/analytics-instructor-ui"
+import { AN_META } from "@/lib/analytics/analytics-instructor-ui"
 import { cn } from "@/lib/utils"
 import { CANVAS_EXTRA_EXPORT_COLUMNS } from "@/lib/canvas-extra-export-columns"
 import { buildSessionAssessmentExportBasename } from "@/lib/results-pdf-filename"
@@ -139,7 +142,7 @@ interface Result {
   retake_enabled?: boolean
   retake_limit?: number
   retake_policy?: string
-  is_final_grade?: boolean
+  deleted_at?: string
   violation_log?: Array<{ type?: string }>
   /** True when pending review (requires_review w/o instructor review) or anti-cheat thresholds (from API) */
   is_flagged?: boolean
@@ -309,6 +312,14 @@ function resultsViewerGradeColorClass(r: Result): string {
   return "text-red-600 dark:text-red-400"
 }
 
+function resultsViewerGradeStateLabel(r: Result): string {
+  if (resultShouldShowPnd(r)) return "Pending"
+  const pct = Number(r.percentage ?? 0)
+  if (pct >= 70) return "Pass"
+  if (pct >= 50) return "Needs review"
+  return "Needs work"
+}
+
 function isAttemptInProgress(r: Result): boolean {
   return r.is_in_progress === true
 }
@@ -450,6 +461,8 @@ function AttemptResultActions({
   canSetFinalGrade = false,
   onSetFinalGrade,
   settingFinalAttemptId = null,
+  onReopen,
+  reopeningAttemptId = null,
 }: {
   result: Result
   resultsBase: string
@@ -459,6 +472,8 @@ function AttemptResultActions({
   canSetFinalGrade?: boolean
   onSetFinalGrade?: (attemptId: number) => void
   settingFinalAttemptId?: number | null
+  onReopen?: (attemptId: number) => void
+  reopeningAttemptId?: number | null
 }) {
   const inProgress = isAttemptInProgress(result)
   const iconSize = compact ? "h-3.5 w-3.5" : "h-4 w-4"
@@ -470,6 +485,23 @@ function AttemptResultActions({
   }`
   const pendingTitle =
     "Student is still taking this assessment. Results will be available after they submit."
+  const reopenButton = onReopen ? (
+    <Button
+      variant="outline"
+      size="icon"
+      disabled={reopeningAttemptId === result.attempt_id}
+      title="Reopen this attempt so the student continues where they stopped"
+      aria-label="Reopen attempt"
+      onClick={() => onReopen(result.attempt_id)}
+      className={`${btnSize} p-0 shrink-0 border-amber-200 text-amber-700 hover:bg-amber-50 hover:border-amber-300 transition-all rounded-lg`}
+    >
+      {reopeningAttemptId === result.attempt_id ? (
+        <Loader2 className={`${iconSize} animate-spin`} />
+      ) : (
+        <RotateCcw className={iconSize} />
+      )}
+    </Button>
+  ) : null
 
   if (inProgress) {
     return (
@@ -484,6 +516,7 @@ function AttemptResultActions({
         >
           <Clock className={iconSize} />
         </Button>
+        {reopenButton}
         <Button
           variant="outline"
           size="icon"
@@ -527,6 +560,7 @@ function AttemptResultActions({
           <Eye className={iconSize} />
         </Button>
       </Link>
+      {reopenButton}
       <Button
         variant="outline"
         size="icon"
@@ -637,6 +671,9 @@ export function ResultsViewer({
   const resultsBase = getResultsBase(userType, embedInDashboard)
   const router = useRouter()
   const { toast } = useToast()
+  const reportClient = useQueryClient()
+  const requestId = useRef(0)
+  const [readFailed,setReadFailed]=useState(false)
   const { courseScopeVersion } = useInstructorDashboardV2()
   const { codes: catalogCodes, labelByCode, entries: sessionCatalogEntries } = useSessionCatalog()
   const catalogCodeSet = useMemo(() => new Set(catalogCodes), [catalogCodes])
@@ -644,6 +681,7 @@ export function ResultsViewer({
   const [allQuizzes, setAllQuizzes] = useState<Quiz[]>([])
   const [results, setResults] = useState<Result[]>([])
   const [allResults, setAllResults] = useState<Result[]>([])
+  useEffect(()=>()=>{requestId.current++},[courseScopeVersion])
   const [resultsCache, setResultsCache] = useState<Result[] | null>(null) // Fetched once, filtered client-side
   const [loading, setLoading] = useState(true)
   const [refreshError, setRefreshError] = useState<string | null>(null)
@@ -690,6 +728,11 @@ export function ResultsViewer({
   )
   const [showRetakes, setShowRetakes] = usePersistedState(`${userType}-results-retakes-${storageScope}`, false, "local")
   const [settingFinalAttemptId, setSettingFinalAttemptId] = useState<number | null>(null)
+  const [reopeningAttemptId, setReopeningAttemptId] = useState<number | null>(null)
+  const [reopenRequests, setReopenRequests] = useState<
+    { id: number; attempt_id: number; student_name: string; quiz_title: string; reason: string }[]
+  >([])
+  const [resolvingRequestId, setResolvingRequestId] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = usePersistedState<string>(
     `${userType}-results-flagged-search-${storageScope}`,
     "",
@@ -700,17 +743,18 @@ export function ResultsViewer({
   const [showClearDialog, setShowClearDialog] = useState(false)
   const [showExportModal, setShowExportModal] = useState(false)
   const [exportZipBusy, setExportZipBusy] = useState(false)
+  const [canvasUploadBusy, setCanvasUploadBusy] = useState(false)
   const [bulkFinalizing, setBulkFinalizing] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [deleteAttemptId, setDeleteAttemptId] = useState<number | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const [deletedResult, setDeletedResult] = useState<Result | null>(null)
-  const [deletingAttemptId, setDeletingAttemptId] = useState<number | null>(null)
+  const [, setDeletedResult] = useState<Result | null>(null)
+  const [, setDeletingAttemptId] = useState<number | null>(null)
   const [canvasExportRefreshing, setCanvasExportRefreshing] = useState(false)
   const [canvasExportRefreshKey, setCanvasExportRefreshKey] = useState(0)
 
   useScrollRestoration(`${userType}-results-${embedInDashboard ? "dash" : "legacy"}`)
-  const [totalResults, setTotalResults] = useState(0)
+  const [, setTotalResults] = useState(0)
   const [filteredCount, setFilteredCount] = useState(0)
   
   // Pagination state
@@ -749,22 +793,12 @@ export function ResultsViewer({
   const fetchQuizzes = useCallback(async (signal?: AbortSignal) => {
     try {
       const instructorId = userType === 'admin' ? '1' : localStorage.getItem('instructorId') || '1'
-      const instructorHeaders: Record<string, string> =
-        userType === "instructor" ? buildInstructorAuthorizedApiHeaders() : {}
-      
       const allQuizzesData: Quiz[] = []
       
       if (userType === "instructor") {
-        const response = await instructorApiFetch("/api/instructor/quizzes", {
-          headers: instructorHeaders,
-          signal,
-        })
-        if (signal?.aborted) return
-        if (!response.ok) {
-          console.error("[Results Viewer] quizzes fetch failed:", response.status)
-          return
-        }
-        const data = await response.json()
+        const scope=JSON.stringify(reportScope())
+        const data=await reportClient.fetchQuery(reportQuery<{quizzes:Quiz[]}>("instructor/quizzes",60000))
+        if(signal?.aborted||scope!==JSON.stringify(reportScope()))return
         const list = data.quizzes || []
         for (const q of list) {
           allQuizzesData.push({
@@ -787,7 +821,7 @@ export function ResultsViewer({
             if (signal?.aborted) return
             const data = await response.json()
             if (data.assessments && data.assessments.length > 0) {
-              const typedAssessments = data.assessments.map((q: any) => ({
+              const typedAssessments = data.assessments.map((q: Quiz) => ({
                 ...q,
                 assessment_type: displayType
               }))
@@ -807,7 +841,7 @@ export function ResultsViewer({
       if (signal?.aborted) return
       console.error("[v0] Failed to fetch quizzes:", error)
     }
-  }, [userType])
+  }, [userType, reportClient])
 
   const filterQuizzes = useCallback(() => {
     let filtered = [...allQuizzes]
@@ -868,13 +902,27 @@ export function ResultsViewer({
   }, [catalogCodes, selectedSession, setSelectedSession])
 
   // Fetch ALL results once (all 4 types) - no refetch on menu/filter change
-  const fetchAllResultsOnce = useCallback(async (): Promise<{ ok: boolean; count: number }> => {
+  const fetchAllResultsOnce = useCallback(async (force=true): Promise<{ ok: boolean; count: number }> => {
+    const serial=++requestId.current
+    const scope=userType==="instructor"?JSON.stringify(reportScope()):""
+    const stale=()=>serial!==requestId.current||(userType==="instructor"&&JSON.stringify(reportScope())!==scope)
     setLoading(true)
+    setReadFailed(false)
     try {
-      const headers: Record<string, string> =
-        userType === "instructor"
-          ? buildInstructorAuthorizedApiHeaders()
-          : {}
+      if(userType==="instructor"){
+        if(force)await invalidateReports(reportClient)
+        if(stale())return {ok:false,count:0}
+        const opts=reportQuery<{results:Result[]}>("instructor/results?showRetakes=true")
+        if(!opts.enabled) throw Error("Select a course to load results")
+        const data=await reportClient.fetchQuery(opts)
+        if(stale())return {ok:false,count:0}
+        if(!Array.isArray(data.results))throw Error("Invalid results")
+        const rows=Array.from(new Map(data.results.map(r=>[r.attempt_id,r])).values())
+        setResultsCache(rows)
+        setAllResults(rows)
+        return {ok:true,count:rows.length}
+      }
+      const headers: Record<string, string> = {}
       if (userType === "admin") {
         const adminSession = sessionStorage.getItem("adminSession") || ""
         const adminId = sessionStorage.getItem("adminId") || ""
@@ -891,16 +939,11 @@ export function ResultsViewer({
       const entries = Object.entries(typeMap) as [string, string][]
 
       // Fetch all 4 types in parallel with showRetakes=true (get all attempts for client-side filtering)
-      const urls = entries.map(([displayType, apiType]) =>
-        userType === "instructor"
-          ? `${apiPrefix}/results?assessment_type=${displayType}&showRetakes=true`
-          : `/api/${apiType}/results?showRetakes=true`
-      )
-
+      const urls = entries.map(([,apiType]) => `/api/${apiType}/results?showRetakes=true`)
       const responses = await Promise.all(
         urls.map((url) => fetch(url, { headers, cache: "no-store" })),
       )
-      let allResults: Result[] = []
+      const allResults: Result[] = []
 
       for (let i = 0; i < responses.length; i++) {
         const res = responses[i]
@@ -908,7 +951,7 @@ export function ResultsViewer({
         if (!res.ok) continue
         const data = await res.json()
         if (data.error || !data.results) continue
-        const typed = (data.results || []).map((r: any) => ({
+        const typed = (data.results || []).map((r: Result & {title?:string}) => ({
           ...r,
           assessment_type: displayType,
           quiz_title: r.assessment_title || r.quiz_title || r.title
@@ -920,19 +963,20 @@ export function ResultsViewer({
       setResultsCache(unique)
       setAllResults(unique)
       return { ok: true, count: unique.length }
-    } catch (error) {
-      console.error("[Results Viewer] Failed to fetch results:", error)
-      setResultsCache([])
-      setAllResults([])
+    } catch {
+      if(stale())return {ok:false,count:0}
+      setReadFailed(true)
+      setResultsCache(prev=>prev??[])
       return { ok: false, count: 0 }
     } finally {
-      setLoading(false)
+      if(!stale())setLoading(false)
     }
-  }, [apiPrefix, userType])
+  }, [reportClient, userType])
 
   const handleCanvasExportRefresh = useCallback(async () => {
     setCanvasExportRefreshing(true)
     try {
+      await invalidateReports(reportClient)
       await fetchQuizzes()
       setResultsCache(null)
       await fetchAllResultsOnce()
@@ -947,7 +991,7 @@ export function ResultsViewer({
     } finally {
       setCanvasExportRefreshing(false)
     }
-  }, [fetchQuizzes, fetchAllResultsOnce, toast])
+  }, [fetchQuizzes, fetchAllResultsOnce, toast, reportClient])
 
   // Filter from cache - no fetch. Runs when cache, menu, or filters change.
   const applyFiltersFromCache = useCallback(() => {
@@ -1115,6 +1159,92 @@ export function ResultsViewer({
     [userType, settingFinalAttemptId, fetchAllResultsOnce, toast],
   )
 
+  const loadReopenRequests = useCallback(async () => {
+    if (userType !== "instructor") return
+    try {
+      const res = await instructorApiFetch("/api/instructor/results/reopen-requests", {
+        headers: buildInstructorAuthorizedApiHeaders(),
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      setReopenRequests(Array.isArray(data.requests) ? data.requests : [])
+    } catch {
+      setReopenRequests([])
+    }
+  }, [userType])
+
+  useEffect(() => {
+    void loadReopenRequests()
+  }, [loadReopenRequests, courseScopeVersion])
+
+  const handleReopenAttempt = useCallback(
+    async (attemptId: number) => {
+      if (reopeningAttemptId != null) return
+      setReopeningAttemptId(attemptId)
+      try {
+        const res = await instructorApiFetch("/api/instructor/results/reopen", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...buildInstructorAuthorizedApiHeaders(),
+          },
+          body: JSON.stringify({ attemptId }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || "Could not reopen this attempt")
+        toast({
+          title: "Attempt reopened",
+          description: data.message || "The student can continue where they stopped.",
+        })
+        setResultsCache(null)
+        await fetchAllResultsOnce()
+        await loadReopenRequests()
+      } catch (e) {
+        toast({
+          title: "Could not reopen",
+          description: e instanceof Error ? e.message : "Try again.",
+          variant: "destructive",
+        })
+      } finally {
+        setReopeningAttemptId(null)
+      }
+    },
+    [reopeningAttemptId, fetchAllResultsOnce, loadReopenRequests, toast],
+  )
+
+  const handleResolveReopenRequest = useCallback(
+    async (requestId: number, action: "approve" | "deny") => {
+      setResolvingRequestId(requestId)
+      try {
+        const res = await instructorApiFetch("/api/instructor/results/reopen-requests", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...buildInstructorAuthorizedApiHeaders(),
+          },
+          body: JSON.stringify({ requestId, action }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || "Could not update this request")
+        toast({
+          title: action === "approve" ? "Student can continue" : "Request denied",
+          description: data.message,
+        })
+        setResultsCache(null)
+        await fetchAllResultsOnce()
+        await loadReopenRequests()
+      } catch (e) {
+        toast({
+          title: "Could not update request",
+          description: e instanceof Error ? e.message : "Try again.",
+          variant: "destructive",
+        })
+      } finally {
+        setResolvingRequestId(null)
+      }
+    },
+    [fetchAllResultsOnce, loadReopenRequests, toast],
+  )
 
   const handleBulkFinalizeResults = useCallback(async () => {
     if (bulkFinalizing || userType === "admin") return
@@ -1223,7 +1353,7 @@ export function ResultsViewer({
     if (activeMenu === "canvas-export" && userType !== "instructor") {
       setActiveMenu("all")
     }
-  }, [activeMenu, userType])
+  }, [activeMenu, userType,setActiveMenu])
   
   // Update assessment type filter when menu changes
   // Use startTransition to mark this as non-urgent to prevent blocking UI
@@ -1247,7 +1377,7 @@ export function ResultsViewer({
       // Reset to page 1 when menu changes
       setCurrentPage(1)
     })
-  }, [activeMenu])
+  }, [activeMenu,setSelectedAssessmentType,setSelectedQuiz])
   
   // Reset to page 1 when filters or sort change
   useEffect(() => {
@@ -1281,25 +1411,32 @@ export function ResultsViewer({
         setSelectedQuiz("all")
       })
     }
-  }, [selectedSession, selectedAssessmentType, activeMenu])
+  }, [selectedSession, selectedAssessmentType, activeMenu,setSelectedQuiz])
 
+  const deletedRequest = useRef<AbortController | null>(null)
+  const [deletedLoading, setDeletedLoading] = useState(false)
   const fetchDeletedResults = useCallback(async () => {
-    setLoading(true)
+    deletedRequest.current?.abort()
+    const controller = new AbortController()
+    deletedRequest.current = controller
+    setDeletedLoading(true)
     try {
       const params = new URLSearchParams()
       if (selectedSession !== "all") params.append("section", selectedSession)
       if (selectedAssessmentType !== "all") params.append("assessmentType", selectedAssessmentType)
       
       const response = await fetch(`${apiPrefix}/results/deleted?${params.toString()}`, {
+        signal: controller.signal, cache: "no-store",
         headers: userType === "instructor" ? buildInstructorAuthorizedApiHeaders() : undefined,
       })
       const data = await response.json()
+      if (controller.signal.aborted) return
       
-      if (data.error) {
+      if (!response.ok || data.error) {
         throw new Error(data.error)
       }
       
-      const deletedResults = (data.results || []).map((r: any) => ({
+      const deletedResults: Result[] = (data.results || []).map((r: Result & {title?:string}) => ({
         ...r,
         quiz_title: r.assessment_title || r.quiz_title || r.title,
         assessment_type: r.assessment_type || 'quiz',
@@ -1315,6 +1452,7 @@ export function ResultsViewer({
       setTotalResults(uniqueDeletedResults.length)
       setFilteredCount(uniqueDeletedResults.length)
     } catch (error) {
+      if (controller.signal.aborted) return
       console.error("[Results Viewer] Failed to fetch deleted results:", error)
       setResults([])
       setTotalResults(0)
@@ -1325,7 +1463,7 @@ export function ResultsViewer({
         variant: "destructive",
       })
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) setDeletedLoading(false)
     }
   }, [selectedSession, selectedAssessmentType, apiPrefix, toast, userType])
 
@@ -1352,7 +1490,7 @@ export function ResultsViewer({
       })
 
       // Refresh deleted results
-      fetchDeletedResults()
+      if (!deletedRequest.current?.signal.aborted) void fetchDeletedResults()
       // Also refresh main results to show the restored item
       fetchResults()
     } catch (error) {
@@ -1369,13 +1507,15 @@ export function ResultsViewer({
   useEffect(() => {
     if (activeMenu === "analytics" || activeMenu === "deleted" || activeMenu === "canvas-export") return
     if (resultsCache !== null) return // Already fetched
-    void fetchAllResultsOnce()
-  }, [activeMenu, resultsCache, fetchAllResultsOnce])
+    void fetchAllResultsOnce(false)
+  }, [activeMenu, resultsCache, fetchAllResultsOnce,courseScopeVersion])
 
   // Deleted menu: fetch when switching to deleted
   useEffect(() => {
-    if (activeMenu === "deleted") fetchDeletedResults()
-  }, [activeMenu, fetchDeletedResults])
+    if (activeMenu !== "deleted") return
+    void fetchDeletedResults()
+    return () => deletedRequest.current?.abort()
+  }, [activeMenu, fetchDeletedResults, courseScopeVersion])
 
   // Apply filters from cache when cache or filters change (no refetch)
   useEffect(() => {
@@ -1578,6 +1718,57 @@ export function ResultsViewer({
     }
   }
 
+  const handleUploadPdfsToEcourses = async () => {
+    if (!exportFiltersReady || results.length === 0 || canvasUploadBusy) return
+    setCanvasUploadBusy(true)
+    let ok = 0
+    let failed = 0
+    try {
+      for (const row of results) {
+        try {
+          const viewRes = await fetch(`${apiPrefix}/results/${row.attempt_id}/view`, {
+            headers: { ...exportAuthHeaders() },
+            cache: "no-store",
+          })
+          const payload = await viewRes.json()
+          if (!viewRes.ok || !payload) {
+            failed++
+            continue
+          }
+          if (!payload.questions) payload.questions = []
+          const atype = row.assessment_type ?? (selectedAssessmentType !== "all" ? selectedAssessmentType : "quiz")
+          const pdfBuf = await generateQuizResultsPdfArrayBuffer(payload, atype)
+          const bytes = new Uint8Array(pdfBuf)
+          let binary = ""
+          for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
+          const res = await instructorApiFetch("/api/instructor/canvas/documents", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              section: row.section,
+              kind: "results",
+              assessmentType: atype,
+              studentId: payload.student_id || row.student_id,
+              filename: getResultsPdfFilenameForZip(payload, atype, row.attempt_id),
+              pdfBase64: btoa(binary),
+            }),
+          })
+          if (!res.ok) failed++
+          else ok++
+        } catch {
+          failed++
+        }
+      }
+      toast({
+        title: ok ? "PDFs uploaded to eCourses" : "Nothing uploaded",
+        description: `${ok} attached. ${failed} skipped. Posted grades were not changed.`,
+        variant: ok ? "default" : "destructive",
+      })
+    } finally {
+      setCanvasUploadBusy(false)
+    }
+  }
+
   const handleDeleteResult = async (attemptId: number) => {
     setDeleting(true)
     setDeletingAttemptId(attemptId)
@@ -1611,6 +1802,7 @@ export function ResultsViewer({
 
       setDeleteAttemptId(null)
       
+      void invalidateReports(reportClient)
       // No need to refetch - optimistic update is sufficient
       // Only refetch if we need to sync with server (e.g., for counts)
       // But since we're updating allResults, menu counts will update automatically
@@ -1735,17 +1927,7 @@ export function ResultsViewer({
   const renderResultsContent = () => {
     if (activeMenu === "canvas-export") return null
 
-    // Loading state: show in table area, not at top
-    if (loading) {
-      return (
-        <div className="bg-white/80 dark:bg-white/[0.02] backdrop-blur-sm border border-slate-200/60 dark:border-white/[0.08] rounded-xl sm:rounded-2xl shadow-sm overflow-hidden min-w-0 max-w-full min-h-[320px] flex items-center justify-center">
-          <div className="flex flex-col items-center gap-3 py-12">
-            <div className={`relative w-10 h-10 ${embedInDashboard ? "border-teal-200 dark:border-teal-500/30 border-2 border-t-transparent" : "border-blue-200 border-2 border-t-transparent"} rounded-full animate-spin`} />
-            <p className="text-sm text-slate-600 dark:text-slate-400">Loading results...</p>
-          </div>
-        </div>
-      )
-    }
+    if (loading && !resultsCache) return <ResultsSkeleton />
 
     // Filter results by active menu to ensure correct assessment type
     const expectedType = getResultsFilterAssessmentType(activeMenu, selectedAssessmentType)
@@ -1912,6 +2094,9 @@ export function ResultsViewer({
                           className={`text-2xl font-bold ${resultsViewerGradeColorClass(result)}`}
                         >
                           {formatResultsViewerGradePercent(result)}
+                          <span className="mt-0.5 block text-xs font-semibold">
+                            {resultsViewerGradeStateLabel(result)}
+                          </span>
                         </p>
                       </div>
                     </div>
@@ -1938,6 +2123,8 @@ export function ResultsViewer({
                       canSetFinalGrade={showRetakes}
                       onSetFinalGrade={handleSetFinalGrade}
                       settingFinalAttemptId={settingFinalAttemptId}
+                      onReopen={userType === "instructor" ? handleReopenAttempt : undefined}
+                      reopeningAttemptId={reopeningAttemptId}
                     />
                   </div>
                 </div>
@@ -2029,14 +2216,13 @@ export function ResultsViewer({
     return (
       <>
         {allAttemptsHelp}
-        <div className="bg-white/80 dark:bg-white/[0.02] backdrop-blur-sm border border-slate-200/60 dark:border-white/[0.08] rounded-xl sm:rounded-2xl shadow-sm overflow-hidden min-w-0 max-w-full">
-          <div className="min-w-0 w-full max-w-full overflow-x-auto">
-            <Table className="w-full">
+        <div className="@container min-w-0 max-w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)]">
+          <div className="min-w-0">
+            <Table className="block w-full [&_tbody]:block [&_thead]:block">
               <TableHeader>
-                <TableRow className="bg-slate-50/80 dark:bg-white/[0.04] hover:bg-slate-50/80 dark:hover:bg-white/[0.04]">
-                  <TableHead
-                    className="font-semibold text-slate-700 dark:text-slate-300 px-4 py-3 cursor-pointer select-none hover:bg-slate-100/80 dark:hover:bg-slate-800/50 transition-colors"
-                    onClick={() => {
+                <TableRow className="flex flex-wrap items-center gap-x-3 bg-black/[.025] px-3 py-1 dark:bg-white/[.04] [&_th]:h-8 [&_th]:min-w-0 [&_th]:p-0 [&_th]:text-xs [&_th]:text-[var(--foreground)]">
+                  <TableHead><span className="text-xs font-normal">Sort by</span></TableHead>
+                  <TableHead><button type="button" className="rounded-lg px-1.5 py-1 hover:bg-[var(--muted)]" onClick={() => {
                       if (sortColumn === "student") {
                         setSortDirection(sortDirection === "asc" ? "desc" : "asc")
                       } else {
@@ -2049,10 +2235,8 @@ export function ResultsViewer({
                       Student
                       {sortColumn === "student" ? (sortDirection === "asc" ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />) : <ChevronDown className="h-4 w-4 opacity-30" />}
                     </div>
-                  </TableHead>
-                  <TableHead
-                    className="font-semibold text-slate-700 dark:text-slate-300 px-4 py-3 cursor-pointer select-none hover:bg-slate-100/80 dark:hover:bg-slate-800/50 transition-colors"
-                    onClick={() => {
+                  </button></TableHead>
+                  <TableHead><button type="button" className="rounded-lg px-1.5 py-1 hover:bg-[var(--muted)]" onClick={() => {
                       if (sortColumn === "score") {
                         setSortDirection(sortDirection === "asc" ? "desc" : "asc")
                       } else {
@@ -2065,10 +2249,8 @@ export function ResultsViewer({
                       Score
                       {sortColumn === "score" ? (sortDirection === "asc" ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />) : <ChevronDown className="h-4 w-4 opacity-30" />}
                     </div>
-                  </TableHead>
-                  <TableHead
-                    className="font-semibold text-slate-700 dark:text-slate-300 px-3 sm:px-4 py-3 cursor-pointer select-none hover:bg-slate-100/80 dark:hover:bg-slate-800/50 transition-colors min-w-[5.5rem]"
-                    onClick={() => {
+                  </button></TableHead>
+                  <TableHead><button type="button" className="rounded-lg px-1.5 py-1 hover:bg-[var(--muted)]" onClick={() => {
                       if (sortColumn === "grade") {
                         setSortDirection(sortDirection === "asc" ? "desc" : "asc")
                       } else {
@@ -2081,10 +2263,8 @@ export function ResultsViewer({
                       Grade
                       {sortColumn === "grade" ? (sortDirection === "asc" ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />) : <ChevronDown className="h-4 w-4 opacity-30" />}
                     </div>
-                  </TableHead>
-                  <TableHead
-                    className="font-semibold text-slate-700 dark:text-slate-300 px-3 sm:px-4 py-3 cursor-pointer select-none hover:bg-slate-100/80 dark:hover:bg-slate-800/50 transition-colors min-w-[6.5rem]"
-                    onClick={() => {
+                  </button></TableHead>
+                  <TableHead><button type="button" className="rounded-lg px-1.5 py-1 hover:bg-[var(--muted)]" onClick={() => {
                       if (sortColumn === "status") {
                         setSortDirection(sortDirection === "asc" ? "desc" : "asc")
                       } else {
@@ -2098,10 +2278,8 @@ export function ResultsViewer({
                       <span className="sm:hidden">Stat.</span>
                       {sortColumn === "status" ? (sortDirection === "asc" ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />) : <ChevronDown className="h-4 w-4 opacity-30" />}
                     </div>
-                  </TableHead>
-                  <TableHead
-                    className="font-semibold text-slate-700 dark:text-slate-300 px-3 sm:px-4 py-3 cursor-pointer select-none hover:bg-slate-100/80 dark:hover:bg-slate-800/50 transition-colors hidden md:table-cell"
-                    onClick={() => {
+                  </button></TableHead>
+                  <TableHead><button type="button" className="rounded-lg px-1.5 py-1 hover:bg-[var(--muted)]" onClick={() => {
                       if (sortColumn === "date") {
                         setSortDirection(sortDirection === "asc" ? "desc" : "asc")
                       } else {
@@ -2114,62 +2292,30 @@ export function ResultsViewer({
                       Date
                       {sortColumn === "date" ? (sortDirection === "asc" ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />) : <ChevronDown className="h-4 w-4 opacity-30" />}
                     </div>
-                  </TableHead>
-                  <TableHead className="font-semibold text-slate-700 dark:text-slate-300 px-3 sm:px-4 py-3 w-[4.5rem]">Actions</TableHead>
+                  </button></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paginatedResults.map((result) => (
                   <Tooltip key={result.attempt_id}>
                     <TooltipTrigger asChild>
-                  <TableRow 
-                    className={`${result.is_retake ? "opacity-60" : ""} hover:bg-slate-50/50 dark:hover:bg-white/[0.03] transition-colors cursor-default`}
-                  >
-                    <TableCell className="px-4 py-3">
-                      <div className="flex items-center gap-3">
-                        <div className={`p-2 rounded-lg ${embedInDashboard ? fp.iconBg : fp.iconBg}`}>
-                          <Users className={`h-4 w-4 ${embedInDashboard ? "text-teal-600 dark:text-teal-400" : "text-blue-600 dark:text-blue-400"}`} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">{result.student_name}</p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <p className="text-xs text-slate-500 dark:text-slate-400">{result.student_id}</p>
-                            <Badge className={`border-0 rounded-md px-1.5 py-0 text-xs ${embedInDashboard ? cn(fp.softBg, fp.iconText) : cn(fp.softBg, fp.iconText)}`}>
-                              {getSectionColumnHeading(result.section, labelByCode)}
-                            </Badge>
-                            <GradeAttemptBadge result={result} showRetakes={showRetakes} />
-                            {!showRetakes && result.is_retake && (
-                              <Badge className="bg-gradient-to-r from-orange-100 to-amber-100 dark:from-orange-950/40 dark:to-amber-950/40 text-orange-700 dark:text-orange-300 border-0 rounded-md px-1.5 py-0 text-xs">
-                                Retake
-                              </Badge>
-                            )}
-                          </div>
-                        </div>
+                  <TableRow className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-[var(--border)] p-3 @min-[34rem]:grid-cols-[minmax(0,1fr)_6rem_8rem] hover:bg-black/[.025] dark:hover:bg-white/[.035]">
+                    <TableCell className="flex min-w-0 items-center gap-2 p-0 whitespace-normal">
+                      <span aria-hidden className="hidden size-9 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--cc-accent)_12%,transparent)] text-xs font-semibold text-[var(--foreground)] @min-[30rem]:grid">{(result.student_name||"?").split(/\s+/).slice(0,2).map(n=>n[0]).join("")}</span>
+                      <div className="min-w-0 break-words">
+                        <div className="font-semibold text-[var(--foreground)]">{result.student_name}</div>
+                        <div className="text-xs text-[#475569] dark:text-[#cbd5e1]">{result.student_id} · {getSectionColumnHeading(result.section,labelByCode)}</div>
+                        <div className="mt-1 text-xs text-[#475569] dark:text-[#cbd5e1]">{result.quiz_title || result.assessment_title} · {formatAttemptStatusLabel(result)}</div>
+                        <GradeAttemptBadge result={result} showRetakes={showRetakes}/>
                       </div>
                     </TableCell>
-                    <TableCell className="px-4 py-3">
-                      <div className="font-semibold text-slate-800 dark:text-slate-100">
-                        {Number(result.score || 0).toFixed(2)}/{result.total_possible_points ?? result.total_questions}
-                      </div>
+                    <TableCell className="p-0 text-right tabular-nums">
+                      <strong className="text-[var(--foreground)]">{isAttemptInProgress(result)?"—":formatResultsViewerGradePercent(result)}</strong>
+                      {!isAttemptInProgress(result)&&<div className="text-xs text-[#475569] dark:text-[#cbd5e1]">{Number(Number(result.score||0).toFixed(2))} / {result.total_possible_points??result.total_questions}</div>}
                     </TableCell>
-                    <TableCell className="px-3 sm:px-4 py-3">
-                      <div
-                        className={`font-semibold tabular-nums whitespace-nowrap ${resultsViewerGradeColorClass(result)}`}
-                      >
-                        {formatResultsViewerGradePercent(result)}
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-3 sm:px-4 py-3">
+                    <TableCell className="col-span-2 flex flex-wrap items-center justify-between gap-1 p-0 @min-[34rem]:col-span-1 @min-[34rem]:justify-end">
                       <ResultStatusBadge result={result} compact />
-                    </TableCell>
-                    <TableCell className="px-3 sm:px-4 py-3 hidden md:table-cell">
-                      <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        <Calendar className={`h-3.5 w-3.5 shrink-0 ${embedInDashboard ? "text-teal-500 dark:text-teal-400" : "text-blue-500"}`} />
-                        <span>{formatAttemptStatusLabel(result)}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-3 sm:px-4 py-3 w-[4.5rem]">
-                      <AttemptResultActions
+                      <AttemptResultActions compact
                         result={result}
                         resultsBase={resultsBase}
                         embedInDashboard={embedInDashboard}
@@ -2177,6 +2323,8 @@ export function ResultsViewer({
                         canSetFinalGrade={showRetakes}
                         onSetFinalGrade={handleSetFinalGrade}
                         settingFinalAttemptId={settingFinalAttemptId}
+                        onReopen={userType === "instructor" ? handleReopenAttempt : undefined}
+                        reopeningAttemptId={reopeningAttemptId}
                       />
                     </TableCell>
                   </TableRow>
@@ -2280,7 +2428,7 @@ export function ResultsViewer({
   // This prevents the "page reload" feeling when switching menus
 
   return (
-    <div className="w-full min-w-0 max-w-full overflow-x-hidden space-y-6">
+    <div className={embedInDashboard ? "flex h-[calc(100dvh-14.5rem)] min-h-[22rem] min-w-0 flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 lg:p-4 overflow-hidden" : "w-full min-w-0 max-w-full overflow-x-hidden space-y-6"}>
       {!embedInDashboard && (
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -2305,35 +2453,75 @@ export function ResultsViewer({
         </div>
       )}
 
-      <FacultyModuleSplitLayout
+      {userType === "instructor" && reopenRequests.length > 0 ? (
+        <Card className="border-amber-200 dark:border-amber-800/60">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Reopen requests</CardTitle>
+            <CardDescription>
+              Students who were kicked out and asked to continue the same attempt.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="divide-y divide-border">
+            {reopenRequests.map((request) => (
+              <div key={request.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{request.student_name || "Student"} · {request.quiz_title}</p>
+                  <p className="text-xs text-muted-foreground">{request.reason}</p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <Button
+                    size="sm"
+                    disabled={resolvingRequestId === request.id}
+                    onClick={() => void handleResolveReopenRequest(request.id, "approve")}
+                  >
+                    Approve
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={resolvingRequestId === request.id}
+                    onClick={() => void handleResolveReopenRequest(request.id, "deny")}
+                  >
+                    Deny
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <FacultyModuleSplitLayout menuWidthClass="lg:w-48 xl:w-52" className="lg:gap-4"
         menu={
           <FacultyModuleSideMenu
-            moduleId="results"
+            {...facultyInnerMenuProps} mobileHorizontal moduleId="results"
             title={embedInHub ? "Manage Results" : "Results & Analytics"}
             activeId={activeMenu}
             onSelect={setActiveMenu}
             items={[
-              { id: "all", label: "All Results", icon: FileText },
-              { id: "quizzes", label: "Quizzes", icon: ClipboardList, badge: menuCounts.quizzes },
-              { id: "homeworks", label: "Homeworks", icon: BookOpen, badge: menuCounts.homeworks },
-              { id: "mid-semester", label: "Mid-Semester", icon: GraduationCap, badge: menuCounts["mid-semester"] },
-              { id: "finals", label: "Finals", icon: Award, badge: menuCounts.finals },
-              { id: "flagged", label: "Flagged", icon: Flag, badge: menuCounts.flagged, tone: "warning" },
+              { id: "all", section:"Assessments", label: "All Results", icon: FileText },
+              { id: "quizzes", section:"Assessments", label: "Quizzes", icon: ClipboardList, badge: menuCounts.quizzes },
+              { id: "homeworks", section:"Assessments", label: "Homework", icon: BookOpen, badge: menuCounts.homeworks },
+              { id: "mid-semester", section:"Assessments", label: "Mid-Semester", icon: GraduationCap, badge: menuCounts["mid-semester"] },
+              { id: "finals", section:"Assessments", label: "Finals", icon: Award, badge: menuCounts.finals },
+              { id: "flagged", section:"Review", label: "Flagged", icon: Flag, badge: menuCounts.flagged, tone: "warning" },
               ...(userType === "instructor"
-                ? [{ id: "canvas-export", label: "Export to Canvas", icon: Upload }]
+                ? [{ id: "canvas-export", section:"Review", label: "eCourses Canvas", icon: Upload }]
                 : []),
-              ...(embedInHub ? [] : [{ id: "analytics", label: "Analytics", icon: BarChart3 }]),
-              { id: "deleted", label: "Deleted Items", icon: TrashIcon, tone: "destructive" as const },
+              ...(embedInHub ? [] : [{ id: "analytics", section:"Review", label: "Analytics", icon: BarChart3 }]),
+              { id: "deleted", section:"Review", label: "Deleted Items", icon: TrashIcon, tone: "destructive" as const },
             ]}
           />
         }
       >
         {/* Main Content Area */}
-        <div className="flex-1 min-w-0 overflow-x-hidden space-y-6">
+        <div key={activeMenu+courseScopeVersion} className="min-h-0 flex-1 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain space-y-3 pr-1">
+          {readFailed && <div role="alert" className="flex items-center justify-between gap-2 text-sm">Results could not be updated.<Button size="sm" variant="outline" onClick={()=>void fetchAllResultsOnce()}>Retry</Button></div>}
           {activeMenu === "analytics" && !embedInHub ? (
             <InstructorAdvancedAnalytics embedInDashboard={embedInDashboard} />
           ) : activeMenu === "canvas-export" && userType === "instructor" ? (
-            <CanvasExportPanel
+            <CanvasSync>
+            <CanvasExportPanel compact
               quizzes={[
                 ...CANVAS_EXTRA_EXPORT_COLUMNS.map((c) => ({ id: c.id, title: c.title })),
                 ...allQuizzes.map((q) => ({ id: q.id, title: q.title })),
@@ -2344,7 +2532,7 @@ export function ResultsViewer({
               refreshKey={canvasExportRefreshKey}
               onRefresh={handleCanvasExportRefresh}
               isRefreshing={canvasExportRefreshing}
-            />
+            /></CanvasSync>
           ) : activeMenu === "deleted" ? (
             <div className="space-y-6">
               <Card className="border border-slate-200/60 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.02] backdrop-blur-sm rounded-xl sm:rounded-2xl shadow-sm overflow-hidden">
@@ -2359,16 +2547,16 @@ export function ResultsViewer({
                     <Button
                       variant="outline"
                       onClick={fetchDeletedResults}
-                      disabled={loading}
+                      disabled={deletedLoading}
                       className="rounded-xl"
                     >
-                      <RefreshCw className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`} />
+                      <RefreshCw className={`h-4 w-4 mr-2 ${deletedLoading ? "animate-spin" : ""}`} />
                       Refresh
                     </Button>
                   </div>
                 </CardHeader>
                 <CardContent className="p-6">
-                  {loading ? (
+                  {deletedLoading ? (
                     <div className="flex items-center justify-center py-12">
                       <Loader2 className="h-8 w-8 animate-spin text-red-600" />
                     </div>
@@ -2415,7 +2603,7 @@ export function ResultsViewer({
                             final: { bg: "bg-red-50 dark:bg-red-950/20", border: "border-red-200 dark:border-red-800", text: "text-red-700 dark:text-red-300" }
                           }
                           
-                          const typeColors = assessmentTypeColors[result.assessment_type] || assessmentTypeColors.quiz
+                          const typeColors = assessmentTypeColors[result.assessment_type ?? "quiz"] || assessmentTypeColors.quiz
                           
                           return (
                             <Card key={result.attempt_id} className={`${typeColors.bg} ${typeColors.border} border-2 shadow-sm hover:shadow-md transition-all duration-200 rounded-xl overflow-hidden`}>
@@ -2519,11 +2707,12 @@ export function ResultsViewer({
               {embedInHub ? (
                 <FacultyIntegratedToolbar
                   moduleId="results"
-                  searchCompact
+                  wrapControls
+                  className="text-[var(--foreground)] [&_button]:max-w-full [&_button[role=combobox]]:max-w-[13rem]"
                   search={searchQuery}
                   onSearchChange={setSearchQuery}
                   onSearchClear={() => setSearchQuery("")}
-                  searchPlaceholder="Search"
+                  searchPlaceholder="Search students or assessments"
                   filters={
                     <>
                       <Select value={selectedSession} onValueChange={setSelectedSession}>
@@ -2531,7 +2720,7 @@ export function ResultsViewer({
                           <SelectValue placeholder="Session" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="all">All Sessions</SelectItem>
+                          <SelectItem value="all">All sections</SelectItem>
                           {availableSessions.map((session) => (
                             <SelectItem key={session} value={session}>
                               {getSectionColumnHeading(session, labelByCode)}
@@ -2811,7 +3000,7 @@ export function ResultsViewer({
                             <SelectValue placeholder="All Sessions" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="all">All Sessions</SelectItem>
+                            <SelectItem value="all">All sections</SelectItem>
                             {availableSessions.map((session) => (
                               <SelectItem key={session} value={session}>
                                 {getSectionColumnHeading(session, labelByCode)}
@@ -2926,6 +3115,24 @@ export function ResultsViewer({
                 <span className="font-medium block text-slate-900 dark:text-slate-100">ZIP</span>
                 <span className="text-xs leading-snug text-slate-600 dark:text-slate-400">
                   manifest.csv + pdfs/ — one PDF per table row (filenames include attempt id when there are retakes).
+                </span>
+              </span>
+            </Button>
+            <Button
+              variant="outline"
+              className="h-auto min-w-0 max-w-full shrink-0 justify-start whitespace-normal rounded-xl border-slate-200 px-4 py-3 text-left dark:border-white/10 [&_svg]:shrink-0"
+              onClick={() => void handleUploadPdfsToEcourses()}
+              disabled={canvasUploadBusy || exportZipBusy || !exportFiltersReady || results.length === 0}
+            >
+              {canvasUploadBusy ? (
+                <Loader2 className="mt-0.5 mr-3 size-4 shrink-0 animate-spin" />
+              ) : (
+                <Upload className="mt-0.5 mr-3 size-4 shrink-0" />
+              )}
+              <span className="min-w-0 text-left">
+                <span className="font-medium block text-slate-900 dark:text-slate-100">eCourses PDFs</span>
+                <span className="text-xs leading-snug text-slate-600 dark:text-slate-400">
+                  Attach each results PDF to that student on eCourses. Does not change posted grades.
                 </span>
               </span>
             </Button>

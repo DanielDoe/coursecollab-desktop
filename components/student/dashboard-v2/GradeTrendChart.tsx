@@ -11,19 +11,18 @@ import {
   CartesianGrid,
   ReferenceLine,
 } from "recharts"
+import { DashboardChartView } from "./DashboardChartView"
 import { CardWrapper } from "./CardWrapper"
 import { useTheme } from "@/hooks/use-theme"
 import { resolveStudentDatabaseId, resolveStudentDisplayId, resolveStudentSection } from "@/lib/auth"
 import {
-  fetchCachedGrades,
   fetchCachedHomeworkHistory,
   fetchCachedQuizHistory,
 } from "@/lib/dashboard-v2/student-stats-client"
-import { resolveStudentGradeDisplay } from "@/lib/student-grade-display"
+import type { StudentDashboardStats } from "@/lib/dashboard-v2/types"
 
 interface WeekData {
   week: string
-  overallGrade: number | undefined
   quizAvg: number
   homeworkAvg: number
 }
@@ -64,7 +63,7 @@ function applyFlatTrend(weeks: WeekData[], key: "quizAvg" | "homeworkAvg", value
   })
 }
 
-export function GradeTrendChart() {
+export function GradeTrendChart({ stats }: { stats: StudentDashboardStats }) {
   const { theme } = useTheme()
   const tickFill = theme === "dark" ? "rgb(148 163 184)" : "rgb(100 116 139)"
   const dotStroke = theme === "dark" ? "rgb(30 41 59)" : "white"
@@ -84,8 +83,7 @@ export function GradeTrendChart() {
     const homeworkStudentId = displayId || dbId
     const fetchData = async () => {
       try {
-        const [gradePayload, quizPayload, homeworkPayload] = await Promise.all([
-          fetchCachedGrades(dbId, section),
+        const [quizPayload, homeworkPayload] = await Promise.all([
           fetchCachedQuizHistory(dbId),
           homeworkStudentId && section
             ? fetchCachedHomeworkHistory(homeworkStudentId, section)
@@ -103,17 +101,8 @@ export function GradeTrendChart() {
           const label = weekStart.toLocaleDateString("en-US", { month: "short", day: "numeric" })
           weeks.push({
             week: label,
-            overallGrade: 0,
             quizAvg: 0,
             homeworkAvg: 0,
-          })
-        }
-
-        if (gradePayload && typeof gradePayload === "object") {
-          const display = resolveStudentGradeDisplay(gradePayload)
-          const total = Math.round(display.totalScore * 10) / 10
-          weeks.forEach((w, i) => {
-            w.overallGrade = i === weeks.length - 1 ? total : undefined
           })
         }
 
@@ -203,7 +192,7 @@ export function GradeTrendChart() {
     )
   }
 
-  const hasData = data.some((w) => w.quizAvg > 0 || w.homeworkAvg > 0 || (w.overallGrade != null && w.overallGrade > 0))
+  const hasData = data.some((w) => w.quizAvg > 0 || w.homeworkAvg > 0)
 
   if (!hasData || data.length === 0) {
     return (
@@ -242,90 +231,78 @@ export function GradeTrendChart() {
   const quizColor = "var(--cc-accent)"
   const hwColor = "var(--cc-warning, #d97706)"
   const overallColor = "var(--cc-success, #059669)"
-  const currentOverall = data.reduce<number>(
-    (acc, w) => (w.overallGrade != null && w.overallGrade > 0 ? w.overallGrade : acc),
-    0,
-  )
+  const currentOverall = stats.gradeScale > 0
+    ? Math.round((stats.overallGrade / stats.gradeScale) * 1000) / 10
+    : stats.overallGrade
 
   return (
-    <CardWrapper delay={0.1}>
-      <div className="dashboard-v2-chart-card p-4 sm:p-6">
-        <div className="mb-3 sm:mb-6 flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="dashboard-v2-chart-title text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-            Grade Trend Over Time
-          </h3>
-          {currentOverall > 0 ? (
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Current grade{" "}
-              <span className="text-sm font-semibold" style={{ color: overallColor }}>
-                {currentOverall}%
-              </span>
-            </span>
-          ) : null}
-        </div>
-        <div className="dashboard-v2-chart-area h-[220px] min-h-0 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={data} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-              <defs>
-                <linearGradient id="quizArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={quizColor} stopOpacity={0.3} />
-                  <stop offset="100%" stopColor={quizColor} stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="hwArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={hwColor} stopOpacity={0.25} />
-                  <stop offset="100%" stopColor={hwColor} stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgb(148 163 184 / 0.2)" vertical={false} />
-              <XAxis
-                dataKey="week"
-                tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
-                tickLine={false}
-                axisLine={false}
+    <DashboardChartView
+      title="Grade trends"
+      columns={["Week", "Quizzes", "Homework"]}
+      rows={data.map(row => [row.week, row.quizAvg, row.homeworkAvg])}
+    >
+      <div className="dashboard-v2-chart-area h-[220px] min-h-0 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+            <defs>
+              <linearGradient id="quizArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={quizColor} stopOpacity={0.3} />
+                <stop offset="100%" stopColor={quizColor} stopOpacity={0} />
+              </linearGradient>
+              <linearGradient id="hwArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={hwColor} stopOpacity={0.25} />
+                <stop offset="100%" stopColor={hwColor} stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke="rgb(148 163 184 / 0.2)" vertical={false} />
+            <XAxis
+              dataKey="week"
+              tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
+              tickLine={false}
+              axisLine={false}
+            />
+            <YAxis
+              domain={[0, 100]}
+              tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
+              tickLine={false}
+              axisLine={false}
+              tickFormatter={(v) => `${v}%`}
+            />
+            <Tooltip content={<CustomTooltip />} cursor={{ stroke: "rgb(148 163 184 / 0.3)", strokeWidth: 1 }} />
+            <ReferenceLine y={80} stroke="rgb(234 179 8 / 0.5)" strokeDasharray="6 4" strokeWidth={1.5} />
+            {currentOverall > 0 ? (
+              <ReferenceLine
+                y={currentOverall}
+                stroke={overallColor}
+                strokeWidth={1.5}
+                strokeDasharray="2 4"
               />
-              <YAxis
-                domain={[0, 100]}
-                tick={{ fill: tickFill, fontSize: 11, fontWeight: 500 }}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(v) => `${v}%`}
-              />
-              <Tooltip content={<CustomTooltip />} cursor={{ stroke: "rgb(148 163 184 / 0.3)", strokeWidth: 1 }} />
-              <ReferenceLine y={80} stroke="rgb(234 179 8 / 0.5)" strokeDasharray="6 4" strokeWidth={1.5} />
-              {currentOverall > 0 ? (
-                <ReferenceLine
-                  y={currentOverall}
-                  stroke={overallColor}
-                  strokeWidth={1.5}
-                  strokeDasharray="2 4"
-                />
-              ) : null}
-              <Area type="monotone" dataKey="quizAvg" name="Quiz Avg" stroke={quizColor} strokeWidth={2.5} fill="url(#quizArea)" dot={{ r: 4, fill: quizColor, strokeWidth: 2, stroke: dotStroke }} activeDot={{ r: 6, fill: quizColor, strokeWidth: 2, stroke: dotStroke }} />
-              <Area type="monotone" dataKey="homeworkAvg" name="Homework Avg" stroke={hwColor} strokeWidth={2.5} fill="url(#hwArea)" dot={{ r: 4, fill: hwColor, strokeWidth: 2, stroke: dotStroke }} activeDot={{ r: 6, fill: hwColor, strokeWidth: 2, stroke: dotStroke }} />
-            </AreaChart>
-          </ResponsiveContainer>
+            ) : null}
+            <Area type="monotone" dataKey="quizAvg" name="Quiz Avg" stroke={quizColor} strokeWidth={2.5} fill="url(#quizArea)" dot={{ r: 4, fill: quizColor, strokeWidth: 2, stroke: dotStroke }} activeDot={{ r: 6, fill: quizColor, strokeWidth: 2, stroke: dotStroke }} />
+            <Area type="monotone" dataKey="homeworkAvg" name="Homework Avg" stroke={hwColor} strokeWidth={2.5} fill="url(#hwArea)" dot={{ r: 4, fill: hwColor, strokeWidth: 2, stroke: dotStroke }} activeDot={{ r: 6, fill: hwColor, strokeWidth: 2, stroke: dotStroke }} />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="mt-3 flex min-h-9 flex-wrap items-center justify-center gap-x-3 gap-y-1">
+        <div className="flex items-center gap-2">
+          <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: quizColor }} />
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Quizzes</span>
         </div>
-        <div className="mt-2 sm:mt-4 flex flex-wrap items-center gap-4 sm:gap-6">
+        <div className="flex items-center gap-2">
+          <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hwColor }} />
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Homework</span>
+        </div>
+        {currentOverall > 0 ? (
           <div className="flex items-center gap-2">
-            <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: quizColor }} />
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Quiz Avg</span>
+            <div className="h-0.5 w-4 rounded-full" style={{ backgroundColor: overallColor }} />
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Grade {currentOverall}%</span>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hwColor }} />
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Homework Avg</span>
-          </div>
-          {currentOverall > 0 ? (
-            <div className="flex items-center gap-2">
-              <div className="h-0.5 w-4 rounded-full" style={{ backgroundColor: overallColor }} />
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Current grade</span>
-            </div>
-          ) : null}
-          <div className="flex items-center gap-2 ml-auto">
-            <div className="h-2.5 w-2.5 rounded-full border-2 border-amber-500/60 border-dashed" />
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">80% target</span>
-          </div>
+        ) : null}
+        <div className="flex items-center gap-2">
+          <div className="h-2.5 w-2.5 rounded-full border-2 border-amber-500/60 border-dashed" />
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">80% target</span>
         </div>
       </div>
-    </CardWrapper>
+    </DashboardChartView>
   )
 }

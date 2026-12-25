@@ -1,3 +1,4 @@
+import { scheduleInstant, ensureUtcDate } from "@/lib/timezone"
 /**
  * Semester conclusion cutoff for regular coursework (quizzes and homework).
  *
@@ -28,9 +29,7 @@ function parseEnvHardCloseIso(): Date | null {
   if (typeof raw !== "string") return null
   const trimmed = raw.trim()
   if (!trimmed) return null
-  const parsed = new Date(trimmed)
-  if (Number.isNaN(parsed.getTime())) return null
-  return parsed
+  try { return new Date(scheduleInstant(trimmed, "close")!) } catch { return null }
 }
 
 /**
@@ -65,7 +64,7 @@ export function isPastAssessmentIndividualDeadline(
   at: Date = new Date(),
 ): boolean {
   if (!availableUntil) return false
-  return new Date(availableUntil).getTime() < at.getTime()
+  return ensureUtcDate(availableUntil).getTime() < at.getTime()
 }
 
 export function regularAssessmentsClosedMessage(): string {

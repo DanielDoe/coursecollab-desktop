@@ -1,10 +1,15 @@
 "use client"
 
+import { recordCodeEdit } from "@/lib/assessment-replay"
+import type { TypingReplay as AssessmentReplay } from "@/lib/typing-replay"
+import { QuizFocus } from "./quiz-focus"
+import { elapsedTicks, evaluationAnswer, shouldRetryQuizGrade, withoutOldDraft, serverSecondsLeft } from "@/lib/quiz-clock"
 import { useEffect, useState, useRef, useMemo, useCallback, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { useNotification } from "@/components/notification-provider"
+import { toast as appToast } from "@/lib/app-toast"
+import { QuizDecision } from "@/components/quiz-decision"
 import {
   Clock,
   CheckCircle2,
@@ -30,7 +35,7 @@ import { usePreventBack } from "@/hooks/use-prevent-back"
 import { Badge } from "@/components/ui/badge"
 import { QuestionTextRenderer } from "@/components/question-text-renderer"
 import { QuestionRenderer } from "@/components/question-renderer"
-import { QuizInstructions } from "@/components/quiz-instructions"
+import { QuizInstructions, assessmentNoun } from "@/components/quiz-instructions"
 import { useSmartHomeLink } from "@/hooks/useSmartHomeLink"
 import { QuizTakerChrome } from "@/components/quiz-taker-chrome"
 import { StudentQuizQuestionNavigator } from "@/components/student-quiz-question-navigator"
@@ -56,12 +61,13 @@ import { serverLog } from "@/lib/server-log"
 import {
   shouldActivateAntiCheat,
   getAntiCheatSettings,
+  isStrictModeExemptQuestion,
   isQuizLevelAntiCheatActive,
   applyStrictModeIntegrityDefaults,
   applyUnconfiguredQuizIntegrityDefaults,
 } from "@/lib/antiCheatConfig"
 import { applySuperpowerOverrides } from "@/lib/superpowers-apply"
-import { SUPERPOWER_CONFIG } from "@/lib/superpowers-constants"
+import { SUPERPOWER_CONFIG, type SuperpowerId } from "@/lib/superpowers-constants"
 import type { MembershipTier } from "@/lib/membership-constants"
 import { useBrowserAIBlocker } from "@/hooks/use-browser-ai-blocker"
 import { useAIProtection } from "@/hooks/use-ai-protection"
@@ -71,6 +77,10 @@ import { isDesktopElectronAssessmentClient } from "@/lib/desktop-anticheat-polic
 import { isDesktopNativeAssessmentLockdownActive } from "@/lib/desktop-assessment-lockdown-active"
 import { useDesktopAssessmentLockdown } from "@/hooks/use-desktop-assessment-lockdown"
 import { isQuizAntiCheatDisabledForTesting } from "@/lib/quiz-anticheat-test-mode"
+import {
+  applyInstructorDemoExamIntegrity,
+  isInstructorDemoStudentExternalId,
+} from "@/lib/instructor-demo-student"
 import {
   getDashboardPath,
   getHomeworkPath,
@@ -119,7 +129,6 @@ import type { SectionQuestionSelections } from "@/lib/section-pick-scoring"
 import type { StudentPickSectionSummary } from "@/lib/section-pick-scoring"
 import { formatApiErrorMessage } from "@/lib/format-api-error-message"
 import { isServerGradedQuestionType } from "@/lib/server-graded-question-types"
-import { isRevisableObjectiveQuestion } from "@/lib/objective-answer-policy"
 import { sectionPickRequiredCount } from "@/lib/section-pick-scoring"
 import {
   multiPartMissingOptionalSolutionUpload,
@@ -148,8 +157,6 @@ import { exportCircuitWorkspaceUploads } from "@/lib/circuit-workspace-export"
 import { flattenStoredAiFeedback } from "@/lib/flatten-stored-ai-feedback"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
 import {
-  getContinueLaterDialogBody,
-  getContinueLaterDialogTitle,
   getContinueLaterSavedToastDescription,
 } from "@/lib/quiz-resume-utils"
 
@@ -157,7 +164,7 @@ import {
 const resumeToastShownForAttempts = new Set<number>()
 
 /** Dedupe submission/evaluation toasts across retries, queue sync, and background eval. */
-const submissionNotifyOnceKeys = new Set<string>()
+const submissionNotifyOnceKeys = new Map<string, number>()
 
 function notifySubmissionOnce(
   toast: (opts: {
@@ -170,8 +177,12 @@ function notifySubmissionOnce(
   key: string,
   opts: Parameters<typeof toast>[0],
 ) {
+  const now = Date.now()
+  for (const [id,at] of submissionNotifyOnceKeys) {
+    if (now - at >= 4000) submissionNotifyOnceKeys.delete(id)
+  }
   if (submissionNotifyOnceKeys.has(key)) return
-  submissionNotifyOnceKeys.add(key)
+  submissionNotifyOnceKeys.set(key, now)
   toast(opts)
 }
 
@@ -231,7 +242,12 @@ function evalDisplayPointsForUi(
   return Number(evalData.pointsEarned) || 0
 }
 
-function shouldShowEvalFeedbackPanel(evalData: Record<string, unknown> | null | undefined): boolean {
+function shouldShowEvalFeedbackPanel(
+  evalData: Record<string, unknown> | null | undefined,
+  questionType?: string,
+): boolean {
+  const qt = (questionType || evalData?.questionType || "").toString().toLowerCase()
+  if (isObjectiveAutoGradedType(qt)) return false
   return hasEvalFeedbackContent(evalData)
 }
 
@@ -264,6 +280,7 @@ function buildAiFeedbackForSave(
   const flattened = flattenStoredAiFeedback(evalData) ?? evalData
   return {
     ...flattened,
+    receipt: evalData.receipt ?? flattened.receipt,
     questionType: flattened.questionType || (qt === "multi_part" ? "multi_part" : undefined),
     aiGraded: Boolean(flattened.aiGraded),
     requiresManualReview: Boolean(flattened.requiresManualReview),
@@ -299,6 +316,9 @@ function evalDataFromSubmitResponse(
     typeof submitResponse.isCorrect === "boolean"
       ? submitResponse.isCorrect
       : pointsEarned >= maxPoints - 0.001
+  const correctLetters = Array.isArray(submitResponse.correctLetters)
+    ? submitResponse.correctLetters.map(String).filter(Boolean)
+    : undefined
   return {
     isCorrect,
     pointsEarned,
@@ -309,10 +329,14 @@ function evalDataFromSubmitResponse(
     locallyVerified: true,
     requiresManualReview: Boolean(submitResponse.requiresReview),
     questionType,
+    ...(correctLetters?.length ? { correctLetters } : {}),
   }
 }
 
 interface Question {
+  title?: string
+  subquestions?: unknown
+  solution_upload_config?: unknown
   id: number
   question_text: string
   option_a: string
@@ -399,7 +423,10 @@ export function QuizTaker({
 }) {
   // Normalize assessment type for API routes
   const normalizedType = normalizeAssessmentType(assessmentType)
-  const antiCheatDisabledForTesting = isQuizAntiCheatDisabledForTesting()
+  const antiCheatDisabledForTesting =
+    isQuizAntiCheatDisabledForTesting() ||
+    (typeof window !== "undefined" &&
+      isInstructorDemoStudentExternalId(window.sessionStorage.getItem("studentId")))
   const router = useRouter()
   const searchParams = useSearchParams()
   const isNativeApp = useNativeApp()
@@ -407,23 +434,37 @@ export function QuizTaker({
   const fromDetail = searchParams.get("fromDetail") === "1"
   const detailAction = searchParams.get("action")
   usePreventBack("/student/login")
-  const { toast, dismiss } = useNotification()
+  const dismiss = useCallback(() => appToast.dismiss("quiz-status"), [])
+  const toast = useCallback((opts: Parameters<typeof notifySubmissionOnce>[2]) => {
+    const title = opts.title
+    const positive = typeof title === "string" && /^(Correct|Grade improved|Progress saved|Connection restored|Answers synced|Quiz submitted)/i.test(title)
+    const variant = opts.variant === "destructive" ? "error" : positive || opts.variant === "success" ? "success" : "info"
+    return String(appToast[variant](title, {
+      id: "quiz-status", description: opts.description, duration: opts.duration ?? (variant === "error" ? 5500 : 3000),
+    }))
+  }, [])
   const { showError } = useStudentError()
   const homeLink = useSmartHomeLink()
   const [showInstructions, setShowInstructions] = useState(() => !fromDetail)
   const [geoRequired, setGeoRequired] = useState(false)
   const [enableSuperpowers, setEnableSuperpowers] = useState(false)
-  const [allowedSuperpowers, setAllowedSuperpowers] = useState<string[]>([])
+  const [allowedSuperpowers, setAllowedSuperpowers] = useState<SuperpowerId[]>([])
   const [isBlockedByLocation, setIsBlockedByLocation] = useState(false)
   const [locationVerifying, setLocationVerifying] = useState(false)
   const [locationError, setLocationError] = useState<string | null>(null)
+  const [configError, setConfigError] = useState(false)
+  const [configRetry, setConfigRetry] = useState(0)
   const [configLoaded, setConfigLoaded] = useState(false)
   const [studentPickSections, setStudentPickSections] = useState<StudentPickSectionSummary[]>([])
   const [sectionPoolSizes, setSectionPoolSizes] = useState<Record<number, number>>({})
+  const [examSharedTimerSeconds, setExamSharedTimerSeconds] = useState<number | null>(null)
   
+  const pendingConfig = useRef<{url:string; request:Promise<Response>} | null>(null)
   // Fetch quiz config (geo_required, antiCheatConfig, superpowers) — not gated on instructions so resume/quick paths still see correct flags.
   useEffect(() => {
+    let active = true
     setConfigLoaded(false)
+    setConfigError(false)
     
     const fetchQuizConfig = async () => {
       try {
@@ -438,19 +479,26 @@ export function QuizTaker({
         const normalizedType = typeMap[assessmentType] || 'quiz'
         const configUrl = `/api/${normalizedType}/config/${quizId}`
         
-        const response = await fetch(configUrl)
+        if (pendingConfig.current?.url !== configUrl) {
+          pendingConfig.current = {url:configUrl, request:fetch(configUrl, {signal: AbortSignal.timeout(20000)})}
+        }
+        const response = await pendingConfig.current.request
+        if (!active) return
         if (!response.ok) {
+          if (normalizedType === "quiz") throw new Error("Quiz settings unavailable")
           // Config API is the source of truth for geo; avoid calling take (which requires an active attempt).
           setConfigLoaded(true)
           return
         }
         
         const data = await response.json()
-        if (data.geo_required) {
-          setGeoRequired(true)
-        }
+        if (!active) return
+        setGeoRequired(Boolean(data.geo_required))
         if (data.antiCheatConfig) {
-          setAntiCheatConfig(prev => applyBrowserAiPlatformPolicy({ ...prev, ...data.antiCheatConfig }))
+          const incoming = antiCheatDisabledForTesting
+            ? applyInstructorDemoExamIntegrity(data.antiCheatConfig)
+            : data.antiCheatConfig
+          setAntiCheatConfig(prev => applyBrowserAiPlatformPolicy({ ...prev, ...incoming }))
         }
         setEnableSuperpowers(Boolean(data.enable_superpowers))
         setAllowedSuperpowers(
@@ -464,15 +512,21 @@ export function QuizTaker({
         if (data.section_pool_sizes && typeof data.section_pool_sizes === "object") {
           setSectionPoolSizes(data.section_pool_sizes as Record<number, number>)
         }
-      } catch (error) {
-        // Silently fail - default config will be used
-      } finally {
+        const parsedConfig = parseAssessmentSectionConfig(data.section_config)
+        setExamSharedTimerSeconds(getExamSharedTimerSeconds(coerceExamWideSectionConfig(parsedConfig, normalizedType)) ?? null)
         setConfigLoaded(true)
+      } catch {
+        if (!active) return
+        if (normalizedType === "quiz") setConfigError(true)
+        else setConfigLoaded(true)
+      } finally {
+        if (active) pendingConfig.current = null
       }
     }
-    
-    fetchQuizConfig()
-  }, [quizId, assessmentType])
+
+    void fetchQuizConfig()
+    return () => { active = false }
+  }, [quizId, assessmentType, configRetry])
 
   // Add no-index meta tags to prevent AI indexing
   useEffect(() => {
@@ -499,10 +553,6 @@ export function QuizTaker({
     }
   }, [])
   const [quiz, setQuiz] = useState<QuizData | null>(null)
-  const continueLaterDialogCopy = useMemo(
-    () => getContinueLaterDialogBody(quiz?.available_until),
-    [quiz?.available_until],
-  )
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0)
   const [selectedAnswer, setSelectedAnswer] = useState<string>("")
   const [selectedMultiAnswers, setSelectedMultiAnswers] = useState<string[]>([])
@@ -622,6 +672,10 @@ export function QuizTaker({
   const objectiveGradeByQuestionRef = useRef<Record<number, ObjectiveGradeSnapshot>>({})
   const [pendingEvaluations, setPendingEvaluations] = useState<Set<number>>(new Set())
   const evaluationControllersRef = useRef<Map<number, AbortController>>(new Map())
+  useEffect(() => {
+    const controllers = evaluationControllersRef.current
+    return () => { for (const controller of controllers.values()) controller.abort() }
+  }, [attemptId])
   const circuitEvalPromisesRef = useRef<Map<number, Promise<unknown>>>(new Map())
   const timerRef = useRef<NodeJS.Timeout | null>(null)
   const timerStartDelayRef = useRef<NodeJS.Timeout | null>(null)
@@ -650,7 +704,8 @@ export function QuizTaker({
   // Sync ref - updated in handleCodeChange for immediate capture (fixes Q1 race with timer)
   const codeSyncRef = useRef<string>("")
   // Typing replay per question for anti-cheat (code write replay)
-  const typingReplayByQuestionRef = useRef<Record<number, { startTime: number; events: Array<{ t: number; op: "i" | "d"; offset: number; text: string; len?: number }> }>>({})
+  const typingReplayByQuestionRef = useRef<Record<number, AssessmentReplay>>({})
+  useEffect(() => { typingReplayByQuestionRef.current = {} }, [attemptId])
   // Ref to Monaco editor - read getValue() on timer expiry for authoritative code (fixes Q1 data loss)
   const codeEditorRef = useRef<{ getValue: () => string } | null>(null)
   const circuitAnswerSnapshotRef = useRef<(() => string) | null>(null)
@@ -785,10 +840,23 @@ export function QuizTaker({
   // Offline/connectivity handling
   const [isOnline, setIsOnline] = useState(true)
   const [answerQueue, setAnswerQueue] = useState<any[]>([])
-  const [questionRendered, setQuestionRendered] = useState(false)
+  const [readyKey, setReadyKey] = useState<string | null>(null)
+  const questionBody = useRef<HTMLDivElement>(null)
+  const serverDeadline = useRef<number | null>(null)
+  const [restoreFailed, setRestoreFailed] = useState(false)
   const [retryingSubmission, setRetryingSubmission] = useState(false)
-  const [aiGradingFailed, setAiGradingFailed] = useState(false)
-  const [failedQuestionData, setFailedQuestionData] = useState<any>(null)
+  type RetryAnswer = {questionId: number; answer: unknown; questionType: string; attemptNumber: number; plotImage?: string | null}
+  const [retryAnswers, setRetryAnswers] = useState<Record<number, RetryAnswer>>({})
+  const setFailedQuestionData = (value: RetryAnswer | null, id = value?.questionId ?? quiz?.questions[currentQuestionIndex]?.id) => {
+    if (id == null) return
+    setRetryAnswers(prev => {
+      if (value) return {...prev, [id]:value}
+      if (!prev[id]) return prev
+      const next = {...prev}
+      delete next[id]
+      return next
+    })
+  }
   const [aiGradingStatus, setAiGradingStatus] = useState<"idle" | "checking" | "success" | "error" | "partial">("idle")
   const [isViolationSubmission, setIsViolationSubmission] = useState(false)
   const [violationReason, setViolationReason] = useState<string | null>(null)
@@ -932,12 +1000,18 @@ export function QuizTaker({
     setSolutionUploadAntiCheatSuspension(false)
   }, [currentQuestionIndex, setSolutionUploadAntiCheatSuspension])
 
-  // Update anti-cheat config based on current question
+  const antiCheatQuestionKeyRef = useRef<string | null>(null)
+
+  // Update anti-cheat config based on current question. Always writing a new
+  // config object retriggers this effect when quiz identity churns (React #185).
   useEffect(() => {
     if (quiz && quiz.questions && quiz.questions[currentQuestionIndex]) {
       const currentQuestion = quiz.questions[currentQuestionIndex]
       const questionType = currentQuestion.question_type?.toLowerCase() || ''
       const antiCheatExempt = currentQuestion.anti_cheat_exempt === true
+      const questionKey = `${currentQuestion.id ?? currentQuestionIndex}:${questionType}:${antiCheatExempt}:${assessmentType}`
+      if (antiCheatQuestionKeyRef.current === questionKey) return
+      antiCheatQuestionKeyRef.current = questionKey
       const order1Based =
         typeof currentQuestion.question_order === "number" && currentQuestion.question_order > 0
           ? currentQuestion.question_order
@@ -951,10 +1025,7 @@ export function QuizTaker({
       const shouldActivate = shouldActivateAntiCheat(questionType, antiCheatExempt, antiCheatCtx)
       const settings = getAntiCheatSettings(questionType, antiCheatExempt, antiCheatCtx)
       
-      const isMatlab = questionType === 'code_write_plot' || 
-                      questionType.includes('matlab') ||
-                      (questionType === 'code_problem' && currentQuestion.question_text?.toLowerCase().includes('matlab')) ||
-                      antiCheatExempt
+      const isMatlab = isStrictModeExemptQuestion(currentQuestion)
       
       const quizAc = applyUnconfiguredQuizIntegrityDefaults(
         (quiz as any).antiCheatConfig ?? {},
@@ -967,6 +1038,7 @@ export function QuizTaker({
         // Disable anti-cheat for exempt questions (e.g., code_write_plot for MATLAB)
         setAntiCheatConfig(prev => ({
           ...prev,
+          suspended: true,
           strictModeEnabled: false,
           blockCopyPaste: false,
           trackTabSwitches: false,
@@ -990,6 +1062,7 @@ export function QuizTaker({
         
         setAntiCheatConfig(prev => applyBrowserAiPlatformPolicy({
           ...prev,
+          suspended: false,
           strictModeEnabled: Boolean(withSuperpowers.strictModeEnabled || quizLevelActive),
           blockCopyPaste: Boolean(withSuperpowers.blockCopyPaste),
           trackTabSwitches: antiCheatDisabledForTesting ? false : Boolean(withSuperpowers.trackTabSwitches),
@@ -1101,6 +1174,9 @@ export function QuizTaker({
    * Used for auto-save on answer selection and navigation
    * @param typingReplay - For code questions: keystroke replay for anti-cheat (prevents overwriting with empty data)
    */
+  const lockedDrafts = useRef(lockedQuestions)
+  lockedDrafts.current = lockedQuestions
+  const draftVersions = useRef(new Map<number,number>())
   const autoSaveAnswer = useCallback(async (
     questionId: number,
     answer: any,
@@ -1109,8 +1185,11 @@ export function QuizTaker({
     timeSpentSeconds?: number,
     finalize = false,
   ) => {
-    if (!attemptId) return
+    if (!attemptId || (!finalize && lockedDrafts.current.has(questionId))) return
 
+    const version = (draftVersions.current.get(questionId) ?? 0) + 1
+    draftVersions.current.set(questionId, version)
+    setAnswerQueue(prev => withoutOldDraft(prev, Number(attemptId), questionId))
     try {
       // CRITICAL: Increase timeout during auto-submission to prevent premature failures
       // Use a longer timeout (15s) to handle slow network conditions during auto-submit
@@ -1150,7 +1229,7 @@ export function QuizTaker({
         }
         if (response.status === 409 && payload.locked) {
           setSavedAnswers((prev) => new Set(prev).add(questionId))
-          setLockedQuestions((prev) => new Set(prev).add(questionId))
+          setLockedQuestions((prev) => prev.has(questionId) ? prev : new Set(prev).add(questionId))
           setSubmittedQuestions((prev) => new Set(prev).add(questionId))
           return
         }
@@ -1171,8 +1250,13 @@ export function QuizTaker({
 
       const result = await response.json()
       
+      if (draftVersions.current.get(questionId) !== version) return
       if (result.success) {
-        setSavedAnswers(prev => new Set(prev).add(questionId))
+        setSavedAnswers(prev => prev.has(questionId) ? prev : new Set(prev).add(questionId))
+        const saved = typeof answer === "string" ? answer.trim() : answer
+        if (saved != null && saved !== "" && saved !== "{}") {
+          setAnsweredQuestions((prev) => new Set(prev).add(questionId))
+        }
       }
     } catch (err: any) {
       // Silent failure for auto-save - don't show toast or block UI
@@ -1184,15 +1268,19 @@ export function QuizTaker({
       }
       
       // Fallback to offline queue if network fails (normal operation)
-      if (err.name === 'AbortError' || !navigator.onLine) {
+      if (draftVersions.current.get(questionId) !== version) return
+      if (err.name === "AbortError" || err.name === "TimeoutError" || err instanceof TypeError ||
+          /Auto-save failed: (408|429|5\d\d)/.test(err.message) || !navigator.onLine) {
         setAnswerQueue(prev => [
-          ...prev,
+          ...withoutOldDraft(prev, Number(attemptId), questionId),
           {
             attemptId,
             questionId,
             answer,
             questionType,
             timestamp: Date.now(),
+            version,
+            timeSpentSeconds,
             autoSave: true,
             typingReplay: typingReplay?.events?.length ? typingReplay : undefined
           }
@@ -1355,8 +1443,6 @@ export function QuizTaker({
             saveTimeoutPromise
           ])
           
-          // Give extra time for database to commit (only if saves completed)
-          await new Promise((resolve) => setTimeout(resolve, 500))
         }
       }
 
@@ -1533,47 +1619,11 @@ export function QuizTaker({
           timestamp: new Date().toISOString()
         })
         
-        // Show warning message
-        const violationEmoji = "🤖"
-        toast({
-          title: `${violationEmoji} Maximum Violations Reached! ${violationEmoji}`,
-          description: "Your quiz has been finalized due to maximum AI tool violations. Redirecting to results...",
-          variant: "destructive",
-          duration: 3000,
-          className: "bg-red-600 text-white border-2 border-red-300",
-        })
-        
-        // Finalize quiz and redirect to results (same as Windows system)
-        const reason = "AI tool usage (Gemini detected) - Maximum violations reached"
-        finalizeQuizWithViolation(reason)
+        finalizeQuizWithViolation("AI tool usage (Gemini detected) - Maximum violations reached")
         return
       }
-      
-      // CRITICAL: Verify auto-submit is enabled before proceeding (for tab switches)
-      if (!currentConfig.autoSubmitOnViolations) {
-        return
-      }
-
-      const reason = violationType === "gemini_window"
-        ? "AI tool usage (Gemini detected)"
-        : "Excessive tab switching"
-
-      // Creative and hilarious toast notification
-      const violationEmoji = violationType === "gemini_window" ? "🤖" : "🔄"
-      const violationMessage = violationType === "gemini_window" 
-        ? "AI tools detected! Quiz guardian activated! 🎭"
-        : "Too many tab switches! Quiz said 'That's enough!' 🎪"
-      
-      toast({
-        title: `${violationEmoji} Quiz Auto-Submitted! ${violationEmoji}`,
-        description: violationMessage,
-        variant: "destructive",
-        duration: 3000,
-        className: "bg-[var(--cc-accent)] text-white border-2 border-purple-300",
-      })
-
-      // CRITICAL: Trigger auto-submission immediately
-      finalizeQuizWithViolation(reason)
+      if (!currentConfig.autoSubmitOnViolations) return
+      finalizeQuizWithViolation("Excessive tab switching")
     },
     attemptId: attemptId?.toString(),
   })
@@ -1651,7 +1701,7 @@ export function QuizTaker({
       geminiJustWarnedRef.current = true
       logViolation?.("gemini_window", reason, { eventType: "detected", punitive: false })
       toast({
-        title: "⚠️ Stay on the assessment window",
+        title: "Stay on the assessment window",
         description:
           "We noticed the assessment lost focus for a while. This is just a reminder — no strike was recorded. If this happens again, it will count as a strike.",
         variant: "default",
@@ -2035,7 +2085,7 @@ export function QuizTaker({
           punitive: false,
         })
         toast({
-          title: "⚠️ Stay on the assessment window",
+          title: "Stay on the assessment window",
           description:
             "We noticed the assessment lost focus for a while. This is just a reminder — no strike was recorded. If this keeps happening, it will count as a strike.",
           variant: "default",
@@ -2107,7 +2157,9 @@ export function QuizTaker({
 
   // Block browser AI tools during assessments (excludes CodeBench)
   useBrowserAIBlocker({
-    enabled: !antiCheatDisabledForTesting,
+    enabled:
+      !antiCheatDisabledForTesting &&
+      !isStrictModeExemptQuestion(quiz?.questions?.[currentQuestionIndex]),
     assessmentType: effectiveType,
   })
 
@@ -2193,7 +2245,7 @@ export function QuizTaker({
     const handleOnline = () => {
       setIsOnline(true)
       toast({
-        title: "✅ Connection Restored",
+        title: "Connection Restored",
         description: "You're back online. Syncing your answers...",
       })
       // Process queued answers
@@ -2203,7 +2255,7 @@ export function QuizTaker({
     const handleOffline = () => {
       setIsOnline(false)
       toast({
-        title: "⚠️ Connection Lost",
+        title: "Connection Lost",
         description: "You're offline. Your answers will be saved locally and synced when connection is restored.",
         variant: "destructive",
         duration: 10000,
@@ -2235,31 +2287,23 @@ export function QuizTaker({
   // Resume check: If we have an incomplete attempt for this quiz, show dialog (Continue Quiz | Restart Quiz)
   const resumeCheckRef = useRef(false)
   const detailLaunchRef = useRef(false)
+  const waitForResumeSettings = fromDetail && normalizedType === "quiz" && !configLoaded
   useEffect(() => {
-    if (resumeCheckRef.current) return
+    if (resumeCheckRef.current || waitForResumeSettings) return
 
+    let active = true
     const checkResume = async () => {
-      await new Promise((r) => setTimeout(r, 400))
       const studentDatabaseId = sessionStorage.getItem("studentDatabaseId")
-      serverLog("QuizTaker RESUME", "checkResume running", { quizId, studentDatabaseId, assessmentType: normalizedType })
       if (!studentDatabaseId || !quizId) {
-        serverLog("QuizTaker RESUME", "early return - no studentId or quizId")
         return
       }
 
       try {
         const url = `/api/student/quiz-attempt/${quizId}?studentId=${studentDatabaseId}`
-        serverLog("QuizTaker RESUME", "fetching", { url })
-        const res = await fetch(url)
+        const res = await fetch(url, {signal: AbortSignal.timeout(20000)})
         const data = await res.json()
-        serverLog("QuizTaker RESUME", "attempt API response", {
-          ok: res.ok,
-          attemptId: data.attemptId,
-          completedAt: data.completedAt,
-          hasSaveAndFinishLaterAccess: data.hasSaveAndFinishLaterAccess,
-        })
+        if (!active) return
         if (!res.ok) {
-          serverLog("QuizTaker RESUME", "API not ok, skipping resume")
           return
         }
         if (data.hasSaveAndFinishLaterAccess !== undefined) {
@@ -2267,7 +2311,6 @@ export function QuizTaker({
         }
         if (data.attemptId && !data.completedAt) {
           if (fromDetail && detailAction === "continue") {
-            serverLog("QuizTaker RESUME", "fromDetail continue - auto-resuming", { attemptId: data.attemptId })
             resumeCheckRef.current = true
             setShowResumeDialog(false)
             setShowInstructions(false)
@@ -2289,10 +2332,8 @@ export function QuizTaker({
           if (fromDetail && (detailAction === "start" || detailAction === "retake")) {
             resumeCheckRef.current = true
             setShowResumeDialog(false)
-            serverLog("QuizTaker RESUME", "fromDetail fresh start - skipping resume dialog")
             return
           }
-          serverLog("QuizTaker RESUME", "Incomplete attempt found - showing resume dialog")
           resumeCheckRef.current = true
           setResumeAttemptId(data.attemptId)
           setResumeCanRestart(data.canRestart !== false)
@@ -2308,20 +2349,20 @@ export function QuizTaker({
           setResumeAttemptSuperpowers([])
           setResumeCanRestart(true)
           setResumeRestartBlockedReason(null)
-          serverLog("QuizTaker RESUME", "no incomplete attempt - will show instructions", { attemptId: data.attemptId, completedAt: data.completedAt })
         }
       } catch (err) {
         serverLog("QuizTaker RESUME", "error", { err: String(err) })
       }
     }
 
-    checkResume()
-  }, [quizId, fromDetail, detailAction, enableSuperpowers, normalizedType])
+    const timer = window.setTimeout(checkResume, 0)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [quizId, fromDetail, detailAction, enableSuperpowers, normalizedType, waitForResumeSettings])
 
   useEffect(() => {
     if (!fromDetail || !configLoaded || detailLaunchRef.current) return
     if (detailAction !== "start" && detailAction !== "retake") return
-    if (geoRequired || enableSuperpowers) {
+    if (geoRequired || enableSuperpowers || antiCheatConfig.requireFullscreen) {
       setShowInstructions(true)
       return
     }
@@ -2338,6 +2379,7 @@ export function QuizTaker({
     fromDetail,
     detailAction,
     configLoaded,
+    antiCheatConfig.requireFullscreen,
     geoRequired,
     enableSuperpowers,
     showResumeDialog,
@@ -2375,15 +2417,36 @@ export function QuizTaker({
     }
   }, [loading])
 
-  // Mark question as rendered after a short delay
+  const activeId = quiz?.questions?.[currentQuestionIndex]?.id
+  const renderKey = restoreFailed || loading || showInstructions || inWaitingList || isLockedDueToViolations || isQuizFinalized || activeId == null
+    ? null : `${attemptId}:${currentQuestionIndex}:${activeId}`
+  const questionRendered = renderKey !== null && readyKey === renderKey
   useEffect(() => {
-    setQuestionRendered(false)
-    const renderTimeout = setTimeout(() => {
-      setQuestionRendered(true)
-    }, 500) // Wait for DOM to render
+    setReadyKey(null)
+    if (!renderKey) return
+    let frame = 0
+    const started = performance.now()
+    const check = () => {
+      const body = questionBody.current
+      const waiting = !body || (performance.now() - started < 8000 &&
+        Array.from(body.querySelectorAll("img")).some(img => !img.complete && img.loading !== "lazy"))
+      if (waiting) frame = requestAnimationFrame(check)
+      else setReadyKey(renderKey)
+    }
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(check) })
+    return () => cancelAnimationFrame(frame)
+  }, [renderKey])
 
-    return () => clearTimeout(renderTimeout)
-  }, [currentQuestionIndex])
+  useEffect(() => {
+    if (!questionRendered || activeId == null) return
+    const start = Date.now()
+    questionStartTimeRef.current = start
+    return () => {
+      const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000))
+      questionStartTimeRef.current = 0
+      if (seconds) setQuestionTimeSpent(prev => ({ ...prev, [activeId]: (prev[activeId] || 0) + seconds }))
+    }
+  }, [activeId, questionRendered])
 
   useEffect(() => {
     if (!quiz?.questions?.[currentQuestionIndex]) return
@@ -2632,11 +2695,11 @@ export function QuizTaker({
       }
       setSectionTimeRemaining((prev) => {
         if (examShared != null) {
-          const next = { ...prev, [EXAM_SHARED_TIMER_SECTION_KEY]: initialSection }
+          const next: Record<number, number> = { ...prev, [EXAM_SHARED_TIMER_SECTION_KEY]: initialSection }
           parsedCfg?.forEach((cfg, idx) => {
             if (usesSectionCountdown(cfg, effectiveType)) next[idx] = initialSection
           })
-          return next
+          return Object.keys(next).every(k => next[Number(k)] === prev[Number(k)]) ? prev : next
         }
         return prev[currentSectionIndex] === initialSection
           ? prev
@@ -2680,14 +2743,6 @@ export function QuizTaker({
       return
     }
 
-    if (questionStartTimeRef.current) {
-      const timeSpent = Math.floor((Date.now() - questionStartTimeRef.current) / 1000)
-      setQuestionTimeSpent((prev) => ({
-        ...prev,
-        [currentQuestion.id]: (prev[currentQuestion.id] || 0) + timeSpent,
-      }))
-    }
-
     const existingTimeRemaining =
       globalQuestionTimersRef.current[currentQuestion.id] ??
       questionTimeRemainingRef.current[currentQuestion.id]
@@ -2711,8 +2766,6 @@ export function QuizTaker({
         ? prev
         : { ...prev, [currentQuestion.id]: initialTime },
     )
-    questionStartTimeRef.current = Date.now()
-
     setTimerStarting(Date.now() < (questionGraceEndsAtRef.current[currentQuestion.id] ?? 0))
     if (timerStartDelayRef.current) {
       clearTimeout(timerStartDelayRef.current)
@@ -2823,9 +2876,8 @@ export function QuizTaker({
       if (!grade) return false
       setIsCorrect(grade.isCorrect)
       setPartialCreditPoints(grade.pointsEarned)
-      const isSelectAllType = qt === "select_all" || qt === "multi_output"
-      setShowFeedback(!isSelectAllType)
-      if (!isSelectAllType && grade.feedback && grade.feedback !== "Processing...") {
+      setShowFeedback(true)
+      if (grade.feedback && grade.feedback !== "Processing...") {
         setAiFeedback({
           feedback: grade.feedback,
           isCorrect: grade.isCorrect,
@@ -2871,11 +2923,9 @@ export function QuizTaker({
       setShowFeedback(false)
       setAiFeedback(null)
     }
-    const timer = setTimeout(close, 20000)
     const handler = () => close()
     window.addEventListener("cc-feedback-close" as any, handler)
     return () => {
-      clearTimeout(timer)
       window.removeEventListener("cc-feedback-close" as any, handler)
     }
   }, [showFeedback, aiFeedback, quiz, currentQuestionIndex])
@@ -2916,9 +2966,9 @@ export function QuizTaker({
   }
 
   const fetchQuiz = async (verifiedLocation?: { lat: number; lng: number }, selectedSuperpowers?: string[]) => {
-    // Add minimum display time for preloading screen (2 seconds)
+    setRestoreFailed(false)
     const startTime = Date.now()
-    const minDisplayTime = 2000 // 2 seconds minimum
+
     
     // Log quiz fetch start
     queueEvent("quiz", "api", "QUIZ_FETCH_START", {
@@ -2989,7 +3039,7 @@ export function QuizTaker({
         }
         // Auth header required — the take route now verifies the caller owns
         // the studentId in the query string.
-        return fetch(url, { headers: getStudentAuthHeaders() })
+        return fetch(url, { headers: getStudentAuthHeaders(), signal: AbortSignal.timeout(30000) })
       }
 
       // Single attempt-creation path: start-quiz BEFORE take (prevents orphan attempts on load failure).
@@ -3000,6 +3050,7 @@ export function QuizTaker({
       let activeAttemptId: number | null = null
       try {
         const startResponse = await studentApiFetch("/api/student/start-quiz", {
+          signal: AbortSignal.timeout(45000),
           method: "POST",
           headers: { "Content-Type": "application/json", ...getStudentAuthHeaders() },
           body: JSON.stringify({
@@ -3111,7 +3162,7 @@ export function QuizTaker({
         try {
           // Try fetching questions from separate endpoint
           const questionsUrl = `/api/${normalizedType}/${quizId}/questions?studentId=${studentDatabaseId}`
-          const questionsResponse = await fetch(questionsUrl)
+          const questionsResponse = await fetch(questionsUrl, {signal: AbortSignal.timeout(30000)})
           
           if (questionsResponse.ok) {
             const questionsData = await questionsResponse.json()
@@ -3293,8 +3344,11 @@ export function QuizTaker({
       
       // Update anti-cheat config from quiz data (in case it wasn't loaded in instructions)
       if (data.quiz?.antiCheatConfig) {
+        const incoming = antiCheatDisabledForTesting
+          ? applyInstructorDemoExamIntegrity(data.quiz.antiCheatConfig)
+          : data.quiz.antiCheatConfig
         setAntiCheatConfig(prev =>
-          applyBrowserAiPlatformPolicy({ ...prev, ...data.quiz.antiCheatConfig }),
+          applyBrowserAiPlatformPolicy({ ...prev, ...incoming }),
         )
       } else if (data.quiz) {
         // Fallback: construct config from quiz data fields
@@ -3337,47 +3391,21 @@ export function QuizTaker({
         const attemptUrl = attemptIdFromTake
           ? `/api/student/quiz-attempt/${quizData.id}?studentId=${studentDatabaseId}&attemptId=${attemptIdFromTake}`
           : `/api/student/quiz-attempt/${quizData.id}?studentId=${studentDatabaseId}`
-        serverLog("QuizTaker FETCH", "quiz-attempt URL", { attemptUrl, quizId, quizDataId: quizData.id, attemptIdFromTake })
-        const attemptResponse = await fetch(attemptUrl)
+        const [attemptResponse, savedResponse] = await Promise.all([
+          studentApiFetch(attemptUrl, {cache:"no-store", signal: AbortSignal.timeout(20000)}),
+          attemptIdFromTake ? studentApiFetch(`/api/student/attempt/${attemptIdFromTake}/answers`, {
+            headers: getStudentAuthHeaders(), cache:"no-store", signal: AbortSignal.timeout(20000),
+          }) : null,
+        ])
+        if (!attemptResponse.ok) throw new Error("Could not restore this attempt.")
 
-        const attemptContentType = attemptResponse.headers.get("content-type") || ""
-        let attemptData: Awaited<ReturnType<typeof attemptResponse.json>> | null = null
-        if (attemptContentType.includes("application/json")) {
-          attemptData = await attemptResponse.json()
-        } else {
-          const attemptBody = (await attemptResponse.text()).trim().slice(0, 240)
-          serverLog("QuizTaker FETCH", "quiz-attempt non-JSON", {
-            status: attemptResponse.status,
-            contentType: attemptContentType,
-            body: attemptBody,
-          })
-          if (attemptIdFromTake) {
-            setAttemptId(Number(attemptIdFromTake))
-            toast({
-              title: "Resume data unavailable",
-              description:
-                "Your attempt is active, but saved progress could not be loaded. You can keep working; refresh if answers look wrong.",
-              variant: "default",
-              duration: 8000,
-            })
-          } else {
-            throw new Error(
-              `Quiz attempt API returned non-JSON response (HTTP ${attemptResponse.status}). Content-Type: ${attemptContentType || "text/plain"}`,
-            )
-          }
-        }
+        const attemptData = await attemptResponse.json()
+        const serverDate = Date.parse(attemptResponse.headers.get("date") || "")
+        const deadline = Date.parse(attemptData?.deadlineAt ?? "")
+        serverDeadline.current = Number.isFinite(serverDate) && Number.isFinite(deadline)
+          ? performance.now() + (deadline - serverDate) : null
 
-        if (attemptData) {
-        serverLog("QuizTaker FETCH", "attemptData from API", {
-          attemptId: attemptData.attemptId,
-          completedAt: attemptData.completedAt,
-          submittedQuestionIds: attemptData.submittedQuestionIds,
-          lockedQuestionIds: attemptData.lockedQuestionIds,
-          currentQuestionIndex: attemptData.currentQuestionIndex,
-          answeredQuestionIds: attemptData.answeredQuestionIds,
-        })
-        }
-
+        if (attemptIdFromTake && Number(attemptIdFromTake) !== Number(attemptData?.attemptId)) throw new Error("Could not restore this attempt.")
         if (attemptData?.attemptId) {
           setAttemptId(attemptData.attemptId)
           resumeFromSaveLaterRef.current = Boolean(attemptData.savedForLaterAt)
@@ -3427,23 +3455,7 @@ export function QuizTaker({
           if (attemptData.answeredQuestionIds) {
             setAnsweredQuestions(new Set(attemptData.answeredQuestionIds))
           }
-          // Initialize saved answers by verifying which answers exist in the database
-          // This ensures we only track answers that were actually saved
-          if (attemptData.attemptId) {
-            try {
-              const verifyResponse = await studentApiFetch(`/api/student/verify-saved-answers?attemptId=${attemptData.attemptId}`)
-              if (verifyResponse.ok) {
-                const verifyData = await verifyResponse.json()
-                if (verifyData.savedQuestionIds) {
-                  setSavedAnswers(new Set(verifyData.savedQuestionIds))
-                }
-              }
-            } catch (error) {
-              // Failed to verify saved answers
-              // Continue without verification - will check on submit
-            }
-            
-          }
+          setSavedAnswers(new Set<number>(attemptData.answeredQuestionIds ?? []))
           // Initialize question time remaining from server (only for questions already reached)
           const resumeSectionConfig = parseAssessmentSectionConfig(
             data.quiz?.section_config ?? quizData.section_config ?? null,
@@ -3547,9 +3559,12 @@ export function QuizTaker({
           // Restore answers and position from server for resume (refresh/computer died)
           let restoredCircuitLockedIds: number[] = []
           try {
-            const answersRes = await studentApiFetch(`/api/student/attempt/${attemptData.attemptId}/answers`, {
+            const answersRes = savedResponse ?? await studentApiFetch(`/api/student/attempt/${attemptData.attemptId}/answers`, {
               headers: getStudentAuthHeaders(),
+              cache:"no-store",
+              signal: AbortSignal.timeout(20000),
             })
+            if (!answersRes.ok) throw new Error("Answers unavailable")
             if (answersRes.ok) {
               const savedAnswersList = await answersRes.json()
               if (Array.isArray(savedAnswersList) && savedAnswersList.length > 0 && normalizedQuestions.length > 0) {
@@ -3569,6 +3584,13 @@ export function QuizTaker({
                   if (ans == null || ans === "") continue
                   const q = normalizedQuestions.find((qu) => qu.id === qId)
                   const qt = (q?.question_type || "").toLowerCase()
+                  if (parsedEval) setAiGradedQuestionsSubmitted(prev => new Set(prev).add(qId))
+                  if (q && item.submitted === true && !item.gradeWithheld && isObjectiveAutoGradedType(qt)) {
+                    rememberObjectiveGrade(qId, {
+                      isCorrect: item.isCorrect, pointsEarned: item.pointsEarned,
+                      feedback: parsedEval?.feedback, correctLetters: item.correctLetters ?? item.aiFeedback?.correctLetters,
+                    }, q.max_points ?? q.points)
+                  }
                   if (qt === "circuit_submission" && (circuitSubmissionAnswerIsFinalized(ans) || parsedEval)) {
                     restoredCircuitLockedIds.push(qId)
                     setAiGradedQuestionsSubmitted((prev) => new Set(prev).add(qId))
@@ -3607,7 +3629,10 @@ export function QuizTaker({
                 }
               }
             }
-          } catch (_) {}
+          } catch {
+            setRestoreFailed(true)
+            return
+          }
 
           // Section II circuit problems never use per-question timers — clear stale expiry flags.
           normalizedQuestions.forEach((q, idx) => {
@@ -3637,24 +3662,10 @@ export function QuizTaker({
               )
             })
 
-          // Exam mode: objective answers stay revisable until the attempt is submitted
-          // (Save & Finish Later resumes keep the server-enforced lock).
-          const keepRevisableUnlocked = (ids: number[]) =>
-            resumeFromSaveLaterRef.current
-              ? ids
-              : ids.filter((id) => {
-                  const q = normalizedQuestions.find((nq) => nq.id === id)
-                  return !q || !isRevisableObjectiveQuestion(q.question_type, effectiveType)
-                })
-          const submittedIds = keepRevisableUnlocked(submittedIdsForResume)
-          const lockedIds = keepRevisableUnlocked(
-            filterCircuitLocksIfPoolActive(attemptData.lockedQuestionIds ?? submittedIds ?? []),
+          const submittedIds = submittedIdsForResume
+          const lockedIds = filterCircuitLocksIfPoolActive(
+            attemptData.lockedQuestionIds ?? submittedIds ?? [],
           )
-          serverLog("QuizTaker FETCH", "setting locked/submitted", {
-            submittedIds,
-            lockedIds,
-            questionIdsInQuiz: normalizedQuestions.map((q) => q.id),
-          })
           if (lockedIds.length > 0) setLockedQuestions(new Set(lockedIds))
           if (submittedIds.length > 0) {
             setSubmittedQuestions(
@@ -3695,12 +3706,12 @@ export function QuizTaker({
               if (nextUnanswered >= 0) idx = nextUnanswered
             }
             const finalIdx = Math.min(idx, normalizedQuestions.length - 1)
-            serverLog("QuizTaker FETCH", "restoring currentQuestionIndex", { idx, finalIdx, submittedSet: [...submittedSet] })
             setCurrentQuestionIndex(finalIdx)
           }
         }
       }
     } catch (error) {
+      setRestoreFailed(true)
       // Log quiz fetch error
       logError("quiz", "api", error instanceof Error ? error : new Error(String(error)), {
         quizId,
@@ -3713,14 +3724,6 @@ export function QuizTaker({
         redirectTo: getDashboardPath(),
       })
     } finally {
-      // Ensure minimum display time for preloading screen
-      const elapsedTime = Date.now() - startTime
-      const remainingTime = Math.max(0, minDisplayTime - elapsedTime)
-      
-      if (remainingTime > 0) {
-        await new Promise(resolve => setTimeout(resolve, remainingTime))
-      }
-      
       setLoading(false)
     }
   }
@@ -3831,7 +3834,7 @@ export function QuizTaker({
         try {
           const raw = Math.floor((Date.now() - (questionStartTimeRef.current || Date.now())) / 1000) + (questionTimeSpent[currentQuestion.id] || 0)
           const timeSpent = capTimeSpent(currentQuestion.id, raw)
-          await studentApiFetch("/api/student/save-answer", {
+          const expirySave = await studentApiFetch("/api/student/save-answer", {
             method: "POST",
             headers: attemptApiHeaders(),
             body: JSON.stringify({
@@ -3843,7 +3846,7 @@ export function QuizTaker({
             }),
             signal: AbortSignal.timeout(15000),
           })
-          setSavedAnswers((prev) => new Set(prev).add(currentQuestion.id))
+          if (expirySave.ok) setSavedAnswers((prev) => new Set(prev).add(currentQuestion.id))
         } catch (_) {
           // Non-blocking: continue even if save failed - handleAnswerSubmit may retry
         }
@@ -3871,6 +3874,9 @@ export function QuizTaker({
 
   const handleTimerExpiryRef = useRef(handleTimerExpiry)
   handleTimerExpiryRef.current = handleTimerExpiry
+  const tickCarry = useMemo(() => new Map<string, number>(), [attemptId])
+  const examClockRanRef = useRef(false)
+  const submitQuizRef = useRef<(() => void) | null>(null)
 
   const handleSectionTimerExpiry = async (sectionIndex: number) => {
     const parsedCfg = parsedSectionConfigRef.current
@@ -3913,6 +3919,10 @@ export function QuizTaker({
 
     setCurrentSectionTimeLeft(0)
     setSectionTimerStarting(false)
+    if (examShared != null && examClockRanRef.current) {
+      void flushQuizProgressNow().catch(() => {})
+      submitQuizRef.current?.()
+    }
   }
 
   const handleSectionTimerExpiryRef = useRef(handleSectionTimerExpiry)
@@ -3946,13 +3956,16 @@ export function QuizTaker({
 
     if (globalTimerTickRef.current) return
 
+    let lastTick = Date.now()
     globalTimerTickRef.current = setInterval(() => {
+      const from = lastTick
+      lastTick = Date.now()
       if (waterBreakPausedRef.current || leaveSaveInProgressRef.current) return
 
       const quizData = quizForTimerRef.current
       if (!quizData?.questions?.length) return
 
-      const now = Date.now()
+      const now = lastTick
       const timers = globalQuestionTimersRef.current
       const sectionTimers = globalSectionTimersRef.current
       const expired = timerExpiredForQuestionRef.current
@@ -3975,9 +3988,10 @@ export function QuizTaker({
         if (timers[q.id] === undefined) return
 
         const graceEnd = questionGraceEndsAtRef.current[q.id] ?? 0
-        if (now < graceEnd) return
+        const ticks = elapsedTicks(tickCarry, "q"+q.id, from, now, graceEnd)
+        if (!ticks) return
 
-        if (timers[q.id] <= 1) {
+        if (timers[q.id] <= ticks) {
           timers[q.id] = 0
           timersChanged = true
           setTimerExpiredForQuestion((prev) => new Set(prev).add(q.id))
@@ -3987,7 +4001,7 @@ export function QuizTaker({
             void handleTimerExpiryRef.current()
           }
         } else {
-          timers[q.id] -= 1
+          timers[q.id] -= ticks
           timersChanged = true
         }
       })
@@ -4000,19 +4014,13 @@ export function QuizTaker({
           sectionTimers[key] !== undefined
         ) {
           const graceEnd = sectionGraceEndsAtRef.current[0] ?? 0
-          if (now >= graceEnd) {
-            if (sectionTimers[key] <= 1) {
-              syncExamSharedSectionTimers(sectionTimers, parsedSectionConfigRef.current, 0)
-              sectionTimersChanged = true
-              void handleSectionTimerExpiryRef.current(0)
-            } else {
-              syncExamSharedSectionTimers(
-                sectionTimers,
-                parsedSectionConfigRef.current,
-                sectionTimers[key] - 1,
-              )
-              sectionTimersChanged = true
-            }
+          const ticks = elapsedTicks(tickCarry, "exam", from, now, graceEnd)
+          if (ticks && sectionTimers[key] > 0) {
+            examClockRanRef.current = true
+            const left = Math.max(0, sectionTimers[key] - ticks)
+            syncExamSharedSectionTimers(sectionTimers, parsedSectionConfigRef.current, left)
+            sectionTimersChanged = true
+            if (!left) void handleSectionTimerExpiryRef.current(0)
           }
         }
       } else {
@@ -4024,14 +4032,15 @@ export function QuizTaker({
           if (sectionTimers[idx] === undefined) continue
 
           const graceEnd = sectionGraceEndsAtRef.current[idx] ?? 0
-          if (now < graceEnd) continue
+          const ticks = elapsedTicks(tickCarry, "s"+idx, from, now, graceEnd)
+          if (!ticks) continue
 
-          if (sectionTimers[idx] <= 1) {
+          if (sectionTimers[idx] <= ticks) {
             sectionTimers[idx] = 0
             sectionTimersChanged = true
             void handleSectionTimerExpiryRef.current(idx)
           } else {
-            sectionTimers[idx] -= 1
+            sectionTimers[idx] -= ticks
             sectionTimersChanged = true
           }
         }
@@ -4092,7 +4101,7 @@ export function QuizTaker({
         globalTimerTickRef.current = null
       }
     }
-  }, [quiz, questionRendered, isQuizFinalized])
+  }, [quiz, questionRendered, isQuizFinalized, tickCarry])
 
   // CRITICAL FIX: Auto-save answers immediately when selected
   // This prevents data loss if student selects answer but doesn't click Next
@@ -4108,6 +4117,9 @@ export function QuizTaker({
     
     const currentQuestion = quiz.questions[currentQuestionIndex]
     if (!currentQuestion) return
+    if (answer) {
+      setAnsweredQuestions((prev) => new Set(prev).add(currentQuestion.id))
+    }
 
     if (
       submittedQuestions.has(currentQuestion.id) ||
@@ -4181,86 +4193,27 @@ export function QuizTaker({
         questionId,
         isFlagged: !isFlagged,
       }),
+    }).then(response => {
+      if (!response.ok) throw new Error("Flag save failed")
     }).catch(() => {
+      toast({title:"Flag could not be saved", variant:"destructive"})
       // Revert on error
       setFlaggedQuestions(flaggedQuestions)
     })
   }
 
   // Retry system evaluation for a failed question
+  const [gradingRetry, setGradingRetry] = useState(false)
+  const failedQuestionData = activeId == null ? undefined : retryAnswers[activeId]
   const retryAIGrading = async () => {
-    if (!failedQuestionData) return
-    
-    setRetryingSubmission(true)
-    setAiGradingFailed(false)
-    
-        toast({
-          title: "🔄 Retrying Evaluation...",
-          description: "Attempting to evaluate your answer again.",
-        })
-    
-    if (!attemptId) return
+    if (!attemptId || !failedQuestionData || gradingRetry || isQuizFinalized) return
+    const {questionId, answer, questionType, attemptNumber, plotImage} = failedQuestionData
+    if (questionId !== activeId || pendingEvaluations.has(questionId)) return
+    setGradingRetry(true)
     try {
-      const evalResponse = await studentApiFetch(`/api/${normalizedType}/evaluate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          attemptId,
-          questionId: failedQuestionData.questionId,
-          answer: failedQuestionData.answer,
-          questionType: failedQuestionData.questionType,
-          typingReplay: antiCheatConfig.keystrokePlaybackEnforced !== false ? (typingReplayByQuestionRef.current[failedQuestionData.questionId] ?? undefined) : undefined,
-        }),
-        signal: AbortSignal.timeout(30000), // 30 second timeout
-      })
-      
-      const evalData = await evalResponse.json()
-      
-      if (evalResponse.ok && !evalData.requiresManualReview) {
-        // Success!
-        rememberEvalFeedback(failedQuestionData.questionId, evalData)
-        setAiFeedback(evalData)
-        setFailedQuestionData(null)
-        
-        // Update the display
-        setIsCorrect(evalData.isCorrect)
-        setPartialCreditPoints(evalDisplayPointsForUi(evalData, questionType))
-        
-        toast({
-          title: "✅ Grading Successful!",
-          description: `Your answer has been graded: ${evalData.score}%`,
-        })
-        
-        // Save the updated result
-        const timeSpent = capTimeSpent(failedQuestionData.questionId, questionTimeSpent[failedQuestionData.questionId] || 0)
-        await saveAnswer(
-          failedQuestionData.questionId,
-          failedQuestionData.answer,
-          failedQuestionData.questionType,
-          failedQuestionData.attemptNumber,
-          evalData.isCorrect,
-          evalData,
-          antiCheatConfig.keystrokePlaybackEnforced !== false ? typingReplayByQuestionRef.current[failedQuestionData.questionId] : undefined,
-          timeSpent
-        )
-      } else {
-        // Still failing
-        setAiGradingFailed(true)
-        toast({
-          title: "⚠️ Retry Failed",
-          description: "System evaluation is still unavailable. Your answer is saved for manual review.",
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      setAiGradingFailed(true)
-      toast({
-        title: "❌ Retry Failed",
-        description: "Could not reach grading service. Your answer is saved for manual review.",
-        variant: "destructive",
-      })
+      await evaluateAnswerInBackground(questionId, answer, questionType, attemptNumber, plotImage ?? plotByQuestion[questionId])
     } finally {
-      setRetryingSubmission(false)
+      setGradingRetry(false)
     }
   }
 
@@ -4273,10 +4226,12 @@ export function QuizTaker({
     const queue = [...answerQueue]
     setAnswerQueue([])
     let failedCount = 0
+    let rejected = 0
 
     for (const queuedAnswer of queue) {
       try {
         if (queuedAnswer?.autoSave === true) {
+          if (queuedAnswer.version !== draftVersions.current.get(queuedAnswer.questionId)) continue
           // Draft autosaves belong to save-answer; /submit rejects them (no isCorrect) and they looped forever.
           const res = await studentApiFetch("/api/student/save-answer", {
             method: "POST",
@@ -4284,12 +4239,18 @@ export function QuizTaker({
             body: JSON.stringify(queuedAnswer),
             signal: AbortSignal.timeout(15000),
           })
-          if (!res.ok && res.status >= 500) throw new Error(`Auto-save retry failed: ${res.status}`)
+          if (!res.ok && res.status < 500 && res.status !== 429 && res.status !== 408) {
+            rejected++
+            handleAttemptWriteRejection(res.status, await res.json().catch(() => ({})))
+            continue
+          }
+          if (!res.ok) throw new Error(`Auto-save retry failed: ${res.status}`)
           continue
         }
         await submitAnswerToServer(queuedAnswer)
       } catch (error: any) {
-        if (error?.name === "SubmitRejectedError") continue
+        if (error?.name === "SubmitRejectedError") { rejected++; continue }
+        if (queuedAnswer.autoSave && queuedAnswer.version !== draftVersions.current.get(queuedAnswer.questionId)) continue
         failedCount++
         setAnswerQueue(prev => [...prev, queuedAnswer])
       }
@@ -4297,9 +4258,11 @@ export function QuizTaker({
 
     setRetryingSubmission(false)
 
-    if (failedCount === 0) {
+    if (rejected) {
+      toast({title: "Some answers couldn’t sync", description: "Check your attempt status before leaving.", variant: "destructive"})
+    } else if (failedCount === 0) {
       notifySubmissionOnce(toast, `queue-sync-${attemptId ?? "unknown"}`, {
-        title: "✅ All Answers Synced",
+        title: "Answers synced",
         description: "Your answers have been successfully saved to the server.",
       })
     }
@@ -4310,12 +4273,10 @@ export function QuizTaker({
 
   // Periodic retry for queued answers (helps slow/intermittent connections that never fire "online")
   useEffect(() => {
-    if (answerQueue.length === 0 || !isOnline) return
-    const id = setInterval(() => {
-      if (answerQueue.length > 0 && isOnline) processAnswerQueueRef.current?.()
-    }, 30000)
-    return () => clearInterval(id)
-  }, [answerQueue.length, isOnline])
+    if (answerQueue.length === 0 || !isOnline || retryingSubmission) return
+    const id = setTimeout(() => { void processAnswerQueueRef.current() }, 3000)
+    return () => clearTimeout(id)
+  }, [answerQueue.length, isOnline, retryingSubmission])
 
   // Submit answer to server with retry logic
   const submitAnswerToServer = async (answerData: any, retryCount = 0): Promise<any> => {
@@ -4412,11 +4373,8 @@ export function QuizTaker({
       questionType.toLowerCase(),
     )
 
-    const isRevisableObjective = isRevisableObjectiveQuestion(questionType, effectiveType)
-
     if (
       isLockableType &&
-      !isRevisableObjective &&
       submittedQuestions.has(currentQuestion.id) &&
       !isAutoSubmit
     ) {
@@ -4444,7 +4402,13 @@ export function QuizTaker({
     }
 
     if (questionType.toLowerCase() === "circuit_submission" && !isAutoSubmit) {
-      circuitPrepareSubmitRef.current?.()
+      try {
+        await circuitPrepareSubmitRef.current?.()
+      } catch {
+        setIsSubmittingAnswer(false)
+        toast({title:"Workspace export failed", description:"Check your drawing and try again.",variant:"destructive"})
+        return
+      }
       let answerForUploadCheck =
         answerOverride !== undefined ? answerOverride : getCircuitAnswerJson()
       const parsedForExport = parseCircuitSubmissionAnswer(answerForUploadCheck)
@@ -4646,7 +4610,6 @@ export function QuizTaker({
 
       answerToSubmit = savedCode
     } else if (questionType.toLowerCase() === "circuit_submission") {
-      if (!isAutoSubmit) circuitPrepareSubmitRef.current?.()
       const rawAnswer =
         answerOverride !== undefined ? answerOverride : getCircuitAnswerJson()
       const parsed = parseCircuitSubmissionAnswer(rawAnswer)
@@ -4662,6 +4625,33 @@ export function QuizTaker({
       setAnsweredQuestions((prev) => new Set(prev).add(currentQuestion.id))
     }
 
+    const normalizedObjective = (questionType || "").toLowerCase().replace(/[\s-]+/g, "_")
+    const isSingleChoice =
+      normalizedObjective === "mcq" ||
+      normalizedObjective === "multiple_choice" ||
+      normalizedObjective === "true_false"
+    const isMultiChoice = normalizedObjective === "select_all" || normalizedObjective === "multi_output"
+    if (isSingleChoice && !answerToSubmit) {
+      const stored = answersRef.current[currentQuestion.id]
+      const fromRef = latestAnswerRef.current?.selectedAnswer || ""
+      answerToSubmit = (typeof stored === "string" ? stored : "") || fromRef || ""
+    }
+    if (isMultiChoice && (!Array.isArray(answerToSubmit) || answerToSubmit.length === 0)) {
+      const fromRef = latestAnswerRef.current?.selectedMultiAnswers?.filter(Boolean) || []
+      const stored = answersRef.current[currentQuestion.id]
+      let fromStored: string[] = []
+      if (Array.isArray(stored)) fromStored = stored.map(String).filter(Boolean)
+      else if (typeof stored === "string" && stored.trim()) {
+        try {
+          const parsed = JSON.parse(stored)
+          if (Array.isArray(parsed)) fromStored = parsed.map(String).filter(Boolean)
+        } catch {
+          fromStored = stored.split(",").map((part) => part.trim()).filter(Boolean)
+        }
+      }
+      answerToSubmit = fromRef.length > 0 ? fromRef : fromStored
+    }
+
     const isCodeQ = ["code_write", "code_problem", "debug_code", "code_explain", "code_write_plot", "code_debug"].includes(questionType?.toLowerCase() || "")
     const hasNoAnswer = !answerToSubmit || (Array.isArray(answerToSubmit) && answerToSubmit.length === 0)
     if (hasNoAnswer) {
@@ -4671,18 +4661,26 @@ export function QuizTaker({
         const raw = Math.floor((Date.now() - (questionStartTimeRef.current || Date.now())) / 1000) + (questionTimeSpent[currentQuestion.id] || 0)
         await saveAnswer(currentQuestion.id, toSave, questionType, newAttemptCount, false, undefined, isCodeQ && antiCheatConfig.keystrokePlaybackEnforced !== false ? typingReplayByQuestionRef.current[currentQuestion.id] : undefined, capTimeSpent(currentQuestion.id, raw))
         return
-      } else {
-        if (currentQuestionIndex < quiz.questions.length - 1) {
-          pauseActivePerQuestionTimer()
-          setCurrentQuestionIndex(currentQuestionIndex + 1)
-          setSelectedAnswer("")
-          setSelectedMultiAnswers([])
-          setShowFeedback(false)
-        } else {
-          handleSubmitQuiz()
-        }
+      }
+      if (isSingleChoice || isMultiChoice) {
+        toast({
+          title: "Select an answer",
+          description: "Choose an option, then submit to see whether it is correct.",
+          duration: 2500,
+        })
+        setIsSubmittingAnswer(false)
         return
       }
+      if (currentQuestionIndex < quiz.questions.length - 1) {
+        pauseActivePerQuestionTimer()
+        setCurrentQuestionIndex(currentQuestionIndex + 1)
+        setSelectedAnswer("")
+        setSelectedMultiAnswers([])
+        setShowFeedback(false)
+      } else {
+        handleSubmitQuiz()
+      }
+      return
     }
 
     let studentDatabaseId = sessionStorage.getItem("studentDatabaseId")
@@ -4690,7 +4688,7 @@ export function QuizTaker({
 
     // If missing, try to fetch from API - but don't block submission if fetch fails
     // This allows students to continue even if sessionStorage is cleared
-    if (!studentDatabaseId || !sectionCode) {
+    if (!studentDatabaseId) {
       const studentId = sessionStorage.getItem("studentId")
       
       if (!studentId) {
@@ -4756,45 +4754,6 @@ export function QuizTaker({
       // The evaluation API handles both letter and text formats
       // Converting here causes reports to show "not answered" when answers were actually saved
       convertedAnswer = answerToSubmit
-    }
-
-    if (isRevisableObjective) {
-      // Exam mode: save (server grades from the key), keep the answer editable, reveal nothing.
-      setAttemptCount({ ...attemptCount, [currentQuestion.id]: newAttemptCount })
-      setAnswers({
-        ...answers,
-        [currentQuestion.id]:
-          typeof convertedAnswer === "string" ? convertedAnswer : JSON.stringify(convertedAnswer),
-      })
-      setIsSubmittingAnswer(false)
-      setAiFeedback(null)
-      setShowFeedback(false)
-      setAiGradingStatus("idle")
-      const rawExam =
-        Math.floor((Date.now() - (questionStartTimeRef.current || Date.now())) / 1000) +
-        (questionTimeSpent[currentQuestion.id] || 0)
-      void saveAnswer(
-        currentQuestion.id,
-        convertedAnswer,
-        questionType,
-        newAttemptCount,
-        false,
-        undefined,
-        undefined,
-        capTimeSpent(currentQuestion.id, rawExam),
-      )
-      if (!isAutoSubmit) {
-        const isLast = currentQuestionIndex >= quiz.questions.length - 1
-        toast({
-          title: "Answer saved",
-          description: isLast
-            ? "You can change any answer until you submit the assessment."
-            : "You can come back and change it any time before you submit.",
-          duration: 2000,
-        })
-        if (!isLast) void goToQuestion(currentQuestionIndex + 1)
-      }
-      return
     }
 
     setIsSubmittingAnswer(true)
@@ -4923,41 +4882,16 @@ export function QuizTaker({
             questionType,
             newAttemptCount,
             plotImage
-          ).then((evalData) => {
+          ).then(() => {
             clearTimeout(navTimeout)
-            const questionIndex =
-              quiz?.questions.findIndex((q) => q.id === currentQuestion.id) ?? -1
-            if (isViewingQuestionIndex(questionIndex)) {
-              setIsSubmittingAnswer(false)
-              if (evalData) {
-                rememberEvalFeedback(currentQuestion.id, evalData)
-                setAiFeedback(evalData)
-                setShowFeedback(true)
-
-                if (evalData.requiresManualReview && evalData.errorType) {
-                  setAiGradingStatus("error")
-                  setAiGradingFailed(true)
-                } else {
-                  setAiGradingFailed(false)
-                  const score = evalData.score || 0
-                  if (score >= 90) {
-                    setAiGradingStatus("success")
-                  } else if (score > 0 && score < 90) {
-                    setAiGradingStatus("partial")
-                  } else {
-                    setAiGradingStatus("error")
-                  }
-                }
-              }
-            } else if (evalData) {
-              rememberEvalFeedback(currentQuestion.id, evalData)
-            }
+            const i = quiz?.questions.findIndex(q => q.id === currentQuestion.id) ?? -1
+            if (isViewingQuestionIndex(i)) setIsSubmittingAnswer(false)
           }).catch(() => {
             clearTimeout(navTimeout)
             setIsSubmittingAnswer(false)
             notifySubmissionOnce(toast, `eval-issue-${currentQuestion.id}`, {
-              title: "⚠️ Evaluation Issue",
-              description: "Your answer was saved and flagged for manual evaluation by your instructor.",
+              title: "Evaluation Issue",
+              description: "We couldn’t confirm a grade. Check the answer status and retry.",
               variant: "default",
               duration: 5000,
             })
@@ -4971,7 +4905,7 @@ export function QuizTaker({
       } catch (saveError) {
         setIsSubmittingAnswer(false)
         toast({
-          title: "⚠️ Save Error",
+          title: "Save Error",
           description: "Your answer may not have been saved. Please try submitting again or contact your instructor.",
           variant: "destructive",
           duration: 5000,
@@ -4982,10 +4916,8 @@ export function QuizTaker({
     }
 
     // For code questions: wait for feedback; allow navigation only after feedback or timeout
-    // For non-code: allow navigation immediately
     if (!isAIGradableQuestion) {
       setIsSubmittingAnswer(false)
-      setShowFeedback(false)
     }
     
     if (convertedAnswer) {
@@ -5094,7 +5026,7 @@ export function QuizTaker({
               // Update UI if still on this question
               const questionIndex = quiz?.questions.findIndex((q) => q.id === currentQuestion.id) ?? -1
               if (isViewingQuestionIndex(questionIndex)) {
-      const showEvalPanel = shouldShowEvalFeedbackPanel(evalData)
+      const showEvalPanel = shouldShowEvalFeedbackPanel(evalData, questionType)
       const isAIGraded = evalData.aiGraded || false
       if (showEvalPanel) {
         rememberEvalFeedback(currentQuestion.id, evalData)
@@ -5105,7 +5037,6 @@ export function QuizTaker({
 
         if (evalData.requiresManualReview && evalData.errorType) {
           setAiGradingStatus("error")
-          setAiGradingFailed(true)
           setFailedQuestionData({
             questionId: currentQuestion.id,
             answer: convertedAnswer,
@@ -5113,7 +5044,6 @@ export function QuizTaker({
             attemptNumber: newAttemptCount
           })
         } else {
-          setAiGradingFailed(false)
           setFailedQuestionData(null)
 
           if (evalData.isCorrect || evalData.score >= 90) {
@@ -5127,7 +5057,6 @@ export function QuizTaker({
       } else {
         // For non-AI questions (MCQ, True/False, Select All), show instant feedback
         setAiFeedback(null)
-        setAiGradingFailed(false)
         setFailedQuestionData(null)
         setAiGradingStatus("idle")
 
@@ -5139,25 +5068,6 @@ export function QuizTaker({
           evalData,
           currentQuestion.max_points || currentQuestion.points,
         )
-
-        const isMultiSelectType =
-          questionType === "select_all" || questionType === "multi_output"
-        if (isMultiSelectType) {
-          setShowFeedback(false)
-          setAiFeedback(null)
-        }
-
-        // Auto-hide feedback after 3 seconds for non-AI questions
-        const feedbackQuestionIndex = currentQuestionIndex
-        setTimeout(() => {
-          if (currentIndexRef.current !== feedbackQuestionIndex) return
-          setShowFeedback(false)
-          if (!isMultiSelectType) {
-            setSelectedAnswer("")
-          } else {
-            setSelectedMultiAnswers([])
-          }
-        }, 3000)
       }
 
                 // Show feedback toast
@@ -5169,10 +5079,9 @@ export function QuizTaker({
                   if (evalData.isCorrect) {
                     const pointsEarned = partialCredit || 1
                     toast({
-                      title: "🎉 Evaluation Complete!",
+                      title: "Evaluation complete",
                       description: `${pointsEarned < 1 ? Math.round(pointsEarned * 100) + '% partial credit' : '+' + pointsEarned + ' point' + (pointsEarned > 1 ? 's' : '')} earned!`,
                       variant: "default",
-                      className: "border-green-500 bg-emerald-50 dark:bg-emerald-950/30",
                     })
                   }
                 } else if (isAIGraded || isMultiPartGradedEval(evalData)) {
@@ -5184,7 +5093,7 @@ export function QuizTaker({
                       evalData.requiresInstructorApproval === true)
 
                   toast({
-                    title: isCircuitProvisional ? "📋 Provisional preview (not final)" : "📊 Evaluation Complete",
+                    title: isCircuitProvisional ? "Provisional preview (not final)" : "Evaluation complete",
                     description: isCircuitProvisional
                       ? circuitProvisionalToastDescription(displayPts, maxPoints)
                       : `${evalData.score || 0}% (${(evalData.pointsEarned || 0).toFixed(1)}/${maxPoints} pts)`,
@@ -5195,17 +5104,25 @@ export function QuizTaker({
                   // For non-AI questions, show instant feedback toast
                   if (evalData.isCorrect) {
                     toast({
-                      title: "✅ Correct!",
+                      title: "Correct",
                       description: `Great job! You earned ${evalData.pointsEarned || 0} point${(evalData.pointsEarned || 0) !== 1 ? 's' : ''}.`,
                       variant: "default",
-                      className: "border-green-500 bg-emerald-50 dark:bg-emerald-950/30",
                     })
                   } else {
+                    const letters = Array.isArray(evalData.correctLetters)
+                      ? evalData.correctLetters.map(String).filter(Boolean)
+                      : []
+                    const earned = Number(evalData.pointsEarned) || 0
+                    const maxPts = Number(evalData.maxPoints) || 0
+                    const isPartial = earned > 0 && maxPts > 0 && earned < maxPts - 0.001
                     toast({
-                      title: "❌ Incorrect",
-                      description: "Keep trying! You can review the correct answer after submitting.",
+                      title: isPartial ? "Partial credit" : "Incorrect",
+                      description: isPartial
+                        ? `You earned ${earned} of ${maxPts} point${maxPts !== 1 ? "s" : ""}. Correct option${letters.length === 1 ? "" : "s"} highlighted.`
+                        : letters.length > 0
+                          ? `Correct answer: ${letters.join(", ")}`
+                          : "The correct option is highlighted.",
                       variant: "default",
-                      className: "border-red-500 bg-red-50 dark:bg-red-950/30",
                     })
                   }
                 }
@@ -5228,7 +5145,6 @@ export function QuizTaker({
               // evalResponse not ok - answer saved, flagged for instructor
               setIsSubmittingAnswer(false)
               if (isAIGradableQuestion) {
-                setAiGradingFailed(true)
                 setFailedQuestionData({
                   questionId: currentQuestion.id,
                   answer: convertedAnswer,
@@ -5236,12 +5152,11 @@ export function QuizTaker({
                   attemptNumber: newAttemptCount,
                 })
               } else {
-                setAiGradingFailed(false)
                 setFailedQuestionData(null)
               }
               const errMsg = evalData?.feedback || evalData?.error || "Your answer was saved and flagged for manual evaluation by your instructor."
               notifySubmissionOnce(toast, `eval-issue-${currentQuestion.id}`, {
-                title: "⚠️ Evaluation Issue",
+                title: "Evaluation Issue",
                 description: errMsg,
                 variant: "default",
                 duration: 5000,
@@ -5250,7 +5165,7 @@ export function QuizTaker({
       } catch (saveError) {
         setIsSubmittingAnswer(false)
         toast({
-            title: "⚠️ Save Error",
+            title: "Save Error",
             description: "Your answer may not have been saved. Please try submitting again.",
           variant: "destructive",
           duration: 5000,
@@ -5266,8 +5181,8 @@ export function QuizTaker({
           timeoutId = null
           setIsSubmittingAnswer(false)
           toast({
-            title: "⏱️ Evaluation Timeout",
-            description: "Your answer was saved and flagged for manual evaluation by your instructor.",
+            title: "Evaluation Timeout",
+            description: "We couldn’t confirm a grade. Check the answer status and retry.",
             variant: "default",
             duration: 6000,
           })
@@ -5292,20 +5207,12 @@ export function QuizTaker({
       })
     }
 
-    if (
-      isLockableType &&
-      isPerQuestionTimerSection(currentSectionConfig) &&
-      !isAIGradableQuestion &&
-      currentQuestionIndex < quiz.questions.length - 1
-    ) {
-      setTimeout(() => goToQuestion(currentQuestionIndex + 1), 800)
-    }
     
     // Allow navigation immediately - don't block
         return
       }
 
-  // Save first, wait for AI. On timeout: allow proceed + 1 background retry. No more retries after that.
+  // Retry only a fast transient failure within the original deadline.
   const evaluateAnswerInBackground = async (
     questionId: number,
     answer: any,
@@ -5319,14 +5226,15 @@ export function QuizTaker({
     if (inflight) return inflight
 
     const promise = (async () => {
-    evaluationControllersRef.current.set(questionId, new AbortController())
+    const startedAt = Date.now()
     setPendingEvaluations((prev) => new Set(prev).add(questionId))
 
     const EVAL_WAIT_MS = 180000 // 3min - AI evaluation can take 60-90s; avoid premature timeout
+    const submittedAnswer = evaluationAnswer(answer, questionType, plotImage)
     const requestBody = {
       attemptId,
       questionId,
-      answer: normalizeAnswerForSubmit(answer, questionType),
+      answer: normalizeAnswerForSubmit(submittedAnswer, questionType),
       questionType,
       plotImage: questionType === "code_write_plot" ? plotImage : undefined,
       typingReplay: antiCheatConfig.keystrokePlaybackEnforced !== false ? (typingReplayByQuestionRef.current[questionId] ?? undefined) : undefined,
@@ -5335,11 +5243,11 @@ export function QuizTaker({
     const runOneEval = async (): Promise<Response | null> => {
       const controller = new AbortController()
       evaluationControllersRef.current.set(questionId, controller)
-      const evalTimeout = setTimeout(() => controller.abort(), EVAL_WAIT_MS)
+      const evalTimeout = setTimeout(() => controller.abort(), Math.max(1, EVAL_WAIT_MS - (Date.now() - startedAt)))
       try {
         const res = await studentApiFetch(`/api/${normalizedType}/evaluate`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: attemptApiHeaders(),
           body: JSON.stringify(requestBody),
           signal: controller.signal,
         })
@@ -5351,36 +5259,32 @@ export function QuizTaker({
       }
     }
 
-    let evalResponse = await runOneEval()
-    if (!evalResponse || !evalResponse.ok) {
-      evalResponse = await runOneEval()
+    const markPending = () => {
+      if (quiz?.questions[currentQuestionIndexForTimerRef.current]?.id === questionId) setAiGradingStatus("error")
+      setFailedQuestionData({questionId, answer, questionType, attemptNumber, plotImage})
     }
-
-    if (!evalResponse || !evalResponse.ok) {
-      // Timeout or error: save for manual review, let student proceed — no retry toasts
-      evaluationControllersRef.current.delete(questionId)
-      setPendingEvaluations((prev) => { const n = new Set(prev); n.delete(questionId); return n })
-      const raw = questionTimeSpent[questionId] || 0
-      const ans = questionType === "code_write_plot" && plotImage ? JSON.stringify({ code: answer, plotImage }) : answer
-      saveAnswer(questionId, ans, questionType, attemptNumber, false, { aiGraded: true, requiresManualReview: true, score: 0, feedback: "Evaluation failed - use Re-evaluate on results page" }, typingReplayByQuestionRef.current[questionId], capTimeSpent(questionId, raw)).catch(() => {})
-      return null
-    }
-
     try {
-      const evalData = await evalResponse.json()
-
-      const questionIndex = quiz?.questions.findIndex((q) => q.id === questionId) ?? -1
-
-      // Persist to DB immediately (evaluate API also saves server-side; this is the client backup)
-      let answerToSave = answer
-      if (questionType === "code_write_plot" && plotImage) {
-        answerToSave = JSON.stringify({ code: answer, plotImage })
+      let evalResponse = await runOneEval()
+      // A timed-out request may already have consumed a grading call. Never start
+      // a second full wait after a long request or after this attempt was closed.
+      if (shouldRetryQuizGrade(evalResponse?.status, Date.now() - startedAt, evaluationControllersRef.current.get(questionId)?.signal.aborted)) {
+        await new Promise(resolve => setTimeout(resolve, 600))
+        if (!evaluationControllersRef.current.get(questionId)?.signal.aborted) evalResponse = await runOneEval()
       }
-      const rawPersist =
-        Math.floor((Date.now() - (questionStartTimeRef.current || Date.now())) / 1000) +
-        (questionTimeSpent[questionId] || 0)
-      try {
-        await saveAnswer(
+      if (evaluationControllersRef.current.get(questionId)?.signal.aborted && Date.now() - startedAt < EVAL_WAIT_MS) return null
+      if (!evalResponse?.ok) {
+        markPending()
+        return null
+      }
+      const evalData = await evalResponse.json()
+      if (!evalData || evalData.error || (evalData.aiGraded && !evalData.requiresManualReview && !Number.isFinite(evalData.score))) {
+        markPending()
+        return null
+      }
+      const questionIndex = quiz?.questions.findIndex((q) => q.id === questionId) ?? -1
+      const answerToSave = submittedAnswer
+      const rawPersist = questionTimeSpent[questionId] || 0
+      const result = await saveAnswer(
           questionId,
           answerToSave,
           questionType,
@@ -5392,49 +5296,31 @@ export function QuizTaker({
             : undefined,
           capTimeSpent(questionId, rawPersist),
         )
-        rememberEvalFeedback(questionId, evalData)
-      } catch (saveError) {
-        console.error("[quiz-taker] Failed to persist evaluation result:", saveError)
+      if (result.outcome !== "saved" || (result.submitResponse?.requiresManualReview && !evalData.requiresManualReview)) {
+        markPending()
+        return null
       }
+      if (evalData.requiresManualReview && evalData.errorType) {
+        markPending()
+        if (isViewingQuestionIndex(questionIndex)) setShowFeedback(false)
+        return null
+      }
+      setFailedQuestionData(null, questionId)
+      rememberEvalFeedback(questionId, evalData)
 
-      const showEvalPanel = shouldShowEvalFeedbackPanel(evalData)
+      const showEvalPanel = shouldShowEvalFeedbackPanel(evalData, questionType)
       const isAIGraded = evalData.aiGraded || false
       const onThisQuestion = isViewingQuestionIndex(questionIndex)
       if (onThisQuestion) {
+        setShowFeedback(showEvalPanel)
+        setAiFeedback(showEvalPanel ? evalData : null)
         if (showEvalPanel) {
-          setAiFeedback(evalData)
-          setShowFeedback(true)
           setPartialCreditPoints(evalDisplayPointsForUi(evalData, questionType))
           setIsCorrect(evalData.isCorrect)
-
-          if (evalData.requiresManualReview && evalData.errorType) {
-            setAiGradingStatus("error")
-            setAiGradingFailed(true)
-            setFailedQuestionData({
-              questionId,
-              answer,
-              questionType,
-              attemptNumber
-            })
-          } else {
-            setAiGradingFailed(false)
-            setFailedQuestionData(null)
-
-            if (evalData.isCorrect || evalData.score >= 90) {
-              setAiGradingStatus("success")
-            } else if (evalData.score > 0 && evalData.score < 90) {
-              setAiGradingStatus("partial")
-            } else {
-              setAiGradingStatus(isAIGraded ? "error" : "partial")
-            }
-          }
-        } else {
-          setShowFeedback(false)
-          setAiFeedback(null)
-          setAiGradingFailed(false)
-          setFailedQuestionData(null)
-          setAiGradingStatus("idle")
         }
+        setAiGradingStatus(!showEvalPanel ? "idle" :
+          evalData.isCorrect || evalData.score >= 90 ? "success" :
+          evalData.score > 0 || !isAIGraded ? "partial" : "error")
       }
 
       // Track submitted questions that received eval feedback (includes circuit uploads with aiGraded: false)
@@ -5455,19 +5341,19 @@ export function QuizTaker({
           globalSectionTimersRef.current,
           expiredSectionsRef.current,
         )) {
-          setLockedQuestions((prev) => new Set(prev).add(questionId))
+          setLockedQuestions((prev) => prev.has(questionId) ? prev : new Set(prev).add(questionId))
           setSubmittedQuestions((prev) => new Set(prev).add(questionId))
         }
       }
 
-      if (onThisQuestion && isAIGraded) {
+      if (onThisQuestion && isAIGraded && !evalData.requiresManualReview) {
         const maxPoints = evalData.maxPoints || 100
         const displayPts = evalDisplayPointsForUi(evalData, questionType)
         const isCircuitProvisional =
           questionType.toLowerCase() === "circuit_submission" &&
           (evalData.provisionalScore === true || evalData.requiresInstructorApproval === true)
         notifySubmissionOnce(toast, `eval-complete-${questionId}`, {
-          title: isCircuitProvisional ? "📋 Provisional preview (not final)" : "📊 Evaluation Complete",
+          title: isCircuitProvisional ? "Provisional preview (not final)" : "Evaluation complete",
           description: isCircuitProvisional
             ? circuitProvisionalToastDescription(displayPts, maxPoints)
             : `${evalData.score || 0}% (${(evalData.pointsEarned || 0).toFixed(1)}/${maxPoints} pts)`,
@@ -5478,7 +5364,7 @@ export function QuizTaker({
 
       return evalData
     } catch (error) {
-      // Background evaluation error
+      markPending()
       
       if (error instanceof Error && error.name === 'AbortError') {
         } else {
@@ -5487,8 +5373,8 @@ export function QuizTaker({
         const errQuestionIndex = quiz?.questions.findIndex((q) => q.id === questionId) ?? -1
         if (currentQuestion && isViewingQuestionIndex(errQuestionIndex)) {
           notifySubmissionOnce(toast, `eval-error-${questionId}`, {
-            title: "⚠️ Evaluation Error",
-            description: "Your answer was saved, but evaluation failed. It will be reviewed manually.",
+            title: "Evaluation Error",
+            description: "We couldn’t confirm an evaluation. Check your connection and retry.",
             variant: "destructive",
             duration: 5000,
           })
@@ -5572,7 +5458,7 @@ export function QuizTaker({
     if (!isOnline) {
       setAnswerQueue(prev => [...prev, answerData])
       toast({
-        title: "📥 Answer Saved Locally",
+        title: "Answer Saved Locally",
         description: "Will sync when connection is restored",
         duration: 3000,
       })
@@ -5584,14 +5470,15 @@ export function QuizTaker({
       
       // CRITICAL: Only mark as saved after successful server response
       // Verify the response indicates success
-      if (response?.success !== false) {
+      if (response?.success === true) {
         setSavedAnswers((prev) => new Set(prev).add(questionId))
         setSubmissionPendingQuestions((prev) => {
           const next = new Set(prev)
           next.delete(questionId)
           return next
         })
-        studentApiFetch("/api/student/save-answer", {
+        // An evaluated answer is authoritative. Only clear a prior fallback marker on retry.
+        if (submissionPendingQuestions.has(questionId) && !["mcq","true_false","select_all","multi_output"].includes(questionType)) void studentApiFetch("/api/student/save-answer", {
           method: "POST",
           headers: attemptApiHeaders(),
           body: JSON.stringify({
@@ -5610,16 +5497,16 @@ export function QuizTaker({
       }
       
       // Show score improvement feedback for AI-graded questions
-      if (response?.scoreImproved !== undefined && evalData?.aiGraded) {
+      if (attemptNumber > 1 && response?.scoreImproved !== undefined && evalData?.aiGraded && !evalData.requiresManualReview && !response.requiresManualReview) {
         if (response.scoreImproved) {
           toast({
-            title: "🎉 Grade Improved!",
+            title: "Grade Improved!",
             description: response.message || `New score: ${response.currentScore}% (was ${response.previousScore}%)`,
             duration: 4000,
           })
         } else {
           toast({
-            title: "📊 Best Score Kept",
+            title: "Best Score Kept",
             description: response.message || `Your best score: ${response.previousScore}% (current attempt: ${response.currentScore}%)`,
             duration: 4000,
           })
@@ -5674,7 +5561,7 @@ export function QuizTaker({
         setSubmissionPendingQuestions((prev) => new Set(prev).add(questionId))
       }
       notifySubmissionOnce(toast, `save-fail-${questionId}`, {
-        title: "⚠️ Submission Failed",
+        title: "Submission Failed",
         description: fallbackSaved
           ? "Your answer was saved and flagged for your instructor to evaluate. Don't worry — your work is recorded."
           : "Your answer is cached locally and will sync automatically when your connection improves. It will be reviewed manually when it syncs.",
@@ -5792,8 +5679,11 @@ export function QuizTaker({
       const raw = Math.floor((Date.now() - (questionStartTimeRef.current || Date.now())) / 1000) + (questionTimeSpent[currentQ.id] || 0)
 
       // Save single answer if exists - NEVER for code questions (prevents MCQ "A" overwriting code)
-      if (selectedAnswer && !isCodeQuestionForSave) {
+      // and never for select-all (a leftover MCQ letter would check an option the student did not choose).
+      const isMultiSelectForSave = questionType === "select_all" || questionType === "multi_output"
+      if (selectedAnswer && !isCodeQuestionForSave && !isMultiSelectForSave) {
         setAnswers(prev => ({ ...prev, [currentQ.id]: selectedAnswer }))
+        setAnsweredQuestions((prev) => new Set(prev).add(currentQ.id))
         autoSaveAnswer(currentQ.id, selectedAnswer, questionType, undefined, capTimeSpent(currentQ.id, raw))
       }
 
@@ -5807,7 +5697,7 @@ export function QuizTaker({
       // Save code answer if exists - use editor/ref for most reliable capture (avoids stale state)
       if (isCodeQuestionForSave) {
         const codeToSave = codeEditorRef.current?.getValue?.() ?? codeSyncRef.current ?? codeByQuestion[currentQ.id] ?? code
-        if (codeToSave && codeToSave.trim() !== HELLO_WORLD.trim()) {
+        if (codeToSave && !isTemplateCode(codeToSave, questionType) && codeToSave.trim() !== HELLO_WORLD.trim()) {
           setAnswers(prev => ({ ...prev, [currentQ.id]: codeToSave }))
           setCodeByQuestion((prev) => ({ ...prev, [currentQ.id]: codeToSave }))
           const replay = antiCheatConfig.keystrokePlaybackEnforced !== false ? typingReplayByQuestionRef.current[currentQ.id] : undefined
@@ -5849,6 +5739,8 @@ export function QuizTaker({
       // They will check if we're still on the question before updating UI
     }
     
+    setShowFeedback(false)
+    setAiFeedback(null)
     setCurrentQuestionIndex(index)
     setShowQuestionNav(false)
 
@@ -5911,6 +5803,10 @@ export function QuizTaker({
     if (currentQuestionIndex < quiz!.questions.length - 1) {
       void goToQuestion(currentQuestionIndex + 1)
     }
+  }
+
+  submitQuizRef.current = () => {
+    void handleSubmitQuiz()
   }
 
   /** Request quiz submission - shows confirmation modal for normal flow, bypasses for violation submissions */
@@ -6112,6 +6008,7 @@ export function QuizTaker({
       await new Promise((resolve) => setTimeout(resolve, 300))
     }
 
+    const evaluatedOnServer = new Set<number>()
     const serverAnswersByQid = new Map<
       number,
       { answer?: string | null; answerData?: unknown }
@@ -6120,6 +6017,7 @@ export function QuizTaker({
       try {
         const restoreRes = await studentApiFetch(`/api/student/attempt/${attemptId}/answers`, {
           headers: getStudentAuthHeaders(),
+          signal: AbortSignal.timeout(8000),
         })
         if (restoreRes.ok) {
           const savedList = await restoreRes.json()
@@ -6127,6 +6025,7 @@ export function QuizTaker({
             for (const row of savedList) {
               const qid = Number(row.questionId)
               if (!Number.isFinite(qid)) continue
+              if (row.submitted && row.aiFeedback && !row.aiFeedback.errorType) evaluatedOnServer.add(qid)
               serverAnswersByQid.set(qid, {
                 answer: row.answer ?? null,
                 answerData: row.answerData ?? null,
@@ -6158,7 +6057,7 @@ export function QuizTaker({
 
       if (codeTypes.includes(qt)) {
         const codeVal = codeByQuestion[q.id] ?? (q.id === currentQ?.id ? code : null) ?? answers[q.id] ?? null
-        if (codeVal != null) {
+        if (codeVal != null && !isTemplateCode(codeVal, qt)) {
           const toSave = qt === "code_write_plot" && plotByQuestion[q.id]
             ? JSON.stringify({ code: codeVal, plotImage: plotByQuestion[q.id] })
             : codeVal
@@ -6187,8 +6086,12 @@ export function QuizTaker({
         let answer: string | null = null
         if (q.id === currentQ?.id) {
           if (qt === "select_all" || qt === "multi_output") {
-            const multi = selectedMultiAnswers.length ? selectedMultiAnswers : []
-            if (multi.length > 0) answer = JSON.stringify(multi)
+            const savedMulti = answers[q.id]
+            if (typeof savedMulti === "string" && savedMulti.trim()) {
+              answer = savedMulti
+            } else if (selectedMultiAnswers.length > 0) {
+              answer = JSON.stringify(selectedMultiAnswers)
+            }
           } else {
             const sel = selectedAnswer
             if (sel !== undefined && sel !== null) answer = String(sel)
@@ -6224,6 +6127,29 @@ export function QuizTaker({
 
     // Upload/photo circuit submissions: run AI vision grading before finalize (students may skip per-question Submit)
     const circuitEvalJobs: Promise<unknown>[] = []
+    // Finalize persists scores. Grade drafts skipped via Next or the last question first.
+    // Reuse in-flight grading and limit new concurrent provider calls.
+    const drafts = answersToFinalize.filter(item => {
+      if (!codeTypes.includes(item.questionType) || lockedQuestions.has(item.questionId)) return false
+      if (circuitEvalPromisesRef.current.has(item.questionId) || submissionPendingQuestions.has(item.questionId)) return false
+      const value = String(item.answer ?? "").trim()
+      if (!value || isTemplateCode(value, item.questionType) || value === HELLO_WORLD.trim()) return false
+      if (evaluatedOnServer.has(item.questionId) &&
+          serverAnswersByQid.get(item.questionId)?.answer === item.answer) return false
+      return !aiGradedQuestionsSubmitted.has(item.questionId) || !evalByQuestionRef.current[item.questionId]
+    })
+    const gradeDrafts = async () => {
+      let item
+      while ((item = drafts.shift())) {
+        const answer = item.plotImage ? codeByQuestion[item.questionId] ?? code : item.answer
+        await evaluateAnswerInBackground(item.questionId, answer, item.questionType,
+          (attemptCount[item.questionId] ?? 0) + 1, item.plotImage)
+      }
+    }
+    if (!isLockedDueToViolations && !isViolationSubmission && drafts.length) {
+      const workers = Math.min(2, drafts.length)
+      for (let i = 0; i < workers; i++) circuitEvalJobs.push(gradeDrafts())
+    }
     for (const q of quiz.questions) {
       const qt = (q.question_type || "").toLowerCase()
       if (qt !== "circuit_submission") continue
@@ -6254,7 +6180,7 @@ export function QuizTaker({
     // Show violation submission toast if this is due to violations
     if (isViolationSubmission) {
       toast({
-        title: "🚨 Submitting Due to Violations",
+        title: "Submitting Due to Violations",
         description: "Your assessment is being submitted automatically due to policy violations.",
         variant: "destructive",
         duration: 4000,
@@ -6378,9 +6304,7 @@ export function QuizTaker({
           : `/student/${effectiveType}/report/${attemptId}`
 
       
-      // CRITICAL: Reset submitting state BEFORE navigation to prevent button getting stuck
-      setSubmitting(false)
-      
+      // Stay locked until the report mounts.
       // For violation submissions, use replace to prevent back navigation
       if (isViolationSubmission) {
         // Use replace instead of push to prevent back navigation
@@ -6399,9 +6323,7 @@ export function QuizTaker({
         try {
           sessionStorage.removeItem(`quiz_resume_${quizId}_${normalizedType}`)
         } catch (_) {}
-        setTimeout(() => {
-          router.replace(reportPath)
-        }, 100)
+        router.replace(reportPath)
       }
     } catch (error: any) {
       // CRITICAL: When finalize stalls or fails, save current state so student doesn't lose work
@@ -6536,28 +6458,11 @@ export function QuizTaker({
     }
   }
 
-  // Auto-save on question navigation
-  useEffect(() => {
-    if (!quiz || !attemptId || currentQuestionIndex === 0) return
-
-    const prevIndex = currentQuestionIndex - 1
-    if (prevIndex < 0) return
-
-    const prevQuestion = quiz.questions[prevIndex]
-    if (!prevQuestion) return
-
-    const prevAnswer = answers[prevQuestion.id]
-    if (prevAnswer !== undefined && prevAnswer !== null && prevAnswer !== "") {
-      const questionType = prevQuestion.question_type?.toLowerCase() || "mcq"
-      const raw = questionTimeSpent[prevQuestion.id] ?? 0
-      autoSaveAnswer(prevQuestion.id, prevAnswer, questionType, undefined, capTimeSpent(prevQuestion.id, raw))
-    }
-  }, [currentQuestionIndex, quiz, attemptId, answers, questionTimeSpent, capTimeSpent, autoSaveAnswer])
-
+  // Navigation already saves the outgoing question. Never re-save index - 1 on timer ticks.
   // Debounced auto-save for code questions - saves to DB so report page can display answers
   // CRITICAL: Include ALL code question types (code_explain, code_debug) so answers persist before submission
   useEffect(() => {
-    if (!attemptId || !quiz) return
+    if (!questionRendered || !attemptId || !quiz) return
 
     const currentQuestion = quiz.questions[currentQuestionIndex]
     if (!currentQuestion) return
@@ -6566,12 +6471,12 @@ export function QuizTaker({
     const isCodeQuestion = currentQuestion.requires_code ||
       ["code_write", "code_write_plot", "code_problem", "debug_code", "code_explain", "code_debug"].includes(questionType)
 
-    if (!isCodeQuestion || !code || code.trim() === HELLO_WORLD.trim()) return
+    if (!isCodeQuestion || !code || isTemplateCode(code, questionType) || code.trim() === HELLO_WORLD.trim()) return
 
     const timeout = setTimeout(() => {
       // Use most reliable source: codeByQuestion may have latest if React state lags
       const codeToSave = codeByQuestion[currentQuestion.id] ?? code
-      if (codeToSave && codeToSave.trim() !== HELLO_WORLD.trim()) {
+      if (codeToSave && !isTemplateCode(codeToSave, questionType) && codeToSave.trim() !== HELLO_WORLD.trim()) {
         const replay = antiCheatConfig.keystrokePlaybackEnforced !== false ? typingReplayByQuestionRef.current[currentQuestion.id] : undefined
         const raw = Math.floor((Date.now() - (questionStartTimeRef.current || Date.now())) / 1000) + (questionTimeSpent[currentQuestion.id] || 0)
         autoSaveAnswer(currentQuestion.id, codeToSave, questionType, replay, capTimeSpent(currentQuestion.id, raw))
@@ -6579,12 +6484,12 @@ export function QuizTaker({
     }, 1000) // 1 second debounce
 
     return () => clearTimeout(timeout)
-  }, [code, codeByQuestion, currentQuestionIndex, quiz, attemptId, antiCheatConfig.keystrokePlaybackEnforced, questionTimeSpent, capTimeSpent, autoSaveAnswer])
+  }, [questionRendered, code, codeByQuestion, currentQuestionIndex, quiz, attemptId, antiCheatConfig.keystrokePlaybackEnforced, questionTimeSpent, capTimeSpent, autoSaveAnswer])
 
   // Debounced auto-save for text input questions (fill_blank, code_output, trace_output, fill_code, trace_logic, scenario_match)
   // Ensures ALL question types are saved to DB for manual evaluation on results report
   useEffect(() => {
-    if (!attemptId || !quiz) return
+    if (!questionRendered || !attemptId || !quiz) return
 
     const currentQuestion = quiz.questions[currentQuestionIndex]
     if (!currentQuestion) return
@@ -6608,119 +6513,9 @@ export function QuizTaker({
     }, 1000) // 1 second debounce
 
     return () => clearTimeout(timeout)
-  }, [selectedAnswer, currentQuestionIndex, quiz, attemptId, questionTimeSpent, capTimeSpent, autoSaveAnswer])
+  }, [questionRendered, selectedAnswer, currentQuestionIndex, quiz, attemptId, questionTimeSpent, capTimeSpent, autoSaveAnswer])
 
-  // Restore answers from database when quiz and attemptId are available
-  useEffect(() => {
-    if (!quiz || !attemptId || !quiz.questions || quiz.questions.length === 0) return
-
-    const restoreAnswers = async () => {
-      try {
-        const savedAnswersRes = await studentApiFetch(`/api/student/attempt/${attemptId}/answers`, {
-          headers: getStudentAuthHeaders(),
-        })
-        if (savedAnswersRes.ok) {
-          const savedAnswers = await savedAnswersRes.json()
-          
-          if (Array.isArray(savedAnswers) && savedAnswers.length > 0) {
-            const restoredAnswers: Record<number, string> = {}
-            const restoredCodeByQuestion: Record<number, string> = {}
-            
-            savedAnswers.forEach((a: any) => {
-              restoredAnswers[a.questionId] = a.answer
-
-              const parsedEval = parseStoredAiFeedback(a.aiFeedback)
-              if (parsedEval) {
-                evalByQuestionRef.current[a.questionId] = parsedEval
-                setAiGradedQuestionsSubmitted((prev) => new Set(prev).add(a.questionId))
-                setQuestionsWithStoredEval((prev) => new Set(prev).add(a.questionId))
-              }
-
-              const question = quiz.questions.find(q => q.id === a.questionId)
-              if (
-                question &&
-                isObjectiveAutoGradedType(question.question_type?.toLowerCase() || "") &&
-                !isRevisableObjectiveQuestion(question.question_type, effectiveType)
-              ) {
-                rememberObjectiveGrade(
-                  a.questionId,
-                  {
-                    isCorrect: a.isCorrect,
-                    pointsEarned: a.pointsEarned,
-                    score:
-                      typeof a.pointsEarned === "number" && question.points
-                        ? (a.pointsEarned / question.points) * 100
-                        : undefined,
-                    feedback:
-                      typeof parsedEval?.feedback === "string"
-                        ? parsedEval.feedback
-                        : undefined,
-                    maxPoints: question.max_points || question.points,
-                    correctLetters: Array.isArray(a.correctLetters)
-                      ? a.correctLetters
-                      : Array.isArray(a.aiFeedback?.correctLetters)
-                        ? a.aiFeedback.correctLetters
-                        : undefined,
-                  },
-                  question.max_points || question.points,
-                )
-              }
-              if (
-                question?.question_type?.toLowerCase() === "circuit_submission" &&
-                (circuitSubmissionAnswerIsFinalized(a.answer) || parsedEval)
-              ) {
-                setLockedQuestions((prev) => new Set(prev).add(a.questionId))
-                setSubmittedQuestions((prev) => new Set(prev).add(a.questionId))
-              }
-              
-              // Check if this is a code question answer
-              if (question?.requires_code) {
-                restoredCodeByQuestion[a.questionId] = a.answer
-              }
-            })
-            
-            setAnswers(restoredAnswers)
-            setCodeByQuestion(prev => ({ ...prev, ...restoredCodeByQuestion }))
-            
-            // Restore selected answer for current question if available
-            const currentQ = quiz.questions[currentQuestionIndex]
-            if (currentQ && restoredAnswers[currentQ.id]) {
-              const questionType = currentQ.question_type?.toLowerCase() || "mcq"
-              
-              if (questionType === "select_all" || questionType === "multi_output") {
-                try {
-                  const multiAnswer = JSON.parse(restoredAnswers[currentQ.id])
-                  if (Array.isArray(multiAnswer)) {
-                    setSelectedMultiAnswers(multiAnswer)
-                  }
-                } catch (e) {
-                  // Not JSON, ignore
-                }
-              } else if (!["code_write", "code_problem", "debug_code", "code_explain", "code_write_plot", "code_debug"].includes((currentQ.question_type || "").toLowerCase())) {
-                setSelectedAnswer(restoredAnswers[currentQ.id])
-              } else {
-                // Code question - restore code (never restore into selectedAnswer)
-                const questionType = currentQ.question_type?.toLowerCase()
-                const defaultTemplate = questionType === "code_write" ? getCodeTemplate() : HELLO_WORLD
-                setCode(restoredAnswers[currentQ.id] || defaultTemplate)
-              }
-              applyEvalFeedbackForQuestion(currentQ.id)
-              applyObjectiveGradeForQuestion(
-                currentQ.id,
-                currentQ.question_type,
-                currentQ.max_points || currentQ.points,
-              )
-            }
-          }
-        }
-      } catch (error) {
-        // Continue without restoration - answers will be empty
-      }
-    }
-
-    restoreAnswers()
-  }, [quiz, attemptId, currentQuestionIndex, applyEvalFeedbackForQuestion, applyObjectiveGradeForQuestion, rememberObjectiveGrade])
-
+  // The initial attempt load restores all answers. Navigation uses the latest local edits.
   /** Auto-surface Quiz Master feedback when returning to a question that already has evaluation. */
   useEffect(() => {
     if (!quiz?.questions?.length) return
@@ -6848,7 +6643,7 @@ export function QuizTaker({
 
   /** Sync visible answer state when navigating between questions (prevents carry-over). */
   useEffect(() => {
-    if (!quiz?.questions?.length) return
+    if (loading || restoreFailed || !quiz?.questions?.length) return
     const q = quiz.questions[currentQuestionIndex]
     if (!q) return
 
@@ -6922,7 +6717,7 @@ export function QuizTaker({
 
     setSelectedAnswer(saved ?? "")
     setSelectedMultiAnswers([])
-  }, [quiz, currentQuestionIndex, pendingEvaluations, applyEvalFeedbackForQuestion, applyObjectiveGradeForQuestion])
+  }, [quiz, currentQuestionIndex, loading, restoreFailed, applyEvalFeedbackForQuestion, applyObjectiveGradeForQuestion])
 
   /** Save progress and leave. Pauses the exam clock and releases the desktop lock so a slow save cannot trap the student. */
   const executeContinueLaterSaveAndLeave = async () => {
@@ -6932,7 +6727,7 @@ export function QuizTaker({
     setSavingForLater(true)
     setLeavingAssessment(true)
     setSubmitting(true)
-    void window.courseCollabDesktop?.exitAssessmentLockdown?.()
+    void (window as Window & {courseCollabDesktop?: {exitAssessmentLockdown?: () => unknown}}).courseCollabDesktop?.exitAssessmentLockdown?.()
 
     const exitPath = effectiveType === "practice" ? getPracticePath() :
       effectiveType === "mid_semester" ? getMidSemesterExamsPath() :
@@ -6940,17 +6735,9 @@ export function QuizTaker({
       effectiveType === "homework" ? getHomeworkPath() :
       getDashboardPath()
 
-    let left = false
     const leaveNow = () => {
-      if (left) return
-      left = true
-      void window.courseCollabDesktop?.exitAssessmentLockdown?.()
-      router.push(exitPath)
-      window.setTimeout(() => {
-        const path = window.location.pathname
-        const arrived = path === exitPath || path === `${exitPath}/`
-        if (!arrived) window.location.assign(exitPath)
-      }, 1200)
+      void (window as Window & {courseCollabDesktop?: {exitAssessmentLockdown?: () => unknown}}).courseCollabDesktop?.exitAssessmentLockdown?.()
+      window.location.assign(exitPath)
     }
     forceLeaveQuizRef.current = leaveNow
 
@@ -7138,8 +6925,12 @@ export function QuizTaker({
           let answer: string | null = null
           if (q.id === currentQ?.id) {
             if (qt === "select_all" || qt === "multi_output") {
-              const multi = selectedMultiAnswers.length ? selectedMultiAnswers : []
-              if (multi.length > 0) answer = JSON.stringify(multi)
+              const savedMulti = answers[q.id]
+              if (typeof savedMulti === "string" && savedMulti.trim()) {
+                answer = savedMulti
+              } else if (selectedMultiAnswers.length > 0) {
+                answer = JSON.stringify(selectedMultiAnswers)
+              }
             } else {
               const sel = selectedAnswer
               if (sel !== undefined && sel !== null) answer = String(sel)
@@ -7288,92 +7079,31 @@ export function QuizTaker({
     }
   }
 
-  // Restore plot and code when navigating between questions
+  // Initialize once after restoration, never rewrite a template on each keystroke.
+  const initializedEditor = useRef<string | null>(null)
   useEffect(() => {
-    if (quiz && quiz.questions[currentQuestionIndex]) {
-      const currentQuestion = quiz.questions[currentQuestionIndex]
-      const questionType = currentQuestion.question_type?.toLowerCase()
-      
-      // Restore plot for code_write_plot questions only when changing questions
-      // Use setTimeout to ensure plotByQuestion state has updated
-      if (questionType === "code_write_plot") {
-        setTimeout(() => {
-          const savedPlot = plotByQuestion[currentQuestion.id]
-          if (savedPlot !== undefined) {
-            setUploadedPlot(savedPlot || null)
-          }
-        }, 0)
-      } else {
-        setUploadedPlot(null)
-      }
-      
-      // CRITICAL FIX: Restore code properly - check for ALL code question types
-      const isCodeQuestion = currentQuestion.requires_code || 
-        ["code_write", "code_problem", "debug_code", "code_debug", "code_explain", "code_write_plot"].includes(
-          questionType?.toLowerCase() || ""
-        )
-      
-      if (isCodeQuestion) {
-        let restoredCode = codeByQuestion[currentQuestion.id]
-        if (!restoredCode && typeof window !== "undefined") {
-          try {
-            const stored = localStorage.getItem(getCodeStorageKey(currentQuestion.id))
-            if (stored) {
-              restoredCode = stored
-              setCodeByQuestion((prev) => ({ ...prev, [currentQuestion.id]: stored }))
-            }
-          } catch (error) {
-            // Failed to load from storage
-          }
-        }
-
-        if (restoredCode !== undefined && restoredCode !== null) {
-          const expectedTemplate = questionType === "code_write" ? getCodeTemplate() : HELLO_WORLD
-          if (questionType === "code_write" && isTemplateCode(restoredCode, questionType)) {
-            codeSyncRef.current = expectedTemplate
-            setCode(expectedTemplate)
-            setCodeByQuestion((prev) => ({ ...prev, [currentQuestion.id]: expectedTemplate }))
-            persistCodeValue(currentQuestion.id, expectedTemplate)
-          } else if (
-            questionType === "code_write" &&
-            !membershipGetsCodeWriteBoilerplate() &&
-            restoredCode.trim() === TRAILBLAZER_TEMPLATE.trim()
-          ) {
-            codeSyncRef.current = ""
-            setCode("")
-            setCodeByQuestion((prev) => ({ ...prev, [currentQuestion.id]: "" }))
-            persistCodeValue(currentQuestion.id, "")
-          } else if (restoredCode.trim() === expectedTemplate.trim()) {
-            codeSyncRef.current = restoredCode
-            setCode(restoredCode)
-          } else {
-            codeSyncRef.current = restoredCode
-            setCode(restoredCode)
-          }
-        } else {
-          if (questionType === "code_write_plot") {
-            const matlabTemplate = `% MATLAB Script\n% Start your code here\n\ndisp('Hello, MATLAB!');\n`
-            codeSyncRef.current = matlabTemplate
-            setCode(matlabTemplate)
-            setCodeByQuestion((prev) => ({ ...prev, [currentQuestion.id]: matlabTemplate }))
-            persistCodeValue(currentQuestion.id, matlabTemplate)
-          } else if (questionType === "code_write") {
-            const template = getCodeTemplate()
-            codeSyncRef.current = template
-            setCode(template)
-            setCodeByQuestion((prev) => ({ ...prev, [currentQuestion.id]: template }))
-            persistCodeValue(currentQuestion.id, template)
-          } else {
-            // For other code question types, use Trailblazer template (backward compatibility)
-            codeSyncRef.current = HELLO_WORLD
-            setCode(HELLO_WORLD)
-            setCodeByQuestion((prev) => ({ ...prev, [currentQuestion.id]: HELLO_WORLD }))
-            persistCodeValue(currentQuestion.id, HELLO_WORLD)
-          }
-        }
-      }
+    if (!renderKey || !attemptId || !quiz) {
+      initializedEditor.current = null
+      return
     }
-  }, [currentQuestionIndex, quiz, plotByQuestion, codeByQuestion])
+    if (initializedEditor.current === renderKey) return
+    initializedEditor.current = renderKey
+    const q = quiz.questions[currentQuestionIndex]
+    const type = q.question_type?.toLowerCase()
+    setUploadedPlot(type === "code_write_plot" ? plotByQuestion[q.id] ?? null : null)
+    if (!q.requires_code && !["code_write","code_problem","debug_code","code_debug","code_explain","code_write_plot"].includes(type)) return
+    let value: string | undefined = codeByQuestion[q.id]
+    if (value == null) {
+      try { value = localStorage.getItem(getCodeStorageKey(q.id)) ?? undefined } catch { /* unavailable */ }
+    }
+    if (type === "code_write" && (value == null || isTemplateCode(value,type))) value = getCodeTemplate()
+    if (type === "code_write_plot") value ??= "% MATLAB Script\n% Start your code here\n\ndisp('Hello, MATLAB!');\n"
+    value ??= ["debug_code","code_explain"].includes(type) ? "" : HELLO_WORLD
+    codeSyncRef.current = value
+    setCode(value)
+    const initial = value
+    setCodeByQuestion(prev => prev[q.id] === initial ? prev : {...prev, [q.id]:initial})
+  }, [renderKey, attemptId, quiz, currentQuestionIndex, codeByQuestion, plotByQuestion])
 
   const handleRunCode = async () => {
     setIsCompiling(true)
@@ -7505,7 +7235,7 @@ export function QuizTaker({
               <div className="flex items-center justify-center gap-2 mb-3">
                 <AlertCircle className="h-6 w-6 text-red-600 dark:text-red-400" />
                 <h2 className="text-3xl font-bold text-red-700 dark:text-red-300">
-                  Assessment Auto-Submitted
+                  Submitting your assessment
                 </h2>
                 <AlertCircle className="h-6 w-6 text-red-600 dark:text-red-400" />
               </div>
@@ -7513,7 +7243,7 @@ export function QuizTaker({
                 {violationMessage}
               </p>
               <p className="text-base text-slate-700 dark:text-slate-300">
-                Your assessment has been automatically submitted due to policy violations. All answers have been saved.
+                This attempt is locked while we submit your answers.
               </p>
             </motion.div>
             <motion.div
@@ -7523,11 +7253,11 @@ export function QuizTaker({
               className="flex items-center justify-center gap-2 text-sm text-red-700 dark:text-red-300"
             >
               <Loader2 className="h-5 w-5 animate-spin" />
-              <span>Redirecting to your results...</span>
+              <span>Waiting for confirmation…</span>
             </motion.div>
             <div className="pt-4 border-t border-red-200 dark:border-red-700">
               <p className="text-xs text-red-700 dark:text-red-300 font-medium">
-                Your instructor has been notified of this auto-submission.
+                Keep this page open until your report appears.
               </p>
             </div>
           </CardContent>
@@ -7536,6 +7266,20 @@ export function QuizTaker({
     )
   }
 
+  if (configError && !quizStarted) {
+    return <section role="alert" className="mx-auto max-w-lg space-y-3 rounded-2xl border bg-[var(--card)] p-6">
+      <h2 className="text-lg font-semibold">Quiz settings couldn’t load</h2>
+      <p className="text-sm text-[var(--cc-text-muted)]">Check your connection and retry to confirm the timer and assessment rules.</p>
+      <Button onClick={() => setConfigRetry(v => v + 1)}>Try again</Button>
+    </section>
+  }
+  if ((showInstructions || (fromDetail && normalizedType === "quiz")) && !configLoaded) {
+    return <div role="status" className="mx-auto max-w-2xl space-y-4 p-6">
+      <p className="text-sm font-medium">Checking assessment settings…</p>
+      <div className="h-36 rounded-2xl bg-muted motion-safe:animate-pulse" />
+      <div className="h-12 rounded-xl bg-muted motion-safe:animate-pulse" />
+    </div>
+  }
   if (showInstructions) {
     return (
       <>
@@ -7577,7 +7321,7 @@ export function QuizTaker({
                   }}
                   className="bg-blue-600 hover:bg-blue-700"
                 >
-                  Continue Quiz
+                  Continue {assessmentNoun(effectiveType)}
                 </Button>
                 <Button
                   variant="outline"
@@ -7636,7 +7380,7 @@ export function QuizTaker({
                     }
                   }}
                 >
-                  Restart Quiz
+                  Restart {assessmentNoun(effectiveType)}
                 </Button>
               </CardContent>
             </Card>
@@ -7654,6 +7398,7 @@ export function QuizTaker({
           membershipTier={membershipTier as MembershipTier}
           studentPickSections={studentPickSections}
           sectionPoolSizes={sectionPoolSizes}
+          examSharedTimerSeconds={examSharedTimerSeconds}
           onStart={(verifiedLocation, selectedSuperpowers) => {
             resetSessionId()
             queueEvent("quiz", "lifecycle", "QUIZ_START", {
@@ -7706,7 +7451,7 @@ export function QuizTaker({
               <div className="flex items-center justify-center gap-2 mb-3">
                 <AlertCircle className="h-6 w-6 text-red-600 dark:text-red-400" />
                 <h2 className="text-3xl font-bold text-red-700 dark:text-red-300">
-                  Assessment Auto-Submitted
+                  Submitting your assessment
                 </h2>
                 <AlertCircle className="h-6 w-6 text-red-600 dark:text-red-400" />
               </div>
@@ -7714,7 +7459,7 @@ export function QuizTaker({
                 {violationMessage}
               </p>
               <p className="text-base text-slate-700 dark:text-slate-300">
-                Your assessment has been automatically submitted due to policy violations. All answers have been saved.
+                This attempt is locked while we submit your answers.
               </p>
             </motion.div>
             <motion.div
@@ -7724,11 +7469,11 @@ export function QuizTaker({
               className="flex items-center justify-center gap-2 text-sm text-red-700 dark:text-red-300"
             >
               <Loader2 className="h-5 w-5 animate-spin" />
-              <span>Redirecting to your results...</span>
+              <span>Waiting for confirmation…</span>
             </motion.div>
             <div className="pt-4 border-t border-red-200 dark:border-red-700">
               <p className="text-xs text-red-700 dark:text-red-300 font-medium">
-                Your instructor has been notified of this auto-submission.
+                Keep this page open until your report appears.
               </p>
             </div>
           </CardContent>
@@ -7739,118 +7484,19 @@ export function QuizTaker({
 
   // Show preloading screen while quiz is being fetched
   if (loading) {
-    return (
-      <div
-        data-quiz-native-root={isNativeApp ? true : undefined}
-        className="relative min-h-[100dvh] w-full overflow-x-hidden"
-      >
-        {!isNativeApp ? <QuizTakerChrome /> : null}
-
-        <div className="flex min-h-[calc(100dvh-3.5rem)] items-center justify-center px-4 sm:px-5">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="w-full max-w-2xl mx-auto px-6"
-          >
-            <Card className="border-2 border-blue-200 dark:border-blue-700 shadow-2xl bg-white dark:bg-slate-800">
-              <CardContent className="p-12">
-                {/* Header */}
-                <div className="text-center mb-8">
-                  <motion.div
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
-                    className="inline-block mb-4"
-                  >
-                    <Loader2 className="h-16 w-16 text-blue-600 dark:text-blue-400" />
-                  </motion.div>
-                  <h2 className="text-3xl font-bold text-slate-900 dark:text-slate-50 mb-2">
-                    Preparing Your Assessment
-                  </h2>
-                  <p className="text-slate-700 dark:text-slate-200">
-                    Loading questions and setting up your exam environment...
-                  </p>
-                </div>
-
-                {/* Progress Steps */}
-                <div className="space-y-4">
-                  {[
-                    { icon: CheckCircle2, label: "Verifying your session" },
-                    { icon: Loader2, label: "Loading questions" },
-                    { icon: Clock, label: "Initializing timer system" },
-                    { icon: Shield, label: "Setting up exam environment" },
-                  ].map((step, index) => {
-                    const isDone = index < loadingStep
-                    const isActive = index === loadingStep
-                    const isPending = index > loadingStep
-                    
-                    return (
-                      <motion.div
-                        key={index}
-                        initial={{ opacity: 0, x: -20 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: index * 0.1 }}
-                        className={`flex items-center gap-4 p-4 rounded-lg transition-all duration-300 ${
-                          isActive
-                            ? "bg-blue-100 dark:bg-blue-900/40 border-2 border-blue-300 dark:border-blue-600"
-                            : isDone
-                            ? "bg-emerald-100 dark:bg-emerald-900/40 border border-emerald-300 dark:border-emerald-600"
-                            : "bg-slate-100 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600"
-                        }`}
-                      >
-                        {isDone ? (
-                          <CheckCircle2 className="h-6 w-6 text-emerald-700 dark:text-emerald-300 flex-shrink-0" />
-                        ) : isActive ? (
-                          <motion.div
-                            animate={{ rotate: 360 }}
-                            transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
-                          >
-                            <step.icon className="h-6 w-6 text-blue-700 dark:text-blue-300 flex-shrink-0" />
-                          </motion.div>
-                        ) : (
-                          <step.icon className="h-6 w-6 text-slate-500 dark:text-slate-400 flex-shrink-0" />
-                        )}
-                        <span
-                          className={`font-semibold ${
-                            isActive
-                              ? "text-blue-800 dark:text-blue-100"
-                              : isDone
-                              ? "text-emerald-800 dark:text-emerald-100"
-                              : "text-slate-600 dark:text-slate-300"
-                          }`}
-                        >
-                          {step.label}
-                        </span>
-                      </motion.div>
-                    )
-                  })}
-                </div>
-
-                {/* Progress Bar */}
-                <div className="mt-8">
-                  <div className="h-2 bg-slate-200 dark:bg-slate-600 rounded-full overflow-hidden">
-                    <motion.div
-                      initial={{ width: "0%" }}
-                      animate={{ width: `${(loadingStep / 3) * 100}%` }}
-                      transition={{ duration: 0.5, ease: "easeInOut" }}
-                      className="h-full bg-[var(--cc-accent)]"
-                    />
-                  </div>
-                  <p className="text-center text-sm font-medium text-slate-700 dark:text-slate-200 mt-2">
-                    {loadingStep === 0 && "Verifying your session..."}
-                    {loadingStep === 1 && "Loading all questions..."}
-                    {loadingStep === 2 && "Initializing timer system..."}
-                    {loadingStep === 3 && "Almost ready..."}
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-          </motion.div>
-        </div>
-      </div>
-    )
+    return <div role="status" className="mx-auto w-full max-w-3xl space-y-4 p-5 text-[var(--cc-text)]">
+      <p className="text-sm font-semibold">{["Checking your session", "Loading questions", "Restoring your progress", "Getting ready"][loadingStep]}…</p>
+      {[60,120,56,56,56,56].map((height,i) => <div key={i} className="rounded-2xl bg-[var(--muted)] motion-safe:animate-pulse" style={{height}}/>)}
+    </div>
   }
 
-  // Show waiting room if student is in waiting list
+  if (restoreFailed) return (
+    <div role="alert" className="mx-auto my-8 max-w-lg space-y-4 rounded-2xl border bg-[var(--card)] p-6 text-[var(--cc-text)]">
+      <h2 className="text-xl font-semibold">Progress couldn’t load</h2>
+      <p>Reconnect and reload to retrieve your saved answers. Your assessment deadline still applies.</p>
+      <Button onClick={() => window.location.reload()}>Reload quiz</Button>
+    </div>
+  )
   if (inWaitingList) {
     const studentDatabaseId = sessionStorage.getItem("studentDatabaseId")
     if (!studentDatabaseId) {
@@ -7897,6 +7543,7 @@ export function QuizTaker({
               selectedSuperpowersForAttemptRef.current = [...waitingSuperpowers]
             }
             const startResponse = await studentApiFetch("/api/student/start-quiz", {
+          signal: AbortSignal.timeout(45000),
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -7965,7 +7612,7 @@ export function QuizTaker({
             <div className="flex items-center justify-center gap-2 mb-3">
               <AlertCircle className="h-6 w-6 text-red-600 dark:text-red-400" />
               <h2 className="text-3xl font-bold text-red-700 dark:text-red-300">
-                Assessment Auto-Submitted
+                Submitting your assessment
               </h2>
               <AlertCircle className="h-6 w-6 text-red-600 dark:text-red-400" />
             </div>
@@ -7973,7 +7620,7 @@ export function QuizTaker({
               {violationMessage}
             </p>
             <p className="text-base text-slate-700 dark:text-slate-300 mb-4">
-              Your assessment has been automatically submitted due to policy violations. All answers have been saved.
+              This attempt is locked while we submit your answers.
             </p>
           </motion.div>
           <motion.div
@@ -7987,7 +7634,7 @@ export function QuizTaker({
           </motion.div>
           <div className="pt-4 border-t border-red-200 dark:border-red-700">
             <p className="text-xs text-red-700 dark:text-red-300 font-medium">
-              Your instructor has been notified of this auto-submission.
+              Keep this page open until your report appears.
             </p>
           </div>
         </div>
@@ -8037,7 +7684,9 @@ export function QuizTaker({
     )
   }
   
-  const progress = ((currentQuestionIndex + 1) / quiz.questions.length) * 100
+  const progress = quiz.questions.length > 0
+    ? (answeredQuestions.size / quiz.questions.length) * 100
+    : 0
   const questionType = currentQuestion?.question_type || "mcq"
   const showQuestionTimer =
     questionUsesPerQuestionTimer(questionType, currentQuestionIndex) && timeLeft >= 0
@@ -8072,16 +7721,9 @@ export function QuizTaker({
     : hasSectionTimerDisplay
       ? "Section time"
       : "Time left"
-  const timerColumnValue = hasQuestionTimerDisplay
-    ? timerStarting
-      ? "…"
-      : `${timeLeft}s`
-    : sectionTimerStarting
-      ? "…"
-      : formatTimerMmSs(currentSectionTimeLeft)
-  const timerColumnUrgent = hasQuestionTimerDisplay
-    ? timeLeft <= 10
-    : currentSectionTimeLeft <= 120
+  const displaySeconds = Math.min(hasQuestionTimerDisplay ? timeLeft : currentSectionTimeLeft,
+    serverDeadline.current == null ? Infinity : serverSecondsLeft(serverDeadline.current, performance.now()))
+  const timerColumnUrgent = displaySeconds <= (hasQuestionTimerDisplay ? 10 : 120)
   const timerDrainPercent = hasQuestionTimerDisplay
     ? timerProgress
     : sectionTimeLimit > 0
@@ -8095,6 +7737,17 @@ export function QuizTaker({
   const isCodeOutputQuestion = questionType.toLowerCase() === "code_output"
   const isMultiSelectQuestion =
     questionType.toLowerCase() === "multi_output" || questionType.toLowerCase() === "select_all"
+  const selectAllSelection = (() => {
+    if (!isMultiSelectQuestion || !currentQuestion) return selectedMultiAnswers
+    const saved = answers[currentQuestion.id]
+    if (typeof saved !== "string" || !saved.trim()) return []
+    try {
+      const parsed = JSON.parse(saved) as unknown
+      return Array.isArray(parsed) ? parsed.map(String) : []
+    } catch {
+      return []
+    }
+  })()
   const isFlagged = flaggedQuestions.has(currentQuestion.id)
   const flaggedCount = flaggedQuestions.size
 
@@ -8170,7 +7823,7 @@ export function QuizTaker({
   // Lock questions if: timer expired OR (lockable type AND submitted) OR (AI-graded AND timer expired)
   const shouldLockQuestion =
     isQuestionLocked ||
-    (isLockableType && isQuestionSubmitted && !isRevisableObjectiveQuestion(questionType, effectiveType))
+    (isLockableType && isQuestionSubmitted)
 
   // Prefer fetched hint text (take payloads omit the text and set `has_hint`);
   // fall back to question.hint when present (preview/instructor/review payloads).
@@ -8198,7 +7851,7 @@ export function QuizTaker({
   const toolbarChipClass =
     "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium sm:px-3"
   const toolbarActionClass =
-    "h-9 gap-1.5 rounded-lg px-2.5 text-xs font-medium shadow-none sm:px-3 sm:text-sm"
+    "h-10 gap-1 rounded-lg px-2 text-xs font-medium shadow-none sm:h-9 sm:gap-1.5 sm:px-3 sm:text-sm"
 
   const questionNavigator = (
     <StudentQuizQuestionNavigator
@@ -8293,8 +7946,8 @@ export function QuizTaker({
       <QuizTakerChrome
         title={isNativeApp ? undefined : quiz.title}
         toolbar={
-            <div className="flex flex-col gap-2 px-4 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-2.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-0.5 sm:gap-3 [scrollbar-width:thin]">
+            <div className="flex flex-col gap-2 px-3 py-2 xl:flex-row xl:items-center xl:justify-between sm:gap-3 sm:px-5 sm:py-2.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-0.5 sm:gap-3">
                 <div
                   className={cn(
                     toolbarChipClass,
@@ -8312,9 +7965,9 @@ export function QuizTaker({
                   </p>
                 </div>
 
-                <div className="flex min-w-[7rem] max-w-xs flex-1 flex-col justify-center gap-0.5 sm:max-w-sm md:max-w-md">
+                <div className="flex min-w-[6rem] max-w-xs flex-1 flex-col justify-center gap-0.5 sm:max-w-sm md:max-w-md">
                   <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs">
-                    <span className="font-medium text-[var(--cc-text-muted)]">Quiz progress</span>
+                    <span className="font-medium text-[var(--cc-text-muted)]">Answered</span>
                     <span className="tabular-nums font-semibold text-[var(--cc-text)]">
                       {Math.round(progress)}%
                     </span>
@@ -8335,7 +7988,7 @@ export function QuizTaker({
 
                 <div className="hidden h-6 w-px shrink-0 bg-[var(--border)] sm:block" aria-hidden />
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                 {!isOnline && (
                   <span
                     className={cn(
@@ -8377,7 +8030,7 @@ export function QuizTaker({
                     )}
                   >
                     <AlertCircle className="size-3.5 shrink-0 text-[var(--cc-sem-warning-text)]" />
-                    {unansweredCount} unanswered
+                    {unansweredCount}<span className="sr-only sm:not-sr-only"> unanswered</span>
                   </span>
                 )}
                 {flaggedCount > 0 && (
@@ -8388,10 +8041,10 @@ export function QuizTaker({
                     )}
                   >
                     <Flag className="size-3.5 shrink-0" />
-                    {flaggedCount} flagged
+                    {flaggedCount}<span className="sr-only sm:not-sr-only"> flagged</span>
                   </span>
                 )}
-                {sections.length > 0 && (
+                {sections.length > 1 && (
                   <span
                     className={cn(
                       toolbarChipClass,
@@ -8414,7 +8067,7 @@ export function QuizTaker({
                 </div>
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 sm:justify-start sm:gap-2">
                 <Button
                   variant="outline"
                   size="sm"
@@ -8428,7 +8081,7 @@ export function QuizTaker({
                   )}
                 >
                   <Grid3x3 className="size-3.5 shrink-0 sm:size-4" />
-                  <span className="truncate">{showQuestionNav ? "Hide" : "Questions"}</span>
+                  <span className="truncate"><span className="sm:hidden">{showQuestionNav ? "Hide" : "List"}</span><span className="hidden sm:inline">{showQuestionNav ? "Hide" : "Questions"}</span></span>
                 </Button>
                 <Button
                   variant="outline"
@@ -8464,6 +8117,17 @@ export function QuizTaker({
                 >
                   <span className="truncate hidden sm:inline">Continue Later</span>
                   <span className="truncate sm:hidden">Later</span>
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={requestSubmitQuiz}
+                  disabled={submitting}
+                  className={cn(
+                    toolbarActionClass,
+                    "bg-[var(--cc-accent)] text-white hover:opacity-90",
+                  )}
+                >
+                  <span className="truncate">{submitting ? "Submitting…" : "Submit Quiz"}</span>
                 </Button>
                 <Button
                   variant="outline"
@@ -8555,73 +8219,12 @@ export function QuizTaker({
                   <div className="lg:hidden">{questionFlagHintActions("compact")}</div>
                 ) : null}
 
-                {showTimerColumn ? (
-                  <div
-                    className={cn(
-                      "flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 sm:gap-3 sm:px-4",
-                      timerColumnUrgent
-                        ? "border-[var(--cc-sem-danger-border)] bg-[var(--cc-sem-danger-soft)]"
-                        : "border-[var(--border)] bg-[var(--card)]",
-                    )}
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-                      <div className="shrink-0 text-center">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--cc-text-muted)]">
-                          {timerColumnLabel}
-                        </span>
-                        <p
-                          className={cn(
-                            "text-lg font-bold tabular-nums leading-none sm:text-xl",
-                            timerColumnUrgent
-                              ? "text-[var(--cc-sem-danger-text)] animate-pulse"
-                              : "text-[var(--cc-text)]",
-                          )}
-                        >
-                          {timerColumnValue}
-                        </p>
-                      </div>
-                      {(hasQuestionTimerDisplay && questionTimeLimit > 0) ||
-                      (hasSectionTimerDisplay && sectionTimeLimit > 0) ||
-                      (hasExamTimerDisplay && sectionTimeLimit > 0) ? (
-                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--muted)]">
-                            {hasQuestionTimerDisplay && questionTimeLimit > 0 ? (
-                              timeLeft <= 0 ? (
-                                <div className="h-full w-0 rounded-full bg-[var(--cc-sem-danger)]" />
-                              ) : (
-                                <motion.div
-                                  key={`timer-${currentQuestionIndex}-${timeLeft}`}
-                                  initial={{ width: `${Math.max(0, Math.min(100, timerProgress))}%` }}
-                                  animate={{ width: "0%" }}
-                                  transition={{
-                                    duration: timeLeft,
-                                    ease: "linear",
-                                  }}
-                                  className={cn(
-                                    "h-full rounded-full",
-                                    timeLeft <= 10
-                                      ? "bg-[var(--cc-sem-danger)]"
-                                      : "bg-[var(--cc-sem-info)]",
-                                  )}
-                                />
-                              )
-                            ) : (
-                              <div
-                                className={cn(
-                                  "h-full rounded-full transition-all duration-1000 ease-linear",
-                                  timerColumnUrgent
-                                    ? "bg-[var(--cc-sem-warning)]"
-                                    : "bg-[var(--cc-accent)]",
-                                )}
-                                style={{ width: `${Math.max(0, Math.min(100, timerDrainPercent))}%` }}
-                              />
-                            )}
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
+                {showTimerColumn && <QuizFocus
+                  index={currentQuestionIndex} count={quiz.questions.length} label={timerColumnLabel}
+                  seconds={displaySeconds}
+                  percent={timerDrainPercent} urgent={timerColumnUrgent}
+                  waiting={!questionRendered || (hasQuestionTimerDisplay ? timerStarting : sectionTimerStarting)}
+                />}
 
                 {(quiz as any)?.activeSuperpowers?.length > 0 ? (
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-2">
@@ -8645,24 +8248,15 @@ export function QuizTaker({
               </CardHeader>
               ) : null}
               <CardContent className="relative px-4 pb-4 pt-4 sm:px-6 sm:pb-6 sm:pt-6">
-                {/* Loading Overlay - Show while question is rendering */}
-                {!questionRendered && (
-                  <div className="absolute inset-0 bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm z-50 flex items-center justify-center rounded-xl sm:rounded-2xl">
-                    <div className="text-center px-4">
-                      <Loader2 className="h-6 w-6 sm:h-8 sm:w-8 animate-spin text-blue-600 dark:text-blue-400 mx-auto mb-2 sm:mb-3" />
-                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-200">Loading question...</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-200 mt-1">Timer will start after loading</p>
-                    </div>
-                  </div>
-                )}
-                
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={currentQuestionIndex}
-                    initial={{ opacity: 0, x: 100 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -100 }}
-                    transition={{ duration: 0.3, ease: "easeInOut" }}
+                {!questionRendered && <div role="status" className="absolute inset-0 z-50 space-y-4 bg-[var(--card)] p-5">
+                  <p className="text-sm text-[var(--cc-text-muted)]">Preparing question…</p>
+                  {[80,52,52].map((height,i) => <div key={i} className="rounded-xl bg-[var(--muted)] motion-safe:animate-pulse" style={{height}}/>)}
+                </div>}
+
+                {/* Unmount the previous question synchronously so it cannot clear the new body's ref. */}
+                  <div
+                    ref={questionBody}
+                    key={activeId}
                     className="space-y-4 sm:space-y-5 md:space-y-6"
                     data-nosnippet
                   >
@@ -8697,11 +8291,11 @@ export function QuizTaker({
                       <QuestionStemWithMedia question={currentQuestion}>
                         <div
                           className={cn(
-                            "mx-auto rounded-xl border border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4 sm:px-5 sm:py-5",
+                            "mx-auto min-w-0 break-words pb-1 [overflow-wrap:anywhere]",
                             isCompactObjectiveQuestion ? "max-w-2xl" : "max-w-3xl",
                           )}
                         >
-                          <div className="text-base font-medium leading-relaxed text-slate-900 dark:text-slate-100 sm:text-lg" data-nosnippet>
+                          <div className="text-lg font-semibold leading-relaxed tracking-tight text-[var(--cc-text)] sm:text-xl" data-nosnippet>
                           {currentQuestion.question_type &&
                             isCircuitQuestionType(currentQuestion.question_type) &&
                             currentQuestion.question_type.toLowerCase() !== "circuit_submission" && (
@@ -8756,10 +8350,10 @@ export function QuizTaker({
 
                     {/* CodeBench removed - compiler not yet implemented */}
 
-                    <QuestionRenderer
+                    <QuestionRenderer useCodeDraftForExplanations
                       question={currentQuestion}
                       selectedAnswer={selectedAnswer}
-                      selectedMultiAnswers={selectedMultiAnswers}
+                      selectedMultiAnswers={selectAllSelection}
                       code={code}
                       showFeedback={showFeedback}
                       isSubmittingAnswer={isSubmittingAnswer}
@@ -8782,13 +8376,10 @@ export function QuizTaker({
                       antiCheatSuspendedForSolutionUpload={solutionUploadSuspendingAntiCheat}
                       requireFullscreen={!antiCheatDisabledForTesting && antiCheatConfig.requireFullscreen === true}
                       isAntiCheatSuspended={isSolutionUploadAntiCheatPaused}
-                      onTypingReplay={antiCheatConfig.keystrokePlaybackEnforced !== false ? (replay) => {
-                        if (currentQuestion?.id) {
-                          typingReplayByQuestionRef.current[currentQuestion.id] = replay
-                          if (replay.events?.length === 1 || (replay.events?.length && replay.events.length % 20 === 0)) {
-                            console.log("[quiz-taker] [TYPING-REPLAY] recording", { questionId: currentQuestion.id, eventCount: replay.events.length })
-                          }
-                        }
+                      onCodeEdit={antiCheatConfig.keystrokePlaybackEnforced !== false ? (before, after) => {
+                        const id = currentQuestion.id
+                        const log = recordCodeEdit(typingReplayByQuestionRef.current[id], before, after)
+                        if (log) typingReplayByQuestionRef.current[id] = log
                       } : undefined}
                     />
 
@@ -8805,7 +8396,7 @@ export function QuizTaker({
                           className="shrink-0 border-purple-300 dark:border-purple-600 text-purple-800 dark:text-purple-200 hover:bg-purple-100 dark:hover:bg-purple-900/40"
                           onClick={() => applyEvalFeedbackForQuestion(currentQuestion.id)}
                         >
-                          View Quiz Master evaluation
+                          Review feedback
                         </Button>
                       </div>
                     ) : null}
@@ -8840,7 +8431,7 @@ export function QuizTaker({
                           <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-green-700 dark:text-green-400" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="font-semibold text-xs sm:text-sm md:text-base text-green-900 dark:text-green-100">✅ Answer Saved & Recorded</p>
+                          <p className="font-semibold text-xs sm:text-sm md:text-base text-green-900 dark:text-green-100">Answer saved</p>
                           <p className="text-xs sm:text-sm text-green-700 dark:text-green-300 break-words">
                             {isMultiPartUploadEval
                               ? "Your answer has been saved. You can revise your solution and resubmit for a better score, or move to the next question."
@@ -8853,7 +8444,7 @@ export function QuizTaker({
                               className="h-auto p-0 mt-1 text-xs text-green-800 dark:text-green-200 underline"
                               onClick={() => applyEvalFeedbackForQuestion(currentQuestion.id)}
                             >
-                              View Quiz Master evaluation
+                              Review feedback
                             </Button>
                           ) : null}
                         </div>
@@ -8960,8 +8551,7 @@ export function QuizTaker({
                     )}
 
                     {/* AI Grading Retry Button */}
-                    {aiGradingFailed &&
-                      failedQuestionData &&
+                    {failedQuestionData &&
                       failedQuestionData.questionId === currentQuestion.id &&
                       isAIGradableQuestion && (
                       <motion.div
@@ -8975,17 +8565,17 @@ export function QuizTaker({
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="mb-1 text-xs font-semibold text-amber-950 sm:mb-2 sm:text-sm md:text-base dark:text-amber-50">
-                              System evaluation unavailable
+                              Evaluation pending
                             </p>
                             <p className="mb-3 break-words text-xs text-amber-900/90 sm:mb-4 sm:text-sm dark:text-amber-100/90">
-                              Your answer has been saved and will be manually reviewed. You can try system evaluation again if your connection improves.
+                              A score hasn’t been confirmed yet. Retry with the same answer when you’re connected.
                             </p>
                             <Button
                               onClick={retryAIGrading}
-                              disabled={retryingSubmission}
+                              disabled={gradingRetry || pendingEvaluations.has(currentQuestion.id) || !isOnline}
                               className="gap-1.5 sm:gap-2 bg-amber-600 hover:bg-amber-700 dark:bg-amber-700 dark:hover:bg-amber-800 text-white rounded-lg sm:rounded-xl text-xs sm:text-sm px-3 sm:px-4 py-1.5 sm:py-2 w-full sm:w-auto"
                             >
-                              {retryingSubmission ? (
+                              {gradingRetry ? (
                                 <>
                                   <Loader2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 animate-spin" />
                                   <span className="hidden sm:inline">Retrying...</span>
@@ -9032,8 +8622,14 @@ export function QuizTaker({
                           <ChevronRight className="h-4 w-4 shrink-0" />
                         </Button>
                         <Button
-                          onClick={() => handleAnswerSubmit()}
-                          disabled={isSubmittingAnswer || isBlockedByFullscreen || isBlockedByLocation}
+                          onClick={() => {
+                            if (currentQuestionIndex === quiz.questions.length - 1) {
+                              requestSubmitQuiz()
+                            } else {
+                              void handleAnswerSubmit()
+                            }
+                          }}
+                          disabled={isSubmittingAnswer || submitting || isBlockedByFullscreen || isBlockedByLocation}
                           className="ml-auto h-10 min-w-[7.5rem] rounded-full bg-[var(--cc-accent)] px-5 text-xs text-white shadow-sm transition-all hover:opacity-90 sm:h-11 sm:min-w-[9rem] sm:px-6 sm:text-sm"
                         >
                             {isSubmittingAnswer ? (
@@ -9047,6 +8643,11 @@ export function QuizTaker({
                               <>
                                 <span className="hidden md:inline">Resubmit for Better Score</span>
                                 <span className="md:hidden">Resubmit</span>
+                              </>
+                            ) : currentQuestionIndex === quiz.questions.length - 1 ? (
+                              <>
+                                <span className="hidden md:inline">Submit Quiz</span>
+                                <span className="md:hidden">Submit Quiz</span>
                               </>
                             ) : (
                               <>
@@ -9127,13 +8728,13 @@ export function QuizTaker({
                                   className="h-auto p-0 mt-1 text-xs text-emerald-800 dark:text-emerald-200 underline"
                                   onClick={() => applyEvalFeedbackForQuestion(currentQuestion.id)}
                                 >
-                                  View Quiz Master evaluation
+                                  Review feedback
                                 </Button>
                               ) : null}
                             </div>
                           </div>
                         )}
-                        {isQuestionLocked && !timerExpiredForQuestion.has(currentQuestion.id) && !isCircuitSubmissionQuestion && !lockedObjectiveGrade && (
+                        {!submitting && isQuestionLocked && !timerExpiredForQuestion.has(currentQuestion.id) && !isCircuitSubmissionQuestion && !lockedObjectiveGrade && (
                           <div className="mb-4 sm:mb-6 p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-emerald-50/80 dark:bg-emerald-900/30 border border-emerald-200/60 dark:border-emerald-700/60 flex items-start sm:items-center gap-2 sm:gap-3">
                             <div className="p-1.5 sm:p-2 bg-emerald-100/80 dark:bg-emerald-800/80 rounded-lg sm:rounded-xl shrink-0">
                               <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-700 dark:text-emerald-400" />
@@ -9219,8 +8820,7 @@ export function QuizTaker({
                         </Button>
                       </div>
                     )}
-                  </motion.div>
-                </AnimatePresence>
+                  </div>
               </CardContent>
             </Card>
           </div>
@@ -9232,147 +8832,26 @@ export function QuizTaker({
 
         {/* Question locked modal removed - questions lock silently without blocking navigation */}
 
-        {showExitDialog && (
-          <div className="fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ type: "spring", stiffness: 200 }}
-              className="w-full max-w-md"
-            >
-              <Card className="rounded-xl sm:rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.3)] bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60">
-                <CardHeader className="p-4 sm:p-6 pb-3 sm:pb-4">
-                  <CardTitle className="text-lg sm:text-xl font-bold tracking-tight text-slate-800 dark:text-slate-200 flex items-center gap-2 sm:gap-3">
-                    <div className="p-1.5 sm:p-2 bg-red-100/80 dark:bg-red-900/80 rounded-lg sm:rounded-xl">
-                      <AlertCircle className="h-4 w-4 sm:h-5 sm:w-5 text-red-700 dark:text-red-400" />
-                    </div>
-                    Exit Quiz?
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 sm:p-6 pt-0">
-                  <p className="mb-4 sm:mb-6 text-sm sm:text-base text-slate-600 dark:text-slate-400">
-                    Are you sure you want to exit? Your progress is saved automatically. If you refresh or close the tab by accident, you can return later to continue where you left off—attempted questions stay locked. Clicking Exit will submit your quiz.
-                  </p>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 justify-end">
-                    <Button
-                      variant="outline"
-                      onClick={() => setShowExitDialog(false)}
-                      className="rounded-lg sm:rounded-xl bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/80 transition-all px-4 sm:px-6 py-2 text-xs sm:text-sm w-full sm:w-auto"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      onClick={handleExitQuiz}
-                      className="rounded-lg sm:rounded-xl bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 shadow-lg transition-all px-4 sm:px-6 py-2 text-xs sm:text-sm w-full sm:w-auto"
-                    >
-                      Exit & Submit
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          </div>
-        )}
-
-        {showContinueLaterWarningDialog && (
-          <div className="fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ type: "spring", stiffness: 200 }}
-              className="w-full max-w-md"
-            >
-              <Card className="rounded-xl sm:rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.3)] bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-blue-200/60 dark:border-blue-800/60">
-                <CardHeader className="p-4 sm:p-6 pb-3 sm:pb-4">
-                  <CardTitle className="text-lg sm:text-xl font-bold tracking-tight text-slate-800 dark:text-slate-200 flex items-center gap-2 sm:gap-3">
-                    <div className="p-1.5 sm:p-2 bg-blue-100/80 dark:bg-blue-900/80 rounded-lg sm:rounded-xl">
-                      <Clock className="h-4 w-4 sm:h-5 sm:w-5 text-blue-700 dark:text-blue-400" />
-                    </div>
-                    {getContinueLaterDialogTitle(quiz?.available_until)}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 sm:p-6 pt-0">
-                  <p className="mb-3 sm:mb-4 text-sm sm:text-base text-slate-600 dark:text-slate-400">
-                    {continueLaterDialogCopy.lead}{" "}
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {continueLaterDialogCopy.emphasis}
-                    </strong>{" "}
-                    {continueLaterDialogCopy.footer}
-                  </p>
-                  <p className="mb-4 sm:mb-6 text-xs sm:text-sm text-slate-500 dark:text-slate-500">
-                    {quiz?.available_until
-                      ? "You can return anytime before the due date to finish at your own pace."
-                      : "Plan to come back soon so you don't lose control of your submission timing."}
-                  </p>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 justify-end">
-                    <Button
-                      variant="outline"
-                      onClick={() => setShowContinueLaterWarningDialog(false)}
-                      className="rounded-lg sm:rounded-xl bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/80 transition-all px-4 sm:px-6 py-2 text-xs sm:text-sm w-full sm:w-auto"
-                    >
-                      Stay on quiz
-                    </Button>
-                    <Button
-                      onClick={() => {
-                        setShowContinueLaterWarningDialog(false)
-                        void executeContinueLaterSaveAndLeave()
-                      }}
-                      className="rounded-lg sm:rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 shadow-lg transition-all px-4 sm:px-6 py-2 text-xs sm:text-sm w-full sm:w-auto"
-                    >
-                      I understand — save & leave
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          </div>
-        )}
-
-        {showSubmitConfirmDialog && (
-          <div className="fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ type: "spring", stiffness: 200 }}
-              className="w-full max-w-md"
-            >
-              <Card className="rounded-xl sm:rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.3)] bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60">
-                <CardHeader className="p-4 sm:p-6 pb-3 sm:pb-4">
-                  <CardTitle className="text-lg sm:text-xl font-bold tracking-tight text-slate-800 dark:text-slate-200 flex items-center gap-2 sm:gap-3">
-                    <div className="p-1.5 sm:p-2 bg-purple-100/80 dark:bg-purple-900/80 rounded-lg sm:rounded-xl">
-                      <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-purple-700 dark:text-purple-400" />
-                    </div>
-                    Submit Quiz?
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 sm:p-6 pt-0">
-                  <p className="mb-4 sm:mb-6 text-sm sm:text-base text-slate-600 dark:text-slate-400">
-                    Are you sure you want to submit your quiz? Once submitted, you won&apos;t be able to change your answers. Make sure you&apos;ve reviewed all questions, especially any code you&apos;ve written.
-                  </p>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 justify-end">
-                    <Button
-                      variant="outline"
-                      onClick={() => setShowSubmitConfirmDialog(false)}
-                      className="rounded-lg sm:rounded-xl bg-white/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60 hover:bg-slate-100/80 dark:hover:bg-slate-700/80 transition-all px-4 sm:px-6 py-2 text-xs sm:text-sm w-full sm:w-auto"
-                    >
-                      Keep Reviewing
-                    </Button>
-                    <Button
-                      onClick={() => {
-                        setShowSubmitConfirmDialog(false)
-                        handleSubmitQuiz()
-                      }}
-                      className="rounded-lg sm:rounded-xl bg-purple-600 hover:bg-purple-700 dark:bg-purple-600 dark:hover:bg-purple-700 shadow-lg transition-all px-4 sm:px-6 py-2 text-xs sm:text-sm w-full sm:w-auto"
-                    >
-                      Yes, Submit Quiz
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          </div>
-        )}
+        <QuizDecision
+          mode={showExitDialog ? "exit" : showContinueLaterWarningDialog ? "later" : showSubmitConfirmDialog ? "submit" : null}
+          answered={answeredQuestions.size} total={quiz.questions.length} queued={answerQueue.length}
+          deadline={quiz.available_until} submitting={submitting}
+          onCancel={() => {
+            setShowExitDialog(false)
+            setShowContinueLaterWarningDialog(false)
+            setShowSubmitConfirmDialog(false)
+          }}
+          onConfirm={() => {
+            if (showExitDialog) { void handleExitQuiz(); return }
+            if (showContinueLaterWarningDialog) {
+              setShowContinueLaterWarningDialog(false)
+              void executeContinueLaterSaveAndLeave()
+              return
+            }
+            setShowSubmitConfirmDialog(false)
+            void handleSubmitQuiz()
+          }}
+        />
 
         {submitting && (
           <div className="fixed inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center z-[60] p-4">
@@ -9745,7 +9224,7 @@ export function QuizTaker({
             ? `⚠️ Browser AI Tool Detected: A browser AI side-panel (like Gemini) has been detected. You have ${Math.max(0, antiCheatConfig.maxGeminiStrikes - antiCheatState.geminiStrikes)} strike${Math.max(0, antiCheatConfig.maxGeminiStrikes - antiCheatState.geminiStrikes) === 1 ? '' : 's'} remaining. Please close it immediately to continue the exam.`
             : antiCheatState.warningMessage || "⚠️ Browser AI Tool Detected")
         }
-        type={(antiCheatState.warningType || (isGeminiBlocking ? "gemini_window" : undefined)) as "gemini_window" | "tab_switch" | "copy_paste" | undefined}
+        type={antiCheatState.warningType ?? (isGeminiBlocking ? "gemini_window" : null)}
         onClose={closeWarning}
         violationCount={
           antiCheatState.warningType === "gemini_window" || isGeminiBlocking

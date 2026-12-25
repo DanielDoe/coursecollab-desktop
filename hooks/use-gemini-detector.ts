@@ -121,8 +121,8 @@ export function useGeminiDetector({
   const focusLossStartTimeRef = useRef<number>(0)
   const lastClearedTimeRef = useRef<number>(0) // Track when detection was last cleared (cooldown period)
   const fullscreenEnforcedRef = useRef<boolean>(false)
-  const focusCheckIntervalRef = useRef<NodeJS.Timeout>()
-  const macDetectionTimeoutRef = useRef<NodeJS.Timeout>()
+  const focusCheckIntervalRef = useRef<NodeJS.Timeout | undefined>(undefined)
+  const macDetectionTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
 
   const isInClearCooldown = useCallback(() => {

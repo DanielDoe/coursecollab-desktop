@@ -1,6 +1,7 @@
 import { loadPdfJsBrowser } from "@/lib/pdfjs-browser-loader"
 
 export type LecturePdfDocument = {
+  destroy?: () => Promise<void>
   numPages: number
   getPage: (pageNumber: number) => Promise<LecturePdfPage>
 }
@@ -15,16 +16,26 @@ export type LecturePdfPage = {
   }) => { promise: Promise<void>; cancel?: () => void }
 }
 
-export async function fetchLecturePdfDocument(
+const PDF_FETCH_ATTEMPTS = 4
+
+export function isRetryablePdfFetchFailure(error: unknown): boolean {
+  if (error instanceof TypeError) return true
+  const message = error instanceof Error ? error.message : String(error)
+  return /PDF fetch failed \(50[234]\)/.test(message) || /Failed to fetch|network|ECONNRESET|socket hang up/i.test(message)
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function fetchLecturePdfDocumentOnce(
   url: string,
   options?: RequestInit,
 ): Promise<LecturePdfDocument> {
-  const pdfjs = await loadPdfJsBrowser()
-  const res = await fetch(url, {
-    credentials: "same-origin",
-    cache: "no-store",
-    ...options,
-  })
+  const [pdfjs, res] = await Promise.all([
+    loadPdfJsBrowser(),
+    fetch(url, { credentials: "same-origin", cache: "no-cache", ...options }),
+  ])
   const contentType = res.headers.get("content-type") ?? ""
   if (!res.ok) {
     let message = `PDF fetch failed (${res.status})`
@@ -56,6 +67,26 @@ export async function fetchLecturePdfDocument(
   }
   const data = await res.arrayBuffer()
   return pdfjs.getDocument({ data }).promise as Promise<LecturePdfDocument>
+}
+
+export async function fetchLecturePdfDocument(
+  url: string,
+  options?: RequestInit,
+): Promise<LecturePdfDocument> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < PDF_FETCH_ATTEMPTS; attempt++) {
+    try {
+      return await fetchLecturePdfDocumentOnce(url, options)
+    } catch (error) {
+      if (options?.signal?.aborted) throw error
+      lastError = error
+      if (!isRetryablePdfFetchFailure(error) || attempt === PDF_FETCH_ATTEMPTS - 1) {
+        throw error
+      }
+      await delay(400 * 2 ** attempt)
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Could not load PDF")
 }
 
 export async function fetchLecturePdfDocumentForStudent(

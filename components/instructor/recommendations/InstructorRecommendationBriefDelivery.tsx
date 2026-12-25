@@ -5,13 +5,7 @@ import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { RECOMMENDATION_DELIVERY_OPTIONS, type RecommendationDeliveryMethod } from "@/lib/recommendation-delivery"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 
@@ -32,9 +26,12 @@ export function InstructorRecommendationBriefDelivery({
 }: Props) {
   const [method, setMethod] = useState<RecommendationDeliveryMethod>(deliveryMethod)
   const [email, setEmail] = useState(designatedRecipientEmail ?? "")
+  const [feedback, setFeedback] = useState("")
   const [busy, setBusy] = useState(false)
 
   async function saveDelivery() {
+    if (busy) return
+    setFeedback("")
     setBusy(true)
     try {
       const res = await instructorApiFetch(`/api/instructor/recommendations/${requestId}`, {
@@ -50,7 +47,10 @@ export function InstructorRecommendationBriefDelivery({
         const j = await res.json()
         throw new Error(j.error || "Failed")
       }
-      onUpdated?.()
+      await onUpdated?.()
+      setFeedback("Delivery settings saved.")
+    } catch (e) {
+      setFeedback(e instanceof Error ? e.message : "Could not save delivery settings.")
     } finally {
       setBusy(false)
     }
@@ -75,8 +75,15 @@ export function InstructorRecommendationBriefDelivery({
 
       <div className="space-y-2">
         <Label className="text-xs">Delivery method</Label>
-        <Select value={method} onValueChange={(v) => setMethod(v as RecommendationDeliveryMethod)}>
-          <SelectTrigger className="rounded-xl h-10">
+        <Select
+          disabled={busy}
+          value={method}
+          onValueChange={(v) => {
+            setFeedback("")
+            setMethod(v as RecommendationDeliveryMethod)
+          }}
+        >
+          <SelectTrigger aria-label="Delivery method" className="rounded-xl h-10">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -92,17 +99,32 @@ export function InstructorRecommendationBriefDelivery({
         </p>
         {method === "designated_recipient" ? (
           <Input
+            aria-label="Designated recipient email"
+            disabled={busy}
             type="email"
             className="rounded-xl h-10"
             placeholder="recipient@university.edu"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setFeedback("")
+              setEmail(e.target.value)
+            }}
           />
         ) : null}
         <Button type="button" size="sm" className="rounded-xl" disabled={busy} onClick={() => void saveDelivery()}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Save delivery settings
         </Button>
+        {feedback && (
+          <p role="status" className="text-sm">
+            {feedback}
+          </p>
+        )}
+        {method === "designated_recipient" && (
+          <p className="text-xs text-[var(--cc-text-secondary)]">
+            Saving records the recipient. Submit the letter externally before marking it delivered.
+          </p>
+        )}
       </div>
     </div>
   )

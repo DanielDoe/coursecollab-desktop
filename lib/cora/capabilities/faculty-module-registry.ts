@@ -769,6 +769,16 @@ export const FACULTY_CORA_MODULE_REGISTRY: Record<FacultyCoraModuleId, FacultyCo
     route: "/module/team-project-policies",
     denied: [],
   },
+  "project-settings": {
+    module: "project-settings",
+    version: 1,
+    label: "Project Settings",
+    capabilities: [],
+    risk: READ,
+    serviceHint: "Open project settings to review course defaults",
+    route: "/module/project-settings",
+    denied: [],
+  },
   "submission-issues": {
     module: "submission-issues",
     version: 1,

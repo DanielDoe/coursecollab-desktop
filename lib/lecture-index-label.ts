@@ -22,9 +22,37 @@ export function formatElegLectureDisplayTitle(
 ): string {
   const digits = resolveElegCatalogDigits(courseCode)
   if (!digits) return title
-  return title
+  return formatElegScopedText(title, digits)
+}
+
+/** Student-facing copy: never show generic 130X when catalog digits are known. */
+export function formatElegScopedText(
+  text: string,
+  courseCodeOrDigits?: string | null,
+): string {
+  const digits =
+    courseCodeOrDigits === "1301" || courseCodeOrDigits === "1304"
+      ? courseCodeOrDigits
+      : resolveElegCatalogDigits(courseCodeOrDigits)
+  if (!digits) return text
+  return text
     .replace(/ELEG\s*130X/gi, `ELEG ${digits}`)
     .replace(/ELEG130X/gi, `ELEG${digits}`)
+    .replace(/\b130X\b/gi, digits)
+}
+
+/** e.g. "ELEG 1301 · Fall 2026" from ELEG1301P01 or course row ELEG1301. */
+export function elegCatalogCourseLabel(
+  courseCode?: string | null,
+  options?: { term?: string },
+): string {
+  const digits = resolveElegCatalogDigits(courseCode)
+  if (!digits) {
+    const c = normalizeCourseCode(courseCode)
+    return options?.term && c ? `${c} · ${options.term}` : c || "Course"
+  }
+  const base = `ELEG ${digits}`
+  return options?.term ? `${base} · ${options.term}` : base
 }
 
 /** Stable key for deduping shared ELEG lecture rows (same week + same syllabus deck). */

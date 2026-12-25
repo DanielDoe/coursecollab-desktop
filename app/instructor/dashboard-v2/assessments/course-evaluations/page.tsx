@@ -1,50 +1,65 @@
 "use client"
 
+import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { useState } from "react"
-import { BarChart3, ClipboardList, Clock } from "lucide-react"
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import {
   InstructorCourseEvaluations,
   type CourseEvaluationNavSection,
 } from "@/components/instructor/course-evaluations-hub"
+import { ClipboardList, BarChart3, Clock, Layers } from "lucide-react"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
-import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"
+import {
+  FacultyModuleSideMenu,
+  facultyInnerMenuProps,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+import { dashboardV2ModuleShellClass } from "@/lib/dashboard-v2-layout"
 
 const SECTIONS: {
   id: CourseEvaluationNavSection
   label: string
-  icon: typeof BarChart3
+  section: string
+  icon: typeof ClipboardList
 }[] = [
-  { id: "overview", label: "Overview", icon: BarChart3 },
-  { id: "evaluations", label: "Evaluations", icon: ClipboardList },
-  { id: "pending-approval", label: "Pending Approval", icon: Clock },
+  { section: "Workspace", id: "overview", label: "Overview", icon: BarChart3 },
+  { section: "Workspace", id: "evaluations", label: "Evaluations", icon: ClipboardList },
+  { section: "Review", id: "pending-approval", label: "Pending approval", icon: Clock },
+  { section: "Review", id: "canvas", label: "eCourses", icon: Layers },
 ]
 
-export default function InstructorCourseEvaluationsPage() {
+export default function AssessmentsCourseEvaluationsPage() {
+  const { courseScopeVersion } = useInstructorDashboardV2()
   const [activeSection, setActiveSection] = useState<CourseEvaluationNavSection>("overview")
 
   return (
-    <PageEnter className={dashboardV2PageRootClass}>
-      <EmbedModuleCard>
-        <div className="w-full min-w-0 overflow-x-hidden p-3 sm:p-4 md:p-5">
+    <PageEnter className={dashboardV2ModuleShellClass("panel")} data-scroll-mode="panel">
+      <EmbedModuleCard className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col w-full min-w-0 overflow-hidden p-3 sm:p-4 md:p-5">
           <FacultyModuleSplitLayout
+            menuWidthClass="lg:w-52 xl:w-56"
             menu={
               <FacultyModuleSideMenu
                 moduleId="course-evaluations"
                 title="Course Evaluations"
-                accent="theme"
+                {...facultyInnerMenuProps}
+                mobileHorizontal
                 activeId={activeSection}
                 onSelect={(id) => setActiveSection(id as CourseEvaluationNavSection)}
                 items={SECTIONS}
               />
             }
           >
-            <InstructorCourseEvaluations
-              activeSection={activeSection}
-              onOpenEvaluations={() => setActiveSection("evaluations")}
-            />
+            <div
+              className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain scrollbar-themed pr-1 pb-4 @container"
+              key={courseScopeVersion + "-" + activeSection}
+            >
+              <InstructorCourseEvaluations
+                activeSection={activeSection}
+                onOpenEvaluations={() => setActiveSection("evaluations")}
+                onOpenPending={() => setActiveSection("pending-approval")}
+              />
+            </div>
           </FacultyModuleSplitLayout>
         </div>
       </EmbedModuleCard>

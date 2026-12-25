@@ -38,3 +38,11 @@ export function staleMsFor(tier: CacheTier): number {
 export function refetchOnFocusFor(tier: CacheTier): boolean {
   return tier === "realtime" || tier === "dynamic"
 }
+
+/** Student pages keep data until a reload, course switch, or an explicit refetch. */
+export const untilRefreshQuery = {
+  staleTime: Number.POSITIVE_INFINITY,
+  gcTime: 6 * 60 * 60 * 1000,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+} as const

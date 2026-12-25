@@ -12,8 +12,12 @@ export function desktopSessionDurationMs(): number {
 
 export function isDesktopAppShell(): boolean {
   if (typeof window === "undefined") return false
-  if (window.courseCollabDesktop?.isDesktopShell === true) return true
-  if (window.__COURSE_COLLAB_DESKTOP__ === true) return true
+  const shell: Window & {
+    courseCollabDesktop?: { isDesktopShell?: boolean }
+    __COURSE_COLLAB_DESKTOP__?: boolean
+  } = window
+  if (shell.courseCollabDesktop?.isDesktopShell === true) return true
+  if (shell.__COURSE_COLLAB_DESKTOP__ === true) return true
   return document.documentElement.dataset.desktopApp === "true"
 }
 
@@ -27,9 +31,11 @@ export function isDesktopAuthLoginOnly(variant?: "default" | "desktop"): boolean
 }
 
 export function resolveWebAppUrl(path: string): string {
+  // Only the Vite desktop build injects these variables.
+  const env = (import.meta as { env?: { VITE_COURSECOLLAB_URL?: string; VITE_API_URL?: string } }).env
   const fromEnv =
-    import.meta.env.VITE_COURSECOLLAB_URL?.trim() ||
-    import.meta.env.VITE_API_URL?.trim() ||
+    env?.VITE_COURSECOLLAB_URL?.trim() ||
+    env?.VITE_API_URL?.trim() ||
     "https://course-collab.com"
   const base = fromEnv.replace(/\/+$/, "")
   const normalizedPath = path.startsWith("/") ? path : `/${path}`

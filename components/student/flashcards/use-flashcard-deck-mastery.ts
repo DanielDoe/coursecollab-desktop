@@ -1,49 +1,60 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { getStudentAuthHeaders, studentApiFetch } from "@/lib/auth"
-import type { FlashcardDeckMastery } from "@/lib/flashcard-gamification"
-
-let cache: Record<string, FlashcardDeckMastery> | null = null
-let cacheAt = 0
+import { readJson } from "@/lib/data/fetch-json"
+import { useClientScope } from "@/lib/data/scope"
+import { queryKeys } from "@/lib/data/query-keys"
+import type {
+  FlashcardDeckMastery,
+  FlashcardGamificationProfile,
+  FlashcardLeaderboardEntry,
+} from "@/lib/flashcard-gamification"
 
 export const FLASHCARD_MASTERY_INVALIDATE = "flashcard-mastery-invalidate"
 
-function fetchDeckMastery(): Promise<Record<string, FlashcardDeckMastery>> {
-  return studentApiFetch("/api/student/flashcards/gamification", { headers: getStudentAuthHeaders() })
-    .then((r) => r.json())
-    .then((data) => {
-      const next = (data.deckMastery ?? {}) as Record<string, FlashcardDeckMastery>
-      cache = next
-      cacheAt = Date.now()
-      return next
-    })
+type Stats = {
+  profile: FlashcardGamificationProfile
+  leaderboard: FlashcardLeaderboardEntry[]
+  deckMastery: Record<string, FlashcardDeckMastery>
+}
+
+export function useDeckStats(topic = "all") {
+  const scope = useClientScope()
+  const client = useQueryClient()
+  useEffect(() => {
+    const invalidate = () =>
+      void client.invalidateQueries(
+        { queryKey: ["flashcard-stats"], refetchType: "active" },
+        { cancelRefetch: false },
+      )
+    window.addEventListener(FLASHCARD_MASTERY_INVALIDATE, invalidate)
+    return () => window.removeEventListener(FLASHCARD_MASTERY_INVALIDATE, invalidate)
+  }, [client])
+  return useQuery({
+    queryKey: ["flashcard-stats", ...queryKeys.student.flashcards(scope), topic],
+    enabled: Boolean(scope.userId),
+    staleTime: 30000,
+    retry: false,
+    refetchOnMount: true,
+    queryFn: async () => {
+      const qs = topic === "all" ? "" : "?topic=" + encodeURIComponent(topic)
+      return readJson<Stats>(
+        await studentApiFetch("/api/student/flashcards/gamification" + qs, {
+          headers: getStudentAuthHeaders(),
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
+        }),
+      )
+    },
+  })
 }
 
 export function useFlashcardDeckMastery() {
-  const [deckMastery, setDeckMastery] = useState<Record<string, FlashcardDeckMastery>>(cache ?? {})
-
-  useEffect(() => {
-    const load = () => {
-      if (cache && Date.now() - cacheAt < 30_000) {
-        setDeckMastery(cache)
-        return
-      }
-      void fetchDeckMastery().then(setDeckMastery).catch(() => {})
-    }
-
-    load()
-    window.addEventListener(FLASHCARD_MASTERY_INVALIDATE, load)
-    return () => window.removeEventListener(FLASHCARD_MASTERY_INVALIDATE, load)
-  }, [])
-
-  return deckMastery
+  return useDeckStats().data?.deckMastery ?? {}
 }
 
 export function invalidateFlashcardMasteryCache() {
-  cache = null
-  cacheAt = 0
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(FLASHCARD_MASTERY_INVALIDATE))
-  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(FLASHCARD_MASTERY_INVALIDATE))
 }

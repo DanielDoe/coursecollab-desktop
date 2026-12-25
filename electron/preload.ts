@@ -13,6 +13,10 @@ import type {
 import type { ToolchainProgress } from './codebench/toolchain-progress'
 import type { DesktopUpdateStatus } from './updater'
 
+ipcRenderer.on('desktop:refresh-page', () => {
+  window.dispatchEvent(new Event('cc:refresh-page'))
+})
+
 const notificationNavigateListeners = new Set<(link: string) => void>()
 const notificationActionListeners = new Set<(payload: DesktopNotificationActionPayload) => void>()
 

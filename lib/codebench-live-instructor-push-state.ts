@@ -115,8 +115,7 @@ export function seedLiveInstructorPushBaseline(
 }
 
 /**
- * Keep a just-sent instructor edit when the snapshot is still the buffer the
- * student had at send time. A later edit from the student is kept as-is.
+ * Legacy background saves must not accept pending offers or undo accepted edits.
  */
 export function studentSnapshotCodeAfterInstructorPush(input: {
   storedCode: string
@@ -135,7 +134,7 @@ export function studentSnapshotCodeAfterInstructorPush(input: {
   if (incoming === instructor) return incoming
   if (incoming !== previous) return incoming
   if (!isFreshInstructorPush(input.instructorUpdatedAt, input.now)) return incoming
-  if (stored === instructor || stored === previous || !stored.trim()) return instructor
+  if (!stored.trim()) return incoming
   return stored
 }
 

@@ -17,9 +17,7 @@ type Props = {
 export function FlashcardDifficultyPicker({ value, onChange, className }: Props) {
   return (
     <div className={cn("space-y-2", className)}>
-      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--cc-text-muted)]">
-        Difficulty
-      </p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--cc-text)]/75">Difficulty</p>
       <div className="flex flex-wrap gap-2">
         {FLASHCARD_DIFFICULTY_VALUES.map((level) => {
           const selected = value === level
@@ -32,7 +30,7 @@ export function FlashcardDifficultyPicker({ value, onChange, className }: Props)
               className={cn(
                 "rounded-full border px-3 py-1.5 text-xs font-bold transition-colors",
                 !selected &&
-                  "border-[var(--border)] bg-[var(--muted)]/50 text-[var(--cc-text-muted)] hover:bg-[var(--muted)]",
+                  "border-[var(--border)] bg-[var(--muted)]/50 text-[var(--cc-text)]/75 hover:bg-[var(--muted)]",
               )}
               style={
                 selected

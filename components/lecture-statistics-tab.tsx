@@ -1,19 +1,18 @@
 "use client"
 
-import { useEffect, useState, type ReactNode } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { lectureKey } from "@/lib/data/faculty-lectures"
+import { readJson } from "@/lib/data/fetch-json"
+import { useId, useState, type ReactNode } from "react"
 import { CardContent } from "@/components/ui/card"
-import { Progress } from "@/components/ui/progress"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { motion, useReducedMotion } from "framer-motion"
+import * as TabsPrimitive from "@radix-ui/react-tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import {
   BarChart,
   Bar,
   LineChart,
   Line,
-  PieChart,
-  Pie,
-  Cell,
-  AreaChart,
-  Area,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -35,7 +34,7 @@ import {
   Award,
   type LucideIcon,
 } from "lucide-react"
-import { getSessionStatGradient, getSectionColumnHeading } from "@/lib/instructor-section-presets"
+import { getSectionColumnHeading } from "@/lib/instructor-section-presets"
 import { useSessionCatalog } from "@/components/session-catalog-provider"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
@@ -62,6 +61,7 @@ interface LectureStats {
   }[]
   engagement_trends: {
     week_start: string
+    views?: number
     comments: number
     avg_rating: number
   }[]
@@ -76,8 +76,134 @@ interface LectureStats {
   }[]
 }
 
-const COLORS = {
-  primary: ['#6366f1', '#8b5cf6', '#d946ef', '#ec4899'],
+const analyticsTabs = [
+  ["overview", "Overview", BarChart3],
+  ["weekly", "Weekly", Calendar],
+  ["sessions", "Sessions", Users],
+  ["trends", "Trends", TrendingUp],
+  ["top", "Top lectures", Award],
+] as const
+function AnalyticsTabs({ active }: { active: string }) {
+  const id = useId(),
+    reduced = useReducedMotion()
+  return (
+    <div className="min-w-0 overflow-x-auto rounded-full border border-[var(--border)] bg-[var(--muted)] p-1">
+      <TabsPrimitive.List aria-label="Lecture analytics" className="flex min-w-max gap-1">
+        {analyticsTabs.map(([key, title, Icon]) => (
+          <TabsPrimitive.Trigger
+            key={key}
+            value={key}
+            onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}
+            className="relative isolate flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-sm font-medium text-slate-600 dark:!text-slate-300 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] data-[state=active]:!text-white dark:data-[state=active]:!text-white"
+          >
+            {key === active && (
+              <motion.span
+                aria-hidden
+                layoutId={id}
+                initial={false}
+                transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 32 }}
+                className="absolute inset-0 -z-10 rounded-full bg-[#5847d7]"
+              />
+            )}
+            <Icon size={15} />
+            {title}
+          </TabsPrimitive.Trigger>
+        ))}
+      </TabsPrimitive.List>
+    </div>
+  )
+}
+type Point = { label: string; views: number; comments: number }
+function ActivityChart({ data, line = false }: { data: Point[]; line?: boolean }) {
+  if (!data.some((p) => p.views || p.comments))
+    return (
+      <div className="grid min-h-36 place-content-center gap-2 text-center text-sm text-muted-foreground">
+        <Activity className="mx-auto size-6" />
+        {line ? "No views or comments in the last 12 weeks." : "No views or comments recorded."}
+      </div>
+    )
+  const axes = (
+    <>
+      <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+      <XAxis
+        dataKey="label"
+        tickLine={false}
+        axisLine={false}
+        minTickGap={10}
+        tickMargin={9}
+        tick={{ fontSize: 11, fill: "var(--tick)" }}
+      />
+      <YAxis
+        width={40}
+        tickLine={false}
+        axisLine={false}
+        allowDecimals={false}
+        tick={{ fontSize: 11, fill: "var(--tick)" }}
+      />
+      <Tooltip
+        cursor={{ fill: "var(--muted)", opacity: 0.55 }}
+        contentStyle={{
+          background: "var(--card)",
+          border: "1px solid var(--border)",
+          borderRadius: 12,
+          fontSize: 12,
+          color: "var(--foreground)",
+        }}
+      />
+      <Legend
+        iconType="circle"
+        iconSize={8}
+        wrapperStyle={{ fontSize: 12, paddingTop: 14 }}
+      />
+    </>
+  )
+  return (
+    <div className="min-w-0 h-60 [&_.recharts-legend-item-text]:!text-slate-700 dark:[&_.recharts-legend-item-text]:!text-slate-200 [--tick:#475569] dark:[--tick:#cbd5e1]">
+      <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 320, height: 240 }}>
+        {line ? (
+          <LineChart data={data} margin={{ right: 18, left: 0, top: 10 }}>
+            {axes}
+            <Line
+              name="Views"
+              dataKey="views"
+              stroke="#0d9488"
+              strokeWidth={2.5}
+              dot={{ r: 3 }}
+              isAnimationActive={false}
+            />
+            <Line
+              name="Comments"
+              dataKey="comments"
+              stroke="#8873ed"
+              strokeWidth={2}
+              dot={{ r: 3 }}
+              isAnimationActive={false}
+            />
+          </LineChart>
+        ) : (
+          <BarChart data={data} margin={{ right: 6, top: 10 }}>
+            {axes}
+            <Bar
+              name="Views"
+              dataKey="views"
+              fill="#0d9488"
+              maxBarSize={30}
+              radius={[5, 5, 0, 0]}
+              isAnimationActive={false}
+            />
+            <Bar
+              name="Comments"
+              dataKey="comments"
+              fill="#8873ed"
+              maxBarSize={30}
+              radius={[5, 5, 0, 0]}
+              isAnimationActive={false}
+            />
+          </BarChart>
+        )}
+      </ResponsiveContainer>
+    </div>
+  )
 }
 
 function normalizeLectureStats(raw: Partial<LectureStats> | null | undefined): LectureStats {
@@ -95,9 +221,8 @@ function normalizeLectureStats(raw: Partial<LectureStats> | null | undefined): L
 }
 
 const PANEL =
-  "rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] overflow-hidden"
-const PANEL_HEADER =
-  "px-4 py-3 border-b border-slate-200/60 dark:border-white/[0.08]"
+  "min-w-0 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] overflow-hidden"
+const PANEL_HEADER = "px-4 py-3 border-b border-slate-200/60 dark:border-white/[0.08]"
 
 function StatKpi({
   label,
@@ -133,18 +258,18 @@ function StatKpi({
 
   return (
     <div
-      className={`rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-gradient-to-br ${toneClass.card} p-4`}
+      className={`rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-[var(--card)] p-3 @[420px]/stats:p-4`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            {label}
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}</p>
+          <p className="text-xl @[410px]/stats:text-2xl font-semibold text-slate-900 dark:text-white mt-1 tabular-nums break-all">
+            {value}
           </p>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">{value}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">{sub}</p>
+          <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words">{sub}</p>
         </div>
         <div
-          className={`flex size-9 items-center justify-center rounded-lg shrink-0 ${toneClass.icon}`}
+          className={`hidden @[415px]/stats:flex size-9 items-center justify-center rounded-lg shrink-0 ${toneClass.icon}`}
         >
           <Icon className="h-4 w-4" />
         </div>
@@ -168,7 +293,7 @@ function ChartPanel({
     <div className={PANEL}>
       <div className={PANEL_HEADER}>
         <div className="flex items-center gap-2 min-w-0">
-          <Icon className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0" />
+          <Icon className="h-4 w-4 text-[var(--cc-accent-dark)] dark:text-violet-300 shrink-0" />
           <div className="min-w-0">
             <h4 className="text-sm font-semibold text-slate-900 dark:text-white truncate">{title}</h4>
             {description ? (
@@ -189,64 +314,30 @@ export function LectureStatisticsTab({
   initialStats?: LectureStats | null
   lectureCountFallback?: number
 } = {}) {
+  const [active, setActive] = useState("overview")
   const { labelByCode } = useSessionCatalog()
   const { courseScopeVersion } = useInstructorDashboardV2()
-  const [stats, setStats] = useState<LectureStats | null>(initialStats ?? null)
-  const [loading, setLoading] = useState(!initialStats)
-  const [fetchError, setFetchError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (initialStats) {
-      setStats(normalizeLectureStats(initialStats))
-      setLoading(false)
-      setFetchError(null)
-    }
-  }, [initialStats])
-
-  useEffect(() => {
-    void fetchStats()
-  }, [courseScopeVersion])
-
-  const fetchStats = async () => {
-    try {
-      setLoading(true)
-      setFetchError(null)
-      const response = await instructorApiFetch("/api/instructor/lecture-stats", {
+  const query = useQuery({
+    queryKey: [...lectureKey(), "stats", courseScopeVersion],
+    initialData: initialStats ?? undefined,
+    staleTime: 90000,
+    gcTime: 300000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const res = await instructorApiFetch("/api/instructor/lecture-stats", {
         headers: buildInstructorAuthorizedApiHeaders(),
+        cache: "no-store",
       })
-
-      if (response.ok) {
-        const data = await response.json()
-        if (data.stats) {
-          setStats(normalizeLectureStats(data.stats))
-          setFetchError(null)
-        } else {
-          setStats(null)
-          setFetchError("Analytics response was empty. Try again in a moment.")
-        }
-      } else {
-        const body = await response.json().catch(() => ({}))
-        const message =
-          typeof body.error === "string"
-            ? body.error
-            : response.status === 401
-              ? "Session expired or missing instructor scope. Sign in again and select a course."
-              : response.status === 400
-                ? "Select a course from the top bar, then reopen this tab."
-                : `Could not load analytics (${response.status}).`
-        setFetchError(message)
-        setStats(null)
-        console.error("Failed to fetch stats:", response.status, message)
-      }
-    } catch (error) {
-      setFetchError("Network error while loading lecture analytics.")
-      setStats(null)
-      console.error("Failed to fetch lecture stats:", error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
+      const data = await readJson<{ stats: LectureStats }>(res)
+      if (!data.stats) throw Error("Statistics unavailable.")
+      return data.stats
+    },
+  })
+  const stats = query.data ? normalizeLectureStats(query.data) : null,
+    loading = query.isPending,
+    fetchError = query.error?.message
+  const fetchStats = () => query.refetch()
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -297,7 +388,8 @@ export function LectureStatisticsTab({
           <BookOpen className="h-10 w-10 text-slate-400 mx-auto" />
           <p className="text-slate-700 font-medium">No lectures in this course yet</p>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Upload slide decks or create lectures on the Lectures tab. Views, comments, and weekly trends will show up here as students engage.
+            Upload slide decks or create lectures on the Lectures tab. Views, comments, and weekly trends will show
+            up here as students engage.
           </p>
         </CardContent>
       </div>
@@ -306,80 +398,60 @@ export function LectureStatisticsTab({
   const sessionStatsRows = stats.session_stats || []
   const topLectureRows = stats.top_lectures || []
 
-  const avgViewsPerLecture = stats.total_lectures > 0 
-    ? Math.round(stats.total_views / stats.total_lectures) 
-    : 0
-  const avgCommentsPerLecture = stats.total_lectures > 0 
-    ? Math.round(stats.total_comments / stats.total_lectures) 
-    : 0
-  const avgSlidesPerLecture = stats.total_lectures > 0 
-    ? Math.round(stats.total_slides / stats.total_lectures) 
-    : 0
+  const avgViewsPerLecture = stats.total_lectures > 0 ? Math.round(stats.total_views / stats.total_lectures) : 0
+  const avgCommentsPerLecture =
+    stats.total_lectures > 0 ? Math.round(stats.total_comments / stats.total_lectures) : 0
+  const avgSlidesPerLecture = stats.total_lectures > 0 ? Math.round(stats.total_slides / stats.total_lectures) : 0
 
   // Prepare chart data with safe fallbacks
-  const weeklyChartData = (stats.weekly_activity || []).map(w => ({
-    week: `W${w.week}`,
-    views: Number(w.views) || 0,
-    comments: Number(w.comments) || 0,
-    engagement: (Number(w.views) || 0) + (Number(w.comments) || 0),
-    lectures: Number(w.lectures) || 0
+  const weeklyChartData = stats.weekly_activity.map((w) => ({
+    label: w.week ? "W" + w.week : "Other",
+    views: w.views,
+    comments: w.comments,
   }))
-
-  const sessionPieData = (stats.session_stats || [])
-    .filter(s => s.session && s.views > 0)
-    .map(s => ({
-      name: s.session || 'Unknown',
-      value: Number(s.views) || 0,
-      lectures: Number(s.lectures) || 0,
-      comments: Number(s.comments) || 0
-    }))
-
-  const engagementTrendData = (stats.engagement_trends || []).map(t => ({
-    date: new Date(t.week_start).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-    comments: Number(t.comments) || 0,
-    rating: (Number(t.avg_rating) || 0) * 20, // Scale to 0-100 for better visualization
+  const engagementTrendData = Array.from({ length: 12 }, (_, i) => {
+    const date = new Date()
+    date.setUTCHours(0, 0, 0, 0)
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7) - 7 * (11 - i))
+    const row = stats.engagement_trends.find(
+      (t) => String(t.week_start).slice(0, 10) === date.toISOString().slice(0, 10),
+    )
+    return {
+      label: date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
+      views: row?.views ?? 0,
+      comments: row?.comments ?? 0,
+    }
+  })
+  const sectionRows = sessionStatsRows.map((row) => ({
+    ...row,
+    name:
+      row.session && row.session !== "Unassigned"
+        ? getSectionColumnHeading(row.session, labelByCode)
+        : "No matching course section",
+    percent: stats.total_views ? (100 * row.views) / stats.total_views : 0,
   }))
-
   // Heat map data for weekly activity
   const heatMapData = Array.from({ length: 16 }, (_, i) => {
     const week = i + 1
-    const weekData = (stats.weekly_activity || []).find(w => w.week === week)
+    const weekData = (stats.weekly_activity || []).find((w) => w.week === week)
     return {
       week,
       value: weekData ? (Number(weekData.views) || 0) + (Number(weekData.comments) || 0) : 0,
-      lectures: Number(weekData?.lectures) || 0
+      lectures: Number(weekData?.lectures) || 0,
     }
   })
 
-  const maxActivity = Math.max(...heatMapData.map(d => d.value), 1)
-
-  const chartTooltipStyle = {
-    backgroundColor: "hsl(var(--background))",
-    border: "1px solid hsl(var(--border))",
-    borderRadius: "8px",
-    fontSize: "12px",
-  }
-
-  const tabTriggerClass =
-    "rounded-md px-2.5 py-1.5 text-xs sm:text-sm gap-1.5 data-[state=active]:bg-white data-[state=active]:text-teal-700 data-[state=active]:shadow-sm dark:data-[state=active]:bg-white/10 dark:data-[state=active]:text-teal-300 text-slate-600 dark:text-slate-400"
+  const maxActivity = Math.max(...heatMapData.map((d) => d.value), 1)
 
   return (
-    <div className="space-y-4">
-      <div className={PANEL}>
-        <div className="flex items-center gap-3 p-4">
-          <div className="p-2 rounded-lg bg-teal-500/15 dark:bg-teal-500/25 shrink-0">
-            <TrendingUp className="h-5 w-5 text-teal-600 dark:text-teal-400" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="font-semibold text-slate-900 dark:text-white">Lecture analytics</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Views, comments, and engagement for the selected course
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div className="@container/stats space-y-4">
+      <header>
+        <h2 className="text-[22px] font-semibold tracking-tight">Lecture analytics</h2>
+        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+          Views, comments and engagement for published lectures.
+        </p>
+      </header>
+      <div className="grid grid-cols-2 @[640px]/stats:grid-cols-4 gap-3">
         <StatKpi
           label="Lectures"
           value={stats.total_lectures}
@@ -402,231 +474,145 @@ export function LectureStatisticsTab({
           tone="violet"
         />
         <StatKpi
-          label="Engagement"
-          value={`${stats.avg_engagement.toFixed(1)}/5`}
-          sub="Average likes score"
+          label="Avg. likes"
+          value={stats.total_comments ? stats.avg_engagement.toFixed(1) : "—"}
+          sub="Per comment"
           icon={Star}
           tone="emerald"
         />
       </div>
 
-      <Tabs defaultValue="overview" className="space-y-4">
-        <TabsList className="h-auto w-full flex flex-wrap justify-start gap-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-white/[0.03] p-1">
-          <TabsTrigger value="overview" className={tabTriggerClass}>
-            <BarChart3 className="h-3.5 w-3.5" />
-            Overview
-          </TabsTrigger>
-          <TabsTrigger value="weekly" className={tabTriggerClass}>
-            <Calendar className="h-3.5 w-3.5" />
-            Weekly
-          </TabsTrigger>
-          <TabsTrigger value="sessions" className={tabTriggerClass}>
-            <Users className="h-3.5 w-3.5" />
-            Sessions
-          </TabsTrigger>
-          <TabsTrigger value="trends" className={tabTriggerClass}>
-            <TrendingUp className="h-3.5 w-3.5" />
-            Trends
-          </TabsTrigger>
-          <TabsTrigger value="top" className={tabTriggerClass}>
-            <Award className="h-3.5 w-3.5" />
-            Top lectures
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="overview" className="space-y-4 mt-0">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartPanel title="Weekly activity" description="Views and comments per week" icon={BarChart3}>
-              {weeklyChartData.length > 0 ? (
-                <ResponsiveContainer width="100%" height={220}>
-                  <BarChart data={weeklyChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="week" stroke="#64748b" fontSize={11} />
-                    <YAxis stroke="#64748b" fontSize={11} />
-                    <Tooltip contentStyle={chartTooltipStyle} />
-                    <Legend wrapperStyle={{ fontSize: "12px" }} />
-                    <Bar dataKey="views" fill="#14b8a6" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="comments" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-[220px] flex items-center justify-center text-slate-400 text-sm">
-                  No weekly activity yet
-                </div>
-              )}
+      <Tabs value={active} onValueChange={setActive} className="min-w-0 gap-4">
+        <AnalyticsTabs active={active} />
+        <TabsContent value="overview" className="min-w-0 space-y-4">
+          <div className="grid gap-4 @[720px]/stats:grid-cols-[1.25fr_1fr]">
+            <ChartPanel title="Weekly activity" description="Views and comments by lecture week" icon={BarChart3}>
+              <ActivityChart data={weeklyChartData} />
             </ChartPanel>
-
-            <ChartPanel title="Session distribution" description="Views by section" icon={Users}>
-              {sessionPieData.length > 0 ? (
-                <ResponsiveContainer width="100%" height={220}>
-                  <PieChart>
-                    <Pie
-                      data={sessionPieData}
-                      cx="50%"
-                      cy="50%"
-                      labelLine={false}
-                      label={(entry) => `${entry.name}: ${entry.value}`}
-                      outerRadius={72}
-                      fill="#8884d8"
-                      dataKey="value"
-                    >
-                      {sessionPieData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS.primary[index % COLORS.primary.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip contentStyle={chartTooltipStyle} />
-                  </PieChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-[220px] flex items-center justify-center text-slate-400 text-sm">
-                  No session data yet
-                </div>
-              )}
+            <ChartPanel
+              title="Views by section"
+              description="Published lecture views by current enrollment"
+              icon={Users}
+            >
+              <div className="space-y-4 max-h-60 overflow-y-auto pr-1">
+                {!stats.total_views ? (
+                  <p className="text-sm text-muted-foreground">No lecture views recorded.</p>
+                ) : (
+                  sectionRows.map((row) => (
+                    <div key={row.session}>
+                      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{row.name}</span>
+                        <span className="tabular-nums">
+                          {row.views.toLocaleString()}{" "}
+                          <span className="ml-1 text-xs text-muted-foreground">{row.percent.toFixed(1)}%</span>
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[var(--muted)]">
+                        <div className="h-full rounded-full bg-[#8873ed]" style={{ width: row.percent + "%" }} />
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </ChartPanel>
           </div>
-
-          <ChartPanel title="Semester heat map" description="16-week activity intensity" icon={Activity}>
-            <div className="grid grid-cols-8 gap-1.5 sm:gap-2">
-              {heatMapData.map((data) => {
-                const intensity = data.value / maxActivity
-                const bgColor =
-                  intensity === 0
-                    ? "bg-slate-100 dark:bg-white/5"
-                    : intensity < 0.25
-                      ? "bg-teal-200 dark:bg-teal-900/40"
-                      : intensity < 0.5
-                        ? "bg-teal-400 dark:bg-teal-700/60"
-                        : intensity < 0.75
-                          ? "bg-teal-600"
-                          : "bg-teal-800"
-
-                return (
-                  <div
-                    key={data.week}
-                    title={`Week ${data.week}: ${data.value} activities`}
-                    className={`${bgColor} px-1 py-2 rounded-md text-center`}
-                  >
-                    <p className={`text-[10px] font-medium ${intensity > 0.5 ? "text-white" : "text-slate-600 dark:text-slate-300"}`}>
-                      W{data.week}
-                    </p>
-                    {data.value > 0 ? (
-                      <p className={`text-xs font-semibold tabular-nums ${intensity > 0.5 ? "text-white" : "text-slate-800 dark:text-slate-200"}`}>
-                        {data.value}
-                      </p>
-                    ) : null}
-                  </div>
-                )
-              })}
+          <ChartPanel
+            title="Semester heat map"
+            description="Views and comments combined by lecture week"
+            icon={Activity}
+          >
+            <div className="grid grid-cols-4 @[540px]/stats:grid-cols-8 gap-2">
+              {heatMapData.map(({ week, value, lectures }) => (
+                <div
+                  key={week}
+                  title={lectures + (lectures === 1 ? " lecture · " : " lectures · ") + value + " interactions"}
+                  className="rounded-xl py-2 text-center text-xs tabular-nums"
+                  style={{
+                    background: value
+                      ? "color-mix(in srgb, #0d9488 " + (12 + (42 * value) / maxActivity) + "%, var(--card))"
+                      : "var(--muted)",
+                  }}
+                >
+                  W{week}
+                  <div className="mt-0.5 text-sm font-semibold">{lectures ? value.toLocaleString() : "—"}</div>
+                </div>
+              ))}
             </div>
-            <div className="flex items-center justify-center gap-3 mt-4 text-xs text-slate-500">
-              <span>Less</span>
-              <div className="flex gap-1">
-                <div className="size-4 bg-slate-100 dark:bg-white/5 rounded-sm" />
-                <div className="size-4 bg-teal-200 rounded-sm" />
-                <div className="size-4 bg-teal-400 rounded-sm" />
-                <div className="size-4 bg-teal-600 rounded-sm" />
-                <div className="size-4 bg-teal-800 rounded-sm" />
-              </div>
-              <span>More</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 mt-3 text-xs text-muted-foreground">
+              <span>— No published lectures</span>
+              <span className="flex items-center gap-1.5">
+                Less{" "}
+                <span className="inline-block w-20 h-2 rounded-full bg-gradient-to-r from-teal-500/10 to-teal-600/60" />{" "}
+                More
+              </span>
             </div>
           </ChartPanel>
         </TabsContent>
-
-        <TabsContent value="weekly" className="mt-0">
-          <ChartPanel title="Weekly engagement" description="Views and comments over time" icon={TrendingUp}>
-            <ResponsiveContainer width="100%" height={260}>
-              <AreaChart data={weeklyChartData}>
-                <defs>
-                  <linearGradient id="colorViews" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#14b8a6" stopOpacity={0.7} />
-                    <stop offset="95%" stopColor="#14b8a6" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="colorComments" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.7} />
-                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="week" stroke="#64748b" fontSize={11} />
-                <YAxis stroke="#64748b" fontSize={11} />
-                <Tooltip contentStyle={chartTooltipStyle} />
-                <Legend wrapperStyle={{ fontSize: "12px" }} />
-                <Area type="monotone" dataKey="views" stroke="#14b8a6" fillOpacity={1} fill="url(#colorViews)" />
-                <Area type="monotone" dataKey="comments" stroke="#6366f1" fillOpacity={1} fill="url(#colorComments)" />
-              </AreaChart>
-            </ResponsiveContainer>
+        <TabsContent value="weekly" className="min-w-0">
+          <ChartPanel
+            title="Weekly engagement"
+            description="Totals grouped by assigned lecture week"
+            icon={Calendar}
+          >
+            <ActivityChart data={weeklyChartData} />
+            {stats.weekly_activity.map((w) => (
+              <div
+                key={w.week}
+                className="flex flex-wrap justify-between gap-2 border-t py-3 text-sm tabular-nums"
+              >
+                <strong>{w.week ? "Week " + w.week : "Other"}</strong>
+                <span>
+                  {w.views.toLocaleString()} views · {w.comments.toLocaleString()} comments
+                </span>
+              </div>
+            ))}
           </ChartPanel>
         </TabsContent>
-
-        <TabsContent value="sessions" className="space-y-3 mt-0">
-          {sessionStatsRows.map((session) => (
-            <div key={session.session || "all"} className={PANEL}>
-              <div className={`${PANEL_HEADER} flex items-center justify-between gap-3`}>
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={`size-10 rounded-lg flex items-center justify-center font-semibold text-white text-xs shrink-0 bg-gradient-to-br ${getSessionStatGradient(session.session)}`}
-                  >
-                    {session.session || "ALL"}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                      {session.session
-                        ? getSectionColumnHeading(session.session, labelByCode)
-                        : "All sessions"}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {session.lectures} lectures · {session.slides} slides
-                    </p>
-                  </div>
+        <TabsContent value="sessions" className="space-y-3">
+          {!sectionRows.length && (
+            <p className="text-sm text-muted-foreground">No section activity recorded yet.</p>
+          )}
+          {sectionRows.map((row) => (
+            <div className={PANEL} key={row.session}>
+              <div className="flex flex-wrap items-center gap-3 p-4">
+                <span className="grid size-10 place-items-center rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-300">
+                  <Users size={18} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-semibold [overflow-wrap:anywhere]">{row.name}</h3>
+                  <p className="text-xs text-muted-foreground">
+                    {row.lectures} lectures · {row.slides} slides
+                  </p>
                 </div>
-              </div>
-              <div className="p-4 grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-slate-500 dark:text-slate-400">Views</span>
-                    <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{session.views}</span>
-                  </div>
-                  <Progress
-                    value={(session.views / Math.max(1, ...sessionStatsRows.map((s) => s.views))) * 100}
-                    className="h-1.5"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-slate-500 dark:text-slate-400">Comments</span>
-                    <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{session.comments}</span>
-                  </div>
-                  <Progress
-                    value={(session.comments / Math.max(1, ...sessionStatsRows.map((s) => s.comments))) * 100}
-                    className="h-1.5"
-                  />
+                <div className="flex gap-6 tabular-nums">
+                  {[
+                    ["Views", row.views],
+                    ["Comments", row.comments],
+                  ].map(([name, n]) => (
+                    <div key={name}>
+                      <div className="text-xs text-muted-foreground">{name}</div>
+                      <strong>{n.toLocaleString()}</strong>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
           ))}
         </TabsContent>
-
-        <TabsContent value="trends" className="mt-0">
-          <ChartPanel title="Engagement trends" description="Last 12 weeks — comments and rating" icon={TrendingUp}>
-            <ResponsiveContainer width="100%" height={260}>
-              <LineChart data={engagementTrendData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="date" stroke="#64748b" fontSize={11} />
-                <YAxis stroke="#64748b" fontSize={11} />
-                <Tooltip contentStyle={chartTooltipStyle} />
-                <Legend wrapperStyle={{ fontSize: "12px" }} />
-                <Line type="monotone" dataKey="comments" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="rating" stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} />
-              </LineChart>
-            </ResponsiveContainer>
+        <TabsContent value="trends" className="min-w-0">
+          <ChartPanel
+            title="Engagement trends"
+            description="Views and comments by date over the last 12 weeks"
+            icon={TrendingUp}
+          >
+            <ActivityChart data={engagementTrendData} line />
           </ChartPanel>
         </TabsContent>
-
         <TabsContent value="top" className="mt-0">
           <div className={PANEL}>
             <div className={PANEL_HEADER}>
               <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                <Award className="h-4 w-4 text-[var(--cc-accent-dark)] dark:text-violet-300" />
                 <div>
                   <h4 className="text-sm font-semibold text-slate-900 dark:text-white">Top lectures</h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Most viewed content</p>
@@ -637,14 +623,16 @@ export function LectureStatisticsTab({
               {topLectureRows.slice(0, 10).map((lecture, index) => (
                 <div
                   key={lecture.id}
-                  className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 py-3 hover:bg-slate-50/80 dark:hover:bg-white/[0.02]"
+                  className="flex flex-col @[550px]/stats:flex-row @[550px]/stats:items-center @[550px]/stats:justify-between gap-3 px-4 py-3 hover:bg-slate-50/80 dark:hover:bg-white/[0.02]"
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-slate-100 dark:bg-white/10 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
                       {index + 1}
                     </span>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{lecture.title}</p>
+                      <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                        {lecture.title}
+                      </p>
                       <div className="flex flex-wrap items-center gap-2 mt-1">
                         <span className="text-xs text-slate-500 dark:text-slate-400">Week {lecture.week}</span>
                         {lecture.session ? (
@@ -653,7 +641,7 @@ export function LectureStatisticsTab({
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4 sm:gap-5 pl-10 sm:pl-0 text-xs shrink-0">
+                  <div className="flex items-center gap-4 sm:gap-5 pl-10 @[550px]/stats:pl-0 text-xs shrink-0 flex-wrap">
                     <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 tabular-nums">
                       <Eye className="h-3.5 w-3.5 text-slate-400" />
                       {lecture.views}

@@ -37,6 +37,7 @@ export function SyllabusPdfUploadSection({
 }: SyllabusPdfUploadSectionProps) {
   const chrome = facultyEmbedChrome("syllabus")
   const inputRef = useRef<HTMLInputElement>(null)
+  const [error, setError] = useState("")
   const [dragActive, setDragActive] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
 
@@ -45,7 +46,12 @@ export function SyllabusPdfUploadSection({
 
   const pickFile = async (file: File | undefined) => {
     if (!file) return
-    if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") return
+    if (!file.name.toLowerCase().endsWith(".pdf") || !file.size) {
+      setError("Choose a non-empty PDF file.")
+      if (inputRef.current) inputRef.current.value = ""
+      return
+    }
+    setError("")
     setSelectedFile(file)
     await onUpload(file)
     setSelectedFile(null)
@@ -54,6 +60,7 @@ export function SyllabusPdfUploadSection({
 
   return (
     <div className="space-y-4">
+      {error && <p role="alert">{error}</p>}
       <div className={cn(PORTAL_CARD, "space-y-4 p-4 sm:p-5")}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -63,16 +70,14 @@ export function SyllabusPdfUploadSection({
             <div>
               <p className={cn("text-sm font-semibold", PORTAL_TEXT)}>Syllabus PDF</p>
               <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>
-                Students open the uploaded file in the in-app reader instead of the structured sections.
+                Choose PDF in Student view to display the uploaded file. Replacing a live PDF takes effect
+                immediately.
               </p>
             </div>
           </div>
           <Badge
             variant="secondary"
-            className={cn(
-              "rounded-lg text-[11px]",
-              hasPdf ? chrome.success : chrome.quiet,
-            )}
+            className={cn("rounded-lg text-[11px]", hasPdf ? chrome.success : chrome.quiet)}
           >
             {hasPdf ? "PDF attached" : "No PDF"}
           </Badge>
@@ -84,9 +89,7 @@ export function SyllabusPdfUploadSection({
               <FileText className="h-4 w-4 !text-white" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className={cn("truncate text-sm font-medium", PORTAL_TEXT)}>
-                {pdfFileName || "syllabus.pdf"}
-              </p>
+              <p className={cn("truncate text-sm font-medium", PORTAL_TEXT)}>{pdfFileName || "syllabus.pdf"}</p>
               <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Ready for students once you publish</p>
             </div>
             {onRemove ? (
@@ -161,9 +164,7 @@ export function SyllabusPdfUploadSection({
 
       {hasPdf && pdfUrl ? (
         <div className={cn(PORTAL_CARD, "space-y-3 overflow-hidden p-3 sm:p-4")}>
-          <p className={cn("text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>
-            In-app preview
-          </p>
+          <p className={cn("text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>In-app preview</p>
           <LecturePdfIframePreview
             pdfUrl={previewUrl ?? pdfUrl}
             title={title ?? "Syllabus"}

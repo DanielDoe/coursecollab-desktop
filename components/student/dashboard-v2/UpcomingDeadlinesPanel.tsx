@@ -1,10 +1,12 @@
 "use client"
+import { ensureUtcDate } from "@/lib/timezone"
+import { formatCentralDateTime } from "@/lib/timezone"
 
 import { useState, useEffect } from "react"
-import { Calendar, ClipboardList, BookOpen, FileText, GraduationCap, Code2, ChevronRight } from "lucide-react"
+import { CalendarCheck2, Calendar, ClipboardList, BookOpen, FileText, GraduationCap, Code2, ChevronRight } from "lucide-react"
 import { CardWrapper } from "./CardWrapper"
 import Link from "next/link"
-import { format, isAfter } from "date-fns"
+import { isAfter } from "date-fns"
 import { cn } from "@/lib/utils"
 import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import {
@@ -18,6 +20,7 @@ import {
   type StudentAssessmentHubItem,
   type StudentAssessmentHubType,
 } from "@/lib/student-assessment-hub"
+import { postedClassroomWork } from "@/lib/student-semester-timeline"
 
 function pushUpcomingDeadline(
   items: StudentAssessmentHubItem[],
@@ -32,10 +35,10 @@ function pushUpcomingDeadline(
   idPrefix: string,
   now: Date,
 ) {
-  const due = row.available_until ? new Date(row.available_until) : null
+  const due = row.available_until ? ensureUtcDate(row.available_until) : null
   if (!due || !isAfter(due, now)) return
 
-  const opensAt = row.available_from ? new Date(row.available_from) : null
+  const opensAt = row.available_from ? ensureUtcDate(row.available_from) : null
   const status = opensAt && isAfter(opensAt, now) ? "coming_soon" : "open"
 
   items.push(
@@ -54,6 +57,8 @@ function pushUpcomingDeadline(
 
 export function UpcomingDeadlinesPanel() {
   const [deadlines, setDeadlines] = useState<StudentAssessmentHubItem[]>([])
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -67,6 +72,8 @@ export function UpcomingDeadlinesPanel() {
     }
 
     const fetchData = async () => {
+      setLoading(true)
+      setFailed(false)
       try {
         const feed = await getStudentAssessmentFeed(dbId, displayId || dbId, section)
         const items: StudentAssessmentHubItem[] = []
@@ -88,7 +95,7 @@ export function UpcomingDeadlinesPanel() {
           )
         }
 
-        for (const h of feed.homeworkHistory) {
+        for (const h of [...feed.homeworkAssessments, ...feed.homeworkHistory]) {
           const row = h as {
             id: number
             title?: string
@@ -134,39 +141,45 @@ export function UpcomingDeadlinesPanel() {
           )
         }
 
-        for (const s of feed.missingSubmissions) {
-          const row = s as { id: number; title?: string; expires_at?: string }
-          const expiresAt = row.expires_at ? new Date(row.expires_at) : null
-          if (expiresAt && isAfter(expiresAt, now)) {
-            items.push(
-              buildAssessmentHubItem({
-                type: "code_submission",
-                id: row.id,
-                title: row.title,
-                available_until: row.expires_at,
-                status: "open",
-                idPrefix: "sub",
-              }),
-            )
-          }
+        const classroomRows = [
+          ...(feed.classroomSubmissions ?? []),
+          ...feed.missingSubmissions,
+        ].flatMap(row => {
+          const id = Number(row.id)
+          return Number.isSafeInteger(id) && id > 0 ? [{ ...row, id }] : []
+        })
+        for (const item of postedClassroomWork(classroomRows, now)) {
+          if (item.status !== "open" && item.status !== "coming_soon") continue
+          if (!item.dueDate || item.assessmentId == null) continue
+          items.push(
+            buildAssessmentHubItem({
+              type: "code_submission",
+              id: item.assessmentId,
+              title: item.title,
+              available_from: item.opensAt,
+              available_until: item.dueDate,
+              status: item.status === "coming_soon" ? "coming_soon" : "open",
+              idPrefix: "sub",
+            }),
+          )
         }
 
         items.sort((a, b) => {
-          const aDate = a.dueDate ? new Date(a.dueDate).getTime() : Infinity
-          const bDate = b.dueDate ? new Date(b.dueDate).getTime() : Infinity
+          const aDate = a.dueDate ? ensureUtcDate(a.dueDate).getTime() : Infinity
+          const bDate = b.dueDate ? ensureUtcDate(b.dueDate).getTime() : Infinity
           return aDate - bDate
         })
         setDeadlines(items.slice(0, 5))
       } catch (e) {
         console.error("[UpcomingDeadlinesPanel] Failed:", e)
-        setDeadlines([])
+        setFailed(true)
       } finally {
         setLoading(false)
       }
     }
 
     fetchData()
-  }, [])
+  }, [attempt])
 
   const deadlineTheme = getStudentModuleTheme("dashboard").page
   const typeConfig = {
@@ -177,22 +190,28 @@ export function UpcomingDeadlinesPanel() {
     code_submission: { icon: Code2, label: "Classroom assignment", color: "text-emerald-600" },
   }
 
+  if (failed && !loading) {
+    return <div role="alert" className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm">
+      Deadlines could not load. <button className="underline" onClick={() => setAttempt(n => n + 1)}>Retry</button>
+    </div>
+  }
+
   if (loading) {
     return (
-      <CardWrapper delay={0.25}>
+      <CardWrapper hover={false} className="h-full sm:rounded-2xl shadow-sm" contentClassName="h-full">
         <div className="p-6 h-64 animate-pulse bg-slate-200/30 dark:bg-white/5 rounded-2xl" />
       </CardWrapper>
     )
   }
 
   return (
-    <CardWrapper delay={0.25}>
-      <div className="flex h-full min-h-[280px] flex-col p-5 sm:p-6">
+    <CardWrapper hover={false} className="h-full sm:rounded-2xl shadow-sm" contentClassName="h-full">
+      <div className="flex h-full flex-col p-4 sm:p-5">
         <div className="mb-5 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-[var(--cc-text-muted)]" />
-            <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cc-text-muted)]">
-              Upcoming Deadlines
+            <h3 className="text-base font-semibold tracking-tight text-[var(--cc-text)]">
+              Upcoming deadlines
             </h3>
           </div>
           <Link
@@ -207,9 +226,15 @@ export function UpcomingDeadlinesPanel() {
         </div>
 
         {deadlines.length === 0 ? (
-          <p className="py-6 text-center text-sm text-[var(--cc-text-muted)]">
-            No upcoming deadlines — you&apos;re clear.
-          </p>
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[var(--muted)]/40 px-4 py-5 text-center">
+            <span className="mb-1 grid size-11 place-items-center rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+              <CalendarCheck2 className="size-5" aria-hidden />
+            </span>
+            <p className="text-sm font-semibold text-[var(--cc-text)]">No upcoming deadlines</p>
+            <Link href="/student/dashboard-v2/practice" className="inline-flex items-center gap-1 text-sm font-medium text-[var(--cc-accent-dark)] hover:underline">
+              Start a practice session <ChevronRight className="size-4" />
+            </Link>
+          </div>
         ) : (
           <ul className="space-y-1.5">
             {deadlines.map((d) => {
@@ -232,8 +257,8 @@ export function UpcomingDeadlinesPanel() {
                       </p>
                       <p className="text-xs text-[var(--cc-text-muted)]">
                         {config.label}
-                        {d.dueDate ? ` · Due ${format(new Date(d.dueDate), "MMM d, h:mm a")}` : ""}
-                        {opensSoon ? ` · Opens ${format(opensSoon, "MMM d")}` : ""}
+                        {d.dueDate ? ` · Due ${formatCentralDateTime(d.dueDate, "MMM d, h:mm a z")}` : ""}
+                        {opensSoon ? ` · Opens ${formatCentralDateTime(opensSoon, "MMM d, h:mm a z")}` : ""}
                       </p>
                       {d.instructions ? (
                         <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[var(--cc-text-secondary)]">

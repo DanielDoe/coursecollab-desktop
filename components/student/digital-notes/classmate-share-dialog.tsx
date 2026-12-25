@@ -117,7 +117,7 @@ export function ClassmateShareDialog({
       <DialogContent
         showCloseButton
         className={cn(
-          "gap-0 overflow-hidden rounded-2xl border-[var(--border)] p-0 shadow-2xl sm:max-w-lg",
+          "max-h-[92dvh] gap-0 overflow-y-auto rounded-2xl border-[var(--border)] p-0 shadow-2xl sm:max-w-lg",
           nativeLayout && "max-h-[min(92dvh,720px)]",
         )}
       >
@@ -134,7 +134,7 @@ export function ClassmateShareDialog({
               <DialogTitle className="text-left text-lg font-semibold text-[var(--cc-text)]">
                 {title}
               </DialogTitle>
-              <DialogDescription className="text-left text-sm leading-relaxed text-[var(--cc-text-muted)]">
+              <DialogDescription className="text-left text-sm leading-relaxed text-[var(--cc-text-secondary)]">
                 {description}
               </DialogDescription>
             </div>
@@ -147,7 +147,7 @@ export function ClassmateShareDialog({
             </div>
           ) : null}
 
-          <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--muted)]/50 px-2.5 py-1 text-[11px] font-medium text-[var(--cc-text-muted)]">
+          <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--muted)]/50 px-2.5 py-1 text-[11px] font-medium text-[var(--cc-text-secondary)]">
             <Eye className="size-3.5 text-[var(--cc-accent-dark)]" />
             {permissionHint}
           </div>
@@ -155,14 +155,14 @@ export function ClassmateShareDialog({
 
         <div className="space-y-3 bg-[var(--cc-modal-surface,var(--background))] px-5 py-4">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--cc-text-muted)]" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--cc-text-secondary)]" />
             <input
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search classmates…"
               disabled={loading || roster.length === 0}
-              className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] pl-9 pr-3 text-sm text-[var(--cc-text)] outline-none transition-shadow placeholder:text-[var(--cc-text-muted)] focus:ring-2 focus:ring-[var(--cc-accent)]/25 disabled:opacity-60"
+              className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] pl-9 pr-3 text-sm text-[var(--cc-text)] outline-none transition-shadow placeholder:text-[var(--cc-text-secondary)] focus:ring-2 focus:ring-[var(--cc-accent)]/25 disabled:opacity-60"
             />
           </div>
 
@@ -182,7 +182,7 @@ export function ClassmateShareDialog({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-8 rounded-full text-xs text-[var(--cc-text-muted)]"
+                className="h-8 rounded-full text-xs text-[var(--cc-text-secondary)]"
                 disabled={loading || selectedIds.length === 0}
                 onClick={clearAll}
               >
@@ -205,16 +205,16 @@ export function ClassmateShareDialog({
               <ShareSkeletonRows />
             ) : roster.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--border)] px-4 py-10 text-center">
-                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[var(--muted)] text-[var(--cc-text-muted)]">
+                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[var(--muted)] text-[var(--cc-text-secondary)]">
                   <Users className="size-5" />
                 </span>
                 <p className="mt-3 text-sm font-medium text-[var(--cc-text)]">No classmates found</p>
-                <p className="mt-1 text-xs text-[var(--cc-text-muted)]">
+                <p className="mt-1 text-xs text-[var(--cc-text-secondary)]">
                   Your section roster may still be syncing.
                 </p>
               </div>
             ) : filtered.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--cc-text-muted)]">
+              <div className="rounded-2xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--cc-text-secondary)]">
                 No classmates match &ldquo;{query.trim()}&rdquo;.
               </div>
             ) : (
@@ -238,7 +238,7 @@ export function ClassmateShareDialog({
                             "flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
                             checked
                               ? "bg-[var(--cc-accent)] text-white"
-                              : "bg-[var(--muted)] text-[var(--cc-text-muted)]",
+                              : "bg-[var(--muted)] text-[var(--cc-text-secondary)]",
                           )}
                         >
                           {initialsFromName(student.full_name)}
@@ -247,7 +247,7 @@ export function ClassmateShareDialog({
                           <span className="block truncate text-sm font-medium text-[var(--cc-text)]">
                             {student.full_name}
                           </span>
-                          <span className="block text-[11px] text-[var(--cc-text-muted)]">
+                          <span className="block text-[11px] text-[var(--cc-text-secondary)]">
                             {checked ? "Will receive read-only access" : "Tap to share"}
                           </span>
                         </span>
@@ -272,12 +272,12 @@ export function ClassmateShareDialog({
         </div>
 
         <div className="flex flex-col-reverse gap-2 border-t border-[var(--border)] bg-[var(--card)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-[var(--cc-text-muted)] sm:max-w-[55%]">
+          <p className="text-xs text-[var(--cc-text-secondary)] sm:max-w-[55%]">
             {selectedIds.length > 0
               ? `${selectedIds.length} classmate${selectedIds.length === 1 ? "" : "s"} can open this note in their portal.`
-              : "No one else will have access until you select classmates."}
+              : "Only selected classmates can read this note."}
           </p>
-          <div className="flex shrink-0 flex-col-reverse gap-2 sm:flex-row">
+          <div className="flex shrink-0 flex-row justify-end gap-2">
             <Button
               type="button"
               variant="outline"

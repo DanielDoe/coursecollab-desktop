@@ -1,4 +1,4 @@
-import path from "path"
+
 import { isInvalidPersistedAttachmentUrl } from "@/lib/announcement-attachments"
 
 const EXT_TO_MIME: Record<string, string> = {
@@ -37,7 +37,7 @@ export function inferMessageAttachmentMime(fileName: string, declaredType?: stri
   if (trimmed && trimmed !== "application/octet-stream" && MESSAGE_ATTACHMENT_ALLOWED.has(trimmed)) {
     return trimmed
   }
-  const ext = path.extname(fileName).toLowerCase()
+  const ext = (fileName.match(/\.[a-z0-9]+$/i)?.[0] ?? "").toLowerCase()
   const fromExt = EXT_TO_MIME[ext]
   if (fromExt) return fromExt
   return trimmed || "application/octet-stream"

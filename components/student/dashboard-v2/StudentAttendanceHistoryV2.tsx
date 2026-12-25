@@ -1,6 +1,10 @@
 "use client"
+import { AttendanceMetrics } from "./AttendanceMetrics"
+import { rewardsRead, invalidateRewardsReads } from "@/lib/student-rewards-read"
 
-import { useEffect, useMemo, useState } from "react"
+import { RewardsSkeleton, RewardsError } from "@/components/student/dashboard-v2/RewardsUI"
+
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
   CheckCircle2,
@@ -14,10 +18,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { getStudentData } from "@/lib/auth"
 import { formatCentralDate, formatCentralDateTime } from "@/lib/timezone"
-import { formatKpiCount, formatKpiPercent } from "@/lib/dashboard-v2/format-kpi-value"
-import { buildAttendanceGoalInsight } from "@/lib/attendance/student-attendance-insights"
+
 import { cn } from "@/lib/utils"
-import { getStudentModuleTheme, studentModuleSpinnerClass } from "@/lib/student-module-themes"
+import { getStudentModuleTheme } from "@/lib/student-module-themes"
 import { PORTAL_CARD, PORTAL_LIST_ROW_HOVER, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
 import { SolidListThumbTile } from "@/components/student/dashboard-v2/SignatureListCard"
 import { StudentAttendanceEmptyGuide } from "@/components/student/dashboard-v2/StudentAttendanceEmptyGuide"
@@ -62,9 +65,38 @@ export function StudentAttendanceHistoryV2() {
   const deep = tokens.accentHover || tokens.accent
 
   const [records, setRecords] = useState<AttendanceRecord[]>([])
+  const [loadError, setLoadError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [page, setPage] = useState(1)
+
+  const fetchHistory = useCallback(async (studentId: string) => {
+    try {
+      setLoading(true)
+      setLoadError(false)
+      const student = getStudentData()
+      const headers: HeadersInit = {}
+      if (student?.databaseId) {
+        headers["x-student-id"] = student.databaseId
+        headers["x-student-session"] = student.section
+      }
+      const response = await rewardsRead(`/api/attendance/records?studentId=${studentId}`, { headers })
+      if (response.status === 401) {
+        router.push("/student/login")
+        return
+      }
+      if (!response.ok) throw new Error("History unavailable")
+      if (response.ok) {
+        const data = await response.json()
+        setRecords(data.records || [])
+      }
+    } catch (error) {
+      setLoadError(true)
+      console.error("[StudentAttendanceHistoryV2]", error)
+    } finally {
+      setLoading(false)
+    }
+  }, [router])
 
   useEffect(() => {
     const student = getStudentData()
@@ -73,32 +105,7 @@ export function StudentAttendanceHistoryV2() {
       return
     }
     void fetchHistory(student.databaseId)
-  }, [router])
-
-  const fetchHistory = async (studentId: string) => {
-    try {
-      setLoading(true)
-      const student = getStudentData()
-      const headers: HeadersInit = {}
-      if (student) {
-        headers["x-student-id"] = student.databaseId
-        headers["x-student-session"] = student.section
-      }
-      const response = await fetch(`/api/attendance/records?studentId=${studentId}`, { headers })
-      if (response.status === 401) {
-        router.push("/student/login")
-        return
-      }
-      if (response.ok) {
-        const data = await response.json()
-        setRecords(data.records || [])
-      }
-    } catch (error) {
-      console.error("[StudentAttendanceHistoryV2]", error)
-    } finally {
-      setLoading(false)
-    }
-  }
+  }, [router, fetchHistory])
 
   const filteredRecords = useMemo(() => {
     if (statusFilter === "all") return records
@@ -120,16 +127,8 @@ export function StudentAttendanceHistoryV2() {
 
   const attendedCount = records.filter((r) => isAttendedAttendanceStatus(r.status)).length
   const missedCount = records.filter((r) => isMissedAttendanceStatus(r.status)).length
-  const missedRecent = useMemo(
-    () =>
-      records
-        .filter((r) => isMissedAttendanceStatus(r.status))
-        .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime())
-        .slice(0, 2),
-    [records],
-  )
   const attendanceRate = records.length > 0 ? (attendedCount / records.length) * 100 : 0
-  const goalInsight = buildAttendanceGoalInsight(attendedCount, records.length)
+
 
   const exportToCsv = () => {
     const headers = ["Date", "Class", "Status", "Time", "Points", "Geo Verified"]
@@ -150,47 +149,27 @@ export function StudentAttendanceHistoryV2() {
     a.click()
   }
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[240px] items-center justify-center">
-        <div
-          className={cn(
-            "h-9 w-9 animate-spin rounded-full border-2 border-[var(--border)]",
-            studentModuleSpinnerClass("attendance"),
-          )}
-        />
-      </div>
-    )
-  }
+  if (loading) return <RewardsSkeleton />
+  if (loadError) return <RewardsError label="attendance" retry={() => {
+    invalidateRewardsReads()
+    const student = getStudentData()
+    if (student?.databaseId) void fetchHistory(student.databaseId)
+  }} />
 
   return (
     <div className="space-y-3">
-      {missedCount > 0 && statusFilter !== "present" ? (
-        <div className="rounded-2xl border border-rose-500/25 bg-rose-500/8 px-4 py-3 sm:px-5">
-          <p className="text-sm font-semibold text-[var(--cc-text)]">
-            {formatKpiCount(missedCount)} missed session{missedCount === 1 ? "" : "s"}
-          </p>
-          <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>{goalInsight.message}</p>
-          {missedRecent.length > 0 ? (
-            <ul className="mt-2 space-y-1">
-              {missedRecent.map((r) => (
-                <li key={r.id} className="truncate text-xs text-[var(--cc-text-muted)]">
-                  {formatCentralDate(r.startTime, "MMM d")} · {r.classTitle}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
+      <AttendanceMetrics items={[
+        {kind:"rate", label:"Attendance",value:Number(attendanceRate.toFixed(1))+"%"},
+        {kind:"present",label:"Present",value:attendedCount, percent:attendanceRate},
+        {kind:"missed",label:"Missed",value:missedCount, percent:records.length?100*missedCount/records.length:0},
+        {kind:"total",label:"Sessions",value:records.length},
+      ]}/>
 
     <div className={cn(PORTAL_CARD, "overflow-hidden")}>
       <div className="flex flex-col gap-3 border-b border-[var(--border)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-[var(--cc-text)]">Session log</p>
-          <p className={cn("mt-0.5 text-xs", PORTAL_TEXT_MUTED)}>
-            {formatKpiCount(attendedCount)} present · {formatKpiCount(missedCount)} missed ·{" "}
-            {formatKpiPercent(attendanceRate)} rate
-          </p>
+          <p className={cn("mt-1 text-xs", PORTAL_TEXT_MUTED)}>{filteredRecords.length} {filteredRecords.length===1?"session":"sessions"} · Central time</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--muted)]/35 p-0.5">
@@ -198,11 +177,12 @@ export function StudentAttendanceHistoryV2() {
               <button
                 key={option.id}
                 type="button"
+                aria-pressed={statusFilter === option.id}
                 onClick={() => setStatusFilter(option.id)}
                 className={cn(
-                  "rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                  "min-h-10 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
                   statusFilter === option.id
-                    ? "bg-[var(--card)] text-[var(--cc-text)] shadow-sm"
+                    ? "bg-[var(--cc-accent)] text-white shadow-sm"
                     : "text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]",
                 )}
               >

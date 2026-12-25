@@ -1,7 +1,12 @@
 "use client"
 
-import { FinalExamTaker } from "@/components/final-exam-taker"
+import dynamic from "next/dynamic"
 import { useParams } from "next/navigation"
+
+const FinalExamTaker = dynamic(
+  () => import("@/components/final-exam-taker").then((mod) => mod.FinalExamTaker),
+  { ssr: false },
+)
 
 export default function FinalExamPage() {
   const params = useParams()
@@ -13,4 +18,3 @@ export default function FinalExamPage() {
     </div>
   )
 }
-

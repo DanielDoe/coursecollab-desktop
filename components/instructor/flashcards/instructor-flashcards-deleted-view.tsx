@@ -1,15 +1,12 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { flashQuery } from "@/lib/data/faculty-flashcards"
+import { LecturePagination } from "@/components/instructor/lectures/lecture-pagination"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
 import type { FlashcardDeck } from "@/lib/flashcards-types"
 import {
@@ -36,44 +33,36 @@ type Props = {
 }
 
 export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
-  const [loading, setLoading] = useState(true)
-  const [decks, setDecks] = useState<FlashcardDeck[]>([])
-  const [cards, setCards] = useState<DeletedCard[]>([])
+  const {
+    data,
+    isPending: loading,
+    isError,
+    refetch,
+  } = useQuery(flashQuery<{ decks: FlashcardDeck[]; cards: DeletedCard[] }>("flashcards/deleted"))
+  const decks = useMemo(() => data?.decks ?? [], [data]),
+    cards = useMemo(() => data?.cards ?? [], [data])
+  const [busy, setBusy] = useState(false),
+    [page, setPage] = useState(1)
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await action()
+    } finally {
+      setBusy(false)
+    }
+  }
   const [search, setSearch] = useState("")
   const [typeFilter, setTypeFilter] = useState<"all" | "decks" | "cards">("all")
 
-  const headers = () =>
-    buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
-
-  const loadDeleted = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await instructorApiFetch("/api/instructor/flashcards/deleted", { headers: headers() })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to load deleted items")
-      setDecks(data.decks || [])
-      setCards(data.cards || [])
-    } catch (err: unknown) {
-      toast.error("Could not load deleted items", {
-        description: err instanceof Error ? err.message : undefined,
-      })
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void loadDeleted()
-  }, [loadDeleted])
+  const headers = () => buildInstructorAuthorizedApiHeaders({ "Content-Type": "application/json" })
 
   const filteredDecks = useMemo(() => {
     if (typeFilter === "cards") return []
     const term = search.trim().toLowerCase()
     if (!term) return decks
     return decks.filter(
-      (d) =>
-        d.title.toLowerCase().includes(term) ||
-        (d.topic ?? "").toLowerCase().includes(term),
+      (d) => d.title.toLowerCase().includes(term) || (d.topic ?? "").toLowerCase().includes(term),
     )
   }, [decks, search, typeFilter])
 
@@ -101,7 +90,7 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
         throw new Error(data.error || "Restore failed")
       }
       toast.success("Deck restored")
-      await loadDeleted()
+
       await onRestored()
     } catch (err: unknown) {
       toast.error("Restore failed", { description: err instanceof Error ? err.message : undefined })
@@ -120,7 +109,7 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
         throw new Error(data.error || "Restore failed")
       }
       toast.success("Card restored")
-      await loadDeleted()
+
       await onRestored()
     } catch (err: unknown) {
       toast.error("Restore failed", { description: err instanceof Error ? err.message : undefined })
@@ -140,7 +129,7 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
         throw new Error(data.error || "Delete failed")
       }
       toast.success("Permanently deleted")
-      await loadDeleted()
+
       await onRestored()
     } catch (err: unknown) {
       toast.error("Delete failed", { description: err instanceof Error ? err.message : undefined })
@@ -160,19 +149,30 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
         throw new Error(data.error || "Delete failed")
       }
       toast.success("Permanently deleted")
-      await loadDeleted()
+
       await onRestored()
     } catch (err: unknown) {
       toast.error("Delete failed", { description: err instanceof Error ? err.message : undefined })
     }
   }
 
+  useEffect(() => setPage(1), [search, typeFilter])
   const isEmpty = !loading && decks.length === 0 && cards.length === 0
   const shownCount = filteredDecks.length + filteredCards.length
 
+  const current = Math.min(page, Math.max(1, Math.ceil(shownCount / 8))),
+    start = (current - 1) * 8
+  const visibleDecks = filteredDecks.slice(start, start + 8),
+    visibleCards = filteredCards.slice(
+      Math.max(0, start - filteredDecks.length),
+      Math.max(0, start + 8 - filteredDecks.length),
+    )
+  if (isError) return <Button onClick={() => void refetch()}>Retry deleted items</Button>
   return (
-    <div className="space-y-3 min-w-0">
+    <fieldset disabled={busy} className="space-y-3 min-w-0">
+      <h1 className="text-[22px] font-semibold">Deleted items</h1>
       <FacultyIntegratedToolbar
+        wrapControls
         moduleId="flashcards"
         search={search}
         onSearchChange={setSearch}
@@ -180,7 +180,10 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
         searchPlaceholder="Search deleted items…"
         filters={
           <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as typeof typeFilter)}>
-            <SelectTrigger className={facultyToolbarSelectTriggerClass(typeFilter !== "all")}>
+            <SelectTrigger
+              aria-label="Deleted item type"
+              className={facultyToolbarSelectTriggerClass(typeFilter !== "all")}
+            >
               <SelectValue placeholder="Type" />
             </SelectTrigger>
             <SelectContent>
@@ -214,10 +217,10 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
         </div>
       ) : (
         <div className={cn(PORTAL_CARD, "p-4 sm:p-5 space-y-5")}>
-          {filteredDecks.length > 0 ? (
+          {visibleDecks.length > 0 ? (
             <div className="space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Decks</h3>
-              {filteredDecks.map((deck) => (
+              {visibleDecks.map((deck) => (
                 <div
                   key={deck.id}
                   className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200/50 bg-red-50/30 px-3 py-2.5 dark:border-red-500/20 dark:bg-red-500/5"
@@ -234,7 +237,12 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
                     </div>
                   </div>
                   <div className="flex gap-1.5 shrink-0">
-                    <Button size="sm" variant="outline" className="h-8" onClick={() => void restoreDecks([deck.id])}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => void run(() => restoreDecks([deck.id]))}
+                    >
                       <RotateCcw className="h-3.5 w-3.5 mr-1" />
                       Restore
                     </Button>
@@ -242,7 +250,8 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
                       size="sm"
                       variant="ghost"
                       className="h-8 text-red-600 hover:text-red-700"
-                      onClick={() => void permanentDeleteDecks([deck.id])}
+                      aria-label="Permanently delete deck"
+                      onClick={() => void run(() => permanentDeleteDecks([deck.id]))}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -252,10 +261,10 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
             </div>
           ) : null}
 
-          {filteredCards.length > 0 ? (
+          {visibleCards.length > 0 ? (
             <div className="space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Cards</h3>
-              {filteredCards.map((card) => (
+              {visibleCards.map((card) => (
                 <div
                   key={card.id}
                   className="flex flex-wrap items-start gap-3 rounded-xl border border-[var(--border)] px-3 py-2.5"
@@ -273,7 +282,7 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
                       size="sm"
                       variant="outline"
                       className="h-8"
-                      onClick={() => void restoreCards([card.id])}
+                      onClick={() => void run(() => restoreCards([card.id]))}
                     >
                       <RotateCcw className="h-3.5 w-3.5 mr-1" />
                       Restore
@@ -282,7 +291,8 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
                       size="sm"
                       variant="ghost"
                       className="h-8 text-red-600 hover:text-red-700"
-                      onClick={() => void permanentDeleteCards([card.id])}
+                      aria-label="Permanently delete card"
+                      onClick={() => void run(() => permanentDeleteCards([card.id]))}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -293,6 +303,7 @@ export function InstructorFlashcardsDeletedView({ onRestored }: Props) {
           ) : null}
         </div>
       )}
-    </div>
+      <LecturePagination label="Deleted item" page={current} count={shownCount} size={8} change={setPage} />
+    </fieldset>
   )
 }

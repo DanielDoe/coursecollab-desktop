@@ -100,7 +100,7 @@ export function mergeFacultyCoraPreferences(
   raw?: Partial<FacultyCoraPreferences> | null,
 ): FacultyCoraPreferences {
   const parsed = raw ?? {}
-  const types = parsed.questionTypes ?? {}
+  const types: Partial<FacultyCoraQuestionTypes> = parsed.questionTypes ?? {}
   const count = Number(parsed.defaultQuestionCount)
   return {
     ...DEFAULT_FACULTY_CORA_PREFERENCES,

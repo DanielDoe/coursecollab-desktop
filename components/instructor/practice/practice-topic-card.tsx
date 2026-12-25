@@ -1,138 +1,108 @@
 "use client"
-
-import { ArrowRight, Brain } from "lucide-react"
+import { Settings2, BookOpen } from "lucide-react"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
-import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { portalListStripe } from "@/lib/portal-module-themes"
-import { PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
-
-const practiceChrome = facultyEmbedChrome("practice")
-const practiceFamily = practiceChrome.theme.family
-
 export function PracticeTopicCard({
-  index = 0,
-  layout = "card",
+  layout,
   name,
   questionCount,
   dailyLimit,
   isAvailable,
   sessionLabel,
-  enabledSessions,
-  sessionCount,
+  disabled,
   onToggle,
   onSelect,
 }: {
-  index?: number
-  layout?: "card" | "list"
+  layout: "card" | "list"
   name: string
   questionCount: number
   dailyLimit: number
   isAvailable: boolean
-  sessionLabel?: string
-  enabledSessions?: number
-  sessionCount?: number
+  sessionLabel: string
+  disabled: boolean
   onToggle: () => void
   onSelect: () => void
 }) {
-  const stripe = portalListStripe(index, practiceFamily)
-  const statusClass = isAvailable ? practiceChrome.success : practiceChrome.quiet
-  const sessionCoverage =
-    sessionCount && sessionCount > 0
-      ? `${enabledSessions ?? 0}/${sessionCount} sessions on`
-      : null
-
-  const stats = (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-semibold", statusClass)}>
-        {isAvailable ? "Enabled" : "Disabled"}
-      </span>
-      <span className={cn("rounded-full bg-[var(--card)]/80 px-2 py-0.5 text-[10px] font-medium", PORTAL_TEXT_MUTED)}>
-        {questionCount} questions
-      </span>
-      <span className={cn("rounded-full bg-[var(--card)]/80 px-2 py-0.5 text-[10px] font-medium", PORTAL_TEXT_MUTED)}>
-        {dailyLimit}/day
-      </span>
-      {sessionCoverage ? (
-        <span className={cn("rounded-full bg-[var(--card)]/80 px-2 py-0.5 text-[10px] font-medium", PORTAL_TEXT_MUTED)}>
-          {sessionCoverage}
-        </span>
-      ) : null}
-    </div>
-  )
-
-  const configureChip = (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold",
-        stripe.iconBg,
-        stripe.iconText,
-      )}
-    >
-      Configure
-      <ArrowRight className="h-3 w-3" />
-    </span>
-  )
-
-  if (layout === "list") {
+  const grid = layout === "card"
+  if (!grid)
     return (
-      <article className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-[var(--cc-accent-soft)]/45">
-        <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-          <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}>
-            <Brain className={cn("h-4 w-4", stripe.iconText)} strokeWidth={2.2} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <h3 className={cn("truncate text-sm font-semibold", PORTAL_TEXT)}>{name}</h3>
-              {sessionLabel ? (
-                <span className={cn("truncate text-[11px]", PORTAL_TEXT_MUTED)}>{sessionLabel}</span>
-              ) : null}
-            </div>
-            <div className="mt-1.5">{stats}</div>
-          </div>
+      <article className="flex items-center gap-3 px-3 py-3 hover:bg-[var(--cc-accent-soft)]/30">
+        <button
+          type="button"
+          aria-label={"Configure " + name}
+          disabled={disabled}
+          onClick={onSelect}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
+        >
+          <span className="hidden size-9 shrink-0 items-center justify-center rounded-xl bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)] dark:text-violet-200 @[420px]/practice:flex">
+            <BookOpen size={16} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words text-sm font-semibold">{name}</span>
+            <span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">
+              {questionCount} questions · {dailyLimit} per day
+              <span className="hidden @[560px]/practice:inline"> · {sessionLabel}</span>
+            </span>
+          </span>
+          <span className="hidden items-center gap-1 text-xs font-medium text-[var(--cc-accent-dark)] dark:text-violet-200 @[400px]/practice:inline-flex">
+            <Settings2 size={14} />
+            Configure
+          </span>
         </button>
         <Switch
+          disabled={disabled}
+          aria-label={"Toggle " + name}
           checked={isAvailable}
-          onCheckedChange={() => onToggle()}
-          className={cn("shrink-0", practiceChrome.switchChecked)}
-          aria-label={`Toggle ${name}`}
+          onCheckedChange={onToggle}
+          className="shrink-0 data-[state=checked]:bg-[var(--cc-accent)]"
         />
-        <button type="button" onClick={onSelect} className="hidden shrink-0 sm:inline-flex">
-          {configureChip}
-        </button>
       </article>
     )
-  }
-
   return (
-    <article className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-left transition-colors hover:bg-[var(--cc-accent-soft)]/45">
-      <div className="flex items-start gap-3 p-3">
-        <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 gap-3 text-left">
-          <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", stripe.iconBg)}>
-            <Brain className={cn("h-4 w-4", stripe.iconText)} strokeWidth={2.2} />
-          </div>
-          <div className="min-w-0 flex-1 space-y-2">
-            <div>
-              <h3 className={cn("line-clamp-2 text-sm font-semibold leading-snug", PORTAL_TEXT)}>{name}</h3>
-              {sessionLabel ? (
-                <p className={cn("mt-0.5 text-[11px]", PORTAL_TEXT_MUTED)}>{sessionLabel}</p>
-              ) : null}
-            </div>
-            {stats}
-          </div>
-        </button>
-        <Switch
-          checked={isAvailable}
-          onCheckedChange={() => onToggle()}
-          className={cn("mt-0.5 shrink-0", practiceChrome.switchChecked)}
-          aria-label={`Toggle ${name}`}
-        />
-      </div>
-      <div className="flex justify-end px-3 pb-3">
-        <button type="button" onClick={onSelect}>
-          {configureChip}
-        </button>
-      </div>
+    <article
+      className={cn(
+        "relative min-w-0 transition-colors hover:bg-[var(--cc-accent-soft)]/30",
+        grid ? "rounded-2xl border border-[var(--border)]" : "",
+      )}
+    >
+      <button
+        type="button"
+        aria-label={"Configure " + name}
+        onClick={onSelect}
+        disabled={disabled}
+        className="flex h-full w-full min-w-0 flex-col gap-3 rounded-xl p-4 text-left focus-visible:outline-offset-[-3px]"
+      >
+        <span className="flex w-full items-center gap-2 pr-12 text-xs">
+          <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-[var(--cc-accent-soft)] text-[var(--cc-accent-dark)] dark:text-violet-200">
+            <BookOpen size={16} />
+          </span>
+          <span
+            className={cn(
+              "rounded-full px-2 py-1 text-[11px] font-medium",
+              isAvailable
+                ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                : "bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-300",
+            )}
+          >
+            {isAvailable ? "Enabled" : "Disabled"}
+          </span>
+        </span>
+        <span className="break-words w-full text-[15px] font-semibold leading-snug">{name}</span>
+        <span className="mt-auto flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+          {questionCount} questions · {dailyLimit} per day
+          <span className="ml-auto inline-flex items-center gap-1 font-medium text-[var(--cc-accent-dark)] dark:text-violet-200">
+            <Settings2 size={14} />
+            Configure
+          </span>
+        </span>
+      </button>
+      <Switch
+        className="absolute right-4 top-5 data-[state=checked]:bg-[var(--cc-accent)]"
+        disabled={disabled}
+        aria-label={"Toggle " + name}
+        checked={isAvailable}
+        onCheckedChange={onToggle}
+      />
     </article>
   )
 }

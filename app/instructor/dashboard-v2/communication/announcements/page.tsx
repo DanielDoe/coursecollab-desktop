@@ -1,6 +1,6 @@
 "use client"
 
-import { InstructorAnnouncementsContent } from "@/app/instructor/announcements-v2/page"
+import { InstructorAnnouncementsContent } from "@/app/instructor/announcements-v2/route-content"
 import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-ui"
 import { PageEnter } from "@/components/student/dashboard-v2/light-motion"
 import { dashboardV2PageRootClass } from "@/lib/dashboard-v2-layout"

@@ -3,14 +3,13 @@
 import { usePathname } from "next/navigation"
 import { isInstructorLecturePreviewPath } from "@/lib/dashboard-v2-layout"
 
-export default function ContentLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+export default function ContentLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
 
-  if (isInstructorLecturePreviewPath(pathname)) {
+  if (
+    isInstructorLecturePreviewPath(pathname) ||
+    /\/content\/(?:lectures|practice|flashcards|notes)\/?$/.test(pathname ?? "")
+  ) {
     return <div className="flex h-0 min-h-0 min-w-0 flex-1 flex-col">{children}</div>
   }
 

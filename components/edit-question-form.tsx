@@ -1,6 +1,6 @@
 "use client"
 
-
+import { useBankInvalidation } from "@/hooks/data/use-faculty-question-bank-query"
 import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import type React from "react"
 
@@ -16,15 +16,9 @@ import { Plus, Trash2, ArrowLeft, Loader2, Eye } from "lucide-react"
 import Link from "next/link"
 import { Checkbox } from "@/components/ui/checkbox"
 import { QuestionMediaPanel } from "@/components/question-media-panel"
-import {
-  QuestionBankPreviewPanel,
-  type QuestionBankPreviewData,
-} from "@/components/question-bank-preview-panel"
+import { QuestionBankPreviewPanel, type QuestionBankPreviewData } from "@/components/question-bank-preview-panel"
 import { parseQuestionMedia, type QuestionMedia } from "@/lib/question-media"
-import {
-  parseQuestionSolutionUploadConfig,
-  type QuestionSolutionUploadConfig,
-} from "@/lib/solution-upload"
+import { parseQuestionSolutionUploadConfig, type QuestionSolutionUploadConfig } from "@/lib/solution-upload"
 import { SolutionUploadConfigPanel } from "@/components/solution-upload-config-panel"
 import {
   difficultyBadgeClass,
@@ -85,6 +79,7 @@ export function EditQuestionForm({
   const router = useRouter()
   const { toast } = useToast()
   const defaultList = bankListPath ?? defaultBankListPath(userType)
+  const invalidateBank = useBankInvalidation()
   const listPath = resolveQuestionBankReturnPath(returnTo, defaultList)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -94,6 +89,7 @@ export function EditQuestionForm({
     difficulty: "medium",
     topic: "",
     hint: "",
+    explanation: "",
     expected_answer: "",
   })
   const [options, setOptions] = useState<Option[]>([])
@@ -108,13 +104,7 @@ export function EditQuestionForm({
   const typeMeta = getQuestionBankTypeMeta(questionData.question_type)
   const requiresOptions = typeMeta?.requiresOptions ?? false
   const isCircuitSubmission = questionData.question_type === "circuit_submission"
-  const circuitConfig = isCircuitSubmission
-    ? parseCircuitSubmissionConfig(solutionUploadConfig)
-    : null
-
-  useEffect(() => {
-    fetchQuestion()
-  }, [questionId])
+  const circuitConfig = isCircuitSubmission ? parseCircuitSubmissionConfig(solutionUploadConfig) : null
 
   useEffect(() => {
     if (userType !== "instructor") return
@@ -130,43 +120,53 @@ export function EditQuestionForm({
       .catch(() => {})
   }, [userType])
 
-  const fetchQuestion = async () => {
-    try {
-      const response = await fetch(`${userType === "admin" ? "/api/admin" : "/api/instructor"}/question-bank/${questionId}`, {
-        headers: userType === "instructor" ? (getInstructorScopeHeaders() as Record<string, string>) : undefined,
-      })
-      const data = await response.json()
+  useEffect(() => {
+    const controller = new AbortController()
+    const fetchQuestion = async () => {
+      try {
+        const response = await fetch(
+          `${userType === "admin" ? "/api/admin" : "/api/instructor"}/question-bank/${questionId}`,
+          {
+            signal: controller.signal,
+            headers:
+              userType === "instructor" ? (getInstructorScopeHeaders() as Record<string, string>) : undefined,
+          },
+        )
+        const data = await response.json()
 
-      const optionsData = data.question.options || []
-      const formattedOptions = bankQuestionOptionsToEditable(
-        optionsData,
-        data.question.correct_answer,
-      )
+        if (controller.signal.aborted) return
+        const optionsData = data.question.options || []
+        const formattedOptions = bankQuestionOptionsToEditable(optionsData, data.question.correct_answer)
 
-      setQuestionData({
-        question_text: data.question.question_text || "",
-        question_type: data.question.question_type || "mcq",
-        difficulty: data.question.difficulty || "medium",
-        topic: data.question.topic || "",
-        hint: data.question.hint || "",
-        expected_answer: data.question.expected_answer || "",
-      })
-      setOptions(formattedOptions)
-      setEditableParts(subquestionsToEditable(data.question.subquestions))
-      setQuestionMedia(parseQuestionMedia(data.question.question_media))
-      setSolutionUploadConfig(parseQuestionSolutionUploadConfig(data.question.solution_upload_config))
-    } catch (error) {
-      console.error("[v0] Failed to fetch question:", error)
-      toast({
-        title: "Failed to load question",
-        description: "An error occurred while loading the question.",
-        variant: "destructive",
-      })
-      router.push(listPath)
-    } finally {
-      setLoading(false)
+        setQuestionData({
+          question_text: data.question.question_text || "",
+          question_type: data.question.question_type || "mcq",
+          difficulty: data.question.difficulty || "medium",
+          topic: data.question.topic || "",
+          hint: data.question.hint || "",
+          explanation: data.question.explanation || "",
+          expected_answer: data.question.expected_answer || "",
+        })
+        setOptions(formattedOptions)
+        setEditableParts(subquestionsToEditable(data.question.subquestions))
+        setQuestionMedia(parseQuestionMedia(data.question.question_media))
+        setSolutionUploadConfig(parseQuestionSolutionUploadConfig(data.question.solution_upload_config))
+      } catch (error) {
+        if (controller.signal.aborted) return
+        console.error("[v0] Failed to fetch question:", error)
+        toast({
+          title: "Failed to load question",
+          description: "An error occurred while loading the question.",
+          variant: "destructive",
+        })
+        router.push(listPath)
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
     }
-  }
+    void fetchQuestion()
+    return () => controller.abort()
+  }, [questionId, userType, listPath, router, toast])
 
   const addOption = () => {
     setOptions([...options, { option_text: "", is_correct: false }])
@@ -267,12 +267,11 @@ export function EditQuestionForm({
       if (isMultiPart) {
         payload = {
           ...questionData,
+          explanation: questionData.explanation?.trim() || null,
           options: [],
           correct_answer: null,
           question_media: questionMedia,
-          subquestions: normalizeMultiPartSubquestionsForPolicy(
-            editableSubquestionsToPayload(editableParts),
-          ),
+          subquestions: normalizeMultiPartSubquestionsForPolicy(editableSubquestionsToPayload(editableParts)),
           solution_upload_config: buildStandardSolutionUploadConfig({
             uploadPointsMultiplier: uploadMultiplier,
             partCount: editableParts.length,
@@ -285,6 +284,7 @@ export function EditQuestionForm({
           difficulty: questionData.difficulty,
           topic: questionData.topic || CIRCUIT_SUBMISSION_DEFAULT_TOPIC,
           hint: questionData.hint || null,
+          explanation: questionData.explanation?.trim() || null,
           options: [],
           correct_answer: null,
           evaluation_mode: "manual",
@@ -311,6 +311,7 @@ export function EditQuestionForm({
             : formattedOptions.find((opt) => opt.isCorrect)?.text
         payload = {
           ...questionData,
+          explanation: questionData.explanation?.trim() || null,
           options: formattedOptions,
           correct_answer: correctAnswer,
           question_media: questionMedia,
@@ -319,6 +320,7 @@ export function EditQuestionForm({
       } else {
         payload = {
           ...questionData,
+          explanation: questionData.explanation?.trim() || null,
           options: [],
           correct_answer: null,
           question_media: questionMedia,
@@ -326,14 +328,17 @@ export function EditQuestionForm({
         }
       }
 
-      const response = await fetch(`${userType === "admin" ? "/api/admin" : "/api/instructor"}/question-bank/${questionId}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(userType === "instructor" ? (getInstructorScopeHeaders() as Record<string, string>) : {}),
+      const response = await fetch(
+        `${userType === "admin" ? "/api/admin" : "/api/instructor"}/question-bank/${questionId}`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            ...(userType === "instructor" ? (getInstructorScopeHeaders() as Record<string, string>) : {}),
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify(payload),
-      })
+      )
 
       if (!response.ok) {
         throw new Error("Failed to update question")
@@ -344,6 +349,7 @@ export function EditQuestionForm({
         description: "Your changes have been saved.",
       })
 
+      if (userType === "instructor") invalidateBank()
       router.push(listPath)
     } catch (error) {
       console.error("[v0] Failed to update question:", error)
@@ -362,10 +368,11 @@ export function EditQuestionForm({
     const correct =
       questionData.question_type === "select_all"
         ? filled.filter((o) => o.is_correct).map((o) => o.option_text)
-        : filled.find((o) => o.is_correct)?.option_text ?? null
+        : (filled.find((o) => o.is_correct)?.option_text ?? null)
     return {
       id: Number(questionId) || undefined,
       ...questionData,
+      explanation: questionData.explanation?.trim() || null,
       options: filled.map((o) => o.option_text),
       correct_answer: correct,
       question_media: questionMedia,
@@ -463,6 +470,8 @@ export function EditQuestionForm({
                   <SelectItem value="easy">Easy</SelectItem>
                   <SelectItem value="medium">Medium</SelectItem>
                   <SelectItem value="hard">Hard</SelectItem>
+                  <SelectItem value="very_hard">Very hard</SelectItem>
+                  <SelectItem value="very_easy">Very easy</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -483,9 +492,7 @@ export function EditQuestionForm({
           <div className="space-y-1.5">
             <Label htmlFor="hint" className="text-xs font-medium text-slate-600 dark:text-slate-400">
               {isCircuitSubmission ? "Display title" : "Hint"}{" "}
-              {!isCircuitSubmission ? (
-                <span className="font-normal text-slate-400">(optional)</span>
-              ) : null}
+              {!isCircuitSubmission ? <span className="font-normal text-slate-400">(optional)</span> : null}
             </Label>
             <Textarea
               id="hint"
@@ -501,10 +508,33 @@ export function EditQuestionForm({
             />
           </div>
 
+          {!isCircuitSubmission ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="explanation" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Explanation <span className="font-normal text-slate-400">(optional)</span>
+              </Label>
+              <Textarea
+                id="explanation"
+                value={questionData.explanation}
+                onChange={(e) => setQuestionData({ ...questionData, explanation: e.target.value })}
+                placeholder="Shown after graded attempts, quiz preview, and Practice Hub review…"
+                rows={3}
+                className="text-sm resize-y"
+              />
+              <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                Canonical source for bank-linked assessments. Per-quiz explanation copies are ignored when this
+                question is pulled from the bank.
+              </p>
+            </div>
+          ) : null}
+
           {isCircuitSubmission ? (
             <>
               <div className="space-y-1.5">
-                <Label htmlFor="submission_instructions" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                <Label
+                  htmlFor="submission_instructions"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
                   Submission instructions
                 </Label>
                 <Textarea
@@ -524,7 +554,10 @@ export function EditQuestionForm({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="expected_answer" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                <Label
+                  htmlFor="expected_answer"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
                   Expected answer <span className="text-slate-400 font-normal">(instructor / AI only)</span>
                 </Label>
                 <Textarea
@@ -542,15 +575,17 @@ export function EditQuestionForm({
       </section>
 
       {!isMultiPart && !isCircuitSubmission && requiresOptions ? (
-        <SolutionUploadConfigPanel
-          config={solutionUploadConfig}
-          onChange={setSolutionUploadConfig}
-        />
+        <SolutionUploadConfigPanel config={solutionUploadConfig} onChange={setSolutionUploadConfig} />
       ) : null}
 
       {isMultiPart ? (
         <section className={cn(questionBankSectionClass, "border-indigo-200/60 dark:border-indigo-800/40")}>
-          <div className={cn(questionBankSectionHeaderClass, "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2")}>
+          <div
+            className={cn(
+              questionBankSectionHeaderClass,
+              "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2",
+            )}
+          >
             <div>
               <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Sub-questions</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -650,7 +685,9 @@ export function EditQuestionForm({
             >
               Edit question
             </h2>
-            <span className={difficultyBadgeClass(questionData.difficulty)}>{questionData.difficulty}</span>
+            <span className={difficultyBadgeClass(questionData.difficulty)}>
+              {questionData.difficulty?.replaceAll("_", " ")}
+            </span>
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             #{questionId}

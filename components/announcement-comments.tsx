@@ -1,9 +1,9 @@
 "use client"
 
-
+import { instructorApiFetch } from "@/lib/instructor-api-headers"
 import { studentApiFetch } from "@/lib/auth"
 import { useState, useEffect } from "react"
-import { formatDistanceToNow } from "date-fns"
+import { formatCentralDateTime } from "@/lib/timezone"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent } from "@/components/ui/card"
@@ -34,17 +34,21 @@ interface AnnouncementCommentsProps {
   announcementId: number
   studentId: string
   allowComments: boolean
+  onCountChange?: (count: number) => void
   readOnly?: boolean
 }
 
-export function AnnouncementComments({ 
-  announcementId, 
+export function AnnouncementComments({
+  announcementId,
   studentId,
   allowComments,
+  onCountChange,
   readOnly = false,
 }: AnnouncementCommentsProps) {
   const { toast } = useToast()
   const [comments, setComments] = useState<Comment[]>([])
+  const [failed,setFailed] = useState(false)
+  const [retry,setRetry] = useState(0)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [newComment, setNewComment] = useState("")
@@ -52,31 +56,41 @@ export function AnnouncementComments({
   const [commentToDelete, setCommentToDelete] = useState<number | null>(null)
 
   useEffect(() => {
-    fetchComments()
-  }, [announcementId])
+    if (!allowComments) return
+    let active = true
+    const fetchComments = async () => {
+      try {
+        setLoading(true)
+        setFailed(false)
+        const response = await (readOnly ? instructorApiFetch : studentApiFetch)(
+          `/api/announcements/${announcementId}/comments`,
+          { cache: "no-store", signal: AbortSignal.timeout(15000) },
+        )
+        const data = await response.json()
 
-  const fetchComments = async () => {
-    try {
-      setLoading(true)
-      const response = await studentApiFetch(`/api/announcements/${announcementId}/comments`)
-      const data = await response.json()
+        if (!response.ok) {
+          throw new Error(data.error || "Failed to fetch comments")
+        }
 
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to fetch comments')
+        if (active) setComments(data.comments || [])
+      } catch (error) {
+        if (!active) return
+        setFailed(true)
+        console.error("Error fetching comments:", error)
+        toast({
+          title: "Error",
+          description: "Failed to load comments",
+          variant: "destructive",
+        })
+      } finally {
+        if (active) setLoading(false)
       }
-
-      setComments(data.comments || [])
-    } catch (error) {
-      console.error("Error fetching comments:", error)
-      toast({
-        title: "Error",
-        description: "Failed to load comments",
-        variant: "destructive"
-      })
-    } finally {
-      setLoading(false)
     }
-  }
+    void fetchComments()
+    return () => {
+      active = false
+    }
+  }, [announcementId, allowComments, readOnly, toast, retry])
 
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -85,7 +99,7 @@ export function AnnouncementComments({
       toast({
         title: "Validation Error",
         description: "Comment cannot be empty",
-        variant: "destructive"
+        variant: "destructive",
       })
       return
     }
@@ -94,36 +108,37 @@ export function AnnouncementComments({
 
     try {
       const response = await studentApiFetch(`/api/announcements/${announcementId}/comments`, {
-        method: 'POST',
+        method: "POST",
         headers: {
-          'Content-Type': 'application/json'
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
           studentId,
-          content: newComment
-        })
+          content: newComment,
+        }),
       })
 
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to post comment')
+        throw new Error(data.error || "Failed to post comment")
       }
 
       // Add new comment to the list
       setComments([...comments, data.comment])
+      onCountChange?.(comments.length + 1)
       setNewComment("")
-      
+
       toast({
         title: "Success",
-        description: "Comment posted successfully"
+        description: "Comment posted successfully",
       })
     } catch (error) {
       console.error("Error posting comment:", error)
       toast({
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to post comment",
-        variant: "destructive"
+        variant: "destructive",
       })
     } finally {
       setSubmitting(false)
@@ -134,35 +149,33 @@ export function AnnouncementComments({
     if (!commentToDelete) return
 
     try {
-      const response = await fetch(
-        `/api/announcements/${announcementId}/comments/${commentToDelete}`,
-        {
-          method: 'DELETE',
-          headers: {
-            'x-student-id': studentId
-          }
-        }
-      )
+      const response = await studentApiFetch(`/api/announcements/${announcementId}/comments/${commentToDelete}`, {
+        method: "DELETE",
+        headers: {
+          "x-student-id": studentId,
+        },
+      })
 
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to delete comment')
+        throw new Error(data.error || "Failed to delete comment")
       }
 
       // Remove comment from the list
-      setComments(comments.filter(c => c.id !== commentToDelete))
-      
+      setComments(comments.filter((c) => c.id !== commentToDelete))
+      onCountChange?.(comments.length - 1)
+
       toast({
         title: "Success",
-        description: "Comment deleted successfully"
+        description: "Comment deleted successfully",
       })
     } catch (error) {
       console.error("Error deleting comment:", error)
       toast({
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to delete comment",
-        variant: "destructive"
+        variant: "destructive",
       })
     } finally {
       setDeleteDialogOpen(false)
@@ -172,15 +185,9 @@ export function AnnouncementComments({
 
   if (!allowComments) {
     return (
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="text-center py-8"
-      >
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="text-center py-8">
         <MessageCircle className="w-12 h-12 mx-auto text-slate-400 dark:text-slate-600 mb-3" />
-        <p className="text-slate-600 dark:text-slate-400">
-          Comments are disabled for this announcement
-        </p>
+        <p className="text-slate-600 dark:text-slate-400">Comments are disabled for this announcement</p>
       </motion.div>
     )
   }
@@ -190,46 +197,44 @@ export function AnnouncementComments({
       {/* Comments Header */}
       <div className="flex items-center justify-center sm:justify-start gap-2">
         <MessageCircle className="w-5 h-5 text-sky-500 dark:text-sky-400" />
-        <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-200">
-          Comments ({comments.length})
-        </h3>
+        <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-200">Comments ({comments.length})</h3>
       </div>
 
       {/* Comment Input Form — students only */}
       {!readOnly && (
-      <motion.form
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        onSubmit={handleSubmitComment}
-        className="space-y-3"
-      >
-        <Textarea
-          value={newComment}
-          onChange={(e) => setNewComment(e.target.value)}
-          placeholder="Share your thoughts..."
-          disabled={submitting}
-          className="min-h-[100px] resize-none border-2 border-slate-200 focus:border-sky-400 dark:focus:border-sky-500 transition-colors duration-200"
-        />
-        <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
-          <Button 
-            type="submit" 
-            disabled={submitting || !newComment.trim()}
-            className="w-full sm:w-auto bg-sky-600 hover:bg-sky-700 dark:bg-sky-600 dark:hover:bg-sky-500 text-white shadow-md shadow-sky-600/20"
-          >
-            {submitting && <Loader2 className="mr-2 size-4 animate-spin" />}
-            <Send className="mr-2 size-4" />
-            Post Comment
-          </Button>
-        </div>
-      </motion.form>
+        <motion.form
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          onSubmit={handleSubmitComment}
+          className="space-y-3"
+        >
+          <Textarea
+            value={newComment}
+            onChange={(e) => setNewComment(e.target.value)}
+            aria-label="Add a comment"
+            placeholder="Share your thoughts…"
+            disabled={submitting}
+            className="min-h-24 rounded-xl border-[var(--border)] bg-[var(--muted)]/50 p-3 text-base"
+          />
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="submit"
+              disabled={loading || failed || submitting || !newComment.trim()}
+              className="h-11 w-full rounded-xl sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              {submitting && <Loader2 className="mr-2 size-4 animate-spin" />}
+              <Send className="mr-2 size-4" />
+              Post Comment
+            </Button>
+          </div>
+        </motion.form>
       )}
 
       {/* Comments List */}
       {loading ? (
-        <div className="flex items-center justify-center py-8">
-          <Loader2 className="size-6 animate-spin text-sky-500 dark:text-sky-400" />
-          <span className="ml-2 text-slate-600 dark:text-slate-400">Loading comments...</span>
-        </div>
+        <div role="status" aria-label="Loading comments" className="h-20 rounded-xl bg-[var(--muted)] motion-safe:animate-pulse"/>
+      ) : failed ? (
+        <p role="alert">Comments unavailable. <button className="min-h-11 px-3 underline" onClick={() => setRetry(n=>n+1)}>Retry</button></p>
       ) : comments.length === 0 ? (
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
@@ -265,13 +270,13 @@ export function AnnouncementComments({
                             {comment.student_name}
                           </p>
                           <p className="text-xs text-slate-500 dark:text-slate-500">
-                            {formatDistanceToNow(new Date(comment.created_at), { addSuffix: true })}
+                            {formatCentralDateTime(comment.created_at)}
                           </p>
                         </div>
                       </div>
-                      
+
                       {/* Delete button (only show for comment author) */}
-                      {comment.student_id === Number(studentId) && (
+                      {!readOnly && Number(comment.student_id) === Number(studentId) && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -279,7 +284,8 @@ export function AnnouncementComments({
                             setCommentToDelete(comment.id)
                             setDeleteDialogOpen(true)
                           }}
-                          className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/20"
+                          aria-label="Delete comment"
+                          className="size-11 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/20"
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
@@ -287,7 +293,7 @@ export function AnnouncementComments({
                     </div>
 
                     {/* Comment Content */}
-                    <p className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                    <p className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">
                       {comment.content}
                     </p>
                   </CardContent>
@@ -300,18 +306,18 @@ export function AnnouncementComments({
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
+        <AlertDialogContent overlayClassName="z-[65]" className="z-[70] w-[calc(100%-2rem)] max-w-sm rounded-2xl p-5">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Comment?</AlertDialogTitle>
+            <AlertDialogTitle>Delete this comment?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete this comment? This action cannot be undone.
+              This removes your comment from the class discussion permanently.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction 
+            <AlertDialogCancel className="h-11 rounded-xl">Cancel</AlertDialogCancel>
+            <AlertDialogAction
               onClick={handleDeleteComment}
-              className="bg-destructive text-destructive-foreground"
+              className="h-11 rounded-xl bg-red-600 text-white hover:bg-red-700"
             >
               Delete
             </AlertDialogAction>
@@ -321,4 +327,3 @@ export function AnnouncementComments({
     </div>
   )
 }
-

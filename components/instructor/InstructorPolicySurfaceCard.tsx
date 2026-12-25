@@ -56,17 +56,9 @@ export function InstructorPolicySurfaceCard({
   )
 }
 
-export function InstructorPolicyDividedList({
-  children,
-  className,
-}: {
-  children: ReactNode
-  className?: string
-}) {
+export function InstructorPolicyDividedList({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn(PORTAL_CARD, "overflow-hidden divide-y divide-[var(--border)]", className)}>
-      {children}
-    </div>
+    <div className={cn(PORTAL_CARD, "overflow-hidden divide-y divide-[var(--border)]", className)}>{children}</div>
   )
 }
 
@@ -89,7 +81,12 @@ export function InstructorPolicyToggleRow({
         <p className={cn("text-sm font-medium", PORTAL_TEXT)}>{label}</p>
         {hint ? <p className={cn("mt-0.5 text-xs leading-relaxed", PORTAL_TEXT_MUTED)}>{hint}</p> : null}
       </div>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} className={cn("shrink-0", switchClass)} />
+      <Switch
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        className={cn("shrink-0", switchClass)}
+      />
     </div>
   )
 }

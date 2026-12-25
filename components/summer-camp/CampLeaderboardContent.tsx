@@ -1,5 +1,6 @@
 "use client"
 
+import { camperTitle } from "@/lib/summer-camp/camper-ui-theme"
 import { useEffect, useMemo, useState } from "react"
 import { motion } from "framer-motion"
 import { Award, Crown, Medal, Sparkles, Target, Trophy, Users, Zap } from "lucide-react"
@@ -53,7 +54,7 @@ const stagger = {
 
 const fadeUp = {
   hidden: { opacity: 0, y: 16 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] } },
+  show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] as const } },
 }
 
 function initials(name: string) {
@@ -102,7 +103,7 @@ function PodiumCard({
     <motion.div
       initial={{ opacity: 0, y: 24, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] as const }}
       className={cn(
         "relative rounded-2xl border p-4 text-center transition-shadow hover:shadow-lg",
         styles.bg,

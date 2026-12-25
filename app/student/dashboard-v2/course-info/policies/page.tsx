@@ -1,11 +1,12 @@
 "use client"
 
 
-import { studentApiFetch } from "@/lib/auth"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { useClientScope } from "@/lib/data/scope"
+import { readPolicies } from "@/lib/data/student-policies"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { motion } from "@/components/student/dashboard-v2/light-motion"
-import { Loader2 } from "lucide-react"
 import {
   StudentCoursePoliciesPanel,
   type StudentCoursePoliciesData,
@@ -14,54 +15,30 @@ import { EmbedModuleCard } from "@/components/student/dashboard-v2/embed-module-
 
 export default function CoursePoliciesPage() {
   const router = useRouter()
-  const [studentId, setStudentId] = useState("")
-  const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState<string | null>(null)
-  const [data, setData] = useState<StudentCoursePoliciesData | null>(null)
-
+  const [attempt,setAttempt] = useState(0)
+  const [loading,setLoading] = useState(true)
+  const [data,setData] = useState<StudentCoursePoliciesData | null>(null)
+  const scope = useClientScope()
+  const studentId = scope.userId
   useEffect(() => {
-    const session = localStorage.getItem("studentSession")
-    if (!session) {
-      router.push("/student/login")
-      return
-    }
-    try {
-      const parsed = JSON.parse(session)
-      const id = sessionStorage.getItem("studentDatabaseId") || String(parsed.databaseId ?? parsed.id ?? "")
-      setStudentId(id)
-    } catch {
-      router.push("/student/login")
-    }
-  }, [router])
-
-  useEffect(() => {
-    if (!studentId) return
+    if (!studentId) { router.replace("/student/login"); return }
+    let active = true
     setLoading(true)
-    setErr(null)
-    void studentApiFetch("/api/student/course-policies", {
-      headers: { "x-student-id": studentId },
-    })
-      .then(async (r) => {
-        const j = await r.json()
-        if (!r.ok) throw new Error(j.error || "Failed to load policies")
-        setData(j)
-      })
-      .catch((e) => setErr(e instanceof Error ? e.message : "Failed to load policies"))
-      .finally(() => setLoading(false))
-  }, [studentId])
+    setData(null)
+    void readPolicies(scope).then(value => { if (active) setData(value) })
+      .catch(() => { if (active) setData(null) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [router,scope,studentId,attempt])
 
   if (!studentId || loading) {
-    return (
-      <div className="flex min-h-[300px] items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-[var(--cc-accent-dark)]" />
-      </div>
-    )
+    return <ModuleListSkeleton rows={5} />
   }
 
-  if (err || !data) {
+  if (!data) {
     return (
       <p className="text-sm text-red-600 dark:text-red-400 rounded-lg border border-red-200/80 dark:border-red-900/40 bg-red-50/90 dark:bg-red-950/25 px-3 py-2.5">
-        {err ?? "Failed to load course policies"}
+        Course policies unavailable. <button className="min-h-11 underline" onClick={()=>setAttempt(n=>n+1)}>Retry</button>
       </p>
     )
   }

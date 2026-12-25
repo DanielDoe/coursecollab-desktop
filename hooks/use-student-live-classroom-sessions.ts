@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { studentApiFetch } from "@/lib/auth"
 import type { StudentLiveClassroomSession } from "@/lib/codebench-live-classroom-types"
 import { readCodebenchLiveClientId } from "@/lib/codebench-live-client"
@@ -24,6 +24,24 @@ type State = {
   listSupported: boolean | null
 }
 
+const requests = new Map<string,Promise<State>>()
+function sessionsFor(url:string) {
+  const existing=requests.get(url)
+  if(existing) return existing
+  const request = (async ():Promise<State>=>{
+    const response = await studentApiFetch(url,{cache:"no-store", signal:AbortSignal.timeout(8000)})
+    if ([404,405].includes(response.status)) return {editorHold:null,savedAssignmentIds:[],sessions:[],loading:false,error:null,listSupported:false}
+    if(!response.ok) throw new Error("Unable to refresh live sessions.")
+    const data = await response.json()
+    if(!Array.isArray(data.sessions)) throw new Error("Live session list unavailable.")
+    return {editorHold:data.editorHold ?? null,savedAssignmentIds:Array.isArray(data.savedAssignmentIds) ? data.savedAssignmentIds : [],sessions:data.sessions,loading:false,error:null,listSupported:true}
+  })()
+  requests.set(url,request)
+  const clear=()=>{if(requests.get(url)===request) requests.delete(url)}
+  void request.then(()=>window.setTimeout(clear,650),clear)
+  return request
+}
+
 export function useStudentLiveClassroomSessions(studentId: string | null) {
   const [state, setState] = useState<State>({
     sessions: [],
@@ -34,53 +52,19 @@ export function useStudentLiveClassroomSessions(studentId: string | null) {
     listSupported: null,
   })
 
+  const seq=useRef(0)
   const reload = useCallback(async (silent = false) => {
+    const currentRequest=++seq.current
     if (!studentId) {
       setState({ sessions: [], editorHold: null, savedAssignmentIds: [], loading: false, error: null, listSupported: null })
       return
     }
     if (!silent) setState((current) => ({ ...current, loading: true, error: null }))
     try {
-      const response = await studentApiFetch(
-        appendStudentCatalogScopeToUrl(
-          `/api/codebench/live-sessions?studentId=${encodeURIComponent(studentId)}&clientId=${encodeURIComponent(readCodebenchLiveClientId())}`,
-        ),
-      )
-      if (response.status === 404 || response.status === 405) {
-        setState({ sessions: [], editorHold: null, savedAssignmentIds: [], loading: false, error: null, listSupported: false })
-        return
-      }
-      if (!response.ok) {
-        const text = await response.text().catch(() => "")
-        throw new Error(text || response.statusText)
-      }
-      const data = (await response.json()) as {
-        sessions?: StudentLiveClassroomSession[]
-        editorHold?: LiveEditorHoldNotice | null
-        savedAssignmentIds?: number[]
-      }
-      const hold = data.editorHold
-      const editorHold =
-        hold && Number.isFinite(Number(hold.assignmentId))
-          ? {
-              assignmentId: Number(hold.assignmentId),
-              clientId: typeof hold.clientId === "string" ? hold.clientId : null,
-              clientLabel: typeof hold.clientLabel === "string" ? hold.clientLabel : "another device",
-              title: typeof hold.title === "string" ? hold.title : "Live classroom",
-              yours: hold.yours === true,
-            }
-          : null
-      setState({
-        sessions: Array.isArray(data.sessions) ? data.sessions : [],
-        editorHold,
-        savedAssignmentIds: Array.isArray(data.savedAssignmentIds)
-          ? data.savedAssignmentIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0)
-          : [],
-        loading: false,
-        error: null,
-        listSupported: true,
-      })
+      const result = await sessionsFor(appendStudentCatalogScopeToUrl(`/api/codebench/live-sessions?studentId=${encodeURIComponent(studentId)}&clientId=${encodeURIComponent(readCodebenchLiveClientId())}`))
+      if(seq.current===currentRequest) setState(result)
     } catch (error) {
+      if(seq.current!==currentRequest) return
       setState((current) => ({
         sessions: current.sessions,
         editorHold: current.editorHold,

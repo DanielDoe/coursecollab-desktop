@@ -1,15 +1,9 @@
 "use client"
 
-import { useState, useEffect, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   BarChart3,
   AlertCircle,
@@ -35,9 +29,9 @@ import {
   ResponsiveContainer,
   Cell,
 } from "recharts"
-import { useToast } from "@/hooks/use-toast"
+import { useQuery } from "@tanstack/react-query"
 import { cn } from "@/lib/utils"
-import { buildInstructorAuthorizedApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
+import { facultyReadQuery } from "@/lib/data/faculty-read"
 import { instructorQuizzesAssessmentTypeParam } from "@/lib/instructor-quizzes-api-params"
 import {
   AM_CHART_BODY,
@@ -95,9 +89,25 @@ function ChartPanel({
   embed?: boolean
 }) {
   return (
-    <div className={cn(embed ? AM_CHART_PANEL : "rounded-2xl border border-slate-200/60 bg-white/85 p-5 dark:border-slate-700/60 dark:bg-slate-800/85")}>
-      <div className={cn("flex items-center justify-between gap-2 border-b", embed ? "border-[var(--border)] px-3 py-2.5 sm:px-4" : "mb-4 border-transparent")}>
-        <h3 className={cn("flex items-center gap-2", embed ? AM_CHART_TITLE : "text-sm font-semibold text-slate-800")}>
+    <div
+      className={cn(
+        embed
+          ? AM_CHART_PANEL
+          : "rounded-2xl border border-slate-200/60 bg-white/85 p-5 dark:border-slate-700/60 dark:bg-slate-800/85",
+      )}
+    >
+      <div
+        className={cn(
+          "flex items-center justify-between gap-2 border-b",
+          embed ? "border-[var(--border)] px-3 py-2.5 sm:px-4" : "mb-4 border-transparent",
+        )}
+      >
+        <h3
+          className={cn(
+            "flex items-center gap-2",
+            embed ? AM_CHART_TITLE : "text-sm font-semibold text-slate-800",
+          )}
+        >
           {Icon ? <Icon className="h-3.5 w-3.5 text-[var(--cc-accent)]" /> : null}
           {title}
         </h3>
@@ -144,118 +154,78 @@ export function AssessmentAnalytics({
   refreshNonce = 0,
   hideToolbar = false,
 }: AssessmentAnalyticsProps) {
-  const { toast } = useToast()
   const [internalQuizId, setInternalQuizId] = useState<number | null>(assessmentId || null)
-  const [internalQuizzes, setInternalQuizzes] = useState<QuizOption[]>([])
-  const useParentQuizzes = quizOptions !== undefined
-  const quizList = useParentQuizzes ? quizOptions : internalQuizzes
-  const selectedQuizId = selectedQuizIdProp !== undefined ? selectedQuizIdProp : internalQuizId
+  const list = useQuery(
+    facultyReadQuery<{ quizzes: QuizOption[] }>(
+      "faculty-assessments",
+      "instructor/quizzes?assessmentType=" +
+        encodeURIComponent(instructorQuizzesAssessmentTypeParam(assessmentType)),
+      45000,
+      quizOptions === undefined,
+    ),
+  )
+  const quizList = quizOptions ?? list.data?.quizzes ?? []
+  const selectedQuizId =
+    selectedQuizIdProp !== undefined
+      ? selectedQuizIdProp
+      : quizList.some((q) => q.id === internalQuizId)
+        ? internalQuizId
+        : (quizList[0]?.id ?? null)
   const setSelectedQuizId = (id: number | null) => {
     if (onSelectedQuizIdChange) onSelectedQuizIdChange(id)
     else setInternalQuizId(id)
   }
-  const [questionAnalysis, setQuestionAnalysis] = useState<any[]>([])
-  const [performanceDistribution, setPerformanceDistribution] = useState<any[]>([])
-  const [timeAnalysis, setTimeAnalysis] = useState<any[]>([])
-  const [strugglingStudents, setStrugglingStudents] = useState<any[]>([])
-  const [overallStats, setOverallStats] = useState({
-    totalAttempts: 0,
-    avgScore: 0,
-    passRate: 0,
-    completionRate: 0,
-    avgTimeMinutes: 0,
-  })
-  const [loadingQuizzes, setLoadingQuizzes] = useState(!useParentQuizzes)
-  const [loadingAnalytics, setLoadingAnalytics] = useState(false)
-
+  const opts = facultyReadQuery<{
+    questionAnalysis: React.ComponentProps<typeof QuestionDifficultyHeatmap>["questions"]
+    performanceDistribution: { range: string; count: number }[]
+    timeAnalysis: { question_order: number; avg_time: number }[]
+    strugglingStudents: {
+      student_id: number
+      student_name: string
+      score: number
+      questions_wrong: number
+      questions_attempted: number
+    }[]
+    overallStats: {
+      totalAttempts: number
+      avgScore: number
+      passRate: number
+      completionRate: number
+      avgTimeMinutes: number
+    }
+  }>(
+    "faculty-assessments",
+    "instructor/assessment-analytics?quizId=" + selectedQuizId + "&assessmentType=" + assessmentType,
+    30000,
+    !!selectedQuizId,
+  )
+  const report = useQuery({ ...opts, queryKey: [...opts.queryKey, refreshNonce] })
+  const {
+    questionAnalysis = [],
+    performanceDistribution = [],
+    timeAnalysis = [],
+    strugglingStudents = [],
+    overallStats = { totalAttempts: 0, avgScore: 0, passRate: 0, completionRate: 0, avgTimeMinutes: 0 },
+  } = report.data ?? {}
+  const loadingQuizzes = list.isLoading
+  const loadingAnalytics = report.isLoading
   const facultyModuleId = facultyModuleIdForType(assessmentType)
   const chrome = embedInDashboard ? facultyEmbedChrome(facultyModuleId) : null
-  const panel = embedInDashboard ? AM_PANEL : "rounded-2xl border border-slate-200/60 dark:border-slate-700/60 bg-white/85 dark:bg-slate-800/85 p-5"
+  const panel = embedInDashboard
+    ? AM_PANEL
+    : "rounded-2xl border border-slate-200/60 dark:border-slate-700/60 bg-white/85 dark:bg-slate-800/85 p-5"
   const divideClass = embedInDashboard ? "divide-[var(--border)]" : "divide-slate-200/70 dark:divide-white/[0.08]"
   const borderClass = embedInDashboard ? "border-[var(--border)]" : "border-slate-200/70 dark:border-white/[0.08]"
 
-  useEffect(() => {
-    if (!useParentQuizzes) fetchQuizzes()
-  }, [assessmentType, useParentQuizzes])
-
-  useEffect(() => {
-    if (selectedQuizId) fetchAnalytics()
-    else setLoadingAnalytics(false)
-  }, [selectedQuizId, assessmentType, refreshNonce])
-
-  const fetchQuizzes = async () => {
-    setLoadingQuizzes(true)
-    try {
-      const typeParam = instructorQuizzesAssessmentTypeParam(assessmentType)
-      const response = await instructorApiFetch(`/api/instructor/quizzes?assessmentType=${encodeURIComponent(typeParam)}`, {
-        headers: buildInstructorAuthorizedApiHeaders(),
-      })
-      const data = await response.json()
-
-      if (response.ok) {
-        const list = data.quizzes || []
-        setInternalQuizzes(list)
-        if (selectedQuizIdProp === undefined) {
-          setInternalQuizId((prev) => {
-            if (list.length === 0) return null
-            const exists = list.some((q: QuizOption) => q.id === prev)
-            return exists ? prev : list[0].id
-          })
-        }
-      } else {
-        toast({
-          title: "Could not load assessments",
-          description: data.error || "Failed to fetch assessment list",
-          variant: "destructive",
-        })
-        setInternalQuizzes([])
-        if (selectedQuizIdProp === undefined) setInternalQuizId(null)
-      }
-    } catch (error) {
-      console.error("Failed to fetch quizzes:", error)
-      setInternalQuizzes([])
-      if (selectedQuizIdProp === undefined) setInternalQuizId(null)
-    } finally {
-      setLoadingQuizzes(false)
-    }
-  }
-
-  const fetchAnalytics = async () => {
-    if (!selectedQuizId) return
-
-    setLoadingAnalytics(true)
-    try {
-      const response = await fetch(
-        `/api/instructor/assessment-analytics?quizId=${selectedQuizId}&assessmentType=${assessmentType}`,
-        { headers: buildInstructorAuthorizedApiHeaders() },
-      )
-      const data = await response.json()
-
-      if (response.ok) {
-        setQuestionAnalysis(data.questionAnalysis || [])
-        setPerformanceDistribution(data.performanceDistribution || [])
-        setTimeAnalysis(data.timeAnalysis || [])
-        setStrugglingStudents(data.strugglingStudents || [])
-        setOverallStats(data.overallStats || overallStats)
-      } else {
-        toast({
-          title: "Error",
-          description: data.error || "Failed to load analytics data",
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      console.error("[Analytics] Fetch error:", error)
-      toast({
-        title: "Error",
-        description: "Failed to load analytics data",
-        variant: "destructive",
-      })
-    } finally {
-      setLoadingAnalytics(false)
-    }
-  }
-
+  const fetchAnalytics = () => report.refetch()
+  const fetchQuizzes = () => list.refetch()
+  if (list.isError || report.isError)
+    return (
+      <div role="alert" className="p-4">
+        Unable to load analytics.{" "}
+        <Button onClick={() => void (list.isError ? fetchQuizzes() : fetchAnalytics())}>Retry</Button>
+      </div>
+    )
   const isLoading = loadingQuizzes || loadingAnalytics
 
   const kpiGrid = (
@@ -266,7 +236,12 @@ export function AssessmentAnalytics({
         { icon: CheckCircle2, label: "Pass rate", value: `${overallStats.passRate}%` },
         { icon: TrendingUp, label: "Completed", value: `${overallStats.completionRate}%` },
       ].map(({ icon: Icon, label, value }) => (
-        <div key={label} className={embedInDashboard ? AM_STAT_BOX : "rounded-xl border border-slate-200 p-3 dark:border-slate-700"}>
+        <div
+          key={label}
+          className={
+            embedInDashboard ? AM_STAT_BOX : "rounded-xl border border-slate-200 p-3 dark:border-slate-700"
+          }
+        >
           <div className="flex items-center gap-1.5">
             <Icon className="h-3.5 w-3.5 text-[var(--cc-accent)]" />
             <p className={cn("text-[10px] font-semibold uppercase tracking-wide", PORTAL_TEXT_MUTED)}>{label}</p>
@@ -278,7 +253,9 @@ export function AssessmentAnalytics({
   )
 
   const pickerRow = !hideToolbar && (
-    <div className={cn("flex flex-col gap-2 border-t p-3 sm:flex-row sm:items-center sm:px-4 sm:py-3", borderClass)}>
+    <div
+      className={cn("flex flex-col gap-2 border-t p-3 sm:flex-row sm:items-center sm:px-4 sm:py-3", borderClass)}
+    >
       <Select
         value={selectedQuizId?.toString() || ""}
         onValueChange={(value) => setSelectedQuizId(parseInt(value, 10))}
@@ -346,7 +323,13 @@ export function AssessmentAnalytics({
                 <EmptyChart label="No score data yet." embed={embedInDashboard} />
               ) : (
                 <div className="h-[240px]">
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer
+                    width="100%"
+                    height="100%"
+                    minWidth={1}
+                    minHeight={1}
+                    initialDimension={{ width: 300, height: 210 }}
+                  >
                     <BarChart data={performanceDistribution} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke={AM_CHART_GRID_STROKE} vertical={false} />
                       <XAxis dataKey="range" tick={AM_CHART_TICK} />
@@ -368,7 +351,13 @@ export function AssessmentAnalytics({
                 <EmptyChart label="No timing data yet." embed={embedInDashboard} />
               ) : (
                 <div className="h-[240px]">
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer
+                    width="100%"
+                    height="100%"
+                    minWidth={1}
+                    minHeight={1}
+                    initialDimension={{ width: 300, height: 210 }}
+                  >
                     <LineChart data={timeAnalysis} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke={AM_CHART_GRID_STROKE} />
                       <XAxis dataKey="question_order" tick={AM_CHART_TICK} />
@@ -393,31 +382,45 @@ export function AssessmentAnalytics({
             {sortedQuestions.length === 0 ? (
               <EmptyChart label="No question analytics yet." embed={embedInDashboard} />
             ) : (
-              <QuestionDifficultyHeatmap
-                questions={sortedQuestions}
-                embed={embedInDashboard}
-                chrome={chrome}
-              />
+              <QuestionDifficultyHeatmap questions={sortedQuestions} embed={embedInDashboard} chrome={chrome} />
             )}
           </ChartPanel>
 
           {strugglingStudents.length > 0 ? (
             <div className={cn(panel, "space-y-3 overflow-hidden p-0")}>
               <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-3 py-2.5 sm:px-4">
-                <h3 className={cn("flex items-center gap-2 text-xs font-semibold uppercase tracking-wide", PORTAL_TEXT)}>
+                <h3
+                  className={cn(
+                    "flex items-center gap-2 text-xs font-semibold uppercase tracking-wide",
+                    PORTAL_TEXT,
+                  )}
+                >
                   <AlertCircle className="h-3.5 w-3.5 text-[var(--cc-sem-warning)]" />
                   Students needing support
                 </h3>
                 <span className={cn("text-xs tabular-nums", PORTAL_TEXT_MUTED)}>{strugglingStudents.length}</span>
               </div>
-              <div className={cn(embedInDashboard ? cn(PORTAL_CARD, "mx-3 mb-3 overflow-hidden") : "rounded-xl border overflow-hidden", !embedInDashboard && borderClass)}>
+              <div
+                className={cn(
+                  embedInDashboard
+                    ? cn(PORTAL_CARD, "mx-3 mb-3 overflow-hidden")
+                    : "rounded-xl border overflow-hidden",
+                  !embedInDashboard && borderClass,
+                )}
+              >
                 <div className={cn("divide-y", divideClass)}>
-                  {strugglingStudents.map((student: any, idx: number) => (
-                    <div key={`student-${student.student_id}-${idx}`} className={cn(AM_LIST_ROW, "flex-col sm:flex-row sm:items-center sm:justify-between")}>
+                  {strugglingStudents.map((student, idx) => (
+                    <div
+                      key={`student-${student.student_id}-${idx}`}
+                      className={cn(AM_LIST_ROW, "flex-col sm:flex-row sm:items-center sm:justify-between")}
+                    >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className={cn("truncate text-sm font-medium", PORTAL_TEXT)}>{student.student_name}</p>
-                          <Badge variant="outline" className="border-[var(--cc-sem-warning)]/30 bg-[var(--cc-sem-warning)]/10 text-[var(--cc-sem-warning)]">
+                          <Badge
+                            variant="outline"
+                            className="border-[var(--cc-sem-warning)]/30 bg-[var(--cc-sem-warning)]/10 text-[var(--cc-sem-warning)]"
+                          >
                             {student.score}%
                           </Badge>
                         </div>
@@ -426,11 +429,19 @@ export function AssessmentAnalytics({
                         </p>
                       </div>
                       <div className="flex shrink-0 gap-2">
-                        <Button size="sm" variant="outline" className={cn("h-8 rounded-lg text-xs", embedInDashboard && chrome?.quiet)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={cn("h-8 rounded-lg text-xs", embedInDashboard && chrome?.quiet)}
+                        >
                           <MessageSquare className="mr-1 h-3.5 w-3.5" />
                           Contact
                         </Button>
-                        <Button size="sm" variant="outline" className={cn("h-8 rounded-lg text-xs", embedInDashboard && chrome?.quiet)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={cn("h-8 rounded-lg text-xs", embedInDashboard && chrome?.quiet)}
+                        >
                           <Eye className="mr-1 h-3.5 w-3.5" />
                           View
                         </Button>

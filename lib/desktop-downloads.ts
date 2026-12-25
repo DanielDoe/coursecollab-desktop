@@ -228,9 +228,12 @@ export async function detectClientPlatformAsync(): Promise<DetectedPlatform> {
   const ua = navigator.userAgent
   const platform = navigator.platform
 
-  if (typeof navigator.userAgentData?.getHighEntropyValues === "function") {
+  const { userAgentData } = navigator as Navigator & {
+    userAgentData?: { getHighEntropyValues(keys: string[]): Promise<{ architecture?: string; platform?: string }> }
+  }
+  if (typeof userAgentData?.getHighEntropyValues === "function") {
     try {
-      const hints = await navigator.userAgentData.getHighEntropyValues(["architecture", "platform"])
+      const hints = await userAgentData.getHighEntropyValues(["architecture", "platform"])
       const archHint = hints.architecture?.toLowerCase() ?? ""
       const platformHint = hints.platform?.toLowerCase() ?? ""
 
@@ -262,3 +265,4 @@ export async function detectClientPlatformAsync(): Promise<DetectedPlatform> {
 
   return detectClientPlatform(ua, platform)
 }
+export const DESKTOP_DOWNLOADS_FALLBACK = DESKTOP_DOWNLOADS

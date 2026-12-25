@@ -1,17 +1,18 @@
-"use client";
+"use client"
 
-import { useEffect, useState } from "react";
-import { Trophy, Download, Loader2, RefreshCw } from "lucide-react";
-import { buildInstructorAuthorizedApiHeaders } from "@/lib/instructor-api-headers";
-import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context";
-import { Button } from "@/components/ui/button";
-import { useToast } from "@/hooks/use-toast";
-import { downloadTradeCenterPdf } from "@/lib/trade-center-pdf-download";
-import { cn } from "@/lib/utils";
+import { useQuery } from "@tanstack/react-query"
+import { tradeOverview } from "@/lib/data/faculty-trades"
+import { useState } from "react"
+import { Trophy, Download, Loader2, RefreshCw } from "lucide-react"
+import { buildInstructorAuthorizedApiHeaders } from "@/lib/instructor-api-headers"
+import { Button } from "@/components/ui/button"
+import { useToast } from "@/hooks/use-toast"
+import { downloadTradeCenterPdf } from "@/lib/trade-center-pdf-download"
+import { cn } from "@/lib/utils"
 import {
   FacultyIntegratedToolbar,
   facultyToolbarFilterButtonClass,
-} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar";
+} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
 import {
   TC_MODULE_ID,
   TC_PANEL,
@@ -24,99 +25,79 @@ import {
   PORTAL_TEXT_MUTED,
   tcChrome,
   tcIconBadge,
-} from "@/lib/trade-center/trade-center-instructor-ui";
+} from "@/lib/trade-center/trade-center-instructor-ui"
 
-export function InstructorTradeCenterAnalytics({
-  instructorId: _instructorId,
-}: {
-  instructorId?: number;
-}) {
-  const fp = tcChrome().p;
-  const [analytics, setAnalytics] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [exportingPdf, setExportingPdf] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const { courseScopeVersion } = useInstructorDashboardV2();
-  const { toast } = useToast();
+export function InstructorTradeCenterAnalytics(props: { instructorId?: number }) {
+  void props // Legacy routes pass this prop. Authentication comes from the scoped request headers.
+  const fp = tcChrome().p
+  const [exportingPdf, setExportingPdf] = useState(false)
+  const [searchQuery, setSearchQuery] = useState("")
+  const { toast } = useToast()
 
-  useEffect(() => {
-    void fetchAnalytics();
-  }, [courseScopeVersion]);
-
-  const fetchAnalytics = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch("/api/trade-center/analytics", {
-        headers: buildInstructorAuthorizedApiHeaders(),
-      });
-      const data = await response.json();
-      if (response.ok) {
-        setAnalytics(data);
-      }
-    } catch (error) {
-      console.error("Error fetching analytics:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const report = useQuery(tradeOverview()),
+    analytics = report.data,
+    loading = report.isLoading
+  const fetchAnalytics = () => report.refetch()
+  if (report.isError) return <Button onClick={fetchAnalytics}>Retry analytics</Button>
   const handleExportPdf = async () => {
-    setExportingPdf(true);
+    setExportingPdf(true)
     try {
       const fileName = await downloadTradeCenterPdf(
         "analytics",
         buildInstructorAuthorizedApiHeaders(),
         undefined,
         `trade-center-analytics-${Date.now()}.pdf`,
-      );
-      toast({ title: "PDF downloaded", description: fileName });
+      )
+      toast({ title: "PDF downloaded", description: fileName })
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "Could not export PDF";
-      toast({ title: "Export failed", description: msg, variant: "destructive" });
+      const msg = e instanceof Error ? e.message : "Could not export PDF"
+      toast({ title: "Export failed", description: msg, variant: "destructive" })
     } finally {
-      setExportingPdf(false);
+      setExportingPdf(false)
     }
-  };
+  }
 
-  if (loading) {
+  if (loading || !analytics) {
     return (
       <div className="flex items-center justify-center py-16">
         <div className={cn("h-8 w-8", TC_SPINNER)} />
       </div>
-    );
+    )
   }
 
-  const topTraders = analytics?.topTraders ?? [];
-  const q = searchQuery.trim().toLowerCase();
+  const topTraders = analytics?.topTraders ?? []
+  const q = searchQuery.trim().toLowerCase()
   const filteredTraders = q
-    ? topTraders.filter((student: any) =>
+    ? topTraders.filter((student) =>
         [student.full_name, student.student_number, student.section].some((field) =>
           String(field || "")
             .toLowerCase()
             .includes(q),
         ),
       )
-    : topTraders;
+    : topTraders
 
   return (
     <div className="space-y-4">
       <FacultyIntegratedToolbar
+        wrapControls
         moduleId={TC_MODULE_ID}
         search={searchQuery}
         onSearchChange={setSearchQuery}
         onSearchClear={() => setSearchQuery("")}
-        searchPlaceholder="Search traders by name, ID, or section…"
+        searchPlaceholder="Search top traders by name, ID, or section…"
         meta={
           <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
             {filteredTraders.length === topTraders.length
-              ? `${topTraders.length} traders`
-              : `${filteredTraders.length} of ${topTraders.length} traders`}
-            {" · "}engagement credits and session breakdown
+              ? `${topTraders.length} trader${topTraders.length === 1 ? "" : "s"}`
+              : `${filteredTraders.length} of ${topTraders.length} trader${topTraders.length === 1 ? "" : "s"}`}
+            {" · "}week of {analytics?.weekStartDate} · all sections
           </p>
         }
         trailing={
           <>
             <Button
+              aria-label="Export PDF"
               type="button"
               variant="ghost"
               size="sm"
@@ -124,13 +105,18 @@ export function InstructorTradeCenterAnalytics({
               onClick={() => void handleExportPdf()}
               className={facultyToolbarFilterButtonClass()}
             >
-              {exportingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 opacity-70" />}
+              {exportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5 opacity-70" />
+              )}
               <span className="hidden sm:inline">Export PDF</span>
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
+              aria-label="Refresh"
               onClick={() => void fetchAnalytics()}
               disabled={loading}
               className={facultyToolbarFilterButtonClass()}
@@ -147,7 +133,7 @@ export function InstructorTradeCenterAnalytics({
         <p className={cn("text-sm mt-0.5 mb-4", PORTAL_TEXT_MUTED)}>Students with highest Engagement Credits</p>
         <div className="space-y-2">
           {filteredTraders.length > 0 ? (
-            filteredTraders.map((student: any, index: number) => (
+            filteredTraders.map((student, index: number) => (
               <div
                 key={student.id}
                 className={cn(
@@ -185,13 +171,13 @@ export function InstructorTradeCenterAnalytics({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @[620px]:grid-cols-2">
         <div className={cn(TC_PANEL, TC_PANEL_INNER)}>
           <h3 className={TC_TITLE}>Transaction Summary</h3>
           <p className={cn("text-sm mt-0.5 mb-4", PORTAL_TEXT_MUTED)}>This week&apos;s trades and donations</p>
           <div className="space-y-2">
             {analytics?.transactions?.length > 0 ? (
-              analytics.transactions.map((tx: any) => (
+              analytics.transactions.map((tx) => (
                 <div key={tx.transaction_type} className={cn("flex items-center justify-between", TC_STAT_INSET)}>
                   <div>
                     <p className={cn("font-medium capitalize", PORTAL_TEXT)}>{tx.transaction_type}</p>
@@ -199,7 +185,9 @@ export function InstructorTradeCenterAnalytics({
                   </div>
                   <div className="text-right">
                     <p className={cn("font-bold", PORTAL_TEXT)}>{tx.total_points || 0} pts</p>
-                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Avg: {Number(tx.avg_points || 0).toFixed(0)}</p>
+                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                      Avg: {Number(tx.avg_points || 0).toFixed(0)}
+                    </p>
                   </div>
                 </div>
               ))
@@ -214,15 +202,20 @@ export function InstructorTradeCenterAnalytics({
           <p className={cn("text-sm mt-0.5 mb-4", PORTAL_TEXT_MUTED)}>Engagement by session</p>
           <div className="space-y-2">
             {analytics?.sessionBreakdown?.length > 0 ? (
-              analytics.sessionBreakdown.map((session: any, index: number) => (
-                <div key={`${session.session ?? "ALL"}-${index}`} className={cn("flex items-center justify-between", TC_STAT_INSET)}>
+              analytics.sessionBreakdown.map((session, index: number) => (
+                <div
+                  key={`${session.session ?? "ALL"}-${index}`}
+                  className={cn("flex items-center justify-between", TC_STAT_INSET)}
+                >
                   <div>
                     <p className={cn("font-medium", PORTAL_TEXT)}>{session.session || "ALL"}</p>
                     <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>{session.student_count} students</p>
                   </div>
                   <div className="text-right">
                     <p className={cn("font-bold", fp.iconText)}>{Number(session.avg_ec || 0).toFixed(1)} EC</p>
-                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>Avg: {Number(session.avg_points || 0).toFixed(0)} pts</p>
+                    <p className={cn("text-xs", PORTAL_TEXT_MUTED)}>
+                      Avg: {Number(session.avg_points || 0).toFixed(0)} pts
+                    </p>
                   </div>
                 </div>
               ))
@@ -233,5 +226,5 @@ export function InstructorTradeCenterAnalytics({
         </div>
       </div>
     </div>
-  );
+  )
 }

@@ -1,6 +1,6 @@
 "use client"
 
-import { studentApiFetch, getStudentAuthHeaders } from "@/lib/auth"
+import { studentApiFetch } from "@/lib/auth"
 import { useEffect, useId, useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
@@ -58,15 +58,17 @@ export function NewRecommendationRequestForm({
   const [recipientAddress, setRecipientAddress] = useState("")
   const [specific, setSpecific] = useState(false)
   const [requestDescription, setRequestDescription] = useState("")
+  const [retry, setRetry] = useState(0)
   const [metaErr, setMetaErr] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     let cancelled = false
-    ;(async () => {
+    queueMicrotask(async () => {
+      if (cancelled) return
       try {
-        const res = await studentApiFetch(`/api/student/recommendations/meta?studentDatabaseId=${encodeURIComponent(studentKey)}`)
+        const res = await studentApiFetch(`/api/student/recommendations/meta?studentDatabaseId=${encodeURIComponent(studentKey)}`, {signal:AbortSignal.timeout(15000)})
         const j = await res.json()
         if (!res.ok) throw new Error(j.error || "Failed to load")
         if (cancelled) return
@@ -74,16 +76,16 @@ export function NewRecommendationRequestForm({
         setSessions(j.sessions || [])
         setInstructors(j.instructors || [])
         const stSession = j.student?.session_id
-        if (stSession) setCourseId(String(stSession))
+        if (stSession && j.sessions?.some((s: {id:number}) => String(s.id) === String(stSession))) setCourseId(String(stSession))
         else if ((j.sessions || []).length === 1) setCourseId(String(j.sessions[0].id))
       } catch (e) {
         if (!cancelled) setMetaErr(e instanceof Error ? e.message : "Failed to load form")
       }
-    })()
+    })
     return () => {
       cancelled = true
     }
-  }, [studentKey])
+  }, [studentKey,retry])
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -115,6 +117,7 @@ export function NewRecommendationRequestForm({
       })
       const j = await res.json()
       if (!res.ok) throw new Error(j.error || "Failed")
+      if (!Number.isSafeInteger(Number(j.id)) || Number(j.id) <= 0) throw new Error("Missing request confirmation. Check your request list before retrying.")
       onCreated(Number(j.id))
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed")
@@ -130,7 +133,7 @@ export function NewRecommendationRequestForm({
     <form onSubmit={submit} className={cn("space-y-3 sm:space-y-4 [&_label]:text-[var(--cc-text)]", className)}>
       {metaErr && (
         <p className="text-sm text-amber-700 dark:text-amber-300 rounded-lg border border-amber-200/80 dark:border-amber-900/30 bg-amber-50/80 dark:bg-amber-950/20 px-3 py-2" role="status">
-          {metaErr}
+          {metaErr} <button type="button" className="min-h-11 underline" onClick={()=>setRetry(n=>n+1)}>Retry</button>
         </p>
       )}
       {err && (
@@ -147,7 +150,7 @@ export function NewRecommendationRequestForm({
         {guestMode ? null : (
         <div className="space-y-1.5">
           <Label className="text-xs sm:text-sm">Course (session)</Label>
-          <Select value={courseId} onValueChange={setCourseId}>
+          <Select value={courseId} onValueChange={id => { if (id) setCourseId(id) }}>
             <SelectTrigger className={recommendSelectTriggerCn()} aria-label="Course session">
               <SelectValue placeholder="Select course" />
             </SelectTrigger>
@@ -203,8 +206,8 @@ export function NewRecommendationRequestForm({
           </div>
         ) : null}
         <div className="space-y-1.5">
-          <Label className="text-xs sm:text-sm">Deadline</Label>
-          <Input className={cn(field, "h-10")} type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+          <Label className="text-xs sm:text-sm">Deadline (Central Time)</Label>
+          <Input className={cn(field, "h-10")} type="date" aria-label="Deadline" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs sm:text-sm">
@@ -212,7 +215,7 @@ export function NewRecommendationRequestForm({
           </Label>
           <Textarea
             className={cn(field, "min-h-[4.5rem] resize-y text-sm py-2.5")}
-            placeholder="e.g. program name, why you're applying, anything they should highlight"
+            aria-label="Context for your instructor" placeholder="e.g. program name, why you're applying, anything they should highlight"
             value={requestDescription}
             maxLength={4000}
             onChange={(e) => setRequestDescription(e.target.value.slice(0, 4000))}

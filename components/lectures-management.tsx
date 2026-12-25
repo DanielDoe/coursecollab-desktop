@@ -1,12 +1,11 @@
 "use client"
 
-
 import { studentApiFetch } from "@/lib/auth"
 import dynamic from "next/dynamic"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { useRouter, usePathname, useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -35,21 +34,7 @@ import {
   Presentation,
   Users,
   ArrowLeft,
-  ArrowRight,
-  MoreHorizontal,
-  Calendar,
-  Sparkles,
-  PenLine,
-  type LucideIcon,
 } from "lucide-react"
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationPrevious,
-  PaginationNext,
-} from "@/components/ui/pagination"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -68,15 +53,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { AdminSlidesManagement } from "@/components/admin-slides-management"
-import { LectureDeckFormSection } from "@/components/lecture-deck-form-section"
+const AdminSlidesManagement = dynamic(
+  () => import("@/components/admin-slides-management").then((m) => m.AdminSlidesManagement),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+const LectureDeckFormSection = dynamic(
+  () => import("@/components/lecture-deck-form-section").then((m) => m.LectureDeckFormSection),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
 import {
   LECTURE_DIALOG_BODY,
   LECTURE_DIALOG_BODY_FIT,
@@ -87,70 +71,84 @@ import {
   LECTURE_DIALOG_SHELL_COMPACT,
   LECTURE_DIALOG_SHELL_DECK_PREVIEW,
 } from "@/components/lecture-modal-shell"
-import { LectureStatisticsTab } from "@/components/lecture-statistics-tab"
-import { LectureSamplePracticeEditor } from "@/components/lecture-sample-practice-editor"
-import { LectureWorkspacePanel } from "@/components/lecture-workspace-panel"
-import { LectureWorkspaceEditor } from "@/components/lecture-workspace-editor"
-import { formatLectureIndexLabel, isEleg130xLectureCourse } from "@/lib/lecture-index-label"
+const LectureStatisticsTab = dynamic(
+  () => import("@/components/lecture-statistics-tab").then((m) => m.LectureStatisticsTab),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+const LectureSamplePracticeEditor = dynamic(
+  () => import("@/components/lecture-sample-practice-editor").then((m) => m.LectureSamplePracticeEditor),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+const LectureWorkspacePanel = dynamic(
+  () => import("@/components/lecture-workspace-panel").then((m) => m.LectureWorkspacePanel),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+
+import { formatLectureIndexLabel } from "@/lib/lecture-index-label"
 import Link from "next/link"
 
 import { useAppConfirm } from "@/components/providers/app-confirm-provider"
-const LecturePdfViewer = dynamic(
-  () => import("@/components/lecture-pdf-viewer").then((m) => m.LecturePdfViewer),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex min-h-[280px] items-center justify-center text-slate-500">
-        <Loader2 className="h-6 w-6 animate-spin" />
-      </div>
-    ),
-  },
-)
+const LecturePdfViewer = dynamic(() => import("@/components/lecture-pdf-viewer").then((m) => m.LecturePdfViewer), {
+  ssr: false,
+  loading: () => (
+    <div className="flex min-h-[280px] items-center justify-center text-slate-500">
+      <Loader2 className="h-6 w-6 animate-spin" />
+    </div>
+  ),
+})
 import { useSessionCatalog } from "@/components/session-catalog-provider"
-import { buildInstructorApiHeaders, usesInstructorScopedCourseApi, instructorApiFetch } from "@/lib/instructor-api-headers"
+import {
+  buildInstructorApiHeaders,
+  usesInstructorScopedCourseApi,
+  instructorApiFetch,
+} from "@/lib/instructor-api-headers"
 import { useInstructorDashboardV2 } from "@/components/instructor/dashboard-v2/InstructorDashboardV2Context"
 import { instructorLecturePreviewPath } from "@/lib/instructor-lecture-preview-path"
 import {
-  getInstructorSectionBadgeClass,
   createAllSessionAccess,
   sessionAccessFromStoredArray,
   storedArrayFromSessionAccess,
-  getSectionColumnHeading,
   type SessionAccessState,
 } from "@/lib/instructor-section-presets"
 import { getFacultyModuleTheme } from "@/lib/faculty-module-themes"
 import { facultyEmbedChrome } from "@/lib/faculty-embed-chrome"
-import { PORTAL_CARD, PORTAL_TEXT, PORTAL_TEXT_MUTED } from "@/lib/appearance/portal-nav-classes"
+
 import { cn } from "@/lib/utils"
 import {
-  FacultyIntegratedToolbar,
-  facultyToolbarFilterButtonClass,
-} from "@/components/instructor/dashboard-v2/FacultyIntegratedToolbar"
-import { FacultyModuleSideMenu } from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
+  FacultyModuleSideMenu,
+  facultyInnerMenuProps,
+} from "@/components/instructor/dashboard-v2/FacultyModuleSideMenu"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
-import { InstructorModuleStudentActivityView } from "@/components/instructor/module-activity/InstructorModuleStudentActivityView"
-import { LectureCard } from "@/components/instructor/lectures/lecture-card"
-import { LectureCreatePanel } from "@/components/instructor/lectures/lecture-create-panel"
-import { LectureDetailPanel } from "@/components/instructor/lectures/lecture-detail-panel"
-
-interface Lecture {
-  id: number
-  week: number
-  title: string
-  session: string | null
-  description: string
-  materials_url: string | null
-  created_at: string
-  session_access: string[] | null
-  is_published: boolean
-  pdf_url?: string | null
-  original_file_url?: string | null
-  original_file_type?: string | null
-  content_mode?: string | null
-  allow_download?: boolean
-}
+const InstructorModuleStudentActivityView = dynamic(
+  () =>
+    import("@/components/instructor/module-activity/InstructorModuleStudentActivityView").then(
+      (m) => m.InstructorModuleStudentActivityView,
+    ),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+import { LectureLibrary, DeletedLectures } from "@/components/instructor/lectures/lecture-library"
+import { LecturePagination } from "@/components/instructor/lectures/lecture-pagination"
+import { finishLectureCreation, lectureOptions, type Lecture } from "@/lib/data/faculty-lectures"
+import { useClientScope } from "@/lib/data/scope"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { readJson } from "@/lib/data/fetch-json"
+import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
+import { Layers } from "lucide-react"
+const LectureCanvas = dynamic(
+  () => import("@/components/instructor/lectures/lecture-canvas").then((m) => m.LectureCanvas),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+const LectureCreatePanel = dynamic(
+  () => import("@/components/instructor/lectures/lecture-create-panel").then((m) => m.LectureCreatePanel),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
+const LectureDetailPanel = dynamic(
+  () => import("@/components/instructor/lectures/lecture-detail-panel").then((m) => m.LectureDetailPanel),
+  { loading: () => <ModuleListSkeleton rows={3} /> },
+)
 
 interface Comment {
+  student_name?: string
   id: number
   lecture_id: number
   student_id: number
@@ -185,63 +183,56 @@ interface EngagementData {
 function LecturesTabPanel({
   embedInDashboard,
   children,
+  hidden = false,
   scroll = false,
 }: {
   embedInDashboard: boolean
   children: ReactNode
+  hidden?: boolean
   scroll?: boolean
 }) {
-  if (!embedInDashboard) return <>{children}</>
+  if (!embedInDashboard) return <div hidden={hidden}>{children}</div>
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col", scroll && "overflow-y-auto pr-1 sm:pr-2")}>
+    <div
+      data-lecture-pane
+      className={cn(
+        hidden ? "hidden" : "flex min-h-0 flex-1 flex-col",
+        scroll && "overflow-y-auto overscroll-contain pr-1 sm:pr-2",
+      )}
+    >
       {children}
     </div>
   )
 }
 
-function LecturesEmptyTabPanel({
-  embedInDashboard,
-  icon: Icon,
-  title,
-  description,
-}: {
-  embedInDashboard: boolean
-  icon: LucideIcon
-  title: string
-  description: string
-}) {
-  return (
-    <LecturesTabPanel embedInDashboard={embedInDashboard}>
-      <div
-        className={cn(
-          PORTAL_CARD,
-          "text-center",
-          embedInDashboard
-            ? "flex min-h-0 flex-1 flex-col items-center justify-center border-dashed px-4 py-10"
-            : "p-8 sm:p-10",
-        )}
-      >
-        <Icon className="mx-auto mb-3 h-12 w-12 text-muted-foreground/50" />
-        <h4 className={cn("mb-1 font-semibold", PORTAL_TEXT)}>{title}</h4>
-        <p className={cn("text-sm", PORTAL_TEXT_MUTED)}>{description}</p>
-      </div>
-    </LecturesTabPanel>
-  )
+export function LecturesManagement(props: { embedInDashboard?: boolean } = {}) {
+  useClientScope()
+  const { courseScopeVersion } = useInstructorDashboardV2()
+  return <LibraryWorkspace {...props} key={JSON.stringify([courseScopeVersion, ...lectureOptions().queryKey])} />
 }
-
-export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: boolean } = {}) {
+const emptyRows: Lecture[] = []
+function LibraryWorkspace({ embedInDashboard }: { embedInDashboard?: boolean } = {}) {
   const facultyTheme = getFacultyModuleTheme("lectures")
   const fp = facultyTheme.page
   const chrome = facultyEmbedChrome("lectures")
 
   const router = useRouter()
-  const pathname = usePathname()
+
   const searchParams = useSearchParams()
-  const { toast} = useToast()
+  const { toast } = useToast()
   const { confirm } = useAppConfirm()
-  const { courseScopeVersion, basePath, setPageBreadcrumbTail } = useInstructorDashboardV2()
-  const { codes, accessRows, selectOptions, defaultCode, labelByCode } = useSessionCatalog()
-  const [lectures, setLectures] = useState<Lecture[]>([])
+  const { basePath, setPageBreadcrumbTail } = useInstructorDashboardV2()
+  const { codes, accessRows, selectOptions, defaultCode } = useSessionCatalog()
+  const client = useQueryClient()
+  const options = lectureOptions()
+  const library = useQuery(options)
+  const lectures = library.data ?? emptyRows
+  const scope = options.queryKey.slice(0, -1)
+  const storageKey = JSON.stringify(["lecture-templates", ...scope.slice(0, 4), ...scope.slice(5)])
+  const faculty = usesInstructorScopedCourseApi()
+  const fetchLectures = async () => {
+    await client.invalidateQueries({ queryKey: scope })
+  }
   const scopeCourseCode = useMemo(() => {
     if (typeof window === "undefined") return null
     try {
@@ -255,14 +246,10 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
     } catch {
       return null
     }
-  }, [courseScopeVersion])
-  const useLectureNumberLabels = isEleg130xLectureCourse(scopeCourseCode, lectures[0]?.title)
-  const indexFilterLabel = useLectureNumberLabels ? "Lecture" : "Week"
-  const indexFilterAllLabel = useLectureNumberLabels ? "All lectures" : "All weeks"
-  const indexCoverageLabel = useLectureNumberLabels ? "lectures" : "weeks covered"
+  }, [])
   const labelForIndex = (n: number, title?: string) =>
     formatLectureIndexLabel(n, { courseCode: scopeCourseCode, title: title ?? lectures[0]?.title })
-  const [loading, setLoading] = useState(true)
+
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [lectureToDelete, setLectureToDelete] = useState<Lecture | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -288,15 +275,12 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   const [lectureForSamplePractice, setLectureForSamplePractice] = useState<Lecture | null>(null)
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [lectureForWorkspace, setLectureForWorkspace] = useState<Lecture | null>(null)
-  const [workspaceEditorOpen, setWorkspaceEditorOpen] = useState(false)
-  const [lectureForWorkspaceEditor, setLectureForWorkspaceEditor] = useState<Lecture | null>(null)
-
   /** Create-tab: new lecture + PDF/PPT upload (instructor only; matches row-level deck API) */
   const [deckQuickForm, setDeckQuickForm] = useState({
     week: "",
     title: "",
     description: "",
-    published: true,
+    published: false,
     allowDownload: false,
   })
   const [deckQuickFile, setDeckQuickFile] = useState<File | null>(null)
@@ -304,56 +288,11 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   const [deckQuickFileInputKey, setDeckQuickFileInputKey] = useState(0)
 
   // Active tab for side menu
+  const [materialPage, setMaterialPage] = useState(1)
+  const [commentPage, setCommentPage] = useState(1)
   const [activeTab, setActiveTab] = useState<string>("lectures")
   const [openedLecture, setOpenedLecture] = useState<Lecture | null>(null)
   const [creating, setCreating] = useState(false)
-  const [savedLectures, setSavedLectures] = useState<Lecture[]>([])
-  const [deletedItems, setDeletedItems] = useState<any[]>([])
-  const [loadingDeleted, setLoadingDeleted] = useState(false)
-  const [openIssuesCount, setOpenIssuesCount] = useState(0)
-
-  // Filters
-  const [sessionFilter, setSessionFilter] = useState<string>("all")
-  const [weekFilter, setWeekFilter] = useState<string>("all")
-  const [searchQuery, setSearchQuery] = useState<string>("")
-  const [lecturesPage, setLecturesPage] = useState(1)
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list")
-  const [lectureStats, setLectureStats] = useState<{
-    total_lectures: number
-    total_slides: number
-    total_comments: number
-    total_views: number
-    avg_engagement: number
-    weekly_activity?: {
-      week: number
-      lectures: number
-      views: number
-      comments: number
-    }[]
-    session_stats?: {
-      session: string | null
-      lectures: number
-      slides: number
-      comments: number
-      views: number
-    }[]
-    engagement_trends?: {
-      week_start: string
-      comments: number
-      avg_rating: number
-    }[]
-    top_lectures?: {
-      id: number
-      title: string
-      week: number
-      session: string | null
-      views: number
-      comments: number
-      avg_rating: number
-    }[]
-  } | null>(null)
-  const LECTURES_PER_PAGE = 6
-
   const [formData, setFormData] = useState({
     week: "",
     title: "",
@@ -394,6 +333,8 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }
 
   const getAuthHeaders = (): Record<string, string> => {
+    if (JSON.stringify(lectureOptions().queryKey) !== JSON.stringify(options.queryKey))
+      throw Error("The selected course changed. Reopen this tool.")
     if (!usesInstructorScopedCourseApi()) return {}
     const h = buildInstructorApiHeaders()
     const raw = localStorage.getItem("instructorSession")
@@ -405,6 +346,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
 
   const syncLectureRoute = (opts: { view?: "new"; lectureId?: number | null }) => {
     if (!lecturesListPath) return
+    if (!opts.view && !opts.lectureId && !searchParams.has("view") && !searchParams.has("lecture")) return
     if (opts.view === "new") {
       router.replace(`${lecturesListPath}?view=new`, { scroll: false })
       return
@@ -423,12 +365,14 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }
 
   const showNewLecture = () => {
+    setActiveTab("lectures")
     setOpenedLecture(null)
     setCreating(true)
     syncLectureRoute({ view: "new" })
   }
 
   const showLectureDetail = (lecture: Lecture) => {
+    setActiveTab("lectures")
     setCreating(false)
     setOpenedLecture(lecture)
     syncLectureRoute({ lectureId: lecture.id })
@@ -537,7 +481,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
     // Check for both admin and instructor authentication
     const adminId = sessionStorage.getItem("adminId")
     const instructorId = localStorage.getItem("instructorId")
-    
+
     if (!adminId && !instructorId) {
       const path = window.location.pathname
       if (path.startsWith("/faculty")) {
@@ -549,80 +493,79 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       }
       return
     }
-
-    fetchLectures()
-  }, [router, courseScopeVersion])
-
-  const fetchLectures = async () => {
-    try {
-      const [lecturesRes, statsRes] = await Promise.all([
-        fetch(`${getApiBasePath()}/lectures`, { headers: getAuthHeaders() }),
-        usesInstructorScopedCourseApi()
-          ? instructorApiFetch("/api/instructor/lecture-stats", { headers: getAuthHeaders() }).catch(() => null)
-          : Promise.resolve(null),
-      ])
-      const lecturesData = await lecturesRes.json()
-      if (lecturesRes.ok) {
-        setLectures(lecturesData.lectures || [])
-      }
-      if (statsRes?.ok) {
-        const statsData = await statsRes.json()
-        if (statsData?.stats) {
-          setLectureStats(statsData.stats)
-        }
-      }
-    } catch (error) {
-      console.error("Failed to fetch lectures:", error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
+  }, [router])
+  const [commentsError, setCommentsError] = useState(false)
   const fetchComments = async (lectureId: number) => {
     setLoadingComments(true)
+    setComments([])
+    setCommentsError(false)
     try {
-      const response = await studentApiFetch(`/api/lectures/comments?lecture_id=${lectureId}`)
-      const data = await response.json()
-
-      if (response.ok) {
-        setComments(data.comments || [])
-      }
-    } catch (error) {
-      console.error("Failed to fetch comments:", error)
-      toast({
-        title: "Error",
-        description: "Failed to load comments",
-        variant: "destructive",
+      const result = await client.fetchQuery({
+        queryKey: [...scope, "comments", lectureId],
+        staleTime: 30000,
+        gcTime: 180000,
+        retry: false,
+        queryFn: async () =>
+          readJson<{ comments: Comment[] }>(
+            faculty
+              ? await instructorApiFetch("/api/instructor/lectures/library?view=comments&id=" + lectureId, {
+                  headers: getAuthHeaders(),
+                })
+              : await studentApiFetch("/api/lectures/comments?lecture_id=" + lectureId),
+          ),
       })
+      setComments(result.comments || [])
+    } catch {
+      setCommentsError(true)
     } finally {
       setLoadingComments(false)
     }
   }
-
-  const fetchMaterials = async (lectureId: number) => {
+  const [materialsError, setMaterialsError] = useState(false)
+  const [materialsBusy, setMaterialsBusy] = useState(false)
+  const fetchMaterials = async (lectureId: number, force = true) => {
+    setMaterialsBusy(true)
+    setMaterialsError(false)
     try {
-      const response = await studentApiFetch(`/api/lectures/materials?lectureId=${lectureId}`)
-      const data = await response.json()
-      if (response.ok) {
-        setMaterials((prev) => ({ ...prev, [lectureId]: data || [] }))
-      }
-    } catch (error) {
-      console.error("Failed to fetch materials:", error)
+      const result = await client.fetchQuery({
+        queryKey: [...scope, "materials", lectureId],
+        staleTime: force ? 0 : 45000,
+        gcTime: 300000,
+        retry: false,
+        queryFn: async () => {
+          if (faculty)
+            return readJson<{ materials: Material[]; stats: EngagementData["stats"] }>(
+              await instructorApiFetch("/api/instructor/lectures/library?view=materials&id=" + lectureId, {
+                headers: getAuthHeaders(),
+              }),
+            )
+          const [files, stats] = await Promise.all([
+            studentApiFetch("/api/lectures/materials?lectureId=" + lectureId),
+            studentApiFetch("/api/lectures/engagement?lectureId=" + lectureId),
+          ])
+          return {
+            materials: await readJson<Material[]>(files),
+            stats: (await readJson<EngagementData>(stats)).stats,
+          }
+        },
+      })
+      setMaterials((prev) => ({ ...prev, [lectureId]: result.materials }))
+      setEngagement((prev) => ({
+        ...prev,
+        [lectureId]: { stats: result.stats, topMaterial: null, topComment: null },
+      }))
+    } catch {
+      setMaterialsError(true)
+    } finally {
+      setMaterialsBusy(false)
     }
   }
-
-  const fetchEngagement = async (lectureId: number) => {
-    try {
-      const response = await studentApiFetch(`/api/lectures/engagement?lectureId=${lectureId}`)
-      const data = await response.json()
-      if (response.ok) {
-        setEngagement((prev) => ({ ...prev, [lectureId]: data }))
-      }
-    } catch (error) {
-      console.error("Failed to fetch engagement:", error)
-    }
-  }
-
+  const changeMaterial = (action: string, id: number, materialId?: number) =>
+    instructorApiFetch("/api/instructor/lectures/library", {
+      method: "POST",
+      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ action, id, materialId, ...(action === "add" ? newMaterial : {}) }),
+    })
   const handleAddMaterial = async () => {
     if (!selectedLecture || !newMaterial.title || !newMaterial.fileUrl) {
       toast({ title: "Error", description: "Please fill all fields", variant: "destructive" })
@@ -631,16 +574,18 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
 
     setUploadingMaterial(true)
     try {
-      const response = await studentApiFetch("/api/lectures/materials", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lectureId: selectedLecture.id,
-          fileUrl: newMaterial.fileUrl,
-          title: newMaterial.title,
-          fileType: newMaterial.fileType,
-        }),
-      })
+      const response = faculty
+        ? await changeMaterial("add", selectedLecture.id)
+        : await studentApiFetch("/api/lectures/materials", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              lectureId: selectedLecture.id,
+              fileUrl: newMaterial.fileUrl,
+              title: newMaterial.title,
+              fileType: newMaterial.fileType,
+            }),
+          })
 
       if (response.ok) {
         toast({ title: "Success", description: "Material added successfully" })
@@ -660,7 +605,17 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
 
   const handleDeleteMaterial = async (materialId: number, lectureId: number) => {
     try {
-      const response = await studentApiFetch(`/api/lectures/materials/${materialId}`, { method: "DELETE" })
+      if (
+        !(await confirm({
+          title: "Delete this material?",
+          description: "This affects the selected lecture.",
+          variant: "destructive",
+        }))
+      )
+        return
+      const response = faculty
+        ? await changeMaterial("remove", lectureId, materialId)
+        : await studentApiFetch(`/api/lectures/materials/${materialId}`, { method: "DELETE" })
       if (response.ok) {
         toast({ title: "Material deleted" })
         await fetchMaterials(lectureId)
@@ -676,11 +631,21 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
 
   const handleResetViews = async (materialId: number, lectureId: number) => {
     try {
-      const response = await studentApiFetch(`/api/lectures/materials/${materialId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reset-views" }),
-      })
+      if (
+        !(await confirm({
+          title: "Reset this material’s view count?",
+          description: "This affects the selected lecture.",
+          variant: "destructive",
+        }))
+      )
+        return
+      const response = faculty
+        ? await changeMaterial("reset", lectureId, materialId)
+        : await studentApiFetch(`/api/lectures/materials/${materialId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "reset-views" }),
+          })
       if (response.ok) {
         toast({ title: "View count reset" })
         await fetchMaterials(lectureId)
@@ -695,10 +660,10 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }
 
   const openMaterialsDialog = async (lecture: Lecture) => {
+    setMaterialPage(1)
     setSelectedLecture(lecture)
     setMaterialsDialogOpen(true)
-    await fetchMaterials(lecture.id)
-    await fetchEngagement(lecture.id)
+    await fetchMaterials(lecture.id, false)
   }
 
   const openSlidesDialog = (lecture: Lecture) => {
@@ -714,11 +679,6 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   const openWorkspaceDialog = (lecture: Lecture) => {
     setLectureForWorkspace(lecture)
     setWorkspaceOpen(true)
-  }
-
-  const openWorkspaceEditorDialog = (lecture: Lecture) => {
-    setLectureForWorkspaceEditor(lecture)
-    setWorkspaceEditorOpen(true)
   }
 
   const openDocumentDialog = (lecture: Lecture) => {
@@ -820,6 +780,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }
 
   const handleCreateLecture = async () => {
+    if (formSaving) return
     setFormSaving(true)
     try {
       const sessionAccessArray = storedArrayFromSessionAccess(sessionAccess, codes)
@@ -832,22 +793,22 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
             objectives: [] as string[],
             slides: [] as unknown[],
             session_access: sessionAccessArray,
-            is_published: formDeckPublished,
+            is_published: formDeckFile ? false : formDeckPublished,
           }
         : {
             week: weekNum,
             title: formData.title.trim(),
             session: formData.session || null,
             description: formData.description ?? "",
-            session_access: sessionAccessArray.length ? sessionAccessArray : null,
+            session_access: sessionAccessArray?.length ? sessionAccessArray : null,
             is_published: formDeckPublished,
           }
 
       const response = await fetch(`${getApiBasePath()}/lectures`, {
         method: "POST",
-        headers: { 
+        headers: {
           "Content-Type": "application/json",
-          ...getAuthHeaders()
+          ...getAuthHeaders(),
         },
         body: JSON.stringify(payload),
       })
@@ -864,27 +825,30 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       }
 
       const newId = data.lecture?.id as number | undefined
-      if (usesInstructorScopedCourseApi() && newId) {
-        if (formDeckFile) {
-          await uploadDeckToLecture(newId, formDeckFile)
-        }
-        if (formDeckAllowDownload) {
-          await fetch(`${getApiBasePath()}/lectures/${newId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-            body: JSON.stringify({ allow_download: true }),
-          })
-        }
-      }
-
-      toast({
-        title: "Lecture created",
-        description: formDeckFile
-          ? "Lecture saved and slide deck uploaded."
-          : "The lecture has been added successfully.",
-      })
+      const warning =
+        faculty && newId
+          ? await finishLectureCreation(
+              newId,
+              formDeckFile,
+              formDeckPublished,
+              formDeckAllowDownload,
+              uploadDeckToLecture,
+              getAuthHeaders,
+            )
+          : null
+      toast(
+        warning
+          ? { title: "Lecture saved · check setup", description: warning, variant: "destructive" }
+          : {
+              title: "Lecture created",
+              description: formDeckFile
+                ? "Lecture saved and slide deck uploaded."
+                : "The lecture has been added successfully.",
+            },
+      )
       setCreateDialogOpen(false)
       resetForm()
+      showLectureList()
       fetchLectures()
     } catch (error) {
       console.error("Failed to create lecture:", error)
@@ -908,7 +872,14 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       return
     }
     const weekNum = Number.parseInt(deckQuickForm.week, 10)
-    if (!deckQuickForm.week || !Number.isFinite(weekNum) || !deckQuickForm.title.trim() || !deckQuickFile) {
+    if (
+      !deckQuickForm.week ||
+      !Number.isSafeInteger(Number(deckQuickForm.week)) ||
+      weekNum < 0 ||
+      (!sessionAccess.all && !codes.some((code) => sessionAccess[code])) ||
+      !deckQuickForm.title.trim() ||
+      !deckQuickFile
+    ) {
       toast({
         title: "Missing fields",
         description: "Week, title, and a PDF or PowerPoint file are required.",
@@ -917,6 +888,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       return
     }
 
+    if (deckQuickUploading) return
     setDeckQuickUploading(true)
     try {
       const sessionAccessArray = storedArrayFromSessionAccess(sessionAccess, codes)
@@ -933,7 +905,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
           objectives: [],
           slides: [],
           session_access: sessionAccessArray,
-          is_published: deckQuickForm.published,
+          is_published: false,
         }),
       })
       const createData = await createRes.json()
@@ -943,42 +915,24 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       const newId = createData.lecture?.id as number | undefined
       if (!newId) throw new Error("No lecture id returned")
 
-      if (deckQuickForm.allowDownload) {
-        const patchRes = await fetch(`${getApiBasePath()}/lectures/${newId}`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...getAuthHeaders(),
-          },
-          body: JSON.stringify({ allow_download: true }),
-        })
-        if (!patchRes.ok) {
-          const err = await patchRes.json().catch(() => ({}))
-          throw new Error(err.error || "Could not set download permission")
-        }
-      }
-
-      const fd = new FormData()
-      fd.append("file", deckQuickFile)
-      const docRes = await instructorApiFetch(`/api/instructor/lectures/${newId}/document`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-        body: fd,
-      })
-      const docData = await docRes.json().catch(() => ({}))
-      if (!docRes.ok) {
-        throw new Error(docData.details || docData.error || "Slide deck upload failed")
-      }
-
-      toast({
-        title: "Lecture created",
-        description: "Your slide deck was attached successfully.",
-      })
+      const warning = await finishLectureCreation(
+        newId,
+        deckQuickFile,
+        deckQuickForm.published,
+        deckQuickForm.allowDownload,
+        uploadDeckToLecture,
+        getAuthHeaders,
+      )
+      toast(
+        warning
+          ? { title: "Lecture saved · check setup", description: warning, variant: "destructive" }
+          : { title: "Lecture created", description: "Your slide deck was attached successfully." },
+      )
       setDeckQuickForm({
         week: "",
         title: "",
         description: "",
-        published: true,
+        published: false,
         allowDownload: false,
       })
       setDeckQuickFile(null)
@@ -997,6 +951,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }
 
   const handleUpdateLecture = async () => {
+    if (formSaving) return
     if (!lectureToEdit) return
 
     setFormSaving(true)
@@ -1020,11 +975,14 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
             is_published: formDeckPublished,
           }
 
+      if (usesInstructorScopedCourseApi() && formDeckFile) {
+        await uploadDeckToLecture(lectureToEdit.id, formDeckFile)
+      }
       const response = await fetch(`${getApiBasePath()}/lectures/${lectureToEdit.id}`, {
         method: "PATCH",
-        headers: { 
+        headers: {
           "Content-Type": "application/json",
-          ...getAuthHeaders()
+          ...getAuthHeaders(),
         },
         body: JSON.stringify(patchBody),
       })
@@ -1040,13 +998,11 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
         return
       }
 
-      if (usesInstructorScopedCourseApi() && formDeckFile) {
-        await uploadDeckToLecture(lectureToEdit.id, formDeckFile)
-      }
-
       toast({
         title: "Lecture updated",
-        description: formDeckFile ? "Details saved and slide deck updated." : "The lecture has been updated successfully.",
+        description: formDeckFile
+          ? "Details saved and slide deck updated."
+          : "The lecture has been updated successfully.",
       })
       setEditDialogOpen(false)
       setLectureToEdit(null)
@@ -1065,7 +1021,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }
 
   const handleDeleteConfirm = async () => {
-    if (!lectureToDelete) return
+    if (!lectureToDelete || deleting) return
 
     setDeleting(true)
 
@@ -1076,6 +1032,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       })
 
       if (response.ok) {
+        showLectureList()
         toast({
           title: "Lecture deleted",
           description: `${lectureToDelete.title} has been removed.`,
@@ -1120,16 +1077,30 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }
 
   const openCreateDialog = () => {
+    setLectureToEdit(null)
     resetForm()
     setCreateDialogOpen(true)
   }
 
   const openCommentsDialog = async (lecture: Lecture) => {
+    setCommentPage(1)
     setSelectedLecture(lecture)
     setCommentsDialogOpen(true)
     await fetchComments(lecture.id)
   }
 
+  const startDraft = (seed: Pick<Lecture, "title" | "week" | "description">) => {
+    openCreateDialog()
+    setFormData({
+      week: String(seed.week),
+      title: seed.title,
+      description: seed.description ?? "",
+      session: defaultCode || "",
+    })
+    setFormDeckPublished(false)
+    const current = buildInstructorApiHeaders()["x-session-code"]
+    if (current && codes.includes(current)) setSessionAccess(sessionAccessFromStoredArray([current], codes))
+  }
   const resetForm = () => {
     setFormData({
       week: "",
@@ -1140,52 +1111,9 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
     setFormDeckFile(null)
     setFormDeckInputKey((k) => k + 1)
     setFormDeckAllowDownload(false)
-    setFormDeckPublished(true)
+    setFormDeckPublished(false)
     setSessionAccess(codes.length ? createAllSessionAccess(codes, true) : { all: true })
   }
-
-  // Filter lectures
-  const filteredLectures = lectures.filter((lecture) => {
-    if (sessionFilter !== "all" && lecture.session !== sessionFilter) return false
-    if (weekFilter !== "all" && lecture.week !== Number.parseInt(weekFilter)) return false
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase()
-      return (
-        lecture.title.toLowerCase().includes(query) ||
-        lecture.description.toLowerCase().includes(query) ||
-        `week ${lecture.week}`.includes(query)
-      )
-    }
-    return true
-  })
-
-  // Reset to page 1 when filters change
-  useEffect(() => {
-    setLecturesPage(1)
-  }, [sessionFilter, weekFilter, searchQuery])
-
-  // Sorted lectures for display
-  const sortedFilteredLectures = [...filteredLectures].sort((a, b) => a.week - b.week)
-  const totalLecturesPages = Math.max(1, Math.ceil(sortedFilteredLectures.length / LECTURES_PER_PAGE))
-  const paginatedLectures = sortedFilteredLectures.slice(
-    (lecturesPage - 1) * LECTURES_PER_PAGE,
-    lecturesPage * LECTURES_PER_PAGE
-  )
-
-  // Group by session
-  const lecturesBySession = filteredLectures.reduce(
-    (acc, lecture) => {
-      const session = lecture.session ?? "unknown"
-      if (!acc[session]) {
-        acc[session] = []
-      }
-      acc[session].push(lecture)
-      return acc
-    },
-    {} as Record<string, Lecture[]>,
-  )
-
-  const sessions = Object.keys(lecturesBySession).sort()
 
   const documentLectureId = lectureForDocument?.id
   useEffect(() => {
@@ -1195,23 +1123,40 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
   }, [lectures, documentDialogOpen, documentLectureId])
 
   const editingLecture =
-    lectureToEdit && editDialogOpen ? lectures.find((l) => l.id === lectureToEdit.id) ?? lectureToEdit : null
+    lectureToEdit && editDialogOpen ? (lectures.find((l) => l.id === lectureToEdit.id) ?? lectureToEdit) : null
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+  const activeMaterials = materials[selectedLecture?.id || 0] ?? []
+  const currentMaterialPage = Math.min(materialPage, Math.max(1, Math.ceil(activeMaterials.length / 6)))
+  if (!options.enabled) return <p>Select a course to manage its lectures.</p>
+  if (!library.data)
+    return library.isError ? (
+      <div role="alert">
+        Couldn’t load lectures.{" "}
+        <Button variant="outline" onClick={() => void library.refetch()}>
+          Retry
+        </Button>
       </div>
+    ) : (
+      <ModuleListSkeleton rows={5} />
     )
-  }
-
   const menuItems = [
-    { id: "lectures", label: "All Lectures", icon: BookOpen, badge: lectures.length },
-    { id: "saved", label: "Saved Templates", icon: Star, badge: savedLectures.length },
-    { id: "deleted", label: "Deleted Items", icon: Trash2, badge: deletedItems.length, tone: "destructive" as const },
-    { id: "issues", label: "Issues & Comments", icon: MessageSquare, badge: openIssuesCount },
-    { id: "stats", label: "Lecture Stats", icon: TrendingUp },
-    { id: "student-activity", label: "Student Activity", icon: Users },
+    { id: "lectures", section: "Library", label: "All lectures", icon: BookOpen, badge: lectures.length },
+    { id: "saved", section: "Library", label: "Saved templates", icon: Star },
+    ...(faculty
+      ? [
+          { id: "canvas", section: "Library", label: "eCourses", icon: Layers },
+          { id: "deleted", section: "Library", label: "Deleted lectures", icon: Trash2 },
+        ]
+      : []),
+    {
+      id: "issues",
+      section: "Engagement",
+      label: "Comments",
+      icon: MessageSquare,
+      badge: lectures.reduce((n, l) => n + (l.comments || 0), 0),
+    },
+    { id: "stats", section: "Engagement", label: "Lecture analytics", icon: TrendingUp },
+    { id: "student-activity", section: "Engagement", label: "Student activity", icon: Users },
   ]
 
   return (
@@ -1234,11 +1179,14 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       )}
 
       <FacultyModuleSplitLayout
+        splitMode="viewport"
+        menuWidthClass="lg:w-48 xl:w-52"
         scrollMode={embedInDashboard ? "panel" : "page"}
-        className={embedInDashboard ? "min-h-0 flex-1" : undefined}
+        className={embedInDashboard ? "min-h-0 flex-1 lg:gap-4" : undefined}
         menu={
           <FacultyModuleSideMenu
             moduleId="lectures"
+            {...facultyInnerMenuProps}
             title="Lectures"
             activeId={activeTab}
             onSelect={(id) => {
@@ -1250,407 +1198,98 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
         }
       >
         <div
-          className={
-            embedInDashboard
-              ? "flex min-h-0 min-w-0 flex-1 flex-col gap-6"
-              : "min-w-0 flex-1 space-y-6"
-          }
+          className={embedInDashboard ? "flex min-h-0 min-w-0 flex-1 flex-col gap-3" : "min-w-0 flex-1 space-y-6"}
         >
+          {library.isError && <p role="alert">Refresh failed. Showing the last loaded lectures.</p>}
+          {creating && (
+            <button className="flex items-center gap-2 text-sm font-medium" onClick={showLectureList}>
+              <ArrowLeft size={16} />
+              Back to lectures
+            </button>
+          )}
           {creating ? (
-            <div className={embedInDashboard ? "min-h-0 flex-1 overflow-y-auto pr-1 sm:pr-2" : undefined}>
-            <LectureCreatePanel
-              chrome={chrome}
-              fp={fp}
-              showDeckUpload={usesInstructorScopedCourseApi()}
-              onManualCreate={openCreateDialog}
-              deckForm={deckQuickForm}
-              setDeckForm={setDeckQuickForm}
-              deckFile={deckQuickFile}
-              setDeckFile={setDeckQuickFile}
-              deckFileInputKey={deckQuickFileInputKey}
-              deckUploading={deckQuickUploading}
-              onCreateWithDeck={handleCreateLectureWithDeck}
-              sessionAccess={sessionAccess}
-              setSessionAccess={setSessionAccess}
-              accessRows={accessRows}
-              codes={codes}
-              onJsonUpload={() => void handleJsonLectureUpload()}
-            />
+            <div
+              className={
+                embedInDashboard ? "min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 sm:pr-2" : undefined
+              }
+            >
+              <LectureCreatePanel
+                chrome={chrome}
+                fp={fp}
+                showDeckUpload={usesInstructorScopedCourseApi()}
+                onManualCreate={openCreateDialog}
+                deckForm={deckQuickForm}
+                setDeckForm={setDeckQuickForm}
+                deckFile={deckQuickFile}
+                setDeckFile={setDeckQuickFile}
+                deckFileInputKey={deckQuickFileInputKey}
+                deckUploading={deckQuickUploading}
+                onCreateWithDeck={handleCreateLectureWithDeck}
+                sessionAccess={sessionAccess}
+                setSessionAccess={setSessionAccess}
+                accessRows={accessRows}
+                codes={codes}
+                onJsonUpload={() => void handleJsonLectureUpload()}
+              />
             </div>
           ) : null}
 
           {activeTab === "lectures" && !creating && openedLecture ? (
-            <div className={embedInDashboard ? "min-h-0 flex-1 overflow-y-auto pr-1 sm:pr-2" : undefined}>
-            <LectureDetailPanel
-              lecture={openedLecture}
-              chrome={chrome}
-              onBack={showLectureList}
-              onPreview={() => openLecturePreview(openedLecture)}
-              onSlideDeck={() => openDocumentDialog(openedLecture)}
-              onSlides={() => openSlidesDialog(openedLecture)}
-              onWorkspace={() => openWorkspaceDialog(openedLecture)}
-              onMaterials={() => openMaterialsDialog(openedLecture)}
-              onComments={() => void openCommentsDialog(openedLecture)}
-              onEdit={() => openEditDialog(openedLecture)}
-              onSamplePractice={() => openSamplePracticeDialog(openedLecture)}
-              onDelete={() => {
-                setLectureToDelete(openedLecture)
-                setDeleteDialogOpen(true)
-              }}
-            />
-            </div>
-          ) : activeTab === "lectures" && !creating ? (
-            <div className={embedInDashboard ? "flex min-h-0 flex-1 flex-col gap-6" : "space-y-6"}>
-              <div className={embedInDashboard ? "shrink-0" : undefined}>
-              <FacultyIntegratedToolbar
-                moduleId="lectures"
-                search={searchQuery}
-                onSearchChange={setSearchQuery}
-                searchPlaceholder="Search by title, week, or description…"
-                viewMode={openedLecture ? undefined : viewMode}
-                onViewModeChange={openedLecture ? undefined : setViewMode}
-                trailing={
-                  <Button
-                    size="sm"
-                    className={cn("h-9 shrink-0 gap-1.5", chrome.cta)}
-                    onClick={showNewLecture}
-                  >
-                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                    <span className="hidden sm:inline">New lecture</span>
-                  </Button>
-                }
-                filters={
-                  <>
-                    <Select value={sessionFilter} onValueChange={setSessionFilter}>
-                      <SelectTrigger
-                        className={cn(
-                          facultyToolbarFilterButtonClass(sessionFilter !== "all"),
-                          "h-9 w-auto min-w-[7.5rem] gap-1.5 border-0 shadow-none focus:ring-1 focus:ring-[var(--cc-accent)]/35",
-                        )}
-                      >
-                        <SelectValue placeholder="Session" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All sessions</SelectItem>
-                        {accessRows.map(({ code, label, dotClass }) => (
-                          <SelectItem key={code} value={code}>
-                            <div className="flex items-center gap-2">
-                              <div className={`h-2 w-2 rounded-full ${dotClass}`} />
-                              {label}
-                            </div>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Select value={weekFilter} onValueChange={setWeekFilter}>
-                      <SelectTrigger
-                        className={cn(
-                          facultyToolbarFilterButtonClass(weekFilter !== "all"),
-                          "h-9 w-auto min-w-[6.5rem] gap-1.5 border-0 shadow-none focus:ring-1 focus:ring-[var(--cc-accent)]/35",
-                        )}
-                      >
-                        <SelectValue placeholder={indexFilterLabel} />
-                      </SelectTrigger>
-                      <SelectContent className="max-h-[280px]">
-                        <SelectItem value="all">{indexFilterAllLabel}</SelectItem>
-                        {Array.from({ length: 16 }, (_, i) => i + 1).map((week) => (
-                          <SelectItem key={week} value={week.toString()}>
-                            {labelForIndex(week)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </>
-                }
-                meta={
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <p className="text-xs text-[var(--cc-text-muted)]">
-                      {filteredLectures.length === lectures.length ? (
-                        <>
-                          <span className="font-medium text-[var(--cc-text-secondary)] tabular-nums">
-                            {lectures.length}
-                          </span>
-                          {" "}lecture{lectures.length === 1 ? "" : "s"}
-                          {lectures.length > 0 ? (
-                            <>
-                              {" "}·{" "}
-                              <span className="tabular-nums">
-                                {new Set(lectures.map((l) => l.week)).size}
-                              </span>
-                              {" "}{indexCoverageLabel}
-                            </>
-                          ) : null}
-                        </>
-                      ) : (
-                        <>
-                          Showing{" "}
-                          <span className="font-medium text-[var(--cc-text-secondary)] tabular-nums">
-                            {filteredLectures.length}
-                          </span>
-                          {" "}of{" "}
-                          <span className="tabular-nums">{lectures.length}</span>
-                        </>
-                      )}
-                    </p>
-                    {(searchQuery || sessionFilter !== "all" || weekFilter !== "all") && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setSearchQuery("")
-                          setSessionFilter("all")
-                          setWeekFilter("all")
-                        }}
-                        className="h-7 px-2 text-xs text-[var(--cc-text-muted)] hover:text-[var(--cc-text)]"
-                      >
-                        Clear filters
-                      </Button>
-                    )}
-                  </div>
-                }
-                chips={
-                  sessionFilter !== "all" || weekFilter !== "all" ? (
-                    <>
-                      {sessionFilter !== "all" && (
-                        <Badge
-                          variant="secondary"
-                          className={cn("h-6 gap-1 rounded-md pl-2 pr-1 text-xs font-normal", fp.softBg, fp.iconText)}
-                        >
-                          {getSectionColumnHeading(sessionFilter, labelByCode)}
-                          <button
-                            type="button"
-                            onClick={() => setSessionFilter("all")}
-                            className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
-                            aria-label="Remove session filter"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </Badge>
-                      )}
-                      {weekFilter !== "all" && (
-                        <Badge
-                          variant="secondary"
-                          className={cn("h-6 gap-1 rounded-md pl-2 pr-1 text-xs font-normal", fp.softBg, fp.iconText)}
-                        >
-                          {labelForIndex(Number(weekFilter))}
-                          <button
-                            type="button"
-                            onClick={() => setWeekFilter("all")}
-                            className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
-                            aria-label="Remove week filter"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </Badge>
-                      )}
-                    </>
-                  ) : undefined
-                }
+            <div
+              className={
+                embedInDashboard ? "min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 sm:pr-2" : undefined
+              }
+            >
+              <LectureDetailPanel
+                lecture={openedLecture}
+                chrome={chrome}
+                onBack={showLectureList}
+                onPreview={() => openLecturePreview(openedLecture)}
+                onSlideDeck={() => openDocumentDialog(openedLecture)}
+                onSlides={() => openSlidesDialog(openedLecture)}
+                onWorkspace={() => openWorkspaceDialog(openedLecture)}
+                onMaterials={() => openMaterialsDialog(openedLecture)}
+                onComments={() => void openCommentsDialog(openedLecture)}
+                onEdit={() => openEditDialog(openedLecture)}
+                onSamplePractice={() => openSamplePracticeDialog(openedLecture)}
+                onDelete={() => {
+                  setLectureToDelete(openedLecture)
+                  setDeleteDialogOpen(true)
+                }}
               />
-              </div>
-
-      {/* Lectures List */}
-      <div className={embedInDashboard ? "min-h-0 flex-1 overflow-y-auto pr-1 sm:pr-2" : undefined}>
-      {lectures.length === 0 ? (
-                <div className={cn(PORTAL_CARD, "p-8 sm:p-10 text-center")}>
-                  <BookOpen className="mx-auto mb-3 h-12 w-12 text-muted-foreground/50" />
-                  <h3 className={cn("mb-2 font-semibold", PORTAL_TEXT)}>No lectures yet</h3>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 mb-6 max-w-md mx-auto">
-                    Get started by creating your first lecture for this course. After it appears in the list, use{" "}
-                    <strong className="text-slate-700 dark:text-slate-300">Deck</strong> (or the menu item{" "}
-                    <strong className="text-slate-700 dark:text-slate-300">Slide deck (PDF/PPT)</strong>) on that row to
-                    upload your PDF or PowerPoint—students see the PDF as the main lecture material.
-                  </p>
-                  <Button
-                    className={cn("gap-2", fp.cta)}
-                    onClick={openCreateDialog}
-                    size="sm"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Create Your First Lecture
-                  </Button>
-                </div>
-      ) : (
-                <div className="space-y-4">
-                  {filteredLectures.length === 0 ? (
-                    <div className={cn(PORTAL_CARD, "p-8 sm:p-10 text-center")}>
-                      <BookOpen className="mx-auto mb-3 h-12 w-12 text-muted-foreground/50" />
-                      <h4 className={cn("mb-1 font-semibold", PORTAL_TEXT)}>No lectures found</h4>
-                      <p className="text-sm text-slate-500 dark:text-slate-400">
-                        {searchQuery || sessionFilter !== "all" || weekFilter !== "all"
-                          ? "Try adjusting your filters"
-                          : "Create a lecture to get started"}
-                      </p>
-                    </div>
-              ) : (
-                    <div className="space-y-4">
-                  {viewMode === "grid" ? (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                      {paginatedLectures.map((lecture, index) => {
-                        const lectureEngagement = engagement[lecture.id]
-                        return (
-                          <LectureCard
-                            key={lecture.id}
-                            index={index}
-                            id={lecture.id}
-                            title={lecture.title}
-                            week={lecture.week}
-                            session={lecture.session}
-                            description={lecture.description}
-                            isPublished={lecture.is_published}
-                            hasDeck={Boolean(lecture.pdf_url)}
-                            views={lectureEngagement?.stats.total_views}
-                            comments={lectureEngagement?.stats.total_comments}
-                            viewMode="grid"
-                            onSelect={() => showLectureDetail(lecture)}
-                          />
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div className="space-y-6">
-                      {(() => {
-                        const byWeek = paginatedLectures.reduce(
-                          (acc, l) => {
-                            const w = l.week
-                            if (!acc[w]) acc[w] = []
-                            acc[w].push(l)
-                            return acc
-                          },
-                          {} as Record<number, Lecture[]>,
-                        )
-                        const weeks = Object.keys(byWeek).map(Number).sort((a, b) => a - b)
-                        return weeks.map((week) => (
-                          <section key={week} className="space-y-3">
-                            <div className="flex items-center gap-2 px-1">
-                              <Calendar className={cn("h-4 w-4", chrome.p.iconText)} />
-                              <h3 className={cn("text-sm font-semibold uppercase tracking-wider", PORTAL_TEXT_MUTED)}>
-                                {labelForIndex(week)}
-                              </h3>
-                              <div className="h-px flex-1 bg-[var(--border)]" />
-                              <span className={cn("text-xs", PORTAL_TEXT_MUTED)}>
-                                {byWeek[week].length} lecture{byWeek[week].length !== 1 ? "s" : ""}
-                              </span>
-                            </div>
-                            <div className={cn(PORTAL_CARD, "overflow-hidden divide-y divide-[var(--border)]")}>
-                              {byWeek[week].map((lecture) => {
-                                const lectureEngagement = engagement[lecture.id]
-                                const cardIndex = paginatedLectures.findIndex((l) => l.id === lecture.id)
-                                return (
-                                  <LectureCard
-                                    key={lecture.id}
-                                    index={cardIndex >= 0 ? cardIndex : 0}
-                                    id={lecture.id}
-                                    title={lecture.title}
-                                    week={lecture.week}
-                                    session={lecture.session}
-                                    description={lecture.description}
-                                    isPublished={lecture.is_published}
-                                    hasDeck={Boolean(lecture.pdf_url)}
-                                    views={lectureEngagement?.stats.total_views}
-                                    comments={lectureEngagement?.stats.total_comments}
-                                    viewMode="list"
-                                    onSelect={() => showLectureDetail(lecture)}
-                                  />
-                                )
-                              })}
-                            </div>
-                          </section>
-                        ))
-                      })()}
-                    </div>
-                  )}
-
-                  {sortedFilteredLectures.length > 0 && (
-                    <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-4">
-                      <p className="text-sm text-slate-500 dark:text-slate-400">
-                        Showing {(lecturesPage - 1) * LECTURES_PER_PAGE + 1}-{Math.min(lecturesPage * LECTURES_PER_PAGE, sortedFilteredLectures.length)} of {sortedFilteredLectures.length} lectures
-                      </p>
-                      <Pagination>
-                        <PaginationContent>
-                          <PaginationItem>
-                            <PaginationPrevious
-                              href="#"
-                              onClick={(e) => {
-                                e.preventDefault()
-                                if (lecturesPage > 1) setLecturesPage(lecturesPage - 1)
-                              }}
-                              className={lecturesPage <= 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
-                              aria-disabled={lecturesPage <= 1}
-                            />
-                          </PaginationItem>
-                          {Array.from({ length: totalLecturesPages }, (_, i) => i + 1).map((page) => (
-                            <PaginationItem key={page}>
-                              <PaginationLink
-                                href="#"
-                                onClick={(e) => {
-                                  e.preventDefault()
-                                  setLecturesPage(page)
-                                }}
-                                isActive={lecturesPage === page}
-                                className="cursor-pointer"
-                              >
-                                {page}
-                              </PaginationLink>
-                            </PaginationItem>
-                          ))}
-                          <PaginationItem>
-                            <PaginationNext
-                              href="#"
-                              onClick={(e) => {
-                                e.preventDefault()
-                                if (lecturesPage < totalLecturesPages) setLecturesPage(lecturesPage + 1)
-                              }}
-                              className={lecturesPage >= totalLecturesPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
-                              aria-disabled={lecturesPage >= totalLecturesPages}
-                            />
-                          </PaginationItem>
-                        </PaginationContent>
-                      </Pagination>
-                    </div>
-                  )}
-                    </div>
-                  )}
-                </div>
-              )}
-      </div>
             </div>
           ) : null}
-
-          {activeTab === "saved" && (
-            <LecturesEmptyTabPanel
-              embedInDashboard={Boolean(embedInDashboard)}
-              icon={Star}
-              title="No saved templates"
-              description="Save lecture templates for quick reuse"
-            />
+          {["lectures", "saved", "issues"].includes(activeTab) && (
+            <LecturesTabPanel embedInDashboard={!!embedInDashboard} scroll hidden={creating || !!openedLecture}>
+              <LectureLibrary
+                key={activeTab}
+                rows={lectures}
+                mode={activeTab}
+                open={showLectureDetail}
+                create={showNewLecture}
+                comments={openCommentsDialog}
+                copy={startDraft}
+                label={labelForIndex}
+                refresh={() => void library.refetch()}
+                fetching={library.isFetching}
+                sections={accessRows}
+                storageKey={storageKey}
+              />
+            </LecturesTabPanel>
           )}
-
+          {activeTab === "canvas" && (
+            <LecturesTabPanel embedInDashboard={!!embedInDashboard} scroll>
+              <LectureCanvas rows={lectures} copy={startDraft} />
+            </LecturesTabPanel>
+          )}
           {activeTab === "deleted" && (
-            <LecturesEmptyTabPanel
-              embedInDashboard={Boolean(embedInDashboard)}
-              icon={Trash2}
-              title="No deleted items"
-              description="Deleted lectures will appear here"
-            />
+            <LecturesTabPanel embedInDashboard={!!embedInDashboard} scroll>
+              <DeletedLectures />
+            </LecturesTabPanel>
           )}
-
-          {activeTab === "issues" && (
-            <LecturesEmptyTabPanel
-              embedInDashboard={Boolean(embedInDashboard)}
-              icon={MessageSquare}
-              title="No issues reported"
-              description="Student issues will appear here"
-            />
-          )}
-
           {activeTab === "stats" && (
             <LecturesTabPanel embedInDashboard={Boolean(embedInDashboard)} scroll>
-              <LectureStatisticsTab
-                initialStats={lectureStats}
-                lectureCountFallback={lectures.length}
-              />
+              <LectureStatisticsTab lectureCountFallback={lectures.length} />
             </LecturesTabPanel>
           )}
 
@@ -1663,16 +1302,18 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
       </FacultyModuleSplitLayout>
 
       <Dialog open={materialsDialogOpen} onOpenChange={setMaterialsDialogOpen}>
-        <DialogContent className="max-w-5xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-5xl max-h-[88dvh] overflow-y-auto rounded-2xl border-[var(--border)]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <TrendingUp className="h-5 w-5 text-primary" />
-              Materials & Engagement - {selectedLecture?.title}
+              Lecture materials
             </DialogTitle>
-            <DialogDescription>
-              Week {selectedLecture?.week} - Manage materials and view engagement statistics
-            </DialogDescription>
+            <DialogDescription>{selectedLecture?.title}</DialogDescription>
           </DialogHeader>
+          {materialsError && selectedLecture && (
+            <Button onClick={() => void fetchMaterials(selectedLecture.id)}>Retry materials</Button>
+          )}
+          {materialsBusy && <p role="status">Loading materials…</p>}
 
           <div className="grid md:grid-cols-3 gap-6">
             {/* Left Column - Materials Management */}
@@ -1684,7 +1325,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
                 </h4>
 
                 {/* Add Material Form */}
-                <Card className="mb-4 border-2 border-dashed">
+                <Card className="mb-4 border shadow-none border-dashed">
                   <CardContent className="pt-6 space-y-3">
                     <div className="grid grid-cols-2 gap-3">
                       <Input
@@ -1736,57 +1377,68 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
                       <p>No materials uploaded yet</p>
                     </div>
                   ) : (
-                    materials[selectedLecture?.id || 0]?.map((material) => (
-                      <Card key={material.id} className="border-2">
-                        <CardContent className="pt-4">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-3 flex-1">
-                              <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                                <FileText className="h-5 w-5 text-primary" />
-                              </div>
-                              <div className="flex-1">
-                                <p className="font-medium">{material.title}</p>
-                                <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                                  <span className="flex items-center gap-1">
-                                    <Eye className="h-3 w-3" />
-                                    {material.view_count} views
-                                  </span>
-                                  <Badge variant="outline" className="text-xs">
-                                    {material.file_type}
-                                  </Badge>
+                    activeMaterials
+                      .slice((currentMaterialPage - 1) * 6, currentMaterialPage * 6)
+                      .map((material) => (
+                        <Card key={material.id} className="border shadow-none">
+                          <CardContent className="pt-4">
+                            <div className="flex flex-wrap gap-2 items-center justify-between">
+                              <div className="flex min-w-0 basis-48 items-center gap-3 flex-1">
+                                <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
+                                  <FileText className="h-5 w-5 text-primary" />
+                                </div>
+                                <div className="flex-1">
+                                  <p className="font-medium break-all">{material.title}</p>
+                                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                                    <span className="flex items-center gap-1">
+                                      <Eye className="h-3 w-3" />
+                                      {material.view_count} views
+                                    </span>
+                                    <Badge variant="outline" className="text-xs">
+                                      {material.file_type}
+                                    </Badge>
+                                  </div>
                                 </div>
                               </div>
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={"Open " + material.title}
+                                  onClick={() => void openDesktopUrl(material.file_url)}
+                                >
+                                  <ExternalLink className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleResetViews(material.id, selectedLecture?.id || 0)}
+                                >
+                                  Reset
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={"Remove " + material.title}
+                                  onClick={() => handleDeleteMaterial(material.id, selectedLecture?.id || 0)}
+                                >
+                                  <X className="h-4 w-4" />
+                                </Button>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => void openDesktopUrl(material.file_url)}
-                              >
-                                <ExternalLink className="h-4 w-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleResetViews(material.id, selectedLecture?.id || 0)}
-                              >
-                                Reset
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleDeleteMaterial(material.id, selectedLecture?.id || 0)}
-                              >
-                                <X className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))
+                          </CardContent>
+                        </Card>
+                      ))
                   )}
                 </div>
               </div>
+              <LecturePagination
+                count={materials[selectedLecture?.id || 0]?.length ?? 0}
+                size={6}
+                page={materialPage}
+                change={setMaterialPage}
+                label="Material"
+              />{" "}
             </div>
 
             {/* Right Column - Engagement Stats */}
@@ -1797,7 +1449,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
               </h4>
 
               {/* Stats Cards */}
-              <Card className="border-2 border-primary/20 bg-gradient-to-br from-primary/5 to-transparent">
+              <Card className="border border-[var(--border)] shadow-none">
                 <CardContent className="pt-6">
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
@@ -1835,7 +1487,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
 
               {/* Top Material */}
               {engagement[selectedLecture?.id || 0]?.topMaterial && (
-                <Card className="border-2 border-secondary/20">
+                <Card className="border shadow-none border-secondary/20">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-sm flex items-center gap-2">
                       <TrendingUp className="h-4 w-4 text-secondary" />
@@ -1858,7 +1510,7 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
 
               {/* Top Comment */}
               {engagement[selectedLecture?.id || 0]?.topComment && (
-                <Card className="border-2 border-accent/20">
+                <Card className="border shadow-none border-accent/20">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-sm flex items-center gap-2">
                       <ThumbsUp className="h-4 w-4 text-accent" />
@@ -1928,12 +1580,12 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
               <div className="xl:col-span-5 space-y-5 min-w-0">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="week">Week number</Label>
+                    <Label htmlFor="week">Lecture / week number</Label>
                     <Input
                       id="week"
                       type="number"
                       min="1"
-                      max="16"
+
                       value={formData.week}
                       onChange={(e) => setFormData({ ...formData, week: e.target.value })}
                       placeholder="1"
@@ -1984,16 +1636,16 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
                 <div className="space-y-3 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-white/[0.02] p-4">
                   <div>
                     <Label className="text-sm font-semibold">Session access</Label>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Which sections can see this lecture
-                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">Which sections can see this lecture</p>
                   </div>
                   <div className="flex items-center space-x-2">
                     <Checkbox
                       id="all-sessions"
                       checked={sessionAccess.all}
                       onCheckedChange={(checked) => {
-                        setSessionAccess(codes.length ? createAllSessionAccess(codes, !!checked) : { all: !!checked })
+                        setSessionAccess(
+                          codes.length ? createAllSessionAccess(codes, !!checked) : { all: !!checked },
+                        )
                       }}
                     />
                     <Label htmlFor="all-sessions" className="text-sm font-normal leading-snug cursor-pointer">
@@ -2060,14 +1712,28 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
             >
               Cancel
             </Button>
-            <Button disabled={formSaving} onClick={lectureToEdit ? handleUpdateLecture : handleCreateLecture}>
+            <Button
+              disabled={
+                formSaving ||
+                !formData.title.trim() ||
+                !formData.week ||
+                !Number.isSafeInteger(Number(formData.week)) ||
+                Number(formData.week) < 0 ||
+                (!sessionAccess.all && !codes.some((code) => sessionAccess[code]))
+              }
+              onClick={lectureToEdit ? handleUpdateLecture : handleCreateLecture}
+            >
               {formSaving ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin mr-2" />
                   Saving…
                 </>
               ) : lectureToEdit ? (
-                formDeckFile ? "Save & update deck" : "Save changes"
+                formDeckFile ? (
+                  "Save & update deck"
+                ) : (
+                  "Save changes"
+                )
               ) : formDeckFile ? (
                 "Create & upload deck"
               ) : (
@@ -2080,16 +1746,19 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
 
       {/* Comments Dialog */}
       <Dialog open={commentsDialogOpen} onOpenChange={setCommentsDialogOpen}>
-        <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto rounded-2xl border-[var(--border)]">
           <DialogHeader>
             <DialogTitle>Student Comments</DialogTitle>
             <DialogDescription>
-              {selectedLecture?.title} - {selectedLecture ? labelForIndex(selectedLecture.week, selectedLecture.title) : ""}
+              {selectedLecture?.title} -{" "}
+              {selectedLecture ? labelForIndex(selectedLecture.week, selectedLecture.title) : ""}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4">
-            {loadingComments ? (
+            {commentsError && selectedLecture ? (
+              <Button onClick={() => void fetchComments(selectedLecture.id)}>Retry comments</Button>
+            ) : loadingComments ? (
               <div className="flex items-center justify-center py-12">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
@@ -2099,13 +1768,15 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
                 <p className="text-muted-foreground">No comments yet for this lecture.</p>
               </div>
             ) : (
-              comments.map((comment) => (
-                <Card key={comment.id} className="bg-muted/50 border-2">
+              comments.slice((commentPage - 1) * 8, commentPage * 8).map((comment) => (
+                <Card key={comment.id} className="bg-muted/50 border shadow-none">
                   <CardContent className="pt-4">
                     <div className="flex items-start justify-between mb-2">
                       <div>
                         <div className="font-medium">
-                          {comment.first_name} {comment.last_name}
+                          {comment.student_name ||
+                            [comment.first_name, comment.last_name].filter(Boolean).join(" ") ||
+                            "Student"}
                         </div>
                         <div className="text-xs text-muted-foreground">{comment.email}</div>
                       </div>
@@ -2125,12 +1796,21 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
                         </div>
                       </div>
                     </div>
-                    <p className="text-sm leading-relaxed mt-3">{comment.comment}</p>
+                    <p className="break-words whitespace-pre-wrap text-sm leading-relaxed mt-3">
+                      {comment.comment}
+                    </p>
                   </CardContent>
                 </Card>
               ))
             )}
           </div>
+          <LecturePagination
+            count={comments.length}
+            size={8}
+            page={commentPage}
+            change={setCommentPage}
+            label="Comment"
+          />
         </DialogContent>
       </Dialog>
 
@@ -2149,7 +1829,9 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
               <span className="font-semibold text-foreground">{lectureToDelete?.title}</span>?
               <br />
               <br />
-              This will permanently delete the lecture and all associated comments. This action cannot be undone.
+              {faculty
+                ? "This removes the lecture from student view. You can restore it as a draft from Deleted lectures."
+                : "This will permanently delete the lecture and all associated comments. This action cannot be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2183,16 +1865,13 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
               Manage slide deck
             </DialogTitle>
             <DialogDescription className="text-sm leading-relaxed">
-              Upload or replace the PDF/PowerPoint students see in the lecture viewer. Legacy HTML slides are managed separately.
+              Upload or replace the PDF/PowerPoint students see in the lecture viewer. Legacy HTML slides are
+              managed separately.
             </DialogDescription>
           </DialogHeader>
           {lectureForDocument ? (
             <>
-              <div
-                className={
-                  lectureForDocument.pdf_url ? LECTURE_DIALOG_BODY : LECTURE_DIALOG_BODY_FIT
-                }
-              >
+              <div className={lectureForDocument.pdf_url ? LECTURE_DIALOG_BODY : LECTURE_DIALOG_BODY_FIT}>
                 <div
                   className={
                     lectureForDocument.pdf_url
@@ -2231,12 +1910,16 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
                         {lectureForDocument.is_published ? (
                           <Badge className="bg-emerald-600 hover:bg-emerald-600 text-xs">Published</Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs">Draft</Badge>
+                          <Badge variant="secondary" className="text-xs">
+                            Draft
+                          </Badge>
                         )}
                         {lectureForDocument.pdf_url ? (
                           <Badge className={cn("text-xs", fp.cta)}>Deck attached</Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs">No deck yet</Badge>
+                          <Badge variant="secondary" className="text-xs">
+                            No deck yet
+                          </Badge>
                         )}
                       </div>
                       <p className="font-semibold text-slate-900 dark:text-white text-base leading-snug break-words">
@@ -2252,7 +1935,9 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
                         if (file) void uploadLectureDocument(file)
                       }}
                       allowDownload={Boolean(lectureForDocument.allow_download)}
-                      onAllowDownloadChange={(v) => void patchDeckLecture(lectureForDocument, { allow_download: v })}
+                      onAllowDownloadChange={(v) =>
+                        void patchDeckLecture(lectureForDocument, { allow_download: v })
+                      }
                       published={Boolean(lectureForDocument.is_published)}
                       onPublishedChange={(v) => void patchDeckLecture(lectureForDocument, { is_published: v })}
                       uploading={documentUploading}
@@ -2311,18 +1996,6 @@ export function LecturesManagement({ embedInDashboard }: { embedInDashboard?: bo
             if (!open) setLectureForWorkspace(null)
           }}
           mode="instructor"
-        />
-      ) : null}
-
-      {lectureForWorkspaceEditor ? (
-        <LectureWorkspaceEditor
-          lectureId={lectureForWorkspaceEditor.id}
-          lectureTitle={lectureForWorkspaceEditor.title}
-          open={workspaceEditorOpen}
-          onOpenChange={(open) => {
-            setWorkspaceEditorOpen(open)
-            if (!open) setLectureForWorkspaceEditor(null)
-          }}
         />
       ) : null}
     </div>

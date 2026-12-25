@@ -1,4 +1,6 @@
 "use client"
+import { PolicyWorkspace } from "./PolicyWorkspace"
+import { Children } from "react"
 
 import { Eye, EyeOff, Gamepad2, Loader2, Save, Timer, Users, Zap } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -110,6 +112,7 @@ function ToggleRow({
 type Props = {
   availableClassSessions?: Array<{ id: number; code: string; description?: string }>
   compact?: boolean
+  related?: React.ReactNode
   bare?: boolean
   onPolicyApplied?: (policy: PlaygroundPolicy) => void
   policyState?: ReturnType<typeof useInstructorPlaygroundPolicy>
@@ -118,11 +121,12 @@ type Props = {
 export function InstructorPlaygroundPoliciesPanel({
   availableClassSessions = [],
   compact = false,
+  related,
   bare = false,
   onPolicyApplied,
   policyState,
 }: Props) {
-  const internal = useInstructorPlaygroundPolicy()
+  const internal = useInstructorPlaygroundPolicy(!policyState)
   const { policy, setPolicy, loading, saving, save } = policyState ?? internal
   const chrome = facultyEmbedChrome(bare ? "playground-rules" : "playground")
   const spinner = facultyModuleSpinnerClass(bare ? "playground-rules" : "playground")
@@ -189,9 +193,7 @@ export function InstructorPlaygroundPoliciesPanel({
                 : "Students see full rankings with names and points. Turn on to blur peers."
             }
             checked={policy.blur_leaderboard_peer_names}
-            onCheckedChange={(checked) =>
-              setPolicy((prev) => ({ ...prev, blur_leaderboard_peer_names: checked }))
-            }
+            onCheckedChange={(checked) => setPolicy((prev) => ({ ...prev, blur_leaderboard_peer_names: checked }))}
             switchClass={switchClass}
           />
         </InstructorPolicyDividedList>
@@ -236,7 +238,9 @@ export function InstructorPlaygroundPoliciesPanel({
           />
         </div>
         <div className="space-y-1.5">
-          <Label className={cn("text-xs font-medium", PORTAL_TEXT_MUTED)}>Time limits (seconds per question)</Label>
+          <Label className={cn("text-xs font-medium", PORTAL_TEXT_MUTED)}>
+            Time limits (seconds per question)
+          </Label>
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="number"
@@ -292,11 +296,17 @@ export function InstructorPlaygroundPoliciesPanel({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Badge variant="outline" className="gap-1 border-[var(--border)] bg-muted/50 text-[var(--cc-text-muted)]">
+          <Badge
+            variant="outline"
+            className="gap-1 border-[var(--border)] bg-muted/50 text-[var(--cc-text-muted)]"
+          >
             <Zap className="h-3 w-3" />
             Fast answer ≈ {policy.points_per_correct_max} pts
           </Badge>
-          <Badge variant="outline" className="gap-1 border-[var(--border)] bg-muted/50 text-[var(--cc-text-muted)]">
+          <Badge
+            variant="outline"
+            className="gap-1 border-[var(--border)] bg-muted/50 text-[var(--cc-text-muted)]"
+          >
             <Timer className="h-3 w-3" />
             Slow answer ≈ {policy.points_per_correct_min} pts
           </Badge>
@@ -361,6 +371,16 @@ export function InstructorPlaygroundPoliciesPanel({
     </>
   )
 
+  if (related) {
+    const panels = Children.toArray(bareContent.props.children)
+    const footer = panels.pop()
+    return (
+      <PolicyWorkspace moduleId="playground-rules" footer={footer}>
+        {panels}
+        {related}
+      </PolicyWorkspace>
+    )
+  }
   if (bare) return bareContent
 
   return (
@@ -389,9 +409,7 @@ export function InstructorPlaygroundPoliciesPanel({
           </div>
           <Switch
             checked={policy.blur_leaderboard_peer_names}
-            onCheckedChange={(checked) =>
-              setPolicy((prev) => ({ ...prev, blur_leaderboard_peer_names: checked }))
-            }
+            onCheckedChange={(checked) => setPolicy((prev) => ({ ...prev, blur_leaderboard_peer_names: checked }))}
             className={switchClass}
           />
         </div>
@@ -509,7 +527,11 @@ export function InstructorPlaygroundPoliciesPanel({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={() => void handleSave()} disabled={saving} className={cn("gap-2 rounded-xl", chrome.cta)}>
+        <Button
+          onClick={() => void handleSave()}
+          disabled={saving}
+          className={cn("gap-2 rounded-xl", chrome.cta, "dark:!bg-violet-700 dark:hover:!bg-violet-800")}
+        >
           {saving ? <Loader2 className={cn("h-4 w-4 animate-spin", spinner)} /> : <Save className="h-4 w-4" />}
           Save playground rules
         </Button>

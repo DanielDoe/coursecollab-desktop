@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef } from "react"
 
 /** Debounce a callback; call `flush()` to run immediately. */
-export function useDebouncedCallback<T extends (...args: Parameters<T>) => void>(
-  fn: T,
+export function useDebouncedCallback<Args extends unknown[]>(
+  fn: (...args: Args) => void,
   delayMs: number,
-): T & { flush: () => void } {
+): ((...args: Args) => void) & { flush: () => void } {
   const fnRef = useRef(fn)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const argsRef = useRef<Parameters<T> | null>(null)
+  const argsRef = useRef<Args | null>(null)
 
   fnRef.current = fn
 
@@ -25,7 +25,7 @@ export function useDebouncedCallback<T extends (...args: Parameters<T>) => void>
   useEffect(() => () => flush(), [flush])
 
   const debounced = useCallback(
-    (...args: Parameters<T>) => {
+    (...args: Args) => {
       argsRef.current = args
       if (timerRef.current) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
@@ -37,7 +37,7 @@ export function useDebouncedCallback<T extends (...args: Parameters<T>) => void>
       }, delayMs)
     },
     [delayMs],
-  ) as T & { flush: () => void }
+  ) as ((...args: Args) => void) & { flush: () => void }
 
   debounced.flush = flush
   return debounced

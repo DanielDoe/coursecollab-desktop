@@ -165,7 +165,7 @@ export function reportClientError(partial: Partial<ClientLogPayload> & { errorMe
   try {
     const errorName =
       typeof partial.metadata?.errorName === "string" ? partial.metadata.errorName : undefined
-    if (tryAutoReloadOnChunkLoadError(partial.errorMessage, errorName)) return
+    if (tryAutoReloadOnChunkLoadError(partial.errorMessage, errorName, partial.stackTrace)) return
     if (isChunkLoadErrorMessage(partial.errorMessage, errorName)) return
     if (isBenignBrowserError(partial.errorMessage, partial.stackTrace)) return
 
@@ -235,8 +235,20 @@ export function reportClientError(partial: Partial<ClientLogPayload> & { errorMe
 
 const CHUNK_RELOAD_SESSION_KEY = "cc_chunk_reload"
 
-function isChunkLoadError(message: string, errorName?: string): boolean {
-  return /Loading chunk .* failed/i.test(message) || errorName === "ChunkLoadError"
+function isChunkLoadError(message: string, errorName?: string, stack?: string): boolean {
+  return (
+    /Loading chunk .* failed/i.test(message) ||
+    /Failed to fetch dynamically imported module/i.test(message) ||
+    /Importing a module script failed/i.test(message) ||
+    errorName === "ChunkLoadError" ||
+    isStaleWebpackFactoryError(message, stack)
+  )
+}
+
+/** Stale dev or post-deploy webpack runtime: factory is missing, so `call` is undefined. */
+function isStaleWebpackFactoryError(message: string, stack?: string): boolean {
+  if (!/reading ['"]call['"]/.test(message)) return false
+  return /webpack\.js|_next\/static\/chunks\/webpack-/i.test(stack ?? "")
 }
 
 /** Stale webpack chunks after deploy — auto-reload handles recovery; do not open log groups. */
@@ -267,6 +279,8 @@ function isBenignBrowserError(message: string, stack?: string): boolean {
   if (/^Script error\.?$/i.test(message.trim())) return true
   // Suspense hydration race from notification deep links (fixed client-side; suppress stale deploy noise)
   if (/Minified React error #419/i.test(message)) return true
+  if (/IndexSizeError/i.test(message) && /collapse/i.test(message) && /Selection/i.test(message)) return true
+  if (/Cannot redefine property: hidden/i.test(message)) return true
   if (/Loading chunk .* failed/i.test(message) && /localhost/i.test(message)) return true
   if (/async Client Component/i.test(message) && /localhost/i.test(message)) return true
   return false
@@ -275,6 +289,7 @@ function isBenignBrowserError(message: string, stack?: string): boolean {
 /** Monaco Editor aborts in-flight work with a bare "Canceled" rejection on unmount/navigation. */
 function isBenignPromiseRejection(message: string, stack?: string): boolean {
   if (/Invalid call to runtime\.sendMessage|Tab not found/i.test(message)) return true
+  if (/Object Not Found Matching Id:\d+, MethodName:update/i.test(message)) return true
   if (/Could not establish connection\. Receiving end does not exist/i.test(message)) return true
   if (stack && /chrome-extension:\/\//i.test(stack)) return true
   // Safari/WebKit network blip when a fetch is aborted during navigation
@@ -291,8 +306,8 @@ function isBenignPromiseRejection(message: string, stack?: string): boolean {
 }
 
 /** Reload once after deploy when stale webpack chunks fail to load. */
-export function tryAutoReloadOnChunkLoadError(message: string, errorName?: string): boolean {
-  if (!isChunkLoadError(message, errorName)) return false
+export function tryAutoReloadOnChunkLoadError(message: string, errorName?: string, stack?: string): boolean {
+  if (!isChunkLoadError(message, errorName, stack)) return false
   try {
     if (!sessionStorage.getItem(CHUNK_RELOAD_SESSION_KEY)) {
       sessionStorage.setItem(CHUNK_RELOAD_SESSION_KEY, "1")
@@ -313,8 +328,8 @@ export function installClientErrorCapture(options?: { captureWarnings?: boolean 
   const onError = (event: ErrorEvent) => {
     const message = event.message || "Unknown error"
     if (isBenignBrowserError(message, event.error?.stack)) return
-    if (tryAutoReloadOnChunkLoadError(message, event.error?.name)) return
-    if (isChunkLoadError(message, event.error?.name)) return
+    if (tryAutoReloadOnChunkLoadError(message, event.error?.name, event.error?.stack)) return
+    if (isChunkLoadError(message, event.error?.name, event.error?.stack)) return
 
     reportClientError({
       severity: "error",
@@ -337,10 +352,10 @@ export function installClientErrorCapture(options?: { captureWarnings?: boolean 
     const message = reason instanceof Error ? reason.message : String(reason)
     const errorName = reason instanceof Error ? reason.name : undefined
     const stack = reason instanceof Error ? reason.stack : undefined
-    if (isBenignBrowserError(message)) return
+    if (isBenignBrowserError(message, stack)) return
     if (isBenignPromiseRejection(message, stack)) return
-    if (tryAutoReloadOnChunkLoadError(message, errorName)) return
-    if (isChunkLoadError(message, errorName)) return
+    if (tryAutoReloadOnChunkLoadError(message, errorName, stack)) return
+    if (isChunkLoadError(message, errorName, stack)) return
 
     reportClientError({
       severity: "error",
@@ -446,6 +461,13 @@ export function reportAssetFailure(
     const ctx = getClientContext()
     const route = partial?.route ?? ctx.route ?? "/"
 
+    void (async () => {
+      try {
+        const probe = await fetch(key, { method: "HEAD", cache: "force-cache" })
+        if (probe.ok) return
+      } catch {
+        /* report the original failure */
+      }
     reportClientError({
       severity: partial?.severity ?? "error",
       category: "storage",
@@ -462,6 +484,7 @@ export function reportAssetFailure(
         ...(partial?.metadata ?? {}),
       },
     })
+    })()
   } catch {
     /* silent */
   }

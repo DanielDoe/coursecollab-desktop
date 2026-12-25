@@ -1,6 +1,7 @@
 "use client"
 
 import type React from "react"
+import { studentApiFetch } from "@/lib/auth"
 import { useEffect, useState } from "react"
 import { useRouter, useParams } from "next/navigation"
 import {
@@ -116,8 +117,8 @@ export default function ThreadDetailPage() {
   const fetchThreadData = async () => {
     try {
       const [threadRes, repliesRes] = await Promise.all([
-        fetch(`/api/forum/threads/${threadId}`),
-        fetch(`/api/forum/replies?threadId=${threadId}`),
+        studentApiFetch(`/api/forum/threads/${threadId}`),
+        studentApiFetch(`/api/forum/replies?threadId=${threadId}`),
       ])
 
       if (threadRes.ok) {
@@ -145,7 +146,7 @@ export default function ThreadDetailPage() {
     if (!studentId) return
 
     try {
-      const response = await fetch("/api/forum/votes", {
+      const response = await studentApiFetch("/api/forum/votes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -176,7 +177,7 @@ export default function ThreadDetailPage() {
 
     setSubmittingReply(true)
     try {
-      const response = await fetch("/api/forum/replies", {
+      const response = await studentApiFetch("/api/forum/replies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -250,7 +251,7 @@ export default function ThreadDetailPage() {
           <AlertCircle className="h-16 w-16 text-red-500 mx-auto" />
           <h1 className="text-2xl font-bold text-slate-800 dark:text-white">Thread Not Found</h1>
           <p className="text-slate-600 dark:text-slate-300">The thread you're looking for doesn't exist or has been removed.</p>
-          <Button onClick={() => router.push("/student/forum")} className="bg-gradient-to-r from-indigo-500 to-purple-600">
+          <Button onClick={() => router.push("/student/forum?tab=discussions")} className="bg-gradient-to-r from-indigo-500 to-purple-600">
             Back to Forum
           </Button>
         </div>
@@ -275,7 +276,7 @@ export default function ThreadDetailPage() {
 
       {/* Main Content */}
       <main className="container mx-auto px-4 py-8">
-        <Button variant="ghost" onClick={() => router.push("/student/forum")} className="mb-6">
+        <Button variant="ghost" onClick={() => router.push("/student/forum?tab=discussions")} className="mb-6">
           <ArrowLeft className="h-4 w-4 mr-2" />
           Back to Forum
         </Button>
