@@ -1,5 +1,7 @@
 "use client"
 
+import { OutcomePanel } from "@/components/outcomes/OutcomePanel"
+
 import dynamic from "next/dynamic"
 import { ModulePageSkeleton } from "@/components/student/dashboard-v2/ModulePageSkeleton"
 
@@ -12,5 +14,10 @@ const PracticeHubDashboardV2 = dynamic(
 )
 
 export default function DashboardV2PracticePage() {
-  return <PracticeHubDashboardV2 />
+  return (
+    <>
+      <OutcomePanel audience="student" guidedOnly />
+      <PracticeHubDashboardV2 />
+    </>
+  )
 }

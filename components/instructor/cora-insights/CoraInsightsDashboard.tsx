@@ -1,5 +1,7 @@
 "use client"
 
+import { OutcomePanel } from "@/components/outcomes/OutcomePanel"
+
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
 import {
@@ -313,6 +315,7 @@ function Workspace() {
           key={tab}
           className="@container flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain pr-1 space-y-4 pb-3"
         >
+          {tab === "overview" && <OutcomePanel audience="faculty" guidedOnly />}
           {canvas ? (
             <Canvas />
           ) : (

@@ -1,5 +1,7 @@
 "use client"
 
+import { OutcomePanel } from "@/components/outcomes/OutcomePanel"
+
 import { ModuleListSkeleton } from "@/components/data/module-list-skeleton"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
@@ -32,6 +34,7 @@ export default function DashboardV2CalendarPage() {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-4 sm:space-y-5 md:space-y-6 w-full min-w-0 overflow-x-hidden pb-8"
     >
+      <OutcomePanel audience="student" guidedOnly />
       <StudentCalendar studentId={studentId} embedInDashboard />
     </motion.div>
   )

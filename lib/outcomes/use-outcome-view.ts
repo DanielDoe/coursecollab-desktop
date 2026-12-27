@@ -1,9 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { readView, type Audience, type OutcomeView, type Review } from "./contract"
+import { readView, type Audience, type OutcomeView, type Write } from "./contract"
 
-export type Load = (signal: AbortSignal, review?: Review) => Promise<unknown>
+export type Load = (signal: AbortSignal, review?: Write) => Promise<unknown>
 
 /** Mount keyed by the full authenticated scope. No persisted cache or optimistic academic state. */
 export function useOutcomeView(audience: Audience, load: Load) {
@@ -11,7 +11,7 @@ export function useOutcomeView(audience: Audience, load: Load) {
   const [view, setView] = useState<OutcomeView>()
   const [busy, setBusy] = useState(true)
   const [failed, setFailed] = useState(false)
-  const run = useCallback(async (review?: Review) => {
+  const run = useCallback(async (review?: Write) => {
     if (active.current) return
     const op = new AbortController()
     active.current = op
@@ -45,5 +45,14 @@ export function useOutcomeView(audience: Audience, load: Load) {
       active.current = null
     }
   }, [run])
+  // The server evaluates due times. Re-read on the nearest transition and
+  // cap long sleeps so a device clock change cannot make a task available.
+  useEffect(() => {
+    if (!view || busy) return
+    const next = Math.min(...view.items.map(item => item.guide?.refreshMs ?? Infinity))
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(() => void run(), Math.min(3600000, next + 100))
+    return () => clearTimeout(timer)
+  }, [view, busy, run])
   return { view, busy, failed, run }
 }
