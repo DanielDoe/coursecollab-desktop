@@ -1,5 +1,6 @@
 "use client"
 
+import { OutcomePanel } from "@/components/outcomes/OutcomePanel"
 import Link from "next/link"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -369,6 +370,7 @@ export default function ProgressReviewPage() {
   if (isPending) return <ModuleListSkeleton rows={5} />
   return (
     <article className={panel + " space-y-4 text-[var(--cc-text)] [overflow-wrap:anywhere]"}>
+      {scope.role === "student" ? <OutcomePanel audience="student" /> : null}
       {data ? (
         <>
           <StaleRefreshHint visible={isError} onRetry={refresh} />

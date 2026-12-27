@@ -1,5 +1,6 @@
 "use client"
 
+import { OutcomePanel } from "@/components/outcomes/OutcomePanel"
 import { useCallback, useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { FacultyModuleSplitLayout } from "@/components/instructor/dashboard-v2/FacultyModuleSplitLayout"
@@ -61,6 +62,8 @@ export function InstitutionAnalyticsHub() {
     let cancelled = false
     void (async () => {
       setLoading(true)
+      setPayload({})
+      setGeneratedAt(null)
       setError(null)
       try {
         const tabs = INSTITUTION_ANALYTICS_API_TABS[section]
@@ -112,7 +115,10 @@ export function InstitutionAnalyticsHub() {
 
         {error ? <p className="text-sm text-[var(--cc-danger)]">{error}</p> : null}
 
-        {section === "research" ? (
+        {section === "independent" ? (
+          <OutcomePanel audience="institution" filters={searchParams.toString()} />
+        ) : null}
+        {error && section !== "research" ? null : section === "research" ? (
           <InstitutionAnalyticsSectionPanel section={section} payload={payload} />
         ) : loading ? (
           <div className="space-y-3">

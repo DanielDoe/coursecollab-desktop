@@ -1,5 +1,7 @@
 "use client"
 
+import { OutcomePanel } from "@/components/outcomes/OutcomePanel"
+
 import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -264,6 +266,7 @@ export function FacultyAnalyticsHub() {
             <div className="min-w-0 flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
               {activeSub === "canvas" && <AnalyticsCanvasWorkspace />}
               <div hidden={activeSub === "canvas"}>
+                {activeSub === "prepare" && <OutcomePanel audience="faculty" key={"outcome-" + courseScopeVersion} />}
                 <ProgressReviewPanel
                   key={courseScopeVersion}
                   fullPage
