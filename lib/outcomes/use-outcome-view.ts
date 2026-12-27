@@ -49,7 +49,9 @@ export function useOutcomeView(audience: Audience, load: Load) {
   // cap long sleeps so a device clock change cannot make a task available.
   useEffect(() => {
     if (!view || busy) return
-    const next = Math.min(...view.items.map(item => item.guide?.refreshMs ?? Infinity))
+    const next = Math.min(...view.items.map(item => item.program ?
+      Math.max(1000, Math.min(60000, Date.parse(item.program.expires) - Date.now())) :
+      item.guide?.refreshMs ?? Infinity))
     if (!Number.isFinite(next)) return
     const timer = setTimeout(() => void run(), Math.min(3600000, next + 100))
     return () => clearTimeout(timer)

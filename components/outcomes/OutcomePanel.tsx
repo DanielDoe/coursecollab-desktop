@@ -1,10 +1,10 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useClientScope, scopeToken } from "@/lib/data/scope"
 import { withStudentApiInit, getStudentData } from "@/lib/auth"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
+import { sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
 import { useOutcomeView, type Load } from "@/lib/outcomes/use-outcome-view"
 
 type Props = { guidedOnly?: boolean; audience: Audience; filters?: string }
@@ -13,12 +13,27 @@ const button = "min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm f
 export function OutcomePanel({ guidedOnly = false, audience, filters = "" }: Props) {
   const scope = useClientScope()
   const headers = audience === "faculty" ? buildInstructorApiHeaders() : {}
-  const key = [audience, filters, scopeToken(scope), headers["x-session-id"], headers["x-academic-term-id"]]
+  const [visible, setVisible] = useState(true)
+  const [generation, setGeneration] = useState(0)
+  useEffect(() => {
+    if (audience !== "institution") return
+    const visibility = () => setVisible(!document.hidden)
+    const reset = () => setGeneration(n => n + 1)
+    document.addEventListener("visibilitychange", visibility)
+    window.addEventListener("cc-session-reset", reset)
+    return () => {
+      document.removeEventListener("visibilitychange", visibility)
+      window.removeEventListener("cc-session-reset", reset)
+    }
+  }, [audience])
+  if (audience === "institution" && !visible) return null
+  const key = [generation, audience, filters, scopeToken(scope), headers["x-session-id"], headers["x-academic-term-id"]]
   if (audience !== "institution" && audience !== scope.role) return null
   return <ScopedPanel guidedOnly={guidedOnly} key={JSON.stringify(key)} audience={audience} filters={filters} />
 }
 
 function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
+  const [detail, setDetail] = useState("")
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<Review>()
   const load = useCallback<Load>(async (signal, review) => {
@@ -55,13 +70,14 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
   const items = view?.items.filter(item => !guidedOnly || item.guide)
   if (view?.state === "disabled" || (guidedOnly && !failed && !items?.length)) return null
   const first = items?.find(item => item.guide)?.guide
-  const expand = first ? (audience === "student" ? "Open practice" : "Review queue") : "View evidence"
+  const published = items?.some(item => item.program)
+  const expand = published ? "Review releases" : first ? (audience === "student" ? "Open practice" : "Review queue") : "View evidence"
   const summary = first ? first.heading + (first.due ? " · " + new Date(first.due).toLocaleString() : "") : ""
   return (
     <section aria-label="Learning checks" aria-busy={busy}
       className="mb-4 min-w-0 space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm text-[var(--cc-text)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">Learning checks</h2>
+        <h2 className="text-base font-semibold">{published ? "Program evidence" : "Learning checks"}</h2>
         {view?.state === "ready" && (
           <button type="button" className={button} aria-expanded={open} onClick={() => { setPending(undefined); setOpen(!open) }}>
             {open ? "Hide evidence" : expand}
@@ -69,7 +85,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
         )}
       </div>
       <p role="status" className="text-[var(--cc-text-secondary)]">
-        {failed ? unavailableText : busy ? "Checking evidence…" : view?.state === "empty" ? emptyText : notice}
+        {failed ? unavailableText : busy ? "Checking evidence…" : view?.state === "empty" ? emptyText : published ? "Approved aggregates · Refresh to check for corrections." : notice}
       </p>
       {view?.state === "ready" && !open && <p className="[overflow-wrap:anywhere]">
         {summary || view.items[0].title} · {items?.length} {items?.length === 1 ? "record" : "records"}</p>}
@@ -79,6 +95,36 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
           <p>{item.subtitle}</p>
           <ul className="list-disc space-y-1 pl-5">{item.evidence.map(line => <li key={line}>{line}</li>)}</ul>
           <p>{item.next}</p>
+          {item.program && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {sections(item.program).map(({ title }) => {
+                  const id = [item.id, item.revision, title].join("/")
+                  return (
+                    <button type="button" key={title} className={button + " aria-expanded:bg-[var(--cc-text)] aria-expanded:text-[var(--card)]"}
+                      aria-expanded={detail === id} onClick={() => setDetail(detail === id ? "" : id)}>{title}</button>
+                  )
+                })}
+              </div>
+              {sections(item.program).map(({ title, lines }) => detail === [item.id,item.revision,title].join("/") && (
+                <section key={title} className="space-y-2 rounded-xl border border-[var(--border)] p-3">
+                  <h4 className="font-semibold">{title}</h4>
+                  {lines.map((line,i) => <p key={i}>{line}</p>)}
+                </section>
+              ))}
+              {item.program.canExport && (
+                <button type="button" className={button} disabled={busy} onClick={() => {
+                  void run({ id:item.id, revision:item.revision, purpose:"program_review" })
+                }}>Prepare review CSV</button>
+              )}
+              {item.program.export && (
+                <div className="space-y-2">
+                  <p role="status">Export receipt · {item.program.export.receipt}</p>
+                  <pre className="max-w-full select-text whitespace-pre-wrap break-all text-xs">{item.program.export.csv}</pre>
+                </div>
+              )}
+            </div>
+          )}
           {item.guide && (
             <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 sm:p-4">
               <h4 aria-live="polite" className="text-base font-semibold">{item.guide.heading}</h4>

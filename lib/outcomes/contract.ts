@@ -11,6 +11,7 @@ export type OutcomeItem = {
   next: string
   actions: Decision[]
   guide?: Guide
+  program?: Program
 }
 export type OutcomeView = { state: "disabled" | "empty" | "ready"; items: OutcomeItem[] }
 export const actions: Record<Decision, string> = {
@@ -33,7 +34,8 @@ export function readView(value: unknown, audience: Audience): OutcomeView {
   if (!view || !["disabled", "empty", "ready"].includes(view.state) || !Array.isArray(view.items) ||
       (view.state === "ready") !== (view.items.length > 0)) throw new Error("Unexpected response")
   for (const item of view.items) {
-    if (!item || (item.guide !== undefined && !validGuide(item.guide, item, audience)) || ![item.title, item.subtitle, item.next, item.id].every(s => typeof s === "string" && s.trim()) ||
+    if (!item || (item.program !== undefined && !validProgram(item.program,audience)) ||
+        (item.guide !== undefined && !validGuide(item.guide, item, audience)) || ![item.title, item.subtitle, item.next, item.id].every(s => typeof s === "string" && s.trim()) ||
         !Number.isSafeInteger(item.revision) || !Array.isArray(item.evidence) ||
         !item.evidence.every(s => typeof s === "string") || !Array.isArray(item.actions) ||
         !item.actions.every(a => audience === "student" ? a === "dispute" :
@@ -54,7 +56,7 @@ export type Command = {
   attempt: string | null
   action: Action
 }
-export type Write = Review | Command
+export type Write = Review | Command | ExportRequest
 export type Guide = {
   priority: 0 | 1 | 2 | 3
   heading: string
@@ -89,4 +91,37 @@ function validGuide(g: Guide, item: OutcomeItem, role: Audience) {
 
 export function outcomePath(write?: Write) {
   return write && "attempt" in write && write.attempt ? "/api/student/practice/submit?" : "/api/outcomes/v1?"
+}
+
+export type ExportRequest = { id: string; revision: number; purpose: "program_review" }
+export type Program = {
+  expires: string
+  review: string[]
+  mapping: string[]
+  manifest: string[]
+  finance?: string[]
+  canExport: boolean
+  export?: { receipt: string; csv: string }
+}
+export function isExportRequest(value: unknown): value is ExportRequest {
+  const r=value as ExportRequest
+  return !!r && typeof r==="object" && Object.keys(r).length===3 && r.purpose==="program_review" &&
+    isReview({id:r.id,revision:r.revision,decision:"confirm"})
+}
+function validProgram(p:Program, role:Audience) {
+  const lines=(a:unknown)=>Array.isArray(a) && a.length>0 && a.every(l=>typeof l==="string" && l.trim())
+  return role==="institution" && p && typeof p.expires==="string" && Date.parse(p.expires)>Date.now() &&
+    typeof p.canExport==="boolean" && lines(p.mapping) && lines(p.review) && lines(p.manifest) &&
+    (p.finance===undefined || lines(p.finance)) &&
+    (p.export===undefined || (p.canExport && p.export && typeof p.export.receipt==="string" &&
+      typeof p.export.csv==="string" && p.export.csv.startsWith("Section,Finding")))
+}
+export function sections(p:Program) {
+  const entries = [
+    { title:"Review priorities", lines:p.review },
+    { title:"Curriculum map", lines:p.mapping },
+    { title:"Release details", lines:p.manifest },
+  ]
+  if (p.finance) entries.push({title:"Service costs",lines:p.finance})
+  return entries
 }

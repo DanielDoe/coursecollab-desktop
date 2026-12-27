@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readView, isReview, type Audience, type Decision } from "./contract"
+import { isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
 
 test("only the correct role has actions for a case", () => {
   const roles: Audience[] = ["student", "faculty", "institution"]
@@ -25,4 +25,23 @@ test("empty, disabled, malformed and unavailable stay distinct", () => {
   }
   assert.equal(isReview({id:"abc",revision:1,decision:"dispute"}),true)
   assert.equal(isReview({id:"abc",revision:1,decision:"confirm",earned:5}),false)
+})
+
+test("program packets are institution-only with explicit export scope", () => {
+  const program = {expires:"2099-01-01",canExport:false,mapping:["No linked cohort"],
+    manifest:["Frozen roster"],review:["Review evidence"]}
+  const item = {id:"pilot",revision:2,title:"Program",subtitle:"Release 2",next:"Review",actions:[],evidence:[],program}
+  const view = {state:"ready",items:[item]}
+  assert.equal(readView(view,"institution"),view)
+  assert.throws(()=>readView(view,"student"))
+  assert.throws(()=>readView(view,"faculty"))
+  assert.equal(sections(program).length,3)
+  assert.equal(sections({...program,finance:["Held"]}).length,4)
+  for (const patch of [{export:{receipt:"test",csv:"Section,Finding"}},{expires:"unknown"},{mapping:[]}]) {
+    assert.throws(()=>readView({...view,items:[{...item,program:{...program,...patch}}]},"institution"))
+  }
+  const request={id:"pilot",revision:2,purpose:"program_review"}
+  assert.ok(isExportRequest(request))
+  assert.equal(isExportRequest({...request,fields:["finance"]}),false)
+  assert.equal(isExportRequest({...request,purpose:"other"}),false)
 })
