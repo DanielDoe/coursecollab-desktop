@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isStop, gates, pilotDetails, isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
+import { requestOutcome, isStop, gates, pilotDetails, isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
 
 test("only the correct role has actions for a case", () => {
   const roles: Audience[] = ["student", "faculty", "institution"]
@@ -87,4 +87,39 @@ test("pilot stops are role-bound and cannot authorize a restart or identify a le
   const withdrawn = { status: "withdrawn", anchor: 1000 }
   assert.ok(readView(view(withdrawn), "student"))
   assert.throws(() => readView({ state: "ready", items: [{}], supervision: withdrawn }, "student"))
+})
+
+test("a stale write refreshes exactly once without resubmitting or reusing the old shift", async () => {
+  const calls: unknown[] = []
+  const write = { id: "a", revision: 1, decision: "confirm" } as const
+  const signal = new AbortController().signal
+  const fresh = { state: "empty", items: [], supervision: { status: "paused", approvals: [], anchor: 5 } }
+  const result = await requestOutcome(async (op, body, shift) => {
+    assert.equal(op, signal)
+    calls.push([body, shift])
+    if (body) throw Object.assign(new Error("stale"), { status: 409 })
+    return fresh
+  }, "faculty", signal, write, "old")
+  assert.deepEqual(result, { conflict: true, view: fresh })
+  assert.deepEqual(calls, [[write, "old"], [undefined, undefined]])
+})
+
+test("scope changes, failed reads and permission failures never retry a mutation", async () => {
+  const write = { id: "a", revision: 1, decision: "confirm" } as const
+  for (const status of [403, 409, 503]) {
+    const op = new AbortController()
+    let calls = 0
+    await assert.rejects(requestOutcome(async () => {
+      calls++
+      if (status === 409) op.abort()
+      throw { status }
+    }, "faculty", op.signal, write))
+    assert.equal(calls, 1)
+  }
+  let calls = 0
+  await assert.rejects(requestOutcome(async () => {
+    calls++
+    throw { status: 409 }
+  }, "faculty", new AbortController().signal))
+  assert.equal(calls, 1)
 })

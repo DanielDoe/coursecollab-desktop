@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useClientScope, scopeToken } from "@/lib/data/scope"
 import { withStudentApiInit, getStudentData } from "@/lib/auth"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { pilotDetails, pilotSummary, stopLabels, stopWarnings, sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
+import { conflictText, pilotDetails, pilotSummary, stopLabels, stopWarnings, sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
 import { useOutcomeView, type Load } from "@/lib/outcomes/use-outcome-view"
 
 type Props = { guidedOnly?: boolean; audience: Audience; filters?: string }
@@ -65,15 +65,15 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
     init.headers = headers
     const result = audience === "faculty" ? await instructorApiFetch(path, init) :
       await fetch(path, audience === "student" ? withStudentApiInit(init) : init)
-    if (!result.ok) throw new Error("Unavailable")
+    if (!result.ok) throw Object.assign(new Error("Unavailable"), { status: result.status })
     return result.json()
   }, [audience, filters])
-  const { view, failed, busy, run } = useOutcomeView(audience, load)
+  const { view, failed, busy, conflict, run } = useOutcomeView(audience, load)
   const pilot = view?.supervision
   useEffect(() => {
     setPending(undefined)
     setConfirmStop("")
-  }, [pilot?.shift, pilot?.status, failed])
+  }, [pilot?.shift, pilot?.status, failed, conflict])
   const stop = pilot?.stop
   const stopping = stop && confirmStop === stop.token
   const items = view?.items.filter(item => !guidedOnly || item.guide)
@@ -87,7 +87,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
       className="mb-4 min-w-0 space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm text-[var(--cc-text)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">{pilot ? "Supervised pilot" : published ? "Program evidence" : "Learning checks"}</h2>
-        {view?.state === "ready" && (
+        {!!items?.length && (
           <button type="button" className={button} aria-expanded={open} onClick={() => { setPending(undefined); setOpen(!open) }}>
             {open ? "Hide evidence" : expand}
           </button>
@@ -96,6 +96,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
       <p role="status" className="text-[var(--cc-text-secondary)]">
         {failed ? unavailableText : busy ? "Checking evidence…" : pilot ? pilotSummary(pilot) : view?.state === "empty" ? emptyText : published ? "Approved aggregates · Refresh to check for corrections." : notice}
       </p>
+      {conflict && <p role="status">{conflictText}</p>}
       {pilot && (
         <div className="space-y-3 [overflow-wrap:anywhere]">
           <div className="flex flex-wrap gap-2">
@@ -126,8 +127,8 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
           )}
         </div>
       )}
-      {view?.state === "ready" && !open && <p className="[overflow-wrap:anywhere]">
-        {summary || view.items[0].title} · {items?.length} {items?.length === 1 ? "record" : "records"}</p>}
+      {!!items?.length && !open && <p className="[overflow-wrap:anywhere]">
+        {summary || items[0].title} · {items?.length} {items?.length === 1 ? "record" : "records"}</p>}
       {open && items?.map(item => (
         <article key={item.id} className="min-w-0 space-y-2 border-t border-[var(--border)] pt-3 [overflow-wrap:anywhere]">
           <h3 className="font-semibold">{item.title}</h3>

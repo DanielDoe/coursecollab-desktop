@@ -21,6 +21,7 @@ export const actions: Record<Decision, string> = {
 }
 export const emptyText = "No learning checks are registered for this selection."
 export const unavailableText = "Learning checks are unavailable. Check your selection or try again."
+export const conflictText = "The record changed. Your last action was not applied. Review the latest status below."
 export const notice = "Pilot evidence only. These checks do not change grades."
 export function isReview(input: unknown): input is Review {
   if (!input || typeof input !== "object") return false
@@ -217,4 +218,19 @@ export function pilotDetails(p: Supervision) {
 
 export function pilotSummary(p: Supervision) {
   return pilotStates[p.status] + (p.until ? " until " + new Date(p.until).toLocaleString() : "")
+}
+
+export type OutcomeLoad = (signal: AbortSignal, write?: Write, shift?: string) => Promise<unknown>
+
+/** A conflict requires one fresh scoped read. Never replay a write from a stale device. */
+export async function requestOutcome(load: OutcomeLoad, role: Audience, signal: AbortSignal,
+  write?: Write, shift?: string) {
+  let data: unknown
+  try {
+    data = await load(signal, write, shift)
+  } catch (error) {
+    if (!write || signal.aborted || (error as { status?: number } | null)?.status !== 409) throw error
+    return { view: readView(await load(signal), role), conflict: true }
+  }
+  return { view: readView(data, role), conflict: false }
 }
