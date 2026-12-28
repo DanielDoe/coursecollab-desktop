@@ -57,7 +57,8 @@ export function useOutcomeView(audience: Audience, load: Load) {
   useEffect(() => {
     if (!view || busy) return
     const next = Math.min(view.supervision ?
-      Math.min(30000, Math.max(1000, (view.supervision.until ?? Infinity) - Date.now())) : Infinity, ...view.items.map(item => item.program ?
+      Math.min(30000, Math.max(1000, Math.min(view.supervision.until ?? Infinity,
+        view.supervision.validation ? Date.parse(view.supervision.validation.expires) : Infinity) - Date.now())) : Infinity, ...view.items.map(item => item.program ?
       Math.max(1000, Math.min(60000, Date.parse(item.program.expires) - Date.now())) :
       item.guide?.refreshMs ?? Infinity))
     if (!Number.isFinite(next)) return

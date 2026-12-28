@@ -167,7 +167,45 @@ export const stopWarnings = {
   pause: "This stops checks and guided practice for everyone in this offering. Only the pilot steward can reopen the pilot.",
 }
 export type Stop = { operation: keyof typeof stopLabels; token: string }
+export const serviceTitles = {
+  mastery: "Learning Mastery Service",
+  recovery: "Student Recovery Service",
+  productivity: "Faculty Productivity Service",
+  evidence: "Institutional Evidence Service",
+}
+export type ServiceKey = keyof typeof serviceTitles
+export type ServiceReview = {
+  version: number
+  expires: string
+  decision: "hold" | "review" | "approved"
+  checks: string[]
+  services: Record<ServiceKey, string[]>
+}
+
+export function serviceSections(report: ServiceReview) {
+  return (Object.keys(serviceTitles) as ServiceKey[]).map(key => ({
+    title: serviceTitles[key], lines: report.services[key],
+  }))
+}
+
+export function reviewTitle(report: ServiceReview) {
+  return { hold: "Expansion on hold", review: "Ready for committee review",
+    approved: "Next supervised offering approved" }[report.decision]
+}
+
+function validReport(report: ServiceReview, role: Audience) {
+  const lines = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(s => typeof s === "string" && s.trim())
+  return role === "institution" && report && Object.keys(report).length === 5 &&
+    Number.isSafeInteger(report.version) && report.version > 0 &&
+    typeof report.expires === "string" && Date.parse(report.expires) > Date.now() &&
+    ["hold", "review", "approved"].includes(report.decision) && lines(report.checks) &&
+    !!report.services && Object.keys(report.services).length === 4 &&
+    serviceSections(report).every(section => lines(section.lines))
+}
+
 export type Supervision = {
+  objective?: "loop-bounds/v1" | "linear-equations/v1"
+  validation?: ServiceReview
   status: keyof typeof pilotStates
   anchor: number
   shift?: string
@@ -187,6 +225,8 @@ function validSupervision(p: Supervision, role: Audience) {
   if (!p || !Object.prototype.hasOwnProperty.call(pilotStates, p.status) || typeof p.status !== "string" ||
       !time(p.anchor) || (p.status === "active" ? !time(p.until) : p.until !== undefined)) return false
   if (p.status === "active" && role !== "institution" ? !p.shift || !token(p.shift) : p.shift !== undefined) return false
+  if (p.objective !== undefined && !["loop-bounds/v1", "linear-equations/v1"].includes(p.objective)) return false
+  if (p.validation !== undefined && !validReport(p.validation, role)) return false
   const canStop = role === "student" ? !["withdrawn", "closed"].includes(p.status) :
     role === "faculty" && p.status === "active"
   if (canStop ? !isStop(p.stop, role) : p.stop !== undefined) return false
@@ -201,7 +241,7 @@ export function pilotDetails(p: Supervision) {
   const date = (ms: number) => new Date(ms).toLocaleString()
   const day = 86400000
   const details = [
-    "Loop bounds · We are checking whether supervised tasks work fairly. Grades stay unchanged.",
+    (p.objective === "linear-equations/v1" ? "Linear equations" : "Loop bounds") + " · We are checking whether supervised tasks work fairly. Grades stay unchanged.",
     "Take the starting check before guided practice. Complete each check with a supervisor and without Cora.",
     "New problem · Within 48 hours after " + date(p.anchor),
     "Follow-up · " + date(p.anchor + 7 * day) + " – " + date(p.anchor + 14 * day),

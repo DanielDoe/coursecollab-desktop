@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { requestOutcome, isStop, gates, pilotDetails, isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
+import { serviceSections, reviewTitle, pilotDetails as detailsFor, requestOutcome, isStop, gates, pilotDetails, isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
 
 test("only the correct role has actions for a case", () => {
   const roles: Audience[] = ["student", "faculty", "institution"]
@@ -122,4 +122,20 @@ test("scope changes, failed reads and permission failures never retry a mutation
     throw { status: 409 }
   }, "faculty", new AbortController().signal))
   assert.equal(calls, 1)
+})
+
+test("service validation stays institution-only, current and complete", () => {
+  const report = { version: 2, decision: "review", expires: "2099-01-01", checks: ["Held for review"],
+    services: { mastery: ["Transfer"], recovery: ["Support"], productivity: ["Time"], evidence: ["Map"] } }
+  const view = (validation: unknown) => ({ state: "empty", items: [],
+    supervision: { status: "closed", anchor: 1, approvals: [], objective: "linear-equations/v1", validation } })
+  const pilot = readView(view(report), "institution").supervision!
+  assert.match(detailsFor(pilot)[0], /Linear equations/)
+  assert.equal(serviceSections(pilot.validation!).length, 4)
+  assert.equal(reviewTitle(pilot.validation!), "Ready for committee review")
+  for (const role of ["faculty", "student"] as const) assert.throws(() => readView(view(report), role))
+  for (const patch of [{ version: 0 }, { expires: "2001-01-01" }, { checks: [] }, { decision: "expand" },
+    { services: { ...report.services, mastery: [] } }, { learner: 1 }]) {
+    assert.throws(() => readView(view({ ...report, ...patch }), "institution"))
+  }
 })

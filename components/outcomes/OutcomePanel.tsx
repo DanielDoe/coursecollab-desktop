@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useClientScope, scopeToken } from "@/lib/data/scope"
 import { withStudentApiInit, getStudentData } from "@/lib/auth"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { conflictText, pilotDetails, pilotSummary, stopLabels, stopWarnings, sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
+import { serviceSections, reviewTitle, conflictText, pilotDetails, pilotSummary, stopLabels, stopWarnings, sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
 import { useOutcomeView, type Load } from "@/lib/outcomes/use-outcome-view"
 
 type Props = { guidedOnly?: boolean; audience: Audience; filters?: string }
@@ -74,6 +74,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
     setPending(undefined)
     setConfirmStop("")
   }, [pilot?.shift, pilot?.status, failed, conflict])
+  const report = pilot?.validation
   const stop = pilot?.stop
   const stopping = stop && confirmStop === stop.token
   const items = view?.items.filter(item => !guidedOnly || item.guide)
@@ -126,6 +127,28 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
             </ul>
           )}
         </div>
+      )}
+      {report && (
+        <section aria-label="Service outcomes" className="space-y-3 border-t border-[var(--border)] pt-4">
+          <h3 className="text-base font-semibold">Service outcomes</h3>
+          <p role="status" className="font-semibold">{reviewTitle(report)}</p>
+          <ul className="space-y-1">{report.checks.map(line => <li key={line}>{line}</li>)}</ul>
+          {serviceSections(report).map(({ title, lines }) => {
+            const id = report.version + "/" + title
+            const active = detail === id
+            return (
+              <div key={id} className="space-y-2">
+                <button type="button" aria-expanded={active} disabled={busy}
+                  className={button + " w-full text-left aria-expanded:bg-[var(--cc-text)] aria-expanded:text-[var(--card)]"}
+                  onClick={() => setDetail(active ? "" : id)}>{title}</button>
+                {active && <ul className="space-y-2 px-3 pb-2 [overflow-wrap:anywhere]">
+                  {lines.map(line => <li key={line}>{line}</li>)}
+                </ul>}
+              </div>
+            )
+          })}
+          <p className="text-[var(--cc-text-secondary)]">Review {report.version} · Expires {new Date(report.expires).toLocaleDateString()}</p>
+        </section>
       )}
       {!!items?.length && !open && <p className="[overflow-wrap:anywhere]">
         {summary || items[0].title} · {items?.length} {items?.length === 1 ? "record" : "records"}</p>}
