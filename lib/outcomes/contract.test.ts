@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
+import { isStop, gates, pilotDetails, isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
 
 test("only the correct role has actions for a case", () => {
   const roles: Audience[] = ["student", "faculty", "institution"]
@@ -62,4 +62,29 @@ test("only faculty receive optional recommendations, with scoped single-case com
   const program={expires:"2099-01-01",canExport:true,mapping:["Held"],manifest:["Frozen"],review:["Review"]}
   assert.ok(sections({...program,comparison:["Standard rule"]}).some(row=>row.title==="Support comparison"))
   assert.ok(!sections(program).some(row=>row.title==="Support comparison"))
+})
+
+test("pilot stops are role-bound and cannot authorize a restart or identify a learner", () => {
+  const token = "356920b6-2192-4397-9630-4b5f7442bb64"
+  const pause = { operation: "pause", token }
+  const leave = { operation: "leave", token }
+  for (const role of ["faculty", "student", "institution"] as const) {
+    assert.equal(isStop(pause, role), role === "faculty")
+    assert.equal(isStop(leave, role), role === "student")
+    for (const patch of [{ operation: "resume" }, { token: null }, { token: 7 }, { learner: 1 }]) {
+      assert.equal(isStop({ ...leave, ...patch }, role), false)
+    }
+  }
+  const active = { status: "active", anchor: 1000, until: 1500, shift: token, stop: pause, approvals: Object.keys(gates) }
+  const view = (supervision: unknown) => ({ state: "empty", items: [], supervision })
+  const result = readView(view(active), "faculty")
+  assert.ok(pilotDetails(result.supervision!).includes("Verified · Three-platform rehearsal"))
+  assert.throws(() => readView(view(active), "student"))
+  assert.throws(() => readView(view(active), "institution"))
+  for (const patch of [{ approvals: [] }, { until: null }, { stop: leave }, { status: "paused" }]) {
+    assert.throws(() => readView(view({ ...active, ...patch }), "faculty"))
+  }
+  const withdrawn = { status: "withdrawn", anchor: 1000 }
+  assert.ok(readView(view(withdrawn), "student"))
+  assert.throws(() => readView({ state: "ready", items: [{}], supervision: withdrawn }, "student"))
 })

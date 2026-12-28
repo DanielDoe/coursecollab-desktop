@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useClientScope, scopeToken } from "@/lib/data/scope"
 import { withStudentApiInit, getStudentData } from "@/lib/auth"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
+import { pilotDetails, pilotSummary, stopLabels, stopWarnings, sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
 import { useOutcomeView, type Load } from "@/lib/outcomes/use-outcome-view"
 
 type Props = { guidedOnly?: boolean; audience: Audience; filters?: string }
@@ -16,7 +16,6 @@ export function OutcomePanel({ guidedOnly = false, audience, filters = "" }: Pro
   const [visible, setVisible] = useState(true)
   const [generation, setGeneration] = useState(0)
   useEffect(() => {
-    if (audience !== "institution") return
     const visibility = () => setVisible(!document.hidden)
     const reset = () => setGeneration(n => n + 1)
     document.addEventListener("visibilitychange", visibility)
@@ -26,18 +25,20 @@ export function OutcomePanel({ guidedOnly = false, audience, filters = "" }: Pro
       window.removeEventListener("cc-session-reset", reset)
     }
   }, [audience])
-  if (audience === "institution" && !visible) return null
+  if (!visible) return null
   const key = [generation, audience, filters, scopeToken(scope), headers["x-session-id"], headers["x-academic-term-id"]]
   if (audience !== "institution" && audience !== scope.role) return null
   return <ScopedPanel guidedOnly={guidedOnly} key={JSON.stringify(key)} audience={audience} filters={filters} />
 }
 
 function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
+  const [showPilot, setShowPilot] = useState(false)
+  const [confirmStop, setConfirmStop] = useState("")
   const [explanation, setExplanation] = useState("")
   const [detail, setDetail] = useState("")
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<Review>()
-  const load = useCallback<Load>(async (signal, review) => {
+  const load = useCallback<Load>(async (signal, review, shift) => {
     const qs = new URLSearchParams({ as: audience })
     const source = new URLSearchParams(filters)
     for (const name of ["courseId", "organizationUnitId", "instructorId"]) {
@@ -49,7 +50,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
     if (review) {
       headers.set("Content-Type", "application/json")
       init.method = "POST"
-      init.body = JSON.stringify(review)
+      init.body = JSON.stringify(shift && !("operation" in review) ? { shift, write: review } : review)
     }
     if (audience === "student") {
       const student = getStudentData()
@@ -68,8 +69,15 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
     return result.json()
   }, [audience, filters])
   const { view, failed, busy, run } = useOutcomeView(audience, load)
+  const pilot = view?.supervision
+  useEffect(() => {
+    setPending(undefined)
+    setConfirmStop("")
+  }, [pilot?.shift, pilot?.status, failed])
+  const stop = pilot?.stop
+  const stopping = stop && confirmStop === stop.token
   const items = view?.items.filter(item => !guidedOnly || item.guide)
-  if (view?.state === "disabled" || (guidedOnly && !failed && !items?.length)) return null
+  if (view?.state === "disabled" || (guidedOnly && !pilot && !failed && !items?.length)) return null
   const first = items?.find(item => item.guide)?.guide
   const published = items?.some(item => item.program)
   const expand = published ? "Review releases" : first ? (audience === "student" ? "Open practice" : "Review queue") : "View evidence"
@@ -78,7 +86,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
     <section aria-label="Learning checks" aria-busy={busy}
       className="mb-4 min-w-0 space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-sm text-[var(--cc-text)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">{published ? "Program evidence" : "Learning checks"}</h2>
+        <h2 className="text-base font-semibold">{pilot ? "Supervised pilot" : published ? "Program evidence" : "Learning checks"}</h2>
         {view?.state === "ready" && (
           <button type="button" className={button} aria-expanded={open} onClick={() => { setPending(undefined); setOpen(!open) }}>
             {open ? "Hide evidence" : expand}
@@ -86,8 +94,38 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
         )}
       </div>
       <p role="status" className="text-[var(--cc-text-secondary)]">
-        {failed ? unavailableText : busy ? "Checking evidence…" : view?.state === "empty" ? emptyText : published ? "Approved aggregates · Refresh to check for corrections." : notice}
+        {failed ? unavailableText : busy ? "Checking evidence…" : pilot ? pilotSummary(pilot) : view?.state === "empty" ? emptyText : published ? "Approved aggregates · Refresh to check for corrections." : notice}
       </p>
+      {pilot && (
+        <div className="space-y-3 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} disabled={busy} aria-expanded={showPilot}
+              onClick={() => { setConfirmStop(""); setShowPilot(!showPilot) }}>
+              {showPilot ? "Hide pilot details" : "Pilot details"}
+            </button>
+            {stop && !stopping && (
+              <button type="button" className={button} disabled={busy}
+                onClick={() => { setPending(undefined); setConfirmStop(stop.token) }}>
+                {stopLabels[stop.operation]}
+              </button>
+            )}
+          </div>
+          {stop && stopping && (
+            <div className="flex flex-wrap gap-2 rounded-xl border border-[var(--border)] p-3">
+              <p role="alert" className="w-full">{stopWarnings[stop.operation]}</p>
+              <button type="button" className={button} disabled={busy}
+                onClick={() => setConfirmStop("")}>Keep current status</button>
+              <button type="button" className={button} disabled={busy}
+                onClick={() => { setConfirmStop(""); void run(stop) }}>Confirm · {stopLabels[stop.operation]}</button>
+            </div>
+          )}
+          {showPilot && (
+            <ul className="list-disc space-y-2 pl-5">
+              {pilotDetails(pilot).map(line => <li key={line}>{line}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
       {view?.state === "ready" && !open && <p className="[overflow-wrap:anywhere]">
         {summary || view.items[0].title} · {items?.length} {items?.length === 1 ? "record" : "records"}</p>}
       {open && items?.map(item => (
@@ -167,7 +205,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
           </div>
         </article>
       ))}
-      {(failed || open || view?.state === "empty") && (
+      {(failed || open || showPilot || (!pilot && view?.state === "empty")) && (
         <button type="button" className={button} disabled={busy} onClick={() => { setPending(undefined); void run() }}>
           {failed ? "Try again" : "Refresh checks"}
         </button>

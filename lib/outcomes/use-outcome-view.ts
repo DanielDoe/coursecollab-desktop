@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { readView, type Audience, type OutcomeView, type Write } from "./contract"
 
-export type Load = (signal: AbortSignal, review?: Write) => Promise<unknown>
+export type Load = (signal: AbortSignal, review?: Write, shift?: string) => Promise<unknown>
 
 /** Mount keyed by the full authenticated scope. No persisted cache or optimistic academic state. */
 export function useOutcomeView(audience: Audience, load: Load) {
+  const shift = useRef<string | undefined>(undefined)
   const active = useRef<AbortController | null>(null)
   const [view, setView] = useState<OutcomeView>()
   const [busy, setBusy] = useState(true)
@@ -19,8 +20,11 @@ export function useOutcomeView(audience: Audience, load: Load) {
     setFailed(false)
     const timer = setTimeout(() => op.abort(), 15000)
     try {
-      const result = readView(await load(op.signal, review), audience)
-      if (active.current === op && !op.signal.aborted) setView(result)
+      const result = readView(await load(op.signal, review, shift.current), audience)
+      if (active.current === op && !op.signal.aborted) {
+        shift.current = result.supervision?.shift
+        setView(result)
+      }
     } catch {
       if (active.current === op) {
         setView(undefined)
@@ -49,7 +53,8 @@ export function useOutcomeView(audience: Audience, load: Load) {
   // cap long sleeps so a device clock change cannot make a task available.
   useEffect(() => {
     if (!view || busy) return
-    const next = Math.min(...view.items.map(item => item.program ?
+    const next = Math.min(view.supervision ?
+      Math.min(30000, Math.max(1000, (view.supervision.until ?? Infinity) - Date.now())) : Infinity, ...view.items.map(item => item.program ?
       Math.max(1000, Math.min(60000, Date.parse(item.program.expires) - Date.now())) :
       item.guide?.refreshMs ?? Infinity))
     if (!Number.isFinite(next)) return

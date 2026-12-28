@@ -13,7 +13,7 @@ export type OutcomeItem = {
   guide?: Guide
   program?: Program
 }
-export type OutcomeView = { state: "disabled" | "empty" | "ready"; items: OutcomeItem[] }
+export type OutcomeView = { supervision?: Supervision; state: "disabled" | "empty" | "ready"; items: OutcomeItem[] }
 export const actions: Record<Decision, string> = {
   confirm: "Confirm review",
   return: "Return for correction",
@@ -33,6 +33,11 @@ export function readView(value: unknown, audience: Audience): OutcomeView {
   const view = value as OutcomeView
   if (!view || !["disabled", "empty", "ready"].includes(view.state) || !Array.isArray(view.items) ||
       (view.state === "ready") !== (view.items.length > 0)) throw new Error("Unexpected response")
+  if (view.supervision !== undefined && (!validSupervision(view.supervision, audience) ||
+      view.state === "disabled" || (view.items.length && (audience === "institution" ||
+      view.supervision.status !== "active" || view.items.some(item => item?.program || item?.guide?.advice))))) {
+    throw new Error("Invalid pilot scope")
+  }
   for (const item of view.items) {
     if (!item || (item.program !== undefined && !validProgram(item.program,audience)) ||
         (item.guide !== undefined && !validGuide(item.guide, item, audience)) || ![item.title, item.subtitle, item.next, item.id].every(s => typeof s === "string" && s.trim()) ||
@@ -57,7 +62,7 @@ export type Command = {
   action: Action
   suggestion?: string
 }
-export type Write = Review | Command | ExportRequest
+export type Write = Stop | Review | Command | ExportRequest
 export type Guide = {
   advice?: string[]
   priority: 0 | 1 | 2 | 3
@@ -135,4 +140,81 @@ export function sections(p:Program) {
   if (p.comparison) entries.push({title:"Support comparison",lines:p.comparison})
   if (p.finance) entries.push({title:"Service costs",lines:p.finance})
   return entries
+}
+
+export const gates = {
+  roster: "Eligibility and identity checks",
+  consent: "Consent and withdrawal process",
+  scoring: "Reserved forms and scoring guide",
+  accessibility: "Equivalent accessible sittings",
+  staffing: "Staff coverage and escalation",
+  rehearsal: "Three-platform rehearsal",
+  privacy: "Privacy and recovery review",
+}
+export const pilotStates = {
+  pending: "Awaiting sign-off",
+  waiting: "Waiting for a supervisor",
+  active: "Supervisor on duty",
+  paused: "Paused by the instructor",
+  hold: "Quality review required",
+  closed: "Pilot closed",
+  withdrawn: "You have left the pilot",
+}
+export const stopLabels = { leave: "Leave pilot", pause: "Pause pilot" }
+export const stopWarnings = {
+  leave: "This stops new pilot activity for you and hides your checks. You cannot rejoin here. Ask your instructor about existing records or other support.",
+  pause: "This stops checks and guided practice for everyone in this offering. Only the pilot steward can reopen the pilot.",
+}
+export type Stop = { operation: keyof typeof stopLabels; token: string }
+export type Supervision = {
+  status: keyof typeof pilotStates
+  anchor: number
+  shift?: string
+  until?: number
+  stop?: Stop
+  approvals?: (keyof typeof gates)[]
+}
+
+export function isStop(value: unknown, role: Audience): value is Stop {
+  const s = value as Stop
+  return !!s && typeof s === "object" && Object.keys(s).length === 2 && token(s.token) && s.token !== null &&
+    ((role === "student" && s.operation === "leave") || (role === "faculty" && s.operation === "pause"))
+}
+
+function validSupervision(p: Supervision, role: Audience) {
+  const time = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= 8.64e15
+  if (!p || !Object.prototype.hasOwnProperty.call(pilotStates, p.status) || typeof p.status !== "string" ||
+      !time(p.anchor) || (p.status === "active" ? !time(p.until) : p.until !== undefined)) return false
+  if (p.status === "active" && role !== "institution" ? !p.shift || !token(p.shift) : p.shift !== undefined) return false
+  const canStop = role === "student" ? !["withdrawn", "closed"].includes(p.status) :
+    role === "faculty" && p.status === "active"
+  if (canStop ? !isStop(p.stop, role) : p.stop !== undefined) return false
+  if (role === "student") return p.approvals === undefined
+  return p.status !== "withdrawn" && Array.isArray(p.approvals) &&
+    p.approvals.every(key => typeof key === "string" && Object.prototype.hasOwnProperty.call(gates, key)) &&
+    new Set(p.approvals).size === p.approvals.length &&
+    (p.status !== "active" || p.approvals.length === Object.keys(gates).length)
+}
+
+export function pilotDetails(p: Supervision) {
+  const date = (ms: number) => new Date(ms).toLocaleString()
+  const day = 86400000
+  const details = [
+    "Loop bounds · We are checking whether supervised tasks work fairly. Grades stay unchanged.",
+    "Take the starting check before guided practice. Complete each check with a supervisor and without Cora.",
+    "New problem · Within 48 hours after " + date(p.anchor),
+    "Follow-up · " + date(p.anchor + 7 * day) + " – " + date(p.anchor + 14 * day),
+    "Ask your instructor for an accessible sitting, another support option or a record review.",
+  ]
+  if (p.status === "withdrawn") return ["New pilot activity has stopped. Ask your instructor about existing records or other support."]
+  if (p.approvals) {
+    details.push(...Object.entries(gates).map(([key, label]) =>
+      (p.approvals!.includes(key as keyof typeof gates) ? "Verified · " : "Pending · ") + label))
+    details.push("Stop for a privacy, accessibility, task exposure or grading incident. Contact the pilot steward.")
+  }
+  return details
+}
+
+export function pilotSummary(p: Supervision) {
+  return pilotStates[p.status] + (p.until ? " until " + new Date(p.until).toLocaleString() : "")
 }
