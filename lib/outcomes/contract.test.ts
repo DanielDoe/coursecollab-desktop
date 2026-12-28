@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
+import { isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
 
 test("only the correct role has actions for a case", () => {
   const roles: Audience[] = ["student", "faculty", "institution"]
@@ -44,4 +44,22 @@ test("program packets are institution-only with explicit export scope", () => {
   assert.ok(isExportRequest(request))
   assert.equal(isExportRequest({...request,fields:["finance"]}),false)
   assert.equal(isExportRequest({...request,purpose:"other"}),false)
+})
+
+test("only faculty receive optional recommendations, with scoped single-case commands",()=>{
+  const suggestion="356920b6-2192-4397-9630-4b5f7442bb64"
+  const command={id:"a",revision:1,version:0,assignment:null,attempt:null,action:"adopt",suggestion}
+  assert.ok(isCommand(command,"faculty"))
+  for (const role of ["student","institution"] as const) assert.equal(isCommand(command,role),false)
+  for (const patch of [{suggestion:null},{suggestion:""},{action:"change"},{probability:0.2}]) {
+    assert.equal(isCommand({...command,...patch},"faculty"),false)
+  }
+  const guide={priority:1,heading:"Review",lines:[],advice:["Draft"],controls:[]}
+  const item={id:"a",revision:1,title:"Review",subtitle:"1",next:"Review",actions:[],evidence:[],guide}
+  const view={state:"ready",items:[item]}
+  assert.equal(readView(view,"faculty"),view)
+  assert.throws(()=>readView(view,"student"))
+  const program={expires:"2099-01-01",canExport:true,mapping:["Held"],manifest:["Frozen"],review:["Review"]}
+  assert.ok(sections({...program,comparison:["Standard rule"]}).some(row=>row.title==="Support comparison"))
+  assert.ok(!sections(program).some(row=>row.title==="Support comparison"))
 })

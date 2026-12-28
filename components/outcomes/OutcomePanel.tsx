@@ -33,6 +33,7 @@ export function OutcomePanel({ guidedOnly = false, audience, filters = "" }: Pro
 }
 
 function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
+  const [explanation, setExplanation] = useState("")
   const [detail, setDetail] = useState("")
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<Review>()
@@ -128,6 +129,15 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
           {item.guide && (
             <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 sm:p-4">
               <h4 aria-live="polite" className="text-base font-semibold">{item.guide.heading}</h4>
+              {item.guide.advice && (
+                <aside className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3">
+                  <h5 className="font-semibold">Optional teaching suggestion</h5>
+                  <p role="status">{item.guide.advice[0]}</p>
+                  <button type="button" className={button + " max-w-full whitespace-normal"} aria-expanded={explanation === item.id}
+                    onClick={() => setExplanation(explanation === item.id ? "" : item.id)}>Why this suggestion?</button>
+                  {explanation === item.id && item.guide.advice.slice(1).map(line => <p key={line}>{line}</p>)}
+                </aside>
+              )}
               {item.guide.lines.map(line => <p key={line}>{line}</p>)}
               {item.guide.due && <time dateTime={item.guide.due} className="block font-semibold">
                 {new Date(item.guide.due).toLocaleString()}

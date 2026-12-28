@@ -44,7 +44,7 @@ export function readView(value: unknown, audience: Audience): OutcomeView {
   return view
 }
 
-const staff = ["preview", "change", "cancel", "send", "dismiss", "withdraw", "meet", "two", "five", "ten"] as const
+const staff = ["adopt", "override", "preview", "change", "cancel", "send", "dismiss", "withdraw", "meet", "two", "five", "ten"] as const
 const learner = ["start", "local", "decline", "later", "confident", "unsure", "trace", "example",
   "practice", "retry", "help", "left", "middle", "right", "move", "original"] as const
 export type Action = typeof staff[number] | typeof learner[number]
@@ -55,9 +55,11 @@ export type Command = {
   assignment: string | null
   attempt: string | null
   action: Action
+  suggestion?: string
 }
 export type Write = Review | Command | ExportRequest
 export type Guide = {
+  advice?: string[]
   priority: 0 | 1 | 2 | 3
   heading: string
   lines: string[]
@@ -73,7 +75,11 @@ export function isCommand(value: unknown, role: Audience): value is Command {
   if (!value || typeof value !== "object" || role === "institution") return false
   const c = value as Command
   const allowed: readonly string[] = role === "faculty" ? staff : learner
-  return Object.keys(value).length === 6 && allowed.includes(c.action) &&
+  const bound = c.suggestion !== undefined
+  if (bound && (role !== "faculty" || !token(c.suggestion) || c.suggestion === null ||
+      !["adopt","override","send"].includes(c.action))) return false
+  if (!bound && (c.action === "adopt" || c.action === "override")) return false
+  return Object.keys(value).length === (bound ? 7 : 6) && allowed.includes(c.action) &&
     isReview({ id: c.id, revision: c.revision, decision: "confirm" }) &&
     Number.isSafeInteger(c.version) && c.version >= 0 && token(c.assignment) && token(c.attempt) &&
     (c.attempt !== null) === ["left", "middle", "right"].includes(c.action) &&
@@ -82,6 +88,8 @@ export function isCommand(value: unknown, role: Audience): value is Command {
 
 function validGuide(g: Guide, item: OutcomeItem, role: Audience) {
   return role !== "institution" && g && [0,1,2,3].includes(g.priority) && typeof g.heading === "string" &&
+    (g.advice === undefined || (role === "faculty" && Array.isArray(g.advice) &&
+      g.advice.length>0 && g.advice.every(line=>typeof line==="string" && line.trim()))) &&
     Array.isArray(g.lines) && g.lines.every(line => typeof line === "string") &&
     (g.due === undefined || (typeof g.due === "string" && Number.isFinite(Date.parse(g.due)))) &&
     (g.refreshMs === undefined || (Number.isSafeInteger(g.refreshMs) && g.refreshMs > 0)) &&
@@ -99,6 +107,7 @@ export type Program = {
   review: string[]
   mapping: string[]
   manifest: string[]
+  comparison?: string[]
   finance?: string[]
   canExport: boolean
   export?: { receipt: string; csv: string }
@@ -112,6 +121,7 @@ function validProgram(p:Program, role:Audience) {
   const lines=(a:unknown)=>Array.isArray(a) && a.length>0 && a.every(l=>typeof l==="string" && l.trim())
   return role==="institution" && p && typeof p.expires==="string" && Date.parse(p.expires)>Date.now() &&
     typeof p.canExport==="boolean" && lines(p.mapping) && lines(p.review) && lines(p.manifest) &&
+    (p.comparison===undefined || lines(p.comparison)) &&
     (p.finance===undefined || lines(p.finance)) &&
     (p.export===undefined || (p.canExport && p.export && typeof p.export.receipt==="string" &&
       typeof p.export.csv==="string" && p.export.csv.startsWith("Section,Finding")))
@@ -122,6 +132,7 @@ export function sections(p:Program) {
     { title:"Curriculum map", lines:p.mapping },
     { title:"Release details", lines:p.manifest },
   ]
+  if (p.comparison) entries.push({title:"Support comparison",lines:p.comparison})
   if (p.finance) entries.push({title:"Service costs",lines:p.finance})
   return entries
 }
