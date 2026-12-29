@@ -203,7 +203,13 @@ function validReport(report: ServiceReview, role: Audience) {
     serviceSections(report).every(section => lines(section.lines))
 }
 
+export const clientTitles = { web: "Web", desktop: "Desktop", mobile: "Mobile" }
+export type LiveCheck = ServiceKey | keyof typeof clientTitles
+const liveKeys = Object.keys({ ...serviceTitles, ...clientTitles })
+type Live = { now: number; verified?: LiveCheck[]; renewBy?: number | null }
+
 export type Supervision = {
+  live?: Live
   objective?: "loop-bounds/v1" | "linear-equations/v1"
   validation?: ServiceReview
   status: keyof typeof pilotStates
@@ -227,6 +233,17 @@ function validSupervision(p: Supervision, role: Audience) {
   if (p.status === "active" && role !== "institution" ? !p.shift || !token(p.shift) : p.shift !== undefined) return false
   if (p.objective !== undefined && !["loop-bounds/v1", "linear-equations/v1"].includes(p.objective)) return false
   if (p.validation !== undefined && !validReport(p.validation, role)) return false
+  if (p.live !== undefined) {
+    if (!p.live || !p.objective || p.status === "withdrawn" || !time(p.live.now)) return false
+    const { now, verified, renewBy } = p.live
+    if (p.status === "active" && p.until! <= now) return false
+    if (role === "student") {
+      if (Object.keys(p.live).length !== 1) return false
+    } else if (Object.keys(p.live).length !== 3 || !Array.isArray(verified) ||
+        !verified.every(k => liveKeys.includes(k)) || new Set(verified).size !== verified.length ||
+        (renewBy !== null && !time(renewBy)) ||
+        (p.status === "active" && (verified.length !== liveKeys.length || !renewBy || renewBy < p.until!))) return false
+  }
   const canStop = role === "student" ? !["withdrawn", "closed"].includes(p.status) :
     role === "faculty" && p.status === "active"
   if (canStop ? !isStop(p.stop, role) : p.stop !== undefined) return false
@@ -235,6 +252,45 @@ function validSupervision(p: Supervision, role: Audience) {
     p.approvals.every(key => typeof key === "string" && Object.prototype.hasOwnProperty.call(gates, key)) &&
     new Set(p.approvals).size === p.approvals.length &&
     (p.status !== "active" || p.approvals.length === Object.keys(gates).length)
+}
+
+// Use the server's clock. Windows describe the offering, never a learner's eligibility.
+export function liveBrief(p: Supervision) {
+  if (!p.live) return
+  const { verified, now, renewBy } = p.live
+  const day = 86400000
+  const elapsed = now - p.anchor
+  const window = p.status === "closed" ? "Pilot closed" : elapsed < -7 * day ? "Before the starting check" :
+    elapsed < 0 ? "Starting check and practice" :
+    elapsed <= 2 * day ? "Independent transfer" : elapsed < 7 * day ? "Between checks" :
+    elapsed <= 14 * day ? "Retention check" : "Evidence review"
+  const next = p.status === "closed" ? "Contact the steward for record questions." :
+    p.status !== "active" ? "Wait for a staffed shift. Regular course support remains available." :
+    elapsed < -7 * day ? "Schedule the starting check during the week before practice ends." :
+    elapsed < 0 ? "Complete the supervised starting check before any assigned practice." :
+    elapsed <= 2 * day ? "Use a fresh supervised problem within 48 hours of the end of practice." :
+    elapsed < 7 * day ? "Schedule the follow-up for day 7 through day 14." :
+    elapsed <= 14 * day ? "Take a different supervised problem even if the first check was missed." :
+    "The check windows have ended. Ask the instructor about corrections or support."
+  if (!verified) return { window, next }
+  const tasks = {
+    mastery: "Reserve distinct tasks for baseline, transfer and retention.",
+    recovery: "Check practice offers and arrange requested human support.",
+    productivity: "Log preparation, review, appeals and rework. Record audit time separately.",
+    evidence: "Reconcile identities, submission receipts and blinded scores against the approved map.",
+  }
+  const services = (Object.keys(serviceTitles) as ServiceKey[]).map(key => ({
+    title: serviceTitles[key], detail: tasks[key], status: verified.includes(key) ? "Verified" : "Pending",
+  }))
+  const clients = (Object.keys(clientTitles) as (keyof typeof clientTitles)[]).map(key =>
+    clientTitles[key] + (verified.includes(key) ? " verified" : " pending")).join(" · ")
+  const ready = verified.length === liveKeys.length && p.approvals?.length === Object.keys(gates).length
+  const action = p.status === "closed" ? "Review the signed evidence and retention schedule." :
+    p.status === "paused" || p.status === "hold" ? "Stop delivery and refer the incident to the pilot steward." :
+    !ready ? "Resolve pending checks with the steward before opening a shift." :
+    p.status === "waiting" ? "The steward must open a signed shift before delivery." : next
+  return { window, next: action, services, clients,
+    renewal: renewBy ? "Earliest approval expiry · " + new Date(renewBy).toLocaleString() : undefined }
 }
 
 export function pilotDetails(p: Supervision) {

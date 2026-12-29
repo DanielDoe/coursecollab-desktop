@@ -1,6 +1,7 @@
+/// <reference types="node" />
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { serviceSections, reviewTitle, pilotDetails as detailsFor, requestOutcome, isStop, gates, pilotDetails, isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
+import { liveBrief, serviceSections, reviewTitle, pilotDetails as detailsFor, requestOutcome, isStop, gates, pilotDetails, isCommand, isExportRequest, sections, readView, isReview, type Audience, type Decision } from "./contract"
 
 test("only the correct role has actions for a case", () => {
   const roles: Audience[] = ["student", "faculty", "institution"]
@@ -137,5 +138,35 @@ test("service validation stays institution-only, current and complete", () => {
   for (const patch of [{ version: 0 }, { expires: "2001-01-01" }, { checks: [] }, { decision: "expand" },
     { services: { ...report.services, mastery: [] } }, { learner: 1 }]) {
     assert.throws(() => readView(view({ ...report, ...patch }), "institution"))
+  }
+})
+
+test("live readiness covers every service and client and limits the learner view", () => {
+  const anchor = 1800000000000, now = anchor - 60000, until = anchor + 60000
+  const verified = ["mastery", "recovery", "productivity", "evidence", "web", "desktop", "mobile"]
+  const live = { now, verified, renewBy: until }
+  const base = { anchor, status: "active", objective: "loop-bounds/v1", approvals: Object.keys(gates), until, live }
+  function parse(change: object, role: Audience = "institution") {
+    return liveBrief(readView({ state: "empty", items: [], supervision: { ...base, ...change } }, role).supervision!)!
+  }
+  const ready = parse({})
+  assert.equal(ready.services?.length, 4)
+  assert.match(ready.clients!, /Web verified · Desktop verified · Mobile verified/)
+  for (const patch of [{ verified: verified.slice(1) }, { verified: [...verified,"web"] },
+    { verified: [...verified.slice(1),"learner"] }, { now: until }, { renewBy: until - 1 }, { receipt: "hidden" }]) {
+    assert.throws(() => parse({ live: { ...live, ...patch } }))
+  }
+  const stopped = { status: "pending", until: undefined, live: { ...live, verified: ["web"] } }
+  assert.equal(parse(stopped).services?.filter(s => s.status === "Pending").length, 4)
+  assert.match(parse(stopped).next, /Resolve pending/)
+  const student = { ...stopped, approvals: undefined, stop: { operation: "leave", token: "abc12345-aaaa-4aaa-baaa-123456789012" } }
+  assert.throws(() => parse(student, "student"))
+  assert.equal(parse({ ...student, live: { now } }, "student").services, undefined)
+  const day = 86400000
+  for (const [delta, label] of [[-7 * day - 1, "Before the starting check"],
+    [-1, "Starting check and practice"], [2 * day, "Independent transfer"],
+    [2 * day + 1, "Between checks"], [7 * day, "Retention check"], [14 * day, "Retention check"],
+    [14 * day + 1, "Evidence review"]] as const) {
+    assert.equal(parse({ ...student, live: { now: anchor + delta } }, "student").window, label)
   }
 })

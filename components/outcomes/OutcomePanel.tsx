@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useClientScope, scopeToken } from "@/lib/data/scope"
 import { withStudentApiInit, getStudentData } from "@/lib/auth"
 import { buildInstructorApiHeaders, instructorApiFetch } from "@/lib/instructor-api-headers"
-import { serviceSections, reviewTitle, conflictText, pilotDetails, pilotSummary, stopLabels, stopWarnings, sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
+import { liveBrief, serviceSections, reviewTitle, conflictText, pilotDetails, pilotSummary, stopLabels, stopWarnings, sections, outcomePath, actions, emptyText, notice, unavailableText, type Audience, type Review } from "@/lib/outcomes/contract"
 import { useOutcomeView, type Load } from "@/lib/outcomes/use-outcome-view"
 
 type Props = { guidedOnly?: boolean; audience: Audience; filters?: string }
@@ -74,6 +74,7 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
     setPending(undefined)
     setConfirmStop("")
   }, [pilot?.shift, pilot?.status, failed, conflict])
+  const brief = pilot && liveBrief(pilot)
   const report = pilot?.validation
   const stop = pilot?.stop
   const stopping = stop && confirmStop === stop.token
@@ -127,6 +128,27 @@ function ScopedPanel({ guidedOnly, audience, filters }: Required<Props>) {
             </ul>
           )}
         </div>
+      )}
+      {brief && (
+        <section aria-label="Pilot schedule" className="space-y-3 [overflow-wrap:anywhere]">
+          <h3 className="font-semibold">{brief.window}</h3>
+          <p>{brief.next}</p>
+          {brief.services && (
+            <>
+              <h3 className="font-semibold">Service readiness</h3>
+              <ul className="grid gap-2 md:grid-cols-2">
+                {brief.services.map(service => (
+                  <li key={service.title} className="space-y-1 rounded-xl border border-[var(--border)] p-3">
+                    <h4 className="font-semibold">{service.title}</h4>
+                    <p>{service.status} · {service.detail}</p>
+                  </li>
+                ))}
+              </ul>
+              <p>Client rehearsal · {brief.clients}</p>
+              {brief.renewal && <p>{brief.renewal}</p>}
+            </>
+          )}
+        </section>
       )}
       {report && (
         <section aria-label="Service outcomes" className="space-y-3 border-t border-[var(--border)] pt-4">
